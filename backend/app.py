@@ -170,10 +170,39 @@ def health_live():
     return jsonify({"status": "alive"}), 200
 
 
+def _pool_busy_operation(path: str) -> str:
+    """Name the request that found the pool busy. No query strings or identifiers."""
+    route = str(path or "").split("?", 1)[0]
+    if route.endswith("/pin-hub"):
+        return "The mobile menu could not refresh."
+    if route.endswith("/attendance-pin-unlock"):
+        return "That item could not be opened."
+    if route.endswith("/pin-punch"):
+        return "Clock in or out could not be saved."
+    if "/pin-break/" in route:
+        return "The break could not be updated."
+    if route.endswith("/auth/login"):
+        return "Sign-in could not be completed."
+    if route == "/health/db":
+        return "The database check could not run."
+    return "This request could not be completed."
+
+
 @app.errorhandler(DatabasePoolBusy)
 def handle_database_pool_busy(_exc: DatabasePoolBusy):
-    """Pool checkout timed out. Body is a fixed sentence; details stay in the log."""
-    return jsonify({"error": DATABASE_BUSY_MESSAGE}), 503
+    """Pool checkout timed out. Body names the operation; driver details stay in the log."""
+    operation = _pool_busy_operation(request.path)
+    app.logger.error(
+        "database_pool_busy method=%s path=%s",
+        request.method,
+        str(request.path or "").split("?", 1)[0],
+    )
+    return jsonify(
+        {
+            "error": f"{operation} {DATABASE_BUSY_MESSAGE}",
+            "code": "database_pool_busy",
+        }
+    ), 503
 
 
 @app.route("/health", methods=["GET"])

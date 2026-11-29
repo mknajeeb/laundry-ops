@@ -168,6 +168,53 @@ def pool_config_snapshot() -> dict[str, Any]:
     }
 
 
+def checkout_pooled_connection(pool: Any):
+    """Take one pooled connection without permanently losing it.
+
+    mysql.connector pops a socket, then calls ``reconnect()`` while holding its
+    pool lock. If that reconnect raises anything other than ``InterfaceError``
+    (a stale socket after idle time, or a handshake timeout), the socket is
+    never put back. Repeating that empties a pool of 8 and every later request
+    on that worker gets ``PoolError`` until the process restarts.
+
+    Reconnect runs outside the pool lock. Any failure puts the same socket
+    back so the next checkout can try it again.
+    """
+    cnx_queue = getattr(pool, "_cnx_queue", None)
+    queue_connection = getattr(pool, "_queue_connection", None)
+    if cnx_queue is None or queue_connection is None:
+        return pool.get_connection()
+
+    from mysql.connector.pooling import CONNECTION_POOL_LOCK, PooledMySQLConnection
+
+    with CONNECTION_POOL_LOCK:
+        try:
+            cnx = cnx_queue.get(block=False)
+        except Exception as exc:
+            raise mysql_errors.PoolError("Failed getting connection; pool exhausted") from exc
+
+    try:
+        stale = (not cnx.is_connected()) or (
+            getattr(pool, "_config_version", None) != getattr(cnx, "pool_config_version", None)
+        )
+        if stale:
+            cnx.config(**pool._cnx_config)
+            cnx.reconnect()
+            cnx.pool_config_version = pool._config_version
+    except Exception:
+        with CONNECTION_POOL_LOCK:
+            try:
+                queue_connection(cnx)
+            except Exception:
+                logger.exception("mysql_pool_return_after_reconnect_failed")
+                try:
+                    cnx.disconnect()
+                except Exception:
+                    pass
+        raise
+    return PooledMySQLConnection(pool, cnx)
+
+
 def get_db():
     """
     Return a pooled MySQL connection. Caller must close() when done — close() returns the
@@ -187,11 +234,26 @@ def get_db():
     deadline = time.monotonic() + timeout
     while True:
         try:
-            return _ensure_pool().get_connection()
+            return checkout_pooled_connection(_ensure_pool())
         except mysql_errors.PoolError as exc:
             if time.monotonic() >= deadline:
                 logger.error(
                     "mysql_pool_exhausted pool_size=%s acquire_timeout_sec=%s connect_timeout_sec=%s error=%s detail=%s",
+                    _pool_size_resolved or resolve_pool_size(),
+                    timeout,
+                    resolve_connect_timeout_sec(),
+                    type(exc).__name__,
+                    exc,
+                )
+                raise DatabasePoolBusy() from exc
+            time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
+        except mysql_errors.Error as exc:
+            # Checkout has not started a statement. Retry until the acquire
+            # budget, then the same client sentence. The socket was returned
+            # to the pool by checkout_pooled_connection.
+            if time.monotonic() >= deadline:
+                logger.error(
+                    "mysql_pool_reconnect_failed pool_size=%s acquire_timeout_sec=%s connect_timeout_sec=%s error=%s detail=%s",
                     _pool_size_resolved or resolve_pool_size(),
                     timeout,
                     resolve_connect_timeout_sec(),

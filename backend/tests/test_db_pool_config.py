@@ -69,6 +69,45 @@ def test_resolve_pool_acquire_timeout_independent_of_connect(monkeypatch):
     assert db.resolve_pool_acquire_timeout_sec() == db._DEFAULT_POOL_ACQUIRE_TIMEOUT_SEC
 
 
+def test_failed_reconnect_puts_the_socket_back(monkeypatch):
+    """A stale socket that fails reconnect must not disappear from the pool."""
+    import queue
+
+    class _Stale:
+        def is_connected(self):
+            return False
+
+        def config(self, **_kwargs):
+            return None
+
+        def reconnect(self):
+            raise mysql_errors.OperationalError("MySQL server has gone away")
+
+        def disconnect(self):
+            return None
+
+    stale = _Stale()
+    holder = queue.Queue(maxsize=1)
+    holder.put(stale)
+
+    class _Pool:
+        _config_version = 1
+        _cnx_config = {}
+
+        def __init__(self):
+            self._cnx_queue = holder
+
+        def _queue_connection(self, cnx):
+            self._cnx_queue.put(cnx, block=False)
+
+    monkeypatch.setenv("MYSQL_POOL_ACQUIRE_TIMEOUT", "0")
+    monkeypatch.setattr(db, "_ensure_pool", lambda: _Pool())
+    with pytest.raises(db.DatabasePoolBusy):
+        db.get_db()
+    assert holder.qsize() == 1
+    assert holder.get(block=False) is stale
+
+
 def test_get_db_logs_and_raises_safe_pool_busy(monkeypatch, caplog):
     class _BoomPool:
         def get_connection(self):

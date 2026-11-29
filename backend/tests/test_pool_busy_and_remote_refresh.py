@@ -56,7 +56,9 @@ def _assert_busy(resp, pool: _ExhaustedPool) -> None:
     assert resp.status_code == 503
     assert resp.content_type.startswith("application/json")
     body = resp.get_json()
-    assert body == {"error": DATABASE_BUSY_MESSAGE}
+    assert body["code"] == "database_pool_busy"
+    assert DATABASE_BUSY_MESSAGE in body["error"]
+    assert "pool exhausted" not in body["error"].lower()
     raw = resp.get_data(as_text=True).lower()
     for marker in _LEAK_MARKERS:
         assert marker not in raw
@@ -83,6 +85,7 @@ def test_pin_unlock_pool_busy_is_safe_503(monkeypatch):
         json={"organization_slug": "veewash", "pin": "1234"},
     )
     _assert_busy(resp, pool)
+    assert resp.get_json()["error"].startswith("That item could not be opened.")
 
 
 def test_pin_punch_pool_busy_is_safe_503(monkeypatch):
