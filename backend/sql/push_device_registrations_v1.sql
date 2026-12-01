@@ -1,6 +1,7 @@
 -- Persistent push devices. One row per OneSignal subscription.
 -- Timestamps are America/New_York wall time.
 -- Does not store credentials, push tokens, or device names.
+-- Creating these tables does not turn on persistent routing.
 -- Run before relying on the device registry. Safe to re-run.
 
 CREATE TABLE IF NOT EXISTS push_device_registrations (
@@ -36,4 +37,12 @@ CREATE TABLE IF NOT EXISTS push_device_registration_events (
   actor_user_id INT NULL,
   created_at DATETIME NOT NULL,
   KEY idx_push_device_evt (organization_id, user_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Separate from registration. No row, or a 0, means legacy external-id routing.
+CREATE TABLE IF NOT EXISTS push_device_routing_activation (
+  organization_id INT NOT NULL PRIMARY KEY,
+  persistent_device_routing_active TINYINT(1) NOT NULL DEFAULT 0,
+  updated_by_user_id INT NULL,
+  updated_at DATETIME NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

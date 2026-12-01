@@ -18,13 +18,19 @@ _UUID = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
 _BLOCKING_REASONS = frozenset({"admin_revoked", "lost_stolen", "credential_reset"})
+# These stay disabled at the provider so a return to legacy routing cannot reach them.
+SECURITY_PROVIDER_DISABLE = frozenset(
+    {"admin_revoked", "lost_stolen", "credential_reset", "account_deactivated"}
+)
+ROUTING_TABLE = "push_device_routing_activation"
 _PLATFORMS = frozenset({"ios", "android", "web"})
 
 
 class PushDeviceError(Exception):
-    def __init__(self, code: str):
+    def __init__(self, code: str, **details):
         super().__init__(code)
         self.code = code
+        self.details = details
 
 
 def normalize_platform(value: Any) -> str:
@@ -518,6 +524,22 @@ def revoke_device(store, row: dict, *, reason: str, relink_blocked: bool, now: d
         return revoked
     store.update(revoked)
     store.add_event(event)
+    if reason in SECURITY_PROVIDER_DISABLE:
+        from backend.onesignal_client import disable_subscription
+
+        state = disable_subscription(str(row.get("subscription_id") or ""))
+        if state != "disabled":
+            store.add_event(
+                {
+                    "organization_id": row["organization_id"],
+                    "user_id": row.get("user_id"),
+                    "subscription_id": row["subscription_id"],
+                    "action": "provider_disable_unconfirmed",
+                    "reason": reason[:64],
+                    "actor_user_id": actor_user_id,
+                    "created_at": now,
+                }
+            )
     return revoked
 
 
@@ -593,6 +615,126 @@ def sync_push_devices_for_account_change(store, *, organization_id: int, user_id
 
 def active_subscription_ids(cursor, organization_id: int, user_id: int) -> list[str]:
     return CursorDeviceStore(cursor).active_subscription_ids(organization_id, user_id)
+
+
+def persistent_routing_is_active(cursor, organization_id: int) -> bool:
+    """False when the flag table is absent, the organization has no row, or the row is 0."""
+    from backend.ta_helpers import table_exists
+
+    if cursor is None or not table_exists(cursor, ROUTING_TABLE):
+        return False
+    cursor.execute(
+        f"SELECT persistent_device_routing_active FROM {ROUTING_TABLE} WHERE organization_id=%s",
+        (int(organization_id),),
+    )
+    row = cursor.fetchone()
+    return bool(row and int(row.get("persistent_device_routing_active") or 0) == 1)
+
+
+def missing_assigned_recipients(assigned: list[dict], eligible_user_ids: set[int]) -> list[dict]:
+    """Assigned people with no eligible device. They would stop receiving pushes if routing turns on."""
+    missing = []
+    for person in assigned:
+        uid = int(person["user_id"])
+        if uid in eligible_user_ids:
+            continue
+        missing.append(
+            {
+                "user_id": uid,
+                "employee_name": person.get("employee_name") or "Employee",
+                "event_keys": list(person.get("event_keys") or []),
+            }
+        )
+    return missing
+
+
+def set_persistent_device_routing(
+    cursor,
+    *,
+    organization_id: int,
+    active: bool,
+    actor_user_id: int | None,
+    confirm_missing: bool,
+    now: datetime,
+    missing_recipients: list[dict],
+) -> dict:
+    """Turn persistent routing on or off. Does not delete registrations or re-enable revoked devices."""
+    if active and missing_recipients and not confirm_missing:
+        raise PushDeviceError("missing_recipients", missing_recipients=missing_recipients)
+    from backend.ta_helpers import table_exists
+
+    if not table_exists(cursor, ROUTING_TABLE):
+        raise PushDeviceError("schema_missing")
+    cursor.execute(
+        f"""
+        INSERT INTO {ROUTING_TABLE}
+          (organization_id, persistent_device_routing_active, updated_by_user_id, updated_at)
+        VALUES (%s,%s,%s,%s)
+        ON DUPLICATE KEY UPDATE
+          persistent_device_routing_active=VALUES(persistent_device_routing_active),
+          updated_by_user_id=VALUES(updated_by_user_id),
+          updated_at=VALUES(updated_at)
+        """,
+        (int(organization_id), 1 if active else 0, actor_user_id, now),
+    )
+    cursor.execute(
+        """
+        INSERT INTO push_device_registration_events
+          (organization_id, user_id, subscription_id, action, reason, actor_user_id, created_at)
+        VALUES (%s,%s,%s,%s,%s,%s,%s)
+        """,
+        (
+            int(organization_id),
+            actor_user_id,
+            "organization",
+            "routing_activated" if active else "routing_deactivated",
+            "confirm_missing" if confirm_missing else None,
+            actor_user_id,
+            now,
+        ),
+    )
+    return {
+        "persistent_device_routing_active": bool(active),
+        "missing_recipients": missing_recipients,
+    }
+
+
+def assigned_push_recipients(cursor, organization_id: int) -> list[dict]:
+    """Management-assigned recipients. Empty when assignment tables are not present."""
+    from backend.notification_assignments import assignment_tables_ready, resolve_assigned_recipients
+    from backend.notification_catalog import MANAGEMENT_CATEGORIES
+
+    if not assignment_tables_ready(cursor):
+        return []
+    people: dict[int, dict] = {}
+    for category in MANAGEMENT_CATEGORIES:
+        key = category["event_key"]
+        for uid in resolve_assigned_recipients(cursor, organization_id, key):
+            slot = people.setdefault(
+                int(uid),
+                {"user_id": int(uid), "employee_name": "", "event_keys": []},
+            )
+            slot["event_keys"].append(key)
+    for uid, person in people.items():
+        person["employee_name"] = employee_label(_employee_row(cursor, organization_id, uid))
+    return list(people.values())
+
+
+def device_management_report(cursor, organization_id: int) -> dict:
+    from backend.ta_helpers import table_exists
+
+    employees = []
+    if table_exists(cursor, "push_device_registrations"):
+        employees = summarize_devices(CursorDeviceStore(cursor).list_for_organization(organization_id))
+    eligible = {int(row["user_id"]) for row in employees if row.get("eligible")}
+    missing = missing_assigned_recipients(assigned_push_recipients(cursor, organization_id), eligible)
+    return {
+        "persistent_device_routing_active": persistent_routing_is_active(cursor, organization_id),
+        "eligible_employee_count": len(eligible),
+        "registered_employee_count": len(employees),
+        "missing_recipients": missing,
+        "employees": employees,
+    }
 
 
 def _employee_row(cursor, organization_id: int, user_id: int) -> dict | None:

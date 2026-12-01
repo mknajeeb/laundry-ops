@@ -22,7 +22,7 @@ ANDROID = "22222222-2222-4222-8222-222222222222"
 INSTALL = "33333333-3333-4333-8333-333333333333"
 
 
-def _register(store, *, user_id, subscription_id, platform, installation_id=INSTALL, source="pin_login", provider="confirmed", organization_id=3, employee_active=True):
+def _register(store, *, user_id, subscription_id, platform, installation_id=INSTALL, source="pin_login", provider="confirmed", organization_id=3, employee_active=True, opted_in=True):
     return register_device(
         store,
         {
@@ -31,7 +31,7 @@ def _register(store, *, user_id, subscription_id, platform, installation_id=INST
             "subscription_id": subscription_id,
             "installation_id": installation_id,
             "platform": platform,
-            "opted_in": True,
+            "opted_in": opted_in,
             "permission": "granted",
             "provider_sync": provider,
             "source": source,
@@ -217,10 +217,7 @@ def test_schema_and_dispatch_use_registered_subscriptions(monkeypatch):
         def fetchall(self):
             return []
 
-    monkeypatch.setattr(
-        "backend.ta_helpers.table_exists",
-        lambda _cursor, name: name == "push_device_registrations",
-    )
+    monkeypatch.setattr("backend.push_devices.persistent_routing_is_active", lambda *_a, **_k: True)
     monkeypatch.setattr("backend.push_devices.active_subscription_ids", lambda *_a, **_k: [IOS])
     monkeypatch.setattr("backend.onesignal_client.send_push_to_subscription_ids", send)
     result = dispatch_notification_event(
@@ -234,3 +231,207 @@ def test_schema_and_dispatch_use_registered_subscriptions(monkeypatch):
     )
     assert sent == [[IOS]]
     assert result["sent"]["push"] == 1
+
+
+def test_registration_while_routing_off_keeps_legacy_delivery(monkeypatch):
+    from backend.notification_service import dispatch_notification_event
+    from backend.push_devices import persistent_routing_is_active
+
+    store = MemoryDeviceStore()
+    registered = _register(store, user_id=33, subscription_id=IOS, platform="ios")
+    assert registered["linked"] is True
+    monkeypatch.setattr("backend.ta_helpers.table_exists", lambda *_a, **_k: False)
+    assert persistent_routing_is_active(object(), 3) is False
+
+    external = []
+    subscriptions = []
+
+    def send_external(ids, title, body, **kwargs):
+        external.append(list(ids))
+        return True, None
+
+    def send_subscriptions(ids, title, body, **kwargs):
+        subscriptions.append(list(ids))
+        return True, None, "note"
+
+    class Cursor:
+        def execute(self, sql, params=None):
+            self.sql = sql
+
+        def fetchone(self):
+            if "user_notification_preferences" in self.sql:
+                return {"email_out": 1, "push_out": 1, "sms_out": 1, "whatsapp_out": 0}
+            return {"id": 4}
+
+        def fetchall(self):
+            return []
+
+    monkeypatch.setattr("backend.push_devices.persistent_routing_is_active", lambda *_a, **_k: False)
+    monkeypatch.setattr("backend.onesignal_client.send_push_to_external_user_ids", send_external)
+    monkeypatch.setattr("backend.onesignal_client.send_push_to_subscription_ids", send_subscriptions)
+    dispatch_notification_event(
+        Cursor(),
+        organization_id=3,
+        event_key="lost_found.item_reported",
+        title="VeeWash",
+        body="Issue",
+        channels=["push"],
+        recipient_user_ids=[33],
+    )
+    assert external == [["lo-3-33"]]
+    assert subscriptions == []
+    assert store.rows[IOS]["status"] == "active"
+
+
+def test_opted_out_registration_is_not_eligible():
+    store = MemoryDeviceStore()
+    view = _register(store, user_id=33, subscription_id=IOS, platform="ios", opted_in=False)
+    assert view["linked"] is True
+    assert view["notifications_enabled"] is False
+    assert store.rows[IOS]["status"] == "active"
+    assert store.active_subscription_ids(3, 33) == []
+
+
+def test_activation_confirmation_and_deactivation_keep_registrations(monkeypatch):
+    from backend.push_devices import PushDeviceError, missing_assigned_recipients, set_persistent_device_routing
+
+    missing = missing_assigned_recipients(
+        [{"user_id": 32, "employee_name": "Muhammad Najeeb", "event_keys": ["lost_found.item_reported"]}],
+        set(),
+    )
+    assert missing[0]["employee_name"] == "Muhammad Najeeb"
+    assert missing_assigned_recipients(
+        [{"user_id": 33, "employee_name": "Sarah Kamran", "event_keys": []}],
+        {33},
+    ) == []
+
+    class Rec:
+        def __init__(self):
+            self.calls = []
+
+        def execute(self, sql, params=None):
+            self.calls.append((" ".join(sql.split()), tuple(params or ())))
+
+    monkeypatch.setattr("backend.ta_helpers.table_exists", lambda *_a, **_k: True)
+    rec = Rec()
+    try:
+        set_persistent_device_routing(
+            rec,
+            organization_id=3,
+            active=True,
+            actor_user_id=15,
+            confirm_missing=False,
+            now=NOW,
+            missing_recipients=missing,
+        )
+        blocked = False
+    except PushDeviceError as exc:
+        blocked = exc.code == "missing_recipients"
+    assert blocked
+    assert rec.calls == []
+    saved = set_persistent_device_routing(
+        rec,
+        organization_id=3,
+        active=True,
+        actor_user_id=15,
+        confirm_missing=True,
+        now=NOW,
+        missing_recipients=missing,
+    )
+    assert saved["persistent_device_routing_active"] is True
+    assert any("routing_activated" in str(params) for _sql, params in rec.calls)
+    assert not any(sql.startswith("DELETE") for sql, _params in rec.calls)
+    turned_off = set_persistent_device_routing(
+        rec,
+        organization_id=3,
+        active=False,
+        actor_user_id=15,
+        confirm_missing=False,
+        now=NOW,
+        missing_recipients=missing,
+    )
+    assert turned_off["persistent_device_routing_active"] is False
+    assert any("routing_deactivated" in str(params) for _sql, params in rec.calls)
+
+
+def test_security_revoke_disables_provider_and_rollback_does_not_enable(monkeypatch):
+    from backend.push_devices import revoke_device
+
+    calls = []
+    monkeypatch.setattr(
+        "backend.onesignal_client.disable_subscription",
+        lambda subscription_id: calls.append(subscription_id) or "disabled",
+    )
+    store = MemoryDeviceStore()
+    _register(store, user_id=33, subscription_id=IOS, platform="ios")
+    revoke_device(
+        store,
+        store.get_by_subscription(IOS),
+        reason="lost_stolen",
+        relink_blocked=True,
+        now=NOW,
+        actor_user_id=15,
+    )
+    assert calls == [IOS]
+    assert store.active_subscription_ids(3, 33) == []
+    calls.clear()
+    _register(store, user_id=28, subscription_id=ANDROID, platform="android", installation_id=None)
+    revoke_device(
+        store,
+        store.get_by_subscription(ANDROID),
+        reason="unlinked",
+        relink_blocked=False,
+        now=NOW,
+        actor_user_id=28,
+    )
+    assert calls == []
+
+
+def test_registration_uses_the_pin_session_not_a_supplied_employee(monkeypatch):
+    captured = {}
+    monkeypatch.setattr(
+        "backend.employee_pin_hub.verify_hub_session_token",
+        lambda _token: {"organization_id": 3, "employee_id": 33},
+    )
+    monkeypatch.setattr("backend.ta_helpers.table_exists", lambda *_a, **_k: True)
+    monkeypatch.setattr(
+        "backend.push_devices._employee_row",
+        lambda *_a, **_k: {"active": 1, "first_name": "Sarah", "last_name": "Kamran"},
+    )
+    monkeypatch.setattr(
+        "backend.onesignal_client.lookup_subscription_identity",
+        lambda _subscription: ("present", "lo-3-33"),
+    )
+
+    def capture(_store, command, *, employee_name):
+        captured["command"] = command
+        captured["name"] = employee_name
+        return {"ok": True, "linked": True}
+
+    monkeypatch.setattr("backend.push_devices.register_device", capture)
+
+    class Cur:
+        def close(self):
+            return None
+
+    class Conn:
+        def cursor(self, dictionary=True):
+            return Cur()
+
+    body, status = handle_pin_push_action(
+        Conn(),
+        {
+            "hub_token": "session",
+            "employee_id": 15,
+            "organization_id": 9,
+            "subscription_id": IOS,
+            "opted_in": True,
+            "platform": "ios",
+            "source": "pin_login",
+        },
+        action="register",
+    )
+    assert status == 200 and body["ok"] is True
+    assert captured["command"]["user_id"] == 33
+    assert captured["command"]["organization_id"] == 3
+    assert captured["name"] == "Sarah Kamran"

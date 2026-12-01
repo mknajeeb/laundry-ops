@@ -235,12 +235,20 @@ def dispatch_notification_event(
         push_data = {k: v for k, v in payload.items() if k != "user_id"}
 
         if "push" in want and prefs.get("push_out", True):
-            from backend.ta_helpers import table_exists
-
             idem = None
             if idempotency_prefix:
                 idem = f"{idempotency_prefix}:{uid}"[:64]
-            use_registry = table_exists(cursor, "push_device_registrations")
+            # Registrations can exist while this stays off. Legacy routing addresses
+            # lo-{org}-{user}. OneSignal then delivers to every enabled subscription
+            # still carrying that external id. A security revocation disables that
+            # subscription at the provider, and turning this flag off does not
+            # enable it again. A reassigned phone is moved by OneSignal.login
+            # before the registry row changes. A provider disable that did not
+            # succeed is audited as provider_disable_unconfirmed; legacy routing
+            # can still reach that subscription until the disable succeeds.
+            from backend.push_devices import persistent_routing_is_active
+
+            use_registry = persistent_routing_is_active(cursor, organization_id)
             note_id = None
             if use_registry:
                 from backend.push_devices import active_subscription_ids

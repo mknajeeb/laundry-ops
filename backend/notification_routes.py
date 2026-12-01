@@ -671,7 +671,7 @@ def register_notification_routes(app):
     @app.route("/auth/notifications/management/devices", methods=["GET"])
     def notif_management_devices():
         from backend.app import get_db, require_admin
-        from backend.push_devices import MIGRATION_FILE, CursorDeviceStore, summarize_devices
+        from backend.push_devices import MIGRATION_FILE
         from backend.ta_helpers import table_exists
 
         conn = get_db()
@@ -685,9 +685,59 @@ def register_notification_routes(app):
                 return oerr, ost
             if not table_exists(cursor, "push_device_registrations"):
                 return jsonify({"error": f"Run {MIGRATION_FILE}"}), 503
-            employees = summarize_devices(CursorDeviceStore(cursor).list_for_organization(oid))
-            return jsonify({"employees": employees})
+            from backend.push_devices import device_management_report
+
+            return jsonify(device_management_report(cursor, oid))
         except Exception as e:
+            return jsonify({"error": str(e)}), 500
+        finally:
+            cursor.close()
+            conn.close()
+
+    @app.route("/auth/notifications/management/device-routing", methods=["PUT"])
+    def notif_management_device_routing():
+        from backend.app import get_db, require_admin
+        from backend.payroll_identity import eastern_now_naive
+        from backend.push_devices import (
+            MIGRATION_FILE,
+            PushDeviceError,
+            device_management_report,
+            set_persistent_device_routing,
+        )
+        from backend.ta_helpers import table_exists
+
+        conn = get_db()
+        cursor = conn.cursor(dictionary=True)
+        try:
+            me, err, st = require_admin(cursor)
+            if err is not None:
+                return err, st
+            oid, oerr, ost = _notification_org_id(me)
+            if oerr is not None:
+                return oerr, ost
+            if not table_exists(cursor, "push_device_registrations") or not table_exists(
+                cursor, "push_device_routing_activation"
+            ):
+                return jsonify({"error": f"Run {MIGRATION_FILE}"}), 503
+            body = request.json or {}
+            report = device_management_report(cursor, oid)
+            saved = set_persistent_device_routing(
+                cursor,
+                organization_id=oid,
+                active=bool(body.get("active")),
+                actor_user_id=int(me["user_id"]),
+                confirm_missing=bool(body.get("confirm_missing")),
+                now=eastern_now_naive(),
+                missing_recipients=report["missing_recipients"],
+            )
+            conn.commit()
+            return jsonify({"ok": True, **saved})
+        except PushDeviceError as exc:
+            conn.rollback()
+            status = 409 if exc.code == "missing_recipients" else 400
+            return jsonify({"error": exc.code, **exc.details}), status
+        except Exception as e:
+            conn.rollback()
             return jsonify({"error": str(e)}), 500
         finally:
             cursor.close()

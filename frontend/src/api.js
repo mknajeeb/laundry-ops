@@ -204,6 +204,8 @@ export const unlinkPinPushDevice = (body) =>
   });
 export const getNotificationDevices = () =>
   axios.get(`${API_BASE}/auth/notifications/management/devices`);
+export const putNotificationDeviceRouting = (body) =>
+  axios.put(`${API_BASE}/auth/notifications/management/device-routing`, body);
 export const revokeNotificationDevice = (registrationId, reason) =>
   axios.post(`${API_BASE}/auth/notifications/management/devices/${registrationId}/revoke`, {
     reason: reason || "admin_revoked",

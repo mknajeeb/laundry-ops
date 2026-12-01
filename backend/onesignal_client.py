@@ -42,6 +42,43 @@ def _rest_key() -> str | None:
     return (os.getenv("ONESIGNAL_REST_API_KEY") or "").strip() or None
 
 
+def disable_subscription(subscription_id: str) -> str:
+    """Disable one subscription. Returns disabled, missing, or unavailable.
+
+    The subscription row is not deleted. Tests never call the provider.
+    No API key means unavailable and makes no request.
+    """
+    if os.getenv("PYTEST_CURRENT_TEST"):
+        return "unavailable"
+    app_id = _app_id()
+    key = _rest_key()
+    text = str(subscription_id or "").strip()
+    if not app_id or not key or not text:
+        return "unavailable"
+    url = f"https://api.onesignal.com/apps/{app_id}/subscriptions/{text}"
+    raw = json.dumps({"subscription": {"enabled": False, "notification_types": -2}}).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=raw,
+        method="PATCH",
+        headers={
+            "Authorization": f"Key {key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            resp.read()
+        return "disabled"
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return "missing"
+        return "unavailable"
+    except Exception:
+        return "unavailable"
+
+
 def lookup_subscription_identity(subscription_id: str) -> tuple[str, str | None]:
     """Return (present|missing|unavailable, external_id). Does not log the subscription id."""
     app_id = _app_id()

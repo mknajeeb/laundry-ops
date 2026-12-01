@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { addRecipient, deviceEmployeeLabel, personLabel } from "./NotificationAssignments";
+import { addRecipient, deviceEmployeeLabel, personLabel, routingConfirmation } from "./NotificationAssignments";
 
 describe("assignment directory labels", () => {
   it("shows the payroll name when the login name is only a surname", () => {
@@ -58,6 +58,17 @@ describe("registered device labels", () => {
         eligible: false,
       }),
     ).toContain("No eligible push subscription");
+  });
+});
+
+describe("persistent routing confirmation", () => {
+  it("names assigned recipients who would lose pushes", () => {
+    expect(routingConfirmation([])).toBe("All assigned recipients have an eligible device.");
+    expect(
+      routingConfirmation([{ employee_name: "Muhammad Najeeb" }, { employee_name: "Sarah Kamran" }]),
+    ).toBe(
+      "These assigned recipients have no eligible device and will stop receiving pushes: Muhammad Najeeb, Sarah Kamran",
+    );
   });
 });
 

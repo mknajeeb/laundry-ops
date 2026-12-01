@@ -22,6 +22,7 @@ import {
 import {
   allowNotificationDeviceReconnect,
   getNotificationDevices,
+  putNotificationDeviceRouting,
   getNotificationManagement,
   getNotificationManagementUsers,
   putNotificationManagementCategory,
@@ -40,6 +41,13 @@ export function personLabel(person) {
   const primary = employee || display || "Unnamed user";
   const same = display.localeCompare(primary, undefined, { sensitivity: "accent" }) === 0;
   return same || !display ? `${primary} · ${account}` : `${primary} · ${display} · ${account}`;
+}
+
+export function routingConfirmation(missing) {
+  const people = Array.isArray(missing) ? missing : [];
+  if (people.length === 0) return "All assigned recipients have an eligible device.";
+  const names = people.map((person) => person.employee_name || "Employee").join(", ");
+  return `These assigned recipients have no eligible device and will stop receiving pushes: ${names}`;
 }
 
 export function deviceEmployeeLabel(employee) {
@@ -444,19 +452,22 @@ export default function NotificationAssignments() {
 }
 
 function RegisteredDevices() {
-  const [employees, setEmployees] = useState([]);
+  const [report, setReport] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [confirmActive, setConfirmActive] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const load = useCallback(() => {
     setLoading(true);
     getNotificationDevices()
       .then((res) => {
-        setEmployees(res.data?.employees || []);
+        setReport(res.data || null);
         setError("");
       })
       .catch((err) => {
-        setEmployees([]);
+        setReport(null);
         setError(err?.response?.data?.error || err?.message || "Registered devices are unavailable.");
       })
       .finally(() => setLoading(false));
@@ -486,15 +497,64 @@ function RegisteredDevices() {
     }
   };
 
+  const employees = report?.employees || [];
+  const missing = report?.missing_recipients || [];
+  const routingOn = report?.persistent_device_routing_active === true;
+
+  const askRouting = (active) => {
+    setConfirmActive(active);
+    setConfirmOpen(true);
+  };
+
+  const saveRouting = async () => {
+    setSaving(true);
+    setError("");
+    try {
+      await putNotificationDeviceRouting({
+        active: confirmActive,
+        confirm_missing: confirmActive && missing.length > 0,
+      });
+      setConfirmOpen(false);
+      load();
+    } catch (err) {
+      const data = err?.response?.data;
+      if (data?.error === "missing_recipients") {
+        setError(routingConfirmation(data.missing_recipients || missing));
+      } else {
+        setError(data?.error || err?.message || "Could not change persistent routing.");
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <Accordion disableGutters data-testid="registered-devices">
       <AccordionSummary expandIcon={<ExpandMoreIcon />}>
         <Typography sx={{ fontWeight: 700 }}>Registered Devices</Typography>
       </AccordionSummary>
       <AccordionDetails>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-          Phones stay registered after PIN lock. Revoke a device to stop its alerts.
-        </Typography>
+        <Stack spacing={1} sx={{ mb: 1 }}>
+          <Typography variant="body2" color="text.secondary">
+            Phones can register while routing stays inactive. Activation is a separate step.
+          </Typography>
+          <Typography sx={{ fontWeight: 700 }} data-testid="device-routing-status">
+            {routingOn ? "Routing Active" : "Routing Inactive"}
+          </Typography>
+          <Typography variant="body2">
+            {report?.eligible_employee_count || 0} employees with an eligible device.{" "}
+            {report?.registered_employee_count || 0} employees in the registry.
+          </Typography>
+          <Typography variant="body2">{routingConfirmation(missing)}</Typography>
+          <Stack direction="row" spacing={1}>
+            <Button size="small" variant="contained" disabled={loading || routingOn} onClick={() => askRouting(true)}>
+              Activate
+            </Button>
+            <Button size="small" variant="outlined" disabled={loading || !routingOn} onClick={() => askRouting(false)}>
+              Deactivate
+            </Button>
+          </Stack>
+        </Stack>
         {loading ? <CircularProgress size={22} /> : null}
         {error ? <Alert severity="warning">{error}</Alert> : null}
         {!loading && employees.length === 0 ? (
@@ -518,6 +578,22 @@ function RegisteredDevices() {
             </Stack>
           </Box>
         ))}
+        <Dialog open={confirmOpen} onClose={() => setConfirmOpen(false)}>
+          <DialogTitle>{confirmActive ? "Activate persistent routing" : "Deactivate persistent routing"}</DialogTitle>
+          <DialogContent>
+            <Typography variant="body2">
+              {confirmActive
+                ? routingConfirmation(missing)
+                : "Registrations stay in place. Delivery returns to the external-id route. Devices revoked for security stay disabled and are not turned back on."}
+            </Typography>
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setConfirmOpen(false)}>Cancel</Button>
+            <Button variant="contained" disabled={saving} onClick={saveRouting}>
+              {confirmActive ? "Activate" : "Deactivate"}
+            </Button>
+          </DialogActions>
+        </Dialog>
       </AccordionDetails>
     </Accordion>
   );
