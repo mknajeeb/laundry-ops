@@ -197,9 +197,17 @@ describe("PIN Lock keeps the notification association", () => {
       "Sarah Kamran",
     ).key).toBe("mobileOps.pushLinkedEmployee");
     expect(registrationSummary(
-      { status: "ready", linked: true, provider: "local", localOptedIn: true },
+      { status: "ready", linked: true, provider: "confirmed", localOptedIn: true },
+      "Jasanpreet Singh",
+    ).key).toBe("mobileOps.pushLinkedEmployee");
+    expect(registrationSummary(
+      { status: "ready", linked: true, provider: "unavailable", localOptedIn: true },
       "Sarah Kamran",
-    ).key).toBe("mobileOps.pushLinkedUnconfirmed");
+    ).key).toBe("mobileOps.pushVerificationUnavailable");
+    expect(registrationSummary(
+      { status: "ready", linked: true, provider: "invalid", localOptedIn: true },
+      "Sarah Kamran",
+    ).key).toBe("mobileOps.pushNotLinked");
     expect(registrationSummary(
       { status: "ready", linked: false, provider: "confirmed", localOptedIn: true },
       "Sarah Kamran",

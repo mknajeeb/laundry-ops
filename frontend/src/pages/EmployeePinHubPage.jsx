@@ -345,8 +345,13 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
         if (registrationAttemptPlan(res?.status) === "stop") break;
       }
       if (!stillCurrent()) return;
-      if (!res || res.status >= 400 || res.data?.linked !== true) {
+      if (!res || res.status === 0 || res.status >= 500) {
         showFailure("failed", res?.data?.error || "registration_failed");
+        return;
+      }
+      if (res.status >= 400) {
+        const reason = res.data?.error;
+        showFailure(reason === "permission_required" ? "permission" : "failed", reason);
         return;
       }
       setPhonePush(registrationFromServer(res.data, local));

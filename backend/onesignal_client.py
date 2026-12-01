@@ -79,11 +79,11 @@ def disable_subscription(subscription_id: str) -> str:
         return "unavailable"
 
 
-def list_push_subscription_ids(external_id: str) -> tuple[str, list[str]]:
-    """Return (ok|missing|unavailable, enabled subscription ids for one external id).
+def _fetch_external_user(external_id: str) -> tuple[str, list]:
+    """Read one OneSignal user by external id. Does not change that user or any subscription.
 
-    Tests never call the provider. Callers must hold a send when the result is unavailable
-    and a revoked device still needs to be kept out of an external-id delivery.
+    Returns (ok|missing|unavailable, subscription dicts). Tests never call the provider.
+    A direct subscription GET is not used: that route does not allow reads.
     """
     if os.getenv("PYTEST_CURRENT_TEST"):
         return "unavailable", []
@@ -113,51 +113,67 @@ def list_push_subscription_ids(external_id: str) -> tuple[str, list[str]]:
     subscriptions = parsed.get("subscriptions")
     if not isinstance(subscriptions, list):
         return "ok", []
-    ids: list[str] = []
-    for item in subscriptions:
+    return "ok", [item for item in subscriptions if isinstance(item, dict)]
+
+
+def _subscription_opted_in(item: dict) -> bool:
+    if item.get("enabled") is False:
+        return False
+    kinds = item.get("notification_types")
+    if isinstance(kinds, int) and kinds < 0:
+        return False
+    return True
+
+
+def _subscription_has_token(item: dict) -> bool:
+    token = item.get("token")
+    if token is None:
+        token = item.get("identifier")
+    return bool(str(token or "").strip())
+
+
+def classify_user_subscription(subscriptions, subscription_id: str) -> str:
+    """confirmed, invalid, or missing. The list belongs to the expected external id."""
+    target = str(subscription_id or "").strip().lower()
+    found = None
+    for item in subscriptions or []:
         if not isinstance(item, dict):
             continue
-        if item.get("enabled") is False:
-            continue
-        kinds = item.get("notification_types")
-        if isinstance(kinds, int) and kinds < 0:
+        if str(item.get("id") or "").strip().lower() == target:
+            found = item
+            break
+    if found is None:
+        return "missing"
+    if not _subscription_opted_in(found) or not _subscription_has_token(found):
+        return "invalid"
+    return "confirmed"
+
+
+def verify_push_subscription(external_id: str, subscription_id: str) -> str:
+    """confirmed, invalid, missing, or unavailable. Read-only. Does not change ownership."""
+    state, subscriptions = _fetch_external_user(external_id)
+    if state != "ok":
+        return state
+    return classify_user_subscription(subscriptions, subscription_id)
+
+
+def list_push_subscription_ids(external_id: str) -> tuple[str, list[str]]:
+    """Return (ok|missing|unavailable, enabled subscription ids for one external id).
+
+    Callers must hold a send when the result is unavailable and a revoked device
+    still needs to be kept out of an external-id delivery.
+    """
+    state, subscriptions = _fetch_external_user(external_id)
+    if state != "ok":
+        return state, []
+    ids: list[str] = []
+    for item in subscriptions:
+        if not _subscription_opted_in(item):
             continue
         sid = str(item.get("id") or "").strip()
         if sid and sid not in ids:
             ids.append(sid)
     return "ok", ids
-
-
-def lookup_subscription_identity(subscription_id: str) -> tuple[str, str | None]:
-    """Return (present|missing|unavailable, external_id). Does not log the subscription id."""
-    app_id = _app_id()
-    key = _rest_key()
-    if not app_id or not key:
-        return "unavailable", None
-    url = f"https://api.onesignal.com/apps/{app_id}/subscriptions/{subscription_id}"
-    req = urllib.request.Request(
-        url,
-        method="GET",
-        headers={"Authorization": f"Key {key}", "Accept": "application/json"},
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            body = resp.read().decode("utf-8", errors="replace")
-        parsed = json.loads(body) if body else {}
-    except urllib.error.HTTPError as exc:
-        if exc.code == 404:
-            return "missing", None
-        return "unavailable", None
-    except Exception:
-        return "unavailable", None
-    if not isinstance(parsed, dict):
-        return "unavailable", None
-    identity = parsed.get("identity") if isinstance(parsed.get("identity"), dict) else {}
-    external = identity.get("external_id") or parsed.get("external_id")
-    if not external and isinstance(parsed.get("aliases"), dict):
-        external = parsed["aliases"].get("external_id")
-    text = str(external or "").strip()
-    return "present", text or None
 
 
 def onesignal_idempotency_uuid(raw: str | None) -> str | None:

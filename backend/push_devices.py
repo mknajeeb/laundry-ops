@@ -898,10 +898,47 @@ def _employee_row(cursor, organization_id: int, user_id: int) -> dict | None:
     return cursor.fetchone()
 
 
+def recheck_existing_registration(store, row: dict, provider: str, now: datetime) -> dict:
+    """Refresh provider_sync on one saved row.
+
+    Does not insert a row, does not change the employee, and does not change
+    which subscription the row points at. A failed provider read leaves a
+    confirmed row confirmed.
+    """
+    current = str(row.get("provider_sync") or "")
+    next_provider = provider if provider in {"confirmed", "invalid", "missing", "unavailable"} else current
+    if next_provider == "unavailable" and current == "confirmed":
+        next_provider = "confirmed"
+    if not next_provider or next_provider == current:
+        return {"row": dict(row), "changed": False}
+    updated = dict(row)
+    updated["provider_sync"] = next_provider
+    updated["organization_id"] = row["organization_id"]
+    updated["user_id"] = row["user_id"]
+    updated["external_id"] = row["external_id"]
+    updated["subscription_id"] = row["subscription_id"]
+    updated["status"] = row.get("status")
+    updated["last_verified_at"] = now
+    updated["updated_at"] = now
+    saved = store.update(updated)
+    store.add_event(
+        {
+            "organization_id": int(row["organization_id"]),
+            "user_id": int(row["user_id"]),
+            "subscription_id": row["subscription_id"],
+            "action": "verified",
+            "reason": next_provider,
+            "actor_user_id": int(row["user_id"]),
+            "created_at": now,
+        }
+    )
+    return {"row": saved, "changed": True}
+
+
 def handle_pin_push_action(conn, data: dict | None, *, action: str) -> tuple[dict, int]:
     """PIN session required to link or unlink. Expiry returns 401 and leaves the row in place."""
     from backend.employee_pin_hub import verify_hub_session_token
-    from backend.onesignal_client import external_user_id, lookup_subscription_identity
+    from backend.onesignal_client import external_user_id, verify_push_subscription
     from backend.payroll_identity import eastern_now_naive
     from backend.ta_helpers import table_exists
 
@@ -956,18 +993,18 @@ def handle_pin_push_action(conn, data: dict | None, *, action: str) -> tuple[dic
         source = str(payload.get("source") or "pin_login")
         if source not in ("pin_login", "reconnect", "check", "reopen"):
             source = "pin_login"
-        state, found_external = lookup_subscription_identity(subscription_id)
         expected = external_user_id(org_id, user_id)
-        if state == "present" and found_external and found_external != expected:
-            provider = "mismatch"
-        elif state == "present" and found_external == expected:
+        existing = store.get_by_subscription(subscription_id)
+        provider = verify_push_subscription(expected, subscription_id)
+        if (
+            provider == "unavailable"
+            and existing
+            and int(existing["organization_id"]) == org_id
+            and int(existing["user_id"]) == user_id
+            and existing.get("status") == "active"
+            and existing.get("provider_sync") == "confirmed"
+        ):
             provider = "confirmed"
-        elif state == "present":
-            provider = "unconfirmed"
-        elif state == "missing":
-            provider = "missing"
-        else:
-            provider = "unavailable"
         try:
             view = register_device(
                 store,

@@ -112,14 +112,14 @@ export function registrationSummary({ status, linked, provider, localOptedIn } =
   if (status === "failed" || status === "unknown") {
     return { tone: "warn", key: "mobileOps.pushRegistrationFailed", name: person };
   }
+  if (provider === "unavailable") {
+    return { tone: "warn", key: "mobileOps.pushVerificationUnavailable", name: person };
+  }
   if (linked && provider === "confirmed" && localOptedIn) {
     return { tone: "ready", key: "mobileOps.pushLinkedEmployee", name: person };
   }
   if (linked && provider === "confirmed") {
     return { tone: "warn", key: "mobileOps.pushPermissionRequired", name: person };
-  }
-  if (linked && provider && provider !== "confirmed") {
-    return { tone: "warn", key: "mobileOps.pushLinkedUnconfirmed", name: person };
   }
   return { tone: "warn", key: "mobileOps.pushNotLinked", name: person };
 }

@@ -405,8 +405,8 @@ def test_registration_uses_the_pin_session_not_a_supplied_employee(monkeypatch):
         lambda *_a, **_k: {"active": 1, "first_name": "Sarah", "last_name": "Kamran"},
     )
     monkeypatch.setattr(
-        "backend.onesignal_client.lookup_subscription_identity",
-        lambda _subscription: ("present", "lo-3-33"),
+        "backend.onesignal_client.verify_push_subscription",
+        lambda _external_id, _subscription: "confirmed",
     )
 
     def capture(_store, command, *, employee_name):
@@ -417,6 +417,12 @@ def test_registration_uses_the_pin_session_not_a_supplied_employee(monkeypatch):
     monkeypatch.setattr("backend.push_devices.register_device", capture)
 
     class Cur:
+        def execute(self, sql, params=None):
+            return None
+
+        def fetchone(self):
+            return None
+
         def close(self):
             return None
 
@@ -625,3 +631,83 @@ def test_reassigned_device_stays_off_the_previous_employee_when_routing_is_off()
     assert plan["subscription_ids"] == [ANDROID]
     assert store.active_subscription_ids(3, 33) == []
     assert store.active_subscription_ids(3, 28) == [IOS]
+
+
+def test_user_lookup_confirms_a_matching_opted_in_subscription():
+    from backend.onesignal_client import classify_user_subscription
+
+    jasanpreet = [
+        {
+            "id": IOS,
+            "enabled": True,
+            "notification_types": 1,
+            "token": "https://web.push.apple.com/example",
+            "type": "SafariPush",
+        }
+    ]
+    sarah = [
+        {
+            "id": ANDROID,
+            "enabled": True,
+            "notification_types": 1,
+            "token": "https://web.push.apple.com/example",
+            "type": "SafariPush",
+        },
+        {
+            "id": IOS_NEXT,
+            "enabled": True,
+            "notification_types": 1,
+            "token": "https://web.push.apple.com/example",
+            "type": "SafariPush",
+        },
+    ]
+    assert classify_user_subscription(jasanpreet, IOS) == "confirmed"
+    assert classify_user_subscription(jasanpreet, ANDROID) == "missing"
+    assert classify_user_subscription(sarah, ANDROID) == "confirmed"
+    assert classify_user_subscription(sarah, IOS_NEXT) == "confirmed"
+    assert classify_user_subscription(sarah, IOS) == "missing"
+    assert classify_user_subscription(
+        [{**jasanpreet[0], "enabled": False}],
+        IOS,
+    ) == "invalid"
+    assert classify_user_subscription(
+        [{"id": IOS, "enabled": True, "notification_types": 1, "token": ""}],
+        IOS,
+    ) == "invalid"
+    assert classify_user_subscription(
+        [{**jasanpreet[0], "notification_types": -2}],
+        IOS,
+    ) == "invalid"
+    source = Path("backend/onesignal_client.py").read_text(encoding="utf-8")
+    assert "users/by/external_id" in source
+    assert "subscriptions/{subscription_id}" not in source
+
+
+def test_recheck_confirms_existing_rows_without_duplicates_or_reassignment():
+    from backend.push_devices import recheck_existing_registration
+
+    store = MemoryDeviceStore()
+    _register(store, user_id=28, subscription_id=IOS, platform="ios", provider="unavailable")
+    _register(
+        store,
+        user_id=23,
+        subscription_id=ANDROID,
+        platform="ios",
+        provider="unavailable",
+        installation_id=None,
+    )
+    assert len(store.rows) == 2
+    recheck_existing_registration(store, store.get_by_subscription(IOS), "confirmed", NOW)
+    recheck_existing_registration(store, store.get_by_subscription(ANDROID), "confirmed", NOW)
+    assert len(store.rows) == 2
+    assert store.rows[IOS]["user_id"] == 28
+    assert store.rows[IOS]["external_id"] == external_user_id(3, 28)
+    assert store.rows[IOS]["provider_sync"] == "confirmed"
+    assert store.rows[ANDROID]["user_id"] == 23
+    assert store.rows[ANDROID]["external_id"] == external_user_id(3, 23)
+    assert store.rows[ANDROID]["provider_sync"] == "confirmed"
+    kept = recheck_existing_registration(store, store.get_by_subscription(IOS), "unavailable", NOW)
+    assert kept["changed"] is False
+    assert store.rows[IOS]["provider_sync"] == "confirmed"
+    assert store.rows[IOS]["user_id"] == 28
+    assert len(store.rows) == 2
