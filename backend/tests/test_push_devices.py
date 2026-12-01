@@ -443,6 +443,47 @@ def test_registration_uses_the_pin_session_not_a_supplied_employee(monkeypatch):
     assert captured["name"] == "Sarah Kamran"
 
 
+def test_missing_subscription_is_diagnostic_only_and_uses_the_session(monkeypatch):
+    seen = {}
+
+    monkeypatch.setattr(
+        "backend.employee_pin_hub.verify_hub_session_token",
+        lambda _token: {"organization_id": 3, "employee_id": 33},
+    )
+    monkeypatch.setattr("backend.ta_helpers.table_exists", lambda *_a, **_k: True)
+
+    def employee(_cursor, organization_id, user_id):
+        seen["organization_id"] = organization_id
+        seen["user_id"] = user_id
+        return {"active": 1, "first_name": "Sarah", "last_name": "Kamran"}
+
+    monkeypatch.setattr("backend.push_devices._employee_row", employee)
+
+    class Cur:
+        def close(self):
+            return None
+
+    class Conn:
+        def cursor(self, dictionary=True):
+            return Cur()
+
+    body, status = handle_pin_push_action(
+        Conn(),
+        {
+            "hub_token": "session",
+            "employee_id": 15,
+            "organization_id": 9,
+            "diagnostic": "subscription_pending",
+        },
+        action="register",
+    )
+    assert status == 409
+    assert body["ok"] is False
+    assert body["linked"] is False
+    assert body["error"] == "subscription_pending"
+    assert seen == {"organization_id": 3, "user_id": 33}
+
+
 def test_provider_disable_failure_keeps_revoked_device_out_of_legacy_delivery(monkeypatch):
     from backend.notification_service import dispatch_notification_event
     from backend.push_devices import (

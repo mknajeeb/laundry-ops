@@ -18,6 +18,13 @@ _UUID = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
 _BLOCKING_REASONS = frozenset({"admin_revoked", "lost_stolen", "credential_reset"})
+_DIAGNOSTIC_REASONS = frozenset({
+    "subscription_pending",
+    "permission_required",
+    "login_failed",
+    "sdk_timeout",
+    "sdk_unavailable",
+})
 # These stay disabled at the provider so a return to legacy routing cannot reach them.
 SECURITY_PROVIDER_DISABLE = frozenset(
     {"admin_revoked", "lost_stolen", "credential_reset", "account_deactivated"}
@@ -916,6 +923,15 @@ def handle_pin_push_action(conn, data: dict | None, *, action: str) -> tuple[dic
         if not person or int(person.get("active") if person.get("active") is not None else 1) != 1:
             return {"ok": False, "error": "inactive_employee"}, 403
         name = employee_label(person)
+        diagnostic = str(payload.get("diagnostic") or "").strip()
+        if action == "register" and diagnostic in _DIAGNOSTIC_REASONS and not str(payload.get("subscription_id") or "").strip():
+            return {
+                "ok": False,
+                "error": diagnostic,
+                "linked": False,
+                "notifications_enabled": False,
+                "employee_name": name,
+            }, 409
         store = CursorDeviceStore(cursor)
         now = eastern_now_naive()
         try:
@@ -938,7 +954,7 @@ def handle_pin_push_action(conn, data: dict | None, *, action: str) -> tuple[dic
             view["status"] = "revoked"
             return view, 200
         source = str(payload.get("source") or "pin_login")
-        if source not in ("pin_login", "reconnect", "check"):
+        if source not in ("pin_login", "reconnect", "check", "reopen"):
             source = "pin_login"
         state, found_external = lookup_subscription_identity(subscription_id)
         expected = external_user_id(org_id, user_id)

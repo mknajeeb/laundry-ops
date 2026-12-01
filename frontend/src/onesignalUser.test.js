@@ -2,7 +2,14 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { phoneRegistrationState, pinPushAssociation, registrationSummary } from "./onesignalUser";
+import {
+  awaitSubscriptionId,
+  describePushReadiness,
+  phoneRegistrationState,
+  pinPushAssociation,
+  registrationAttemptPlan,
+  registrationSummary,
+} from "./onesignalUser";
 
 const root = dirname(fileURLToPath(import.meta.url));
 
@@ -126,9 +133,52 @@ describe("PIN Lock keeps the notification association", () => {
     expect(page).not.toContain("OneSignal.logout");
   });
 
+  it("waits for a subscription id that arrives after login", async () => {
+    let reads = 0;
+    let clock = 0;
+    const result = await awaitSubscriptionId({
+      read: () => ({ subscriptionId: reads++ >= 2 ? "sub-1" : "" }),
+      timeoutMs: 5000,
+      intervalMs: 400,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+      now: () => clock,
+      listen: () => () => {},
+    });
+    expect(result.subscriptionId).toBe("sub-1");
+  });
+
+  it("keeps a matching OneSignal identity as unfinished until the server is called", () => {
+    expect(describePushReadiness({
+      subscriptionId: "sub-1",
+      permission: "granted",
+      timedOut: false,
+    })).toEqual({ status: "ready", reason: null });
+    expect(describePushReadiness({
+      subscriptionId: "",
+      permission: "granted",
+      timedOut: true,
+    })).toEqual({ status: "failed", reason: "subscription_pending" });
+    expect(describePushReadiness({
+      subscriptionId: "",
+      permission: "default",
+      timedOut: true,
+    })).toEqual({ status: "permission", reason: "permission_required" });
+    expect(registrationAttemptPlan(503)).toBe("retry");
+    expect(registrationAttemptPlan(401)).toBe("stop");
+    expect(registrationAttemptPlan(200)).toBe("stop");
+  });
+
+  it("reattempts registration when the saved menu is opened again", () => {
+    const hub = src("pages/EmployeePinHubPage.jsx");
+    expect(hub).toContain('refreshPhonePush(existing, "reopen")');
+    expect(hub).toContain("requestPermission: source === \"reconnect\"");
+  });
+
   it("a successful PIN applies the reviewer association", () => {
     const hub = src("pages/EmployeePinHubPage.jsx");
-    expect(hub).toContain("applyPinPushAssociation(body)");
+    expect(hub).toContain("applyPinPushAssociation(body,");
   });
 
   it("names the signed-in employee and can recheck only that account", () => {
@@ -143,13 +193,29 @@ describe("PIN Lock keeps the notification association", () => {
     );
     expect(reconnect).not.toContain("clearOneSignalUser");
     expect(registrationSummary(
-      { linked: true, provider: "confirmed", localOptedIn: true },
+      { status: "ready", linked: true, provider: "confirmed", localOptedIn: true },
       "Sarah Kamran",
-    ).key).toBe("mobileOps.pushEnabledLinked");
+    ).key).toBe("mobileOps.pushLinkedEmployee");
     expect(registrationSummary(
-      { linked: false, provider: "mismatch", localOptedIn: true },
+      { status: "ready", linked: true, provider: "local", localOptedIn: true },
       "Sarah Kamran",
-    ).key).toBe("mobileOps.pushEnabledUnlinked");
+    ).key).toBe("mobileOps.pushLinkedUnconfirmed");
+    expect(registrationSummary(
+      { status: "ready", linked: false, provider: "confirmed", localOptedIn: true },
+      "Sarah Kamran",
+    ).key).toBe("mobileOps.pushNotLinked");
+    expect(registrationSummary(
+      { status: "registering" },
+      "Sarah Kamran",
+    ).key).toBe("mobileOps.pushRegistering");
+    expect(registrationSummary(
+      { status: "permission" },
+      "Sarah Kamran",
+    ).key).toBe("mobileOps.pushPermissionRequired");
+    expect(registrationSummary(
+      { status: "failed" },
+      "Sarah Kamran",
+    ).key).toBe("mobileOps.pushRegistrationFailed");
   });
 
   it("explicit sign-out and turning push off still unlink", () => {

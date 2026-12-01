@@ -5412,6 +5412,12 @@ def public_attendance_push_device():
         body, status = handle_pin_push_action(conn, data, action="register")
         if status < 500:
             conn.commit()
+        if status >= 400:
+            app.logger.warning(
+                "push_device operation=register status=%s reason=%s",
+                status,
+                str((body or {}).get("error") or "")[:64],
+            )
         return jsonify(body), status
     except Exception:
         logger = __import__("logging").getLogger(__name__)

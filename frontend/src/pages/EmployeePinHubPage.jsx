@@ -65,6 +65,7 @@ import { registerPinPushDevice, unlinkPinPushDevice } from "../api";
 import {
   applyPinPushAssociation,
   registrationFromServer,
+  registrationAttemptPlan,
   registrationSummary,
   unlinkPushSubscription,
 } from "../onesignalUser";
@@ -295,46 +296,61 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
   const refreshPhonePush = useCallback((body, source = "pin_login") => {
     const pushRequest = phonePushRequest.current + 1;
     phonePushRequest.current = pushRequest;
-    setPhonePush(null);
+    const employeeName = body?.employee_name || body?.employee_first_name || "";
+    setPhonePush({ status: "registering", linked: false, employeeName });
     setPhonePushChecking(true);
-    applyPinPushAssociation(body).then(async (local) => {
-      if (phonePushRequest.current !== pushRequest) return;
-      const sync = local && typeof local === "object" ? local.sync : null;
+    const stillCurrent = () => phonePushRequest.current === pushRequest;
+    applyPinPushAssociation(body, { requestPermission: source === "reconnect" }).then(async (local) => {
+      if (!stillCurrent()) return;
       const token = body?.token || body?.hub_token;
-      if (!sync || !token) {
-        setPhonePush(local && typeof local === "object" ? local : null);
-        setPhonePushChecking(false);
-        return;
-      }
-      try {
-        const res = await registerPinPushDevice({ hub_token: token, source, ...sync });
-        if (phonePushRequest.current !== pushRequest) return;
-        if (!res || res.status >= 400) {
-          setPhonePush({
-            status: "unknown",
-            linked: false,
-            notificationsOn: false,
-            provider: "unavailable",
-            localOptedIn: local?.notificationsOn === true,
-            employeeName: body?.employee_name || "",
-            sync,
-          });
-          return;
-        }
-        setPhonePush(registrationFromServer(res?.data, local));
-      } catch {
-        if (phonePushRequest.current !== pushRequest) return;
+      const sync = local && typeof local === "object" ? local.sync : null;
+      const showFailure = (status, reason) => {
+        if (!stillCurrent()) return;
         setPhonePush({
-          status: "unknown",
+          status,
+          reason: reason || null,
           linked: false,
           notificationsOn: false,
-          provider: "unavailable",
-          localOptedIn: local?.notificationsOn === true,
-          employeeName: body?.employee_name || "",
+          provider: "missing",
+          localOptedIn: local?.localOptedIn === true,
+          employeeName,
         });
-      } finally {
-        if (phonePushRequest.current === pushRequest) setPhonePushChecking(false);
+        setPhonePushChecking(false);
+      };
+      if (!token) {
+        showFailure("failed", "pin_required");
+        return;
       }
+      if (!sync) {
+        const reason = local?.reason || (local?.status === "permission" ? "permission_required" : "subscription_pending");
+        try {
+          await registerPinPushDevice({ hub_token: token, source, diagnostic: reason });
+        } catch {
+          /* The visible status is the failure. A diagnostic miss is not a success. */
+        }
+        if (!stillCurrent()) return;
+        showFailure(local?.status === "permission" ? "permission" : "failed", reason);
+        return;
+      }
+      const payload = { hub_token: token, source, ...sync };
+      let res = null;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, attempt === 1 ? 800 : 2000));
+        if (!stillCurrent()) return;
+        try {
+          res = await registerPinPushDevice(payload);
+        } catch {
+          res = { status: 0, data: { error: "network" } };
+        }
+        if (registrationAttemptPlan(res?.status) === "stop") break;
+      }
+      if (!stillCurrent()) return;
+      if (!res || res.status >= 400 || res.data?.linked !== true) {
+        showFailure("failed", res?.data?.error || "registration_failed");
+        return;
+      }
+      setPhonePush(registrationFromServer(res.data, local));
+      setPhonePushChecking(false);
     });
   }, []);
 
@@ -407,6 +423,7 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
     setPhase(existing?.attendance?.on_break === true ? "break" : "menu");
     if (!existing.pin) {
       setHub(existing);
+      refreshPhonePush(existing, "reopen");
       return undefined;
     }
     setMenuRefreshing(true);
@@ -419,9 +436,15 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
           applyHubBody(body, existing.pin);
           return;
         }
-        if (!cancelled) setHub(existing);
+        if (!cancelled) {
+          setHub(existing);
+          refreshPhonePush(existing, "reopen");
+        }
       } catch {
-        if (!cancelled) setHub(existing);
+        if (!cancelled) {
+          setHub(existing);
+          refreshPhonePush(existing, "reopen");
+        }
       } finally {
         if (!cancelled) setMenuRefreshing(false);
       }
@@ -429,7 +452,7 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
     return () => {
       cancelled = true;
     };
-  }, [slug, applyHubBody]);
+  }, [slug, applyHubBody, refreshPhonePush]);
 
   useEffect(() => {
     if (phase !== "pin") return;
@@ -462,10 +485,8 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
     String(phonePush?.employeeName || hub?.employee_name || hub?.employee_first_name || "").trim() ||
     t("mobileOps.phoneThisPerson");
   const phoneSummary = phonePushChecking
-    ? { tone: "warn", key: "mobileOps.phoneChecking", name: phoneEmployeeName }
-    : phonePush?.status === "unknown"
-      ? { tone: "warn", key: "mobileOps.phoneUnknown", name: phoneEmployeeName }
-      : registrationSummary(
+    ? { tone: "warn", key: "mobileOps.pushRegistering", name: phoneEmployeeName }
+    : registrationSummary(
           {
             linked: phonePush?.linked === true,
             provider: phonePush?.provider,
@@ -932,7 +953,7 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
             </Alert>
           ) : null}
 
-          {phase === "menu" && (phonePushChecking || phonePush?.status === "unknown" || phonePush?.status === "ready" || phonePush?.status === "blocked") ? (
+          {(phase === "menu" || phase === "break") && phonePush ? (
             <Stack spacing={0.5} alignItems="center" data-testid="phone-push-status">
               <Typography
                 sx={{ textAlign: "center", fontSize: "0.875rem", fontWeight: 700 }}
