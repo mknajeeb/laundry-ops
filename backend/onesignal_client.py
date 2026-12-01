@@ -79,6 +79,55 @@ def disable_subscription(subscription_id: str) -> str:
         return "unavailable"
 
 
+def list_push_subscription_ids(external_id: str) -> tuple[str, list[str]]:
+    """Return (ok|missing|unavailable, enabled subscription ids for one external id).
+
+    Tests never call the provider. Callers must hold a send when the result is unavailable
+    and a revoked device still needs to be kept out of an external-id delivery.
+    """
+    if os.getenv("PYTEST_CURRENT_TEST"):
+        return "unavailable", []
+    app_id = _app_id()
+    key = _rest_key()
+    text = str(external_id or "").strip()
+    if not app_id or not key or not text:
+        return "unavailable", []
+    url = f"https://api.onesignal.com/apps/{app_id}/users/by/external_id/{text}"
+    req = urllib.request.Request(
+        url,
+        method="GET",
+        headers={"Authorization": f"Key {key}", "Accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            body = resp.read().decode("utf-8", errors="replace")
+        parsed = json.loads(body) if body else {}
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return "missing", []
+        return "unavailable", []
+    except Exception:
+        return "unavailable", []
+    if not isinstance(parsed, dict):
+        return "unavailable", []
+    subscriptions = parsed.get("subscriptions")
+    if not isinstance(subscriptions, list):
+        return "ok", []
+    ids: list[str] = []
+    for item in subscriptions:
+        if not isinstance(item, dict):
+            continue
+        if item.get("enabled") is False:
+            continue
+        kinds = item.get("notification_types")
+        if isinstance(kinds, int) and kinds < 0:
+            continue
+        sid = str(item.get("id") or "").strip()
+        if sid and sid not in ids:
+            ids.append(sid)
+    return "ok", ids
+
+
 def lookup_subscription_identity(subscription_id: str) -> tuple[str, str | None]:
     """Return (present|missing|unavailable, external_id). Does not log the subscription id."""
     app_id = _app_id()

@@ -175,7 +175,24 @@ def apply_registration(existing: dict | None, command: dict) -> dict:
         "actor_user_id": command["user_id"],
         "created_at": now,
     }
-    return {"row": row, "event": event, "created": created, "blocked": False}
+    away_event = None
+    if reassigned and existing is not None:
+        away_event = {
+            "organization_id": int(existing["organization_id"]),
+            "user_id": int(existing["user_id"]),
+            "subscription_id": command["subscription_id"],
+            "action": "reassigned_away",
+            "reason": "reassigned",
+            "actor_user_id": command["user_id"],
+            "created_at": now,
+        }
+    return {
+        "row": row,
+        "event": event,
+        "away_event": away_event,
+        "created": created,
+        "blocked": False,
+    }
 
 
 def summarize_devices(rows: list[dict]) -> list[dict]:
@@ -441,6 +458,8 @@ def _write(store, decision: dict) -> dict:
     event = decision.get("event")
     if event and "_event" not in (row or {}):
         store.add_event(event)
+    if decision.get("away_event"):
+        store.add_event(decision["away_event"])
     extra = (row or {}).pop("_event", None) if row is not None else None
     if extra:
         store.add_event(extra)
@@ -615,6 +634,114 @@ def sync_push_devices_for_account_change(store, *, organization_id: int, user_id
 
 def active_subscription_ids(cursor, organization_id: int, user_id: int) -> list[str]:
     return CursorDeviceStore(cursor).active_subscription_ids(organization_id, user_id)
+
+
+def blocked_subscription_ids_from(rows, events, organization_id: int, user_id: int) -> list[str]:
+    """Subscriptions that must not receive this employee's alerts.
+
+    Covers a revoked row still owned by the employee and a phone moved to someone else.
+    Organization is part of the match so another organization's rows do not apply.
+    """
+    org = int(organization_id)
+    user = int(user_id)
+    found: list[str] = []
+    seen: set[str] = set()
+    for row in rows or []:
+        if int(row.get("organization_id") or 0) != org or int(row.get("user_id") or 0) != user:
+            continue
+        if row.get("status") != "revoked":
+            continue
+        sid = str(row.get("subscription_id") or "").strip()
+        if sid and sid not in seen:
+            seen.add(sid)
+            found.append(sid)
+    for event in events or []:
+        if event.get("action") != "reassigned_away":
+            continue
+        if int(event.get("organization_id") or 0) != org or int(event.get("user_id") or 0) != user:
+            continue
+        sid = str(event.get("subscription_id") or "").strip()
+        if sid and sid not in seen:
+            seen.add(sid)
+            found.append(sid)
+    return found
+
+
+def legacy_delivery_plan(blocked_ids, live_state: str, live_ids) -> dict:
+    """Choose a legacy send that cannot include a revoked or reassigned subscription.
+
+    No blocked ids keeps the external-id send, so existing legitimate subscriptions stay addressed.
+    A blocked id switches to the provider's current list minus those ids.
+    An unknown provider list is a hold. It is not an external-id send.
+    """
+    blocked: list[str] = []
+    seen: set[str] = set()
+    for sid in blocked_ids or []:
+        text = str(sid or "").strip()
+        if text and text not in seen:
+            seen.add(text)
+            blocked.append(text)
+    if not blocked:
+        return {"mode": "external", "subscription_ids": [], "blocked": [], "detail": None}
+    state = live_state
+    ids = list(live_ids or [])
+    if state == "missing":
+        state = "ok"
+        ids = []
+    if state != "ok":
+        return {"mode": "hold", "subscription_ids": [], "blocked": blocked, "detail": "revocation_hold"}
+    allowed: list[str] = []
+    for sid in ids:
+        text = str(sid or "").strip()
+        if text and text not in seen and text not in allowed:
+            allowed.append(text)
+    if not allowed:
+        return {"mode": "none", "subscription_ids": [], "blocked": blocked, "detail": "no_subscribed_devices"}
+    return {"mode": "subscriptions", "subscription_ids": allowed, "blocked": blocked, "detail": None}
+
+
+def blocked_subscription_ids(cursor, organization_id: int, user_id: int) -> list[str]:
+    from backend.ta_helpers import table_exists
+
+    if cursor is None or not table_exists(cursor, "push_device_registrations"):
+        return []
+    cursor.execute(
+        """
+        SELECT subscription_id
+        FROM push_device_registrations
+        WHERE organization_id=%s AND user_id=%s AND status='revoked'
+        """,
+        (int(organization_id), int(user_id)),
+    )
+    rows = [
+        {
+            "organization_id": int(organization_id),
+            "user_id": int(user_id),
+            "status": "revoked",
+            "subscription_id": row.get("subscription_id"),
+        }
+        for row in (cursor.fetchall() or [])
+    ]
+    events = []
+    if table_exists(cursor, "push_device_registration_events"):
+        cursor.execute(
+            """
+            SELECT subscription_id
+            FROM push_device_registration_events
+            WHERE organization_id=%s AND user_id=%s AND action='reassigned_away'
+            """,
+            (int(organization_id), int(user_id)),
+        )
+        events = [
+            {
+                "organization_id": int(organization_id),
+                "user_id": int(user_id),
+                "action": "reassigned_away",
+                "subscription_id": row.get("subscription_id"),
+            }
+            for row in (cursor.fetchall() or [])
+        ]
+    return blocked_subscription_ids_from(rows, events, organization_id, user_id)
 
 
 def persistent_routing_is_active(cursor, organization_id: int) -> bool:

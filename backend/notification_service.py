@@ -238,18 +238,18 @@ def dispatch_notification_event(
             idem = None
             if idempotency_prefix:
                 idem = f"{idempotency_prefix}:{uid}"[:64]
-            # Registrations can exist while this stays off. Legacy routing addresses
-            # lo-{org}-{user}. OneSignal then delivers to every enabled subscription
-            # still carrying that external id. A security revocation disables that
-            # subscription at the provider, and turning this flag off does not
-            # enable it again. A reassigned phone is moved by OneSignal.login
-            # before the registry row changes. A provider disable that did not
-            # succeed is audited as provider_disable_unconfirmed; legacy routing
-            # can still reach that subscription until the disable succeeds.
+            # Registrations can exist while this stays off. With no revoked or
+            # reassigned subscription for this employee, delivery still uses the
+            # external id and reaches every enabled subscription on that id.
+            # If any subscription was revoked or moved to someone else, the
+            # external-id send is not used: it would include that device even
+            # when the provider disable failed. The live subscription list is
+            # filtered, and a failed list becomes a hold instead of a send.
             from backend.push_devices import persistent_routing_is_active
 
             use_registry = persistent_routing_is_active(cursor, organization_id)
             note_id = None
+            excluded_revoked = 0
             if use_registry:
                 from backend.push_devices import active_subscription_ids
 
@@ -268,21 +268,53 @@ def dispatch_notification_event(
                         idempotency_key=idem,
                     )
             else:
+                from backend.onesignal_client import list_push_subscription_ids
+                from backend.push_devices import blocked_subscription_ids, legacy_delivery_plan
+
                 eid_str = external_user_id(organization_id, uid)
-                ok, err = send_push_to_external_user_ids(
-                    [eid_str],
-                    title,
-                    body,
-                    data=push_data,
-                    url=url,
-                    idempotency_key=idem,
-                )
+                blocked = blocked_subscription_ids(cursor, organization_id, uid)
+                if blocked:
+                    live_state, live_ids = list_push_subscription_ids(eid_str)
+                else:
+                    live_state, live_ids = "ok", []
+                plan = legacy_delivery_plan(blocked, live_state, live_ids)
+                excluded_revoked = len(plan["blocked"])
+                if plan["mode"] == "external":
+                    ok, err = send_push_to_external_user_ids(
+                        [eid_str],
+                        title,
+                        body,
+                        data=push_data,
+                        url=url,
+                        idempotency_key=idem,
+                    )
+                elif plan["mode"] == "subscriptions":
+                    from backend.onesignal_client import send_push_to_subscription_ids
+
+                    ok, err, note_id = send_push_to_subscription_ids(
+                        plan["subscription_ids"],
+                        title,
+                        body,
+                        data=push_data,
+                        url=url,
+                        idempotency_key=idem,
+                    )
+                elif plan["mode"] == "hold":
+                    ok, err = False, "revocation_hold"
+                else:
+                    ok, err = False, plan.get("detail") or "no_subscribed_devices"
             if ok:
                 sent["push"] += 1
                 status = "sent"
                 detail = (
                     f"provider_accepted:{note_id};receipt=unconfirmed" if note_id else None
                 )
+                if excluded_revoked:
+                    detail = f"{detail or 'provider_accepted'};excluded_revoked={excluded_revoked}"
+            elif err == "revocation_hold":
+                status = "revocation_hold"
+                detail = "revocation_hold"
+                errors.append(f"push:{uid}:{err}")
             elif err and ("no_subscribed" in str(err) or "no_registered" in str(err)):
                 status = "no_subscription"
                 detail = err

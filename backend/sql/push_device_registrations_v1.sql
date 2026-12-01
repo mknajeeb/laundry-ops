@@ -2,7 +2,16 @@
 -- Timestamps are America/New_York wall time.
 -- Does not store credentials, push tokens, or device names.
 -- Creating these tables does not turn on persistent routing.
+-- It does not change OneSignal identities, recipient assignments, or delivery history.
 -- Run before relying on the device registry. Safe to re-run.
+--
+-- Routing rollback, registry kept:
+--   UPDATE push_device_routing_activation SET persistent_device_routing_active = 0;
+-- Full removal only after routing is off and the registry is no longer required:
+--   DROP TABLE IF EXISTS push_device_routing_activation;
+--   DROP TABLE IF EXISTS push_device_registration_events;
+--   DROP TABLE IF EXISTS push_device_registrations;
+-- Do not drop notification_delivery_log or the notification assignment tables.
 
 CREATE TABLE IF NOT EXISTS push_device_registrations (
   id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,

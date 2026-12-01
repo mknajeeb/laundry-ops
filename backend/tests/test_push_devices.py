@@ -187,7 +187,13 @@ def test_duplicate_registration_is_idempotent_and_summary_hides_secrets():
 def test_schema_and_dispatch_use_registered_subscriptions(monkeypatch):
     sql = Path("backend/sql/push_device_registrations_v1.sql").read_text(encoding="utf-8")
     assert "UNIQUE KEY uq_push_device_subscription" in sql
+    assert "persistent_device_routing_active TINYINT(1) NOT NULL DEFAULT 0" in sql
+    assert "notification_delivery_log" in sql
     assert "pin" not in sql.lower()
+    assert not any(
+        "DROP" in line and not line.strip().startswith("--")
+        for line in sql.splitlines()
+    )
     source = Path("backend/push_devices.py").read_text(encoding="utf-8")
     assert "retain_devices_on_pin_change" in source
     routes = Path("backend/ta_routes.py").read_text(encoding="utf-8")
@@ -435,3 +441,146 @@ def test_registration_uses_the_pin_session_not_a_supplied_employee(monkeypatch):
     assert captured["command"]["user_id"] == 33
     assert captured["command"]["organization_id"] == 3
     assert captured["name"] == "Sarah Kamran"
+
+
+def test_provider_disable_failure_keeps_revoked_device_out_of_legacy_delivery(monkeypatch):
+    from backend.notification_service import dispatch_notification_event
+    from backend.push_devices import (
+        blocked_subscription_ids_from,
+        legacy_delivery_plan,
+        revoke_device,
+        set_persistent_device_routing,
+    )
+
+    monkeypatch.setattr("backend.onesignal_client.disable_subscription", lambda *_a, **_k: "unavailable")
+    store = MemoryDeviceStore()
+    _register(store, user_id=33, subscription_id=IOS, platform="ios")
+    _register(store, user_id=33, subscription_id=ANDROID, platform="android", installation_id=None)
+    revoke_device(
+        store,
+        store.get_by_subscription(IOS),
+        reason="lost_stolen",
+        relink_blocked=True,
+        now=NOW,
+        actor_user_id=15,
+    )
+    assert any(event["action"] == "provider_disable_unconfirmed" for event in store.events)
+    assert store.rows[IOS]["status"] == "revoked"
+    assert store.rows[ANDROID]["status"] == "active"
+
+    class Rec:
+        def __init__(self):
+            self.calls = []
+
+        def execute(self, sql, params=None):
+            self.calls.append(" ".join(sql.split()))
+
+    monkeypatch.setattr("backend.ta_helpers.table_exists", lambda *_a, **_k: True)
+    rec = Rec()
+    turned_off = set_persistent_device_routing(
+        rec,
+        organization_id=3,
+        active=False,
+        actor_user_id=15,
+        confirm_missing=False,
+        now=NOW,
+        missing_recipients=[],
+    )
+    assert turned_off["persistent_device_routing_active"] is False
+    assert not any("push_device_registrations" in sql for sql in rec.calls)
+    assert store.rows[IOS]["status"] == "revoked"
+    assert store.rows[ANDROID]["status"] == "active"
+
+    blocked = blocked_subscription_ids_from(store.list_for_user(3, 33), store.events, 3, 33)
+    assert blocked == [IOS]
+    assert blocked_subscription_ids_from(store.list_for_user(3, 33), store.events, 9, 33) == []
+    kept = legacy_delivery_plan(blocked, "ok", [IOS, ANDROID])
+    assert kept["mode"] == "subscriptions"
+    assert kept["subscription_ids"] == [ANDROID]
+    assert legacy_delivery_plan(blocked, "unavailable", [IOS, ANDROID])["mode"] == "hold"
+    assert legacy_delivery_plan([], "unavailable", [IOS])["mode"] == "external"
+    assert legacy_delivery_plan(blocked, "missing", [])["mode"] == "none"
+
+    external = []
+    subscriptions = []
+
+    def send_external(ids, title, body, **kwargs):
+        external.append(list(ids))
+        return True, None
+
+    def send_subscriptions(ids, title, body, **kwargs):
+        subscriptions.append(list(ids))
+        return True, None, "note-1"
+
+    class Cursor:
+        def execute(self, sql, params=None):
+            self.sql = sql
+
+        def fetchone(self):
+            if "user_notification_preferences" in self.sql:
+                return {"email_out": 1, "push_out": 1, "sms_out": 1, "whatsapp_out": 0}
+            return {"id": 4}
+
+        def fetchall(self):
+            return []
+
+    monkeypatch.setattr("backend.push_devices.persistent_routing_is_active", lambda *_a, **_k: False)
+    monkeypatch.setattr("backend.push_devices.blocked_subscription_ids", lambda *_a, **_k: [IOS])
+    monkeypatch.setattr(
+        "backend.onesignal_client.list_push_subscription_ids",
+        lambda _external_id: ("ok", [IOS, ANDROID]),
+    )
+    monkeypatch.setattr("backend.onesignal_client.send_push_to_external_user_ids", send_external)
+    monkeypatch.setattr("backend.onesignal_client.send_push_to_subscription_ids", send_subscriptions)
+    delivered = dispatch_notification_event(
+        Cursor(),
+        organization_id=3,
+        event_key="lost_found.item_reported",
+        title="VeeWash",
+        body="Issue",
+        channels=["push"],
+        recipient_user_ids=[33],
+    )
+    assert external == []
+    assert subscriptions == [[ANDROID]]
+    assert delivered["sent"]["push"] == 1
+
+    external.clear()
+    subscriptions.clear()
+    monkeypatch.setattr(
+        "backend.onesignal_client.list_push_subscription_ids",
+        lambda _external_id: ("unavailable", []),
+    )
+    held = dispatch_notification_event(
+        Cursor(),
+        organization_id=3,
+        event_key="lost_found.item_reported",
+        title="VeeWash",
+        body="Issue",
+        channels=["push"],
+        recipient_user_ids=[33],
+    )
+    assert external == []
+    assert subscriptions == []
+    assert held["sent"]["push"] == 0
+    assert any("revocation_hold" in item for item in held["errors"])
+
+
+def test_reassigned_device_stays_off_the_previous_employee_when_routing_is_off():
+    from backend.push_devices import blocked_subscription_ids_from, legacy_delivery_plan
+
+    store = MemoryDeviceStore()
+    _register(store, user_id=33, subscription_id=IOS, platform="ios")
+    moved = _register(store, user_id=28, subscription_id=IOS, platform="ios")
+    assert moved["linked"] is True
+    assert store.rows[IOS]["user_id"] == 28
+    assert store.rows[IOS]["status"] == "active"
+    previous = blocked_subscription_ids_from(store.list_for_user(3, 33), store.events, 3, 33)
+    current = blocked_subscription_ids_from(store.list_for_user(3, 28), store.events, 3, 28)
+    assert previous == [IOS]
+    assert current == []
+    plan = legacy_delivery_plan(previous, "ok", [IOS, ANDROID])
+    assert plan["mode"] == "subscriptions"
+    assert plan["subscription_ids"] == [ANDROID]
+    assert store.active_subscription_ids(3, 33) == []
+    assert store.active_subscription_ids(3, 28) == [IOS]
