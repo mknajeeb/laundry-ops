@@ -1,0 +1,236 @@
+"""Persistent device registration stays with the employee, not the PIN session."""
+
+from datetime import datetime
+from pathlib import Path
+
+from backend.push_devices import (
+    MemoryDeviceStore,
+    allow_device_reconnect,
+    apply_registration,
+    handle_pin_push_action,
+    register_device,
+    retain_devices_on_pin_change,
+    summarize_devices,
+    sync_push_devices_for_account_change,
+)
+from backend.onesignal_client import external_user_id
+
+NOW = datetime(2026, 11, 30, 19, 0, 0)
+IOS = "11111111-1111-4111-8111-111111111111"
+IOS_NEXT = "11111111-1111-4111-8111-111111111112"
+ANDROID = "22222222-2222-4222-8222-222222222222"
+INSTALL = "33333333-3333-4333-8333-333333333333"
+
+
+def _register(store, *, user_id, subscription_id, platform, installation_id=INSTALL, source="pin_login", provider="confirmed", organization_id=3, employee_active=True):
+    return register_device(
+        store,
+        {
+            "organization_id": organization_id,
+            "user_id": user_id,
+            "subscription_id": subscription_id,
+            "installation_id": installation_id,
+            "platform": platform,
+            "opted_in": True,
+            "permission": "granted",
+            "provider_sync": provider,
+            "source": source,
+            "now": NOW,
+            "employee_active": employee_active,
+        },
+        employee_name="Sarah Kamran" if user_id == 33 else "Jasanpreet Singh",
+    )
+
+
+def test_initial_iphone_and_android_registration_and_reopen():
+    store = MemoryDeviceStore()
+    ios = _register(store, user_id=33, subscription_id=IOS, platform="ios")
+    android = _register(store, user_id=28, subscription_id=ANDROID, platform="android", installation_id=None)
+    assert ios["linked"] is True and ios["notifications_enabled"] is True
+    assert ios["receipt"] == "unconfirmed"
+    assert android["linked"] is True
+    assert store.active_subscription_ids(3, 33) == [IOS]
+    assert store.active_subscription_ids(3, 28) == [ANDROID]
+    again = _register(store, user_id=33, subscription_id=IOS, platform="ios", source="pin_login")
+    assert again["linked"] is True
+    assert len(store.rows) == 2
+    assert store.rows[IOS]["external_id"] == external_user_id(3, 33)
+    assert [event["action"] for event in store.events if event["subscription_id"] == IOS] == ["linked", "verified"]
+
+
+def test_lock_expiry_and_restart_keep_the_device_without_a_session(monkeypatch):
+    store = MemoryDeviceStore()
+    _register(store, user_id=33, subscription_id=IOS, platform="ios")
+    assert retain_devices_on_pin_change(store.list_for_user(3, 33))[0]["status"] == "active"
+    restarted = MemoryDeviceStore()
+    restarted.rows = {key: dict(value) for key, value in store.rows.items()}
+    restarted._next = store._next
+    assert restarted.active_subscription_ids(3, 33) == [IOS]
+    assert "session" not in Path("backend/push_devices.py").read_text(encoding="utf-8").split("def retain_devices_on_pin_change")[1][:400]
+
+    class Conn:
+        def cursor(self, *args, **kwargs):
+            raise AssertionError("expired session must not touch the registry")
+
+    def expired(_token):
+        raise ValueError("expired")
+
+    monkeypatch.setattr("backend.employee_pin_hub.verify_hub_session_token", expired)
+    body, status = handle_pin_push_action(Conn(), {"hub_token": "not-a-session"}, action="register")
+    assert status == 401 and body["error"] == "session_expired"
+    assert restarted.active_subscription_ids(3, 33) == [IOS]
+
+
+def test_two_devices_switch_unlink_and_no_leakage():
+    store = MemoryDeviceStore()
+    _register(store, user_id=33, subscription_id=IOS, platform="ios")
+    _register(store, user_id=33, subscription_id=ANDROID, platform="android", installation_id="44444444-4444-4444-8444-444444444444")
+    assert set(store.active_subscription_ids(3, 33)) == {IOS, ANDROID}
+    moved = _register(store, user_id=28, subscription_id=IOS, platform="ios", organization_id=3)
+    assert moved["linked"] is True
+    assert store.active_subscription_ids(3, 33) == [ANDROID]
+    assert store.active_subscription_ids(3, 28) == [IOS]
+    from backend.push_devices import revoke_device
+
+    revoke_device(
+        store,
+        store.get_by_subscription(ANDROID),
+        reason="unlinked",
+        relink_blocked=False,
+        now=NOW,
+        actor_user_id=33,
+    )
+    assert store.active_subscription_ids(3, 33) == []
+    assert store.rows[ANDROID]["revocation_reason"] == "unlinked"
+    relinked = _register(store, user_id=33, subscription_id=ANDROID, platform="android", installation_id="44444444-4444-4444-8444-444444444444")
+    assert relinked["linked"] is True
+
+
+def test_deactivation_pin_change_and_credential_reset():
+    store = MemoryDeviceStore()
+    _register(store, user_id=33, subscription_id=IOS, platform="ios")
+    assert sync_push_devices_for_account_change(
+        store, organization_id=3, user_id=33, changed={"attendance_pin": "kept-secret"}, now=NOW
+    ) == "pin_retained"
+    assert store.active_subscription_ids(3, 33) == [IOS]
+    assert sync_push_devices_for_account_change(
+        store, organization_id=3, user_id=33, changed={"password": "new-secret"}, now=NOW
+    ) == "credential_reset"
+    assert store.active_subscription_ids(3, 33) == []
+    blocked = _register(store, user_id=33, subscription_id=IOS, platform="ios")
+    assert blocked["linked"] is False and blocked["status"] == "blocked"
+    allow_device_reconnect(store, store.get_by_subscription(IOS), now=NOW, actor_user_id=15)
+    assert _register(store, user_id=33, subscription_id=IOS, platform="ios")["linked"] is True
+    _register(store, user_id=28, subscription_id=ANDROID, platform="android", installation_id=None)
+    assert sync_push_devices_for_account_change(
+        store, organization_id=3, user_id=28, changed={"active": 0}, now=NOW
+    ) == "account_deactivated"
+    assert store.active_subscription_ids(3, 28) == []
+    inactive = _register(store, user_id=28, subscription_id=ANDROID, platform="android", installation_id=None, employee_active=False)
+    assert inactive["status"] == "inactive"
+    taken = _register(store, user_id=33, subscription_id=ANDROID, platform="android", installation_id=None)
+    assert taken["linked"] is False or store.rows[ANDROID]["user_id"] != 28
+
+
+def test_subscription_replacement_stale_and_cross_organization():
+    store = MemoryDeviceStore()
+    _register(store, user_id=33, subscription_id=IOS, platform="ios")
+    replaced = _register(store, user_id=33, subscription_id=IOS_NEXT, platform="ios")
+    assert replaced["linked"] is True
+    assert store.rows[IOS]["revocation_reason"] == "subscription_replaced"
+    assert store.active_subscription_ids(3, 33) == [IOS_NEXT]
+    missing = _register(store, user_id=33, subscription_id=IOS_NEXT, platform="ios", provider="missing", source="check")
+    assert missing["provider_sync"] == "missing"
+    assert store.active_subscription_ids(3, 33) == []
+    _register(store, user_id=33, subscription_id=IOS, platform="ios")
+    _register(store, user_id=90, subscription_id=IOS, platform="ios", organization_id=9, installation_id=None)
+    assert store.active_subscription_ids(3, 33) == []
+    assert store.active_subscription_ids(9, 90) == [IOS]
+    other = _register(store, user_id=28, subscription_id=ANDROID, platform="android", organization_id=4, installation_id=None)
+    assert other["linked"] is True
+    assert IOS not in store.active_subscription_ids(4, 28)
+
+
+def test_duplicate_registration_is_idempotent_and_summary_hides_secrets():
+    store = MemoryDeviceStore()
+    _register(store, user_id=33, subscription_id=IOS, platform="iphone")
+    _register(store, user_id=33, subscription_id=IOS, platform="ios")
+    assert len([row for row in store.rows.values() if row["subscription_id"] == IOS]) == 1
+    assert store.rows[IOS]["platform"] == "ios"
+    rows = store.list_for_organization(3)
+    rows[0]["first_name"] = "Sarah"
+    rows[0]["last_name"] = "Kamran"
+    rows[0]["user_active"] = 1
+    summary = summarize_devices(rows)
+    assert summary[0]["employee_name"] == "Sarah Kamran"
+    assert summary[0]["eligible"] is True
+    assert "subscription_id" not in summary[0]
+    assert "subscription_id" not in summary[0]["devices"][0]
+    plain = str(summary)
+    assert "0131" not in plain
+    revoked = apply_registration(store.get_by_subscription(IOS), {
+        "organization_id": 3,
+        "user_id": 33,
+        "external_id": external_user_id(3, 33),
+        "subscription_id": IOS,
+        "installation_id": INSTALL,
+        "platform": "ios",
+        "permission": "granted",
+        "opted_in": True,
+        "provider_sync": "confirmed",
+        "source": "check",
+        "now": NOW,
+    })
+    assert revoked["created"] is False
+
+
+def test_schema_and_dispatch_use_registered_subscriptions(monkeypatch):
+    sql = Path("backend/sql/push_device_registrations_v1.sql").read_text(encoding="utf-8")
+    assert "UNIQUE KEY uq_push_device_subscription" in sql
+    assert "pin" not in sql.lower()
+    source = Path("backend/push_devices.py").read_text(encoding="utf-8")
+    assert "retain_devices_on_pin_change" in source
+    routes = Path("backend/ta_routes.py").read_text(encoding="utf-8")
+    assert "sync_account_change" in routes
+    hub = Path("frontend/src/pages/EmployeePinHubPage.jsx").read_text(encoding="utf-8")
+    lock = hub[hub.index("const lockSession"): hub.index("const lockSession") + 500]
+    assert "unlinkPinPushDevice" not in lock
+    assert "unlinkPushSubscription" not in lock
+
+    from backend.notification_service import dispatch_notification_event
+
+    sent = []
+
+    def send(ids, title, body, **kwargs):
+        sent.append(list(ids))
+        return True, None, "note-1"
+
+    class Cursor:
+        def execute(self, sql, params=None):
+            self.sql = sql
+
+        def fetchone(self):
+            if "user_notification_preferences" in self.sql:
+                return {"email_out": 1, "push_out": 1, "sms_out": 1, "whatsapp_out": 0}
+            return {"id": 4}
+
+        def fetchall(self):
+            return []
+
+    monkeypatch.setattr(
+        "backend.ta_helpers.table_exists",
+        lambda _cursor, name: name == "push_device_registrations",
+    )
+    monkeypatch.setattr("backend.push_devices.active_subscription_ids", lambda *_a, **_k: [IOS])
+    monkeypatch.setattr("backend.onesignal_client.send_push_to_subscription_ids", send)
+    result = dispatch_notification_event(
+        Cursor(),
+        organization_id=3,
+        event_key="lost_found.item_reported",
+        title="VeeWash",
+        body="Issue",
+        channels=["push"],
+        recipient_user_ids=[33],
+    )
+    assert sent == [[IOS]]
+    assert result["sent"]["push"] == 1

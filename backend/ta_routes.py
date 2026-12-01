@@ -2802,6 +2802,12 @@ def users_update(user_id):
                     (user_id, int(data["role_id"])),
                 )
             write_audit(conn, g.ta_user["id"], "user", user_id, "update", old={"id": old["user_id"]}, new=data)
+            try:
+                from backend.push_devices import sync_account_change
+
+                sync_account_change(c, organization_id=_tenant_id(), user_id=user_id, changed=data)
+            except Exception:
+                current_app.logger.exception("push device sync skipped")
             conn.commit()
             return jsonify({"ok": True})
 
@@ -2857,6 +2863,12 @@ def users_update(user_id):
             c2 = conn.cursor()
             c2.execute(f"UPDATE ta_users SET {', '.join(fields)} WHERE id=%s", vals)
         write_audit(conn, g.ta_user["id"], "user", user_id, "update", old={"id": old["id"]}, new=data)
+        try:
+            from backend.push_devices import sync_account_change
+
+            sync_account_change(c, organization_id=_tenant_id(), user_id=user_id, changed=data)
+        except Exception:
+            current_app.logger.exception("push device sync skipped")
         conn.commit()
         return jsonify({"ok": True})
     finally:

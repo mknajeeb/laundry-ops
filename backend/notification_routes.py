@@ -667,3 +667,107 @@ def register_notification_routes(app):
         finally:
             cursor.close()
             conn.close()
+
+    @app.route("/auth/notifications/management/devices", methods=["GET"])
+    def notif_management_devices():
+        from backend.app import get_db, require_admin
+        from backend.push_devices import MIGRATION_FILE, CursorDeviceStore, summarize_devices
+        from backend.ta_helpers import table_exists
+
+        conn = get_db()
+        cursor = conn.cursor(dictionary=True)
+        try:
+            me, err, st = require_admin(cursor)
+            if err is not None:
+                return err, st
+            oid, oerr, ost = _notification_org_id(me)
+            if oerr is not None:
+                return oerr, ost
+            if not table_exists(cursor, "push_device_registrations"):
+                return jsonify({"error": f"Run {MIGRATION_FILE}"}), 503
+            employees = summarize_devices(CursorDeviceStore(cursor).list_for_organization(oid))
+            return jsonify({"employees": employees})
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
+        finally:
+            cursor.close()
+            conn.close()
+
+    @app.route("/auth/notifications/management/devices/<int:registration_id>/revoke", methods=["POST"])
+    def notif_management_device_revoke(registration_id: int):
+        from backend.app import get_db, require_admin
+        from backend.payroll_identity import eastern_now_naive
+        from backend.push_devices import MIGRATION_FILE, CursorDeviceStore, revoke_device
+        from backend.ta_helpers import table_exists
+
+        conn = get_db()
+        cursor = conn.cursor(dictionary=True)
+        try:
+            me, err, st = require_admin(cursor)
+            if err is not None:
+                return err, st
+            oid, oerr, ost = _notification_org_id(me)
+            if oerr is not None:
+                return oerr, ost
+            if not table_exists(cursor, "push_device_registrations"):
+                return jsonify({"error": f"Run {MIGRATION_FILE}"}), 503
+            store = CursorDeviceStore(cursor)
+            row = store.get_by_id(registration_id)
+            if not row or int(row["organization_id"]) != int(oid):
+                return jsonify({"error": "not_found"}), 404
+            reason = str((request.json or {}).get("reason") or "admin_revoked")
+            if reason not in ("admin_revoked", "lost_stolen"):
+                reason = "admin_revoked"
+            revoke_device(
+                store,
+                row,
+                reason=reason,
+                relink_blocked=True,
+                now=eastern_now_naive(),
+                actor_user_id=int(me["user_id"]),
+            )
+            conn.commit()
+            return jsonify({"ok": True, "status": "revoked"})
+        except Exception as e:
+            conn.rollback()
+            return jsonify({"error": str(e)}), 500
+        finally:
+            cursor.close()
+            conn.close()
+
+    @app.route("/auth/notifications/management/devices/<int:registration_id>/allow-reconnect", methods=["POST"])
+    def notif_management_device_allow_reconnect(registration_id: int):
+        from backend.app import get_db, require_admin
+        from backend.payroll_identity import eastern_now_naive
+        from backend.push_devices import MIGRATION_FILE, CursorDeviceStore, allow_device_reconnect
+        from backend.ta_helpers import table_exists
+
+        conn = get_db()
+        cursor = conn.cursor(dictionary=True)
+        try:
+            me, err, st = require_admin(cursor)
+            if err is not None:
+                return err, st
+            oid, oerr, ost = _notification_org_id(me)
+            if oerr is not None:
+                return oerr, ost
+            if not table_exists(cursor, "push_device_registrations"):
+                return jsonify({"error": f"Run {MIGRATION_FILE}"}), 503
+            store = CursorDeviceStore(cursor)
+            row = store.get_by_id(registration_id)
+            if not row or int(row["organization_id"]) != int(oid):
+                return jsonify({"error": "not_found"}), 404
+            allow_device_reconnect(
+                store,
+                row,
+                now=eastern_now_naive(),
+                actor_user_id=int(me["user_id"]),
+            )
+            conn.commit()
+            return jsonify({"ok": True, "status": "reconnect_allowed"})
+        except Exception as e:
+            conn.rollback()
+            return jsonify({"error": str(e)}), 500
+        finally:
+            cursor.close()
+            conn.close()

@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { addRecipient, personLabel } from "./NotificationAssignments";
+import { addRecipient, deviceEmployeeLabel, personLabel } from "./NotificationAssignments";
 
 describe("assignment directory labels", () => {
   it("shows the payroll name when the login name is only a surname", () => {
@@ -34,6 +34,30 @@ describe("assignment directory labels", () => {
 
   it("labels an application user who has no payroll row", () => {
     expect(personLabel({ id: 58, username: "Martha", display_name: "Martha" })).toBe("Martha · Martha");
+  });
+});
+
+describe("registered device labels", () => {
+  it("shows the employee, platform, and eligibility without a subscription id", () => {
+    const label = deviceEmployeeLabel({
+      employee_name: "Sarah Kamran",
+      active_devices: 1,
+      platforms: ["ios"],
+      last_verified_at: "2026-11-30 10:52:00 ET",
+      eligible: true,
+      devices: [{ id: 4, platform: "ios", status: "active" }],
+    });
+    expect(label).toBe("Sarah Kamran · 1 device · ios · 2026-11-30 10:52:00 ET · active · Eligible");
+    expect(label).not.toMatch(/[0-9a-f]{8}-/);
+    expect(
+      deviceEmployeeLabel({
+        employee_name: "Jasanpreet Singh",
+        active_devices: 0,
+        platforms: ["android"],
+        last_verified_at: null,
+        eligible: false,
+      }),
+    ).toContain("No eligible push subscription");
   });
 });
 

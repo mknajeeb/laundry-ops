@@ -235,26 +235,53 @@ def dispatch_notification_event(
         push_data = {k: v for k, v in payload.items() if k != "user_id"}
 
         if "push" in want and prefs.get("push_out", True):
-            eid_str = external_user_id(organization_id, uid)
+            from backend.ta_helpers import table_exists
+
             idem = None
             if idempotency_prefix:
                 idem = f"{idempotency_prefix}:{uid}"[:64]
-            ok, err = send_push_to_external_user_ids(
-                [eid_str],
-                title,
-                body,
-                data=push_data,
-                url=url,
-                idempotency_key=idem,
-            )
+            use_registry = table_exists(cursor, "push_device_registrations")
+            note_id = None
+            if use_registry:
+                from backend.push_devices import active_subscription_ids
+
+                subscription_ids = active_subscription_ids(cursor, organization_id, uid)
+                if not subscription_ids:
+                    ok, err = False, "no_registered_device"
+                else:
+                    from backend.onesignal_client import send_push_to_subscription_ids
+
+                    ok, err, note_id = send_push_to_subscription_ids(
+                        subscription_ids,
+                        title,
+                        body,
+                        data=push_data,
+                        url=url,
+                        idempotency_key=idem,
+                    )
+            else:
+                eid_str = external_user_id(organization_id, uid)
+                ok, err = send_push_to_external_user_ids(
+                    [eid_str],
+                    title,
+                    body,
+                    data=push_data,
+                    url=url,
+                    idempotency_key=idem,
+                )
             if ok:
                 sent["push"] += 1
                 status = "sent"
-            elif err and "no_subscribed" in str(err):
+                detail = (
+                    f"provider_accepted:{note_id};receipt=unconfirmed" if note_id else None
+                )
+            elif err and ("no_subscribed" in str(err) or "no_registered" in str(err)):
                 status = "no_subscription"
+                detail = err
                 errors.append(f"push:{uid}:{err}")
             else:
                 status = "failed"
+                detail = err
                 errors.append(f"push:{uid}:{err}")
             log_delivery(
                 cursor,
@@ -263,7 +290,7 @@ def dispatch_notification_event(
                 user_id=uid,
                 channel="push",
                 status=status,
-                detail=None if ok else err,
+                detail=detail,
                 payload=payload,
             )
 

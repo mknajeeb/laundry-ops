@@ -48,28 +48,112 @@ export function pinPushAssociation(body) {
   return { action: "link", user: { id, organization_id: org } };
 }
 
-/** Status only. Never include the external id or subscription id. */
+/**
+ * Local SDK status only. Never include the external id or subscription id.
+ * `linked` is this account's identity. `notificationsOn` is this device's
+ * opted-in subscription. Either one can be true without the other.
+ */
 export function phoneRegistrationState({
   externalId,
   expectedExternalId,
   subscriptionId,
   optedIn,
 } = {}) {
-  if (!expectedExternalId) return "unavailable";
-  if (externalId === expectedExternalId && subscriptionId && optedIn === true) {
-    return "registered";
+  if (!expectedExternalId) {
+    return { status: "unavailable", linked: false, notificationsOn: false };
   }
-  return "not_registered";
+  return {
+    status: "ready",
+    linked: externalId === expectedExternalId,
+    notificationsOn: Boolean(subscriptionId) && optedIn === true,
+  };
+}
+
+function unknownPhoneRegistration() {
+  return { status: "unknown", linked: false, notificationsOn: false, localOptedIn: false, provider: "unavailable", sync: null };
+}
+
+const INSTALL_KEY = "vw_push_installation_id";
+
+export function detectPushPlatform() {
+  if (typeof navigator === "undefined") return "web";
+  const ua = navigator.userAgent || "";
+  const touch = Number(navigator.maxTouchPoints) > 1;
+  if (/android/i.test(ua)) return "android";
+  if (/iPhone|iPad|iPod/i.test(ua) || (touch && /Macintosh/i.test(ua))) return "ios";
+  return "web";
+}
+
+/** Stable id for this installed app. Not a hardware id and not a PIN. */
+export function appInstallationId() {
+  let store = null;
+  try {
+    store = typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    store = null;
+  }
+  if (!store) return null;
+  const current = String(store.getItem(INSTALL_KEY) || "");
+  if (/^[0-9a-f-]{36}$/i.test(current)) return current.toLowerCase();
+  const created = String(globalThis.crypto?.randomUUID?.() || "").toLowerCase();
+  if (!/^[0-9a-f-]{36}$/i.test(created)) return null;
+  store.setItem(INSTALL_KEY, created);
+  return created;
+}
+
+export function registrationSummary({ linked, provider, localOptedIn } = {}, name) {
+  const person = String(name || "").trim() || "this person";
+  if (localOptedIn && linked && provider === "confirmed") {
+    return { tone: "ready", key: "mobileOps.pushEnabledLinked", name: person };
+  }
+  if (localOptedIn && !linked) {
+    return { tone: "warn", key: "mobileOps.pushEnabledUnlinked", name: person };
+  }
+  if (linked && provider !== "confirmed") {
+    return { tone: "warn", key: "mobileOps.pushLinkedUnconfirmed", name: person };
+  }
+  if (linked) return { tone: "warn", key: "mobileOps.pushOffLinked", name: person };
+  return { tone: "warn", key: "mobileOps.pushOffUnlinked", name: person };
+}
+
+export function registrationFromServer(body, local) {
+  const data = body && typeof body === "object" ? body : {};
+  return {
+    status: data.status === "blocked" ? "blocked" : "ready",
+    linked: data.linked === true,
+    notificationsOn: data.notifications_enabled === true,
+    notificationsEnabled: data.notifications_enabled === true,
+    provider: data.provider_sync || "missing",
+    employeeName: data.employee_name || "",
+    localOptedIn: local?.notificationsOn === true || data.notifications_enabled === true,
+    receipt: "unconfirmed",
+    sync: local?.sync || null,
+  };
 }
 
 function readSdkRegistration(OneSignal, externalId) {
   const sub = OneSignal?.User?.PushSubscription;
-  return phoneRegistrationState({
+  const state = phoneRegistrationState({
     externalId: OneSignal?.User?.externalId,
     expectedExternalId: externalId,
     subscriptionId: sub?.id,
     optedIn: sub?.optedIn,
   });
+  const subscriptionId = sub?.id ? String(sub.id) : "";
+  return {
+    ...state,
+    localOptedIn: state.notificationsOn === true,
+    provider: "local",
+    sync: subscriptionId
+      ? {
+          subscription_id: subscriptionId,
+          installation_id: appInstallationId(),
+          platform: detectPushPlatform(),
+          opted_in: sub?.optedIn === true,
+          permission: sub?.optedIn === true ? "granted" : "default",
+        }
+      : null,
+  };
 }
 
 /**
@@ -78,7 +162,9 @@ function readSdkRegistration(OneSignal, externalId) {
  */
 export function applyPinPushAssociation(body) {
   const decision = pinPushAssociation(body);
-  if (decision.action !== "link") return Promise.resolve("unavailable");
+  if (decision.action !== "link") {
+    return Promise.resolve({ status: "unavailable", linked: false, notificationsOn: false, sync: null });
+  }
   return registerPhoneForPush(decision.user);
 }
 
@@ -88,19 +174,19 @@ export function registerPhoneForPush(user) {
     return Promise.resolve("unavailable");
   }
   return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve("not_registered"), 8000);
+    const timer = setTimeout(() => resolve(unknownPhoneRegistration()), 8000);
     deferredPush(async function linkUser(OneSignal) {
       clearTimeout(timer);
       try {
         if (!OneSignal || typeof OneSignal.login !== "function") {
-          resolve("not_registered");
+          resolve(unknownPhoneRegistration());
           return;
         }
         await OneSignal.login(externalId);
         resolve(readSdkRegistration(OneSignal, externalId));
       } catch (e) {
         console.warn("OneSignal.login failed", e);
-        resolve("not_registered");
+        resolve(unknownPhoneRegistration());
       }
     });
   });
@@ -125,7 +211,8 @@ export function syncOneSignalUser(user) {
 }
 
 /**
- * On logout — unlink so the next account on this device does not receive the previous user's pushes.
+ * Web sign-out drops the SDK identity on this browser. It does not revoke the
+ * persistent device row. Unlink This Device is the action that stops eligibility.
  */
 export function clearOneSignalUser() {
   if (!ONESIGNAL_APP_ID || ONESIGNAL_DISABLED || skipLocalOneSignal()) return;
@@ -137,5 +224,22 @@ export function clearOneSignalUser() {
     } catch (e) {
       console.warn("OneSignal.logout failed", e);
     }
+  });
+}
+
+/** Explicit unlink: stop this browser's subscription, then drop the SDK identity. */
+export function unlinkPushSubscription() {
+  if (!ONESIGNAL_APP_ID || ONESIGNAL_DISABLED || skipLocalOneSignal()) return Promise.resolve();
+  return new Promise((resolve) => {
+    deferredPush(async function unlinkUser(OneSignal) {
+      try {
+        const sub = OneSignal?.User?.PushSubscription;
+        if (sub && typeof sub.optOut === "function") await sub.optOut();
+        if (OneSignal && typeof OneSignal.logout === "function") await OneSignal.logout();
+      } catch (e) {
+        console.warn("OneSignal unlink failed", e);
+      }
+      resolve();
+    });
   });
 }

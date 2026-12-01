@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { phoneRegistrationState, pinPushAssociation } from "./onesignalUser";
+import { phoneRegistrationState, pinPushAssociation, registrationSummary } from "./onesignalUser";
 
 const root = dirname(fileURLToPath(import.meta.url));
 
@@ -67,7 +67,7 @@ describe("PIN push association", () => {
 });
 
 describe("phone registration status", () => {
-  it("is registered only when the identity and the push subscription match", () => {
+  it("separates this account's link from this device's subscription", () => {
     expect(
       phoneRegistrationState({
         externalId: "lo-3-15",
@@ -75,7 +75,7 @@ describe("phone registration status", () => {
         subscriptionId: "sub",
         optedIn: true,
       }),
-    ).toBe("registered");
+    ).toEqual({ status: "ready", linked: true, notificationsOn: true });
     expect(
       phoneRegistrationState({
         externalId: "lo-3-32",
@@ -83,7 +83,7 @@ describe("phone registration status", () => {
         subscriptionId: "sub",
         optedIn: true,
       }),
-    ).toBe("not_registered");
+    ).toEqual({ status: "ready", linked: false, notificationsOn: true });
     expect(
       phoneRegistrationState({
         externalId: "lo-3-15",
@@ -91,7 +91,7 @@ describe("phone registration status", () => {
         subscriptionId: "",
         optedIn: true,
       }),
-    ).toBe("not_registered");
+    ).toEqual({ status: "ready", linked: true, notificationsOn: false });
     expect(
       phoneRegistrationState({
         externalId: "lo-3-32",
@@ -99,7 +99,12 @@ describe("phone registration status", () => {
         subscriptionId: "sub",
         optedIn: false,
       }),
-    ).toBe("not_registered");
+    ).toEqual({ status: "ready", linked: true, notificationsOn: false });
+    expect(phoneRegistrationState({})).toEqual({
+      status: "unavailable",
+      linked: false,
+      notificationsOn: false,
+    });
   });
 });
 
@@ -124,6 +129,27 @@ describe("PIN Lock keeps the notification association", () => {
   it("a successful PIN applies the reviewer association", () => {
     const hub = src("pages/EmployeePinHubPage.jsx");
     expect(hub).toContain("applyPinPushAssociation(body)");
+  });
+
+  it("names the signed-in employee and can recheck only that account", () => {
+    const hub = src("pages/EmployeePinHubPage.jsx");
+    expect(hub).toContain('t("mobileOps.pushReconnect")');
+    expect(hub).toContain('t("mobileOps.pushUnlink")');
+    expect(hub).toContain("employee_id: hub?.employee_id");
+    expect(hub).toContain("organization_id: hub?.organization_id");
+    const reconnect = hub.slice(
+      hub.indexOf("const reconnectPhonePush = () => {"),
+      hub.indexOf("const lockSession = () => {"),
+    );
+    expect(reconnect).not.toContain("clearOneSignalUser");
+    expect(registrationSummary(
+      { linked: true, provider: "confirmed", localOptedIn: true },
+      "Sarah Kamran",
+    ).key).toBe("mobileOps.pushEnabledLinked");
+    expect(registrationSummary(
+      { linked: false, provider: "mismatch", localOptedIn: true },
+      "Sarah Kamran",
+    ).key).toBe("mobileOps.pushEnabledUnlinked");
   });
 
   it("explicit sign-out and turning push off still unlink", () => {

@@ -5401,6 +5401,59 @@ def public_attendance_pin_break_resume():
             pass
 
 
+@app.route("/api/public/attendance/push-device", methods=["POST"])
+def public_attendance_push_device():
+    """Link this phone to the PIN employee. Lock and session expiry do not call this to remove it."""
+    from backend.push_devices import handle_pin_push_action
+
+    data = request.json or {}
+    conn = get_db()
+    try:
+        body, status = handle_pin_push_action(conn, data, action="register")
+        if status < 500:
+            conn.commit()
+        return jsonify(body), status
+    except Exception:
+        logger = __import__("logging").getLogger(__name__)
+        logger.exception("public_attendance_push_device failed")
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return jsonify({"ok": False, "error": "push_device_failed"}), 500
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+@app.route("/api/public/attendance/push-device/unlink", methods=["POST"])
+def public_attendance_push_device_unlink():
+    from backend.push_devices import handle_pin_push_action
+
+    data = request.json or {}
+    conn = get_db()
+    try:
+        body, status = handle_pin_push_action(conn, data, action="unlink")
+        if status < 500:
+            conn.commit()
+        return jsonify(body), status
+    except Exception:
+        logger = __import__("logging").getLogger(__name__)
+        logger.exception("public_attendance_push_device_unlink failed")
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return jsonify({"ok": False, "error": "push_device_failed"}), 500
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
 @app.route("/api/public/attendance/pin-hub", methods=["POST"])
 def public_attendance_pin_hub():
     """

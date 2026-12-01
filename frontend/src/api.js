@@ -194,6 +194,22 @@ export const putNotificationManagementCategory = (eventKey, body) =>
   axios.put(`${API_BASE}/auth/notifications/management/${encodeURIComponent(eventKey)}`, body);
 export const putNotificationManagementRouting = (body) =>
   axios.put(`${API_BASE}/auth/notifications/management/routing`, body);
+export const registerPinPushDevice = (body) =>
+  axios.post(`${API_BASE}/api/public/attendance/push-device`, body, {
+    validateStatus: (status) => status >= 200 && status < 600,
+  });
+export const unlinkPinPushDevice = (body) =>
+  axios.post(`${API_BASE}/api/public/attendance/push-device/unlink`, body, {
+    validateStatus: (status) => status >= 200 && status < 600,
+  });
+export const getNotificationDevices = () =>
+  axios.get(`${API_BASE}/auth/notifications/management/devices`);
+export const revokeNotificationDevice = (registrationId, reason) =>
+  axios.post(`${API_BASE}/auth/notifications/management/devices/${registrationId}/revoke`, {
+    reason: reason || "admin_revoked",
+  });
+export const allowNotificationDeviceReconnect = (registrationId) =>
+  axios.post(`${API_BASE}/auth/notifications/management/devices/${registrationId}/allow-reconnect`, {});
 
 /** Single in-flight GET /auth/me (App bootstrap + refresh events can overlap). */
 let _authMeInflight = null;

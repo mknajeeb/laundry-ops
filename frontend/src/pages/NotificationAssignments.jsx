@@ -20,10 +20,13 @@ import {
   Typography,
 } from "@mui/material";
 import {
+  allowNotificationDeviceReconnect,
+  getNotificationDevices,
   getNotificationManagement,
   getNotificationManagementUsers,
   putNotificationManagementCategory,
   putNotificationManagementRouting,
+  revokeNotificationDevice,
 } from "../api";
 
 function compactName(value) {
@@ -37,6 +40,15 @@ export function personLabel(person) {
   const primary = employee || display || "Unnamed user";
   const same = display.localeCompare(primary, undefined, { sensitivity: "accent" }) === 0;
   return same || !display ? `${primary} · ${account}` : `${primary} · ${display} · ${account}`;
+}
+
+export function deviceEmployeeLabel(employee) {
+  const count = Number(employee.active_devices) || 0;
+  const platforms = (employee.platforms || []).filter(Boolean).join(", ") || "none";
+  const verified = employee.last_verified_at || "Never";
+  const eligibility = employee.eligible ? "Eligible" : "No eligible push subscription";
+  const status = employee.eligible ? "active" : "revoked";
+  return `${employee.employee_name} · ${count} ${count === 1 ? "device" : "devices"} · ${platforms} · ${verified} · ${status} · ${eligibility}`;
 }
 
 export function addRecipient(selected, person) {
@@ -426,6 +438,87 @@ export default function NotificationAssignments() {
           </Typography>
         </AccordionDetails>
       </Accordion>
+      <RegisteredDevices />
     </Stack>
+  );
+}
+
+function RegisteredDevices() {
+  const [employees, setEmployees] = useState([]);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(() => {
+    setLoading(true);
+    getNotificationDevices()
+      .then((res) => {
+        setEmployees(res.data?.employees || []);
+        setError("");
+      })
+      .catch((err) => {
+        setEmployees([]);
+        setError(err?.response?.data?.error || err?.message || "Registered devices are unavailable.");
+      })
+      .finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const allowReconnect = async (registrationId) => {
+    setError("");
+    try {
+      await allowNotificationDeviceReconnect(registrationId);
+      load();
+    } catch (err) {
+      setError(err?.response?.data?.error || err?.message || "Could not allow reconnect.");
+    }
+  };
+
+  const revoke = async (registrationId) => {
+    setError("");
+    try {
+      await revokeNotificationDevice(registrationId, "admin_revoked");
+      load();
+    } catch (err) {
+      setError(err?.response?.data?.error || err?.message || "Could not revoke that device.");
+    }
+  };
+
+  return (
+    <Accordion disableGutters data-testid="registered-devices">
+      <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+        <Typography sx={{ fontWeight: 700 }}>Registered Devices</Typography>
+      </AccordionSummary>
+      <AccordionDetails>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+          Phones stay registered after PIN lock. Revoke a device to stop its alerts.
+        </Typography>
+        {loading ? <CircularProgress size={22} /> : null}
+        {error ? <Alert severity="warning">{error}</Alert> : null}
+        {!loading && employees.length === 0 ? (
+          <Typography variant="body2">No registered devices.</Typography>
+        ) : null}
+        {employees.map((employee) => (
+          <Box key={employee.user_id} sx={{ py: 1, borderTop: 1, borderColor: "divider" }}>
+            <Typography sx={{ fontWeight: 600 }}>{deviceEmployeeLabel(employee)}</Typography>
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
+              {(employee.devices || []).map((device) =>
+                device.status === "active" ? (
+                  <Button key={device.id} size="small" variant="outlined" onClick={() => revoke(device.id)}>
+                    {device.platform} · Revoke
+                  </Button>
+                ) : (
+                  <Button key={device.id} size="small" variant="text" onClick={() => allowReconnect(device.id)}>
+                    {device.platform} · Allow reconnect
+                  </Button>
+                ),
+              )}
+            </Stack>
+          </Box>
+        ))}
+      </AccordionDetails>
+    </Accordion>
   );
 }

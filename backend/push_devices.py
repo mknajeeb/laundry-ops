@@ -1,0 +1,722 @@
+"""Persistent OneSignal device registry.
+
+A phone stays eligible after PIN lock, session expiry, and process restart.
+The registry key is the OneSignal subscription id. PINs and push tokens are
+never stored. Registration timestamps are America/New_York wall times.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime
+from typing import Any
+
+from backend.onesignal_client import external_user_id
+
+MIGRATION_FILE = "backend/sql/push_device_registrations_v1.sql"
+_UUID = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+_BLOCKING_REASONS = frozenset({"admin_revoked", "lost_stolen", "credential_reset"})
+_PLATFORMS = frozenset({"ios", "android", "web"})
+
+
+class PushDeviceError(Exception):
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+def normalize_platform(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    if text in ("ios", "iphone", "ipad"):
+        return "ios"
+    if text == "android":
+        return "android"
+    if text in _PLATFORMS:
+        return text
+    return "web"
+
+
+def require_uuid(value: Any, *, field: str) -> str:
+    text = str(value or "").strip()
+    if not _UUID.match(text) or text.isdigit():
+        raise PushDeviceError(f"invalid_{field}")
+    return text.lower()
+
+
+def employee_label(row: dict | None) -> str:
+    if not row:
+        return "Employee"
+    first = str(row.get("first_name") or "").strip()
+    last = str(row.get("last_name") or "").strip()
+    full = f"{first} {last}".strip()
+    if full:
+        return full
+    display = str(row.get("display_name") or "").strip()
+    return display or "Employee"
+
+
+def _stamp(now: datetime) -> str:
+    return now.strftime("%Y-%m-%d %H:%M:%S ET")
+
+
+def public_registration(row: dict | None, *, employee_name: str, blocked: bool = False) -> dict:
+    """Client-facing state. Omits subscription ids, tokens, and PINs."""
+    linked = bool(row) and row.get("status") == "active" and not blocked
+    provider = str((row or {}).get("provider_sync") or "missing")
+    enabled = linked and bool((row or {}).get("opted_in")) and provider == "confirmed"
+    return {
+        "ok": True,
+        "linked": linked,
+        "notifications_enabled": enabled,
+        "provider_sync": provider if row else "missing",
+        "employee_name": employee_name,
+        "status": "blocked" if blocked else (str(row.get("status")) if row else "absent"),
+        "receipt": "unconfirmed",
+    }
+
+
+def retain_devices_on_pin_change(rows: list[dict] | None = None) -> list[dict]:
+    """A new PIN does not revoke a phone the employee already registered."""
+    return list(rows or [])
+
+
+def apply_revoke(row: dict, *, reason: str, relink_blocked: bool, now: datetime, actor_user_id: int | None) -> dict:
+    if row.get("status") == "revoked" and row.get("revocation_reason") == reason:
+        return row
+    updated = dict(row)
+    updated["status"] = "revoked"
+    updated["opted_in"] = 0
+    updated["relink_blocked"] = 1 if relink_blocked or reason in _BLOCKING_REASONS else 0
+    updated["revoked_at"] = now
+    updated["revocation_reason"] = reason[:64]
+    updated["updated_at"] = now
+    updated["_event"] = {
+        "organization_id": row["organization_id"],
+        "user_id": row["user_id"],
+        "subscription_id": row["subscription_id"],
+        "action": "revoked",
+        "reason": reason[:64],
+        "actor_user_id": actor_user_id,
+        "created_at": now,
+    }
+    return updated
+
+
+def apply_registration(existing: dict | None, command: dict) -> dict:
+    """Decide the next row for one subscription. Does not write."""
+    source = command["source"]
+    now = command["now"]
+    if existing and int(existing.get("relink_blocked") or 0) and existing.get("status") == "revoked":
+        return {"row": existing, "event": None, "created": False, "blocked": True}
+    if (
+        existing
+        and existing.get("status") == "revoked"
+        and existing.get("revocation_reason") in _BLOCKING_REASONS
+    ):
+        return {"row": existing, "event": None, "created": False, "blocked": True}
+
+    same_account = (
+        existing is not None
+        and int(existing["organization_id"]) == int(command["organization_id"])
+        and int(existing["user_id"]) == int(command["user_id"])
+    )
+    if existing and not same_account and source == "check":
+        return {"row": None, "event": None, "created": False, "blocked": False}
+    if existing and same_account and existing.get("status") == "revoked" and source == "check":
+        return {"row": existing, "event": None, "created": False, "blocked": False}
+    if not existing and source == "check":
+        return {"row": None, "event": None, "created": False, "blocked": False}
+
+    created = existing is None
+    reassigned = existing is not None and not same_account
+    row = dict(existing or {})
+    if created:
+        row = {
+            "id": None,
+            "registered_at": now,
+            "created_at": now,
+        }
+    row.update(
+        {
+            "organization_id": int(command["organization_id"]),
+            "user_id": int(command["user_id"]),
+            "external_id": command["external_id"],
+            "subscription_id": command["subscription_id"],
+            "installation_id": command.get("installation_id"),
+            "platform": command["platform"],
+            "permission_state": command.get("permission"),
+            "opted_in": 1 if command.get("opted_in") else 0,
+            "provider_sync": command["provider_sync"],
+            "status": "active",
+            "relink_blocked": 0,
+            "last_verified_at": now,
+            "revoked_at": None,
+            "revocation_reason": None,
+            "updated_at": now,
+        }
+    )
+    if created and "registered_at" not in row:
+        row["registered_at"] = now
+    action = "linked" if created else ("reassigned" if reassigned else "verified")
+    event = {
+        "organization_id": row["organization_id"],
+        "user_id": row["user_id"],
+        "subscription_id": row["subscription_id"],
+        "action": action,
+        "reason": None,
+        "actor_user_id": command["user_id"],
+        "created_at": now,
+    }
+    return {"row": row, "event": event, "created": created, "blocked": False}
+
+
+def summarize_devices(rows: list[dict]) -> list[dict]:
+    """One line per employee. No subscription ids or tokens."""
+    grouped: dict[int, dict] = {}
+    for row in rows:
+        uid = int(row["user_id"])
+        bucket = grouped.get(uid)
+        if bucket is None:
+            bucket = {
+                "user_id": uid,
+                "employee_name": employee_label(row),
+                "active_devices": 0,
+                "platforms": [],
+                "last_verified_at": None,
+                "eligible": False,
+                "devices": [],
+            }
+            grouped[uid] = bucket
+        status = str(row.get("status") or "")
+        active = status == "active" and bool(row.get("opted_in")) and int(row.get("user_active") or 1) == 1
+        if status == "active":
+            bucket["active_devices"] += 1
+        if active:
+            bucket["eligible"] = True
+        platform = str(row.get("platform") or "web")
+        if platform not in bucket["platforms"]:
+            bucket["platforms"].append(platform)
+        verified = row.get("last_verified_at")
+        if verified is not None and (bucket["last_verified_at"] is None or str(verified) > str(bucket["last_verified_at"])):
+            bucket["last_verified_at"] = verified if isinstance(verified, str) else _stamp(verified)
+        bucket["devices"].append(
+            {
+                "id": row.get("id"),
+                "platform": platform,
+                "status": status,
+                "opted_in": bool(row.get("opted_in")),
+                "last_verified_at": verified if isinstance(verified, str) else (_stamp(verified) if verified else None),
+                "revocation_reason": row.get("revocation_reason"),
+            }
+        )
+    result = []
+    for bucket in grouped.values():
+        if not bucket["eligible"]:
+            bucket["active_devices"] = sum(1 for device in bucket["devices"] if device["status"] == "active")
+        result.append(bucket)
+    result.sort(key=lambda item: item["employee_name"].lower())
+    return result
+
+
+class MemoryDeviceStore:
+    """Test double. Production uses CursorDeviceStore, which reads MySQL."""
+
+    def __init__(self):
+        self.rows: dict[str, dict] = {}
+        self.events: list[dict] = []
+        self._next = 1
+
+    def get_by_subscription(self, subscription_id: str) -> dict | None:
+        row = self.rows.get(subscription_id)
+        return dict(row) if row else None
+
+    def get_by_id(self, registration_id: int) -> dict | None:
+        for row in self.rows.values():
+            if int(row.get("id") or 0) == int(registration_id):
+                return dict(row)
+        return None
+
+    def insert(self, row: dict) -> dict:
+        saved = dict(row)
+        saved["id"] = self._next
+        self._next += 1
+        self.rows[saved["subscription_id"]] = saved
+        return dict(saved)
+
+    def update(self, row: dict) -> dict:
+        saved = dict(row)
+        self.rows[saved["subscription_id"]] = saved
+        return dict(saved)
+
+    def add_event(self, event: dict) -> None:
+        self.events.append(dict(event))
+
+    def list_for_user(self, organization_id: int, user_id: int) -> list[dict]:
+        return [
+            dict(row)
+            for row in self.rows.values()
+            if int(row["organization_id"]) == int(organization_id) and int(row["user_id"]) == int(user_id)
+        ]
+
+    def list_for_organization(self, organization_id: int) -> list[dict]:
+        return [dict(row) for row in self.rows.values() if int(row["organization_id"]) == int(organization_id)]
+
+    def active_subscription_ids(self, organization_id: int, user_id: int, *, user_active: bool = True) -> list[str]:
+        if not user_active:
+            return []
+        return [
+            row["subscription_id"]
+            for row in self.rows.values()
+            if int(row["organization_id"]) == int(organization_id)
+            and int(row["user_id"]) == int(user_id)
+            and row.get("status") == "active"
+            and bool(row.get("opted_in"))
+        ]
+
+
+class CursorDeviceStore:
+    def __init__(self, cursor):
+        self.cursor = cursor
+
+    def get_by_subscription(self, subscription_id: str) -> dict | None:
+        self.cursor.execute(
+            "SELECT * FROM push_device_registrations WHERE subscription_id=%s LIMIT 1",
+            (subscription_id,),
+        )
+        return self.cursor.fetchone()
+
+    def get_by_id(self, registration_id: int) -> dict | None:
+        self.cursor.execute(
+            "SELECT * FROM push_device_registrations WHERE id=%s LIMIT 1",
+            (int(registration_id),),
+        )
+        return self.cursor.fetchone()
+
+    def insert(self, row: dict) -> dict:
+        self.cursor.execute(
+            """
+            INSERT INTO push_device_registrations (
+              organization_id, user_id, external_id, subscription_id, installation_id,
+              platform, permission_state, opted_in, provider_sync, status, relink_blocked,
+              registered_at, last_verified_at, revoked_at, revocation_reason, updated_at
+            ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+            """,
+            (
+                row["organization_id"],
+                row["user_id"],
+                row["external_id"],
+                row["subscription_id"],
+                row.get("installation_id"),
+                row["platform"],
+                row.get("permission_state"),
+                1 if row.get("opted_in") else 0,
+                row["provider_sync"],
+                row["status"],
+                1 if row.get("relink_blocked") else 0,
+                row["registered_at"],
+                row["last_verified_at"],
+                row.get("revoked_at"),
+                row.get("revocation_reason"),
+                row.get("updated_at"),
+            ),
+        )
+        saved = dict(row)
+        saved["id"] = getattr(self.cursor, "lastrowid", None)
+        return saved
+
+    def update(self, row: dict) -> dict:
+        self.cursor.execute(
+            """
+            UPDATE push_device_registrations
+            SET organization_id=%s, user_id=%s, external_id=%s, installation_id=%s,
+                platform=%s, permission_state=%s, opted_in=%s, provider_sync=%s,
+                status=%s, relink_blocked=%s, last_verified_at=%s, revoked_at=%s,
+                revocation_reason=%s, updated_at=%s
+            WHERE id=%s
+            """,
+            (
+                row["organization_id"],
+                row["user_id"],
+                row["external_id"],
+                row.get("installation_id"),
+                row["platform"],
+                row.get("permission_state"),
+                1 if row.get("opted_in") else 0,
+                row["provider_sync"],
+                row["status"],
+                1 if row.get("relink_blocked") else 0,
+                row["last_verified_at"],
+                row.get("revoked_at"),
+                row.get("revocation_reason"),
+                row.get("updated_at"),
+                row["id"],
+            ),
+        )
+        return row
+
+    def add_event(self, event: dict) -> None:
+        self.cursor.execute(
+            """
+            INSERT INTO push_device_registration_events (
+              organization_id, user_id, subscription_id, action, reason, actor_user_id, created_at
+            ) VALUES (%s,%s,%s,%s,%s,%s,%s)
+            """,
+            (
+                event["organization_id"],
+                event.get("user_id"),
+                event["subscription_id"],
+                event["action"],
+                event.get("reason"),
+                event.get("actor_user_id"),
+                event["created_at"],
+            ),
+        )
+
+    def list_for_user(self, organization_id: int, user_id: int) -> list[dict]:
+        self.cursor.execute(
+            """
+            SELECT * FROM push_device_registrations
+            WHERE organization_id=%s AND user_id=%s
+            """,
+            (int(organization_id), int(user_id)),
+        )
+        return list(self.cursor.fetchall() or [])
+
+    def list_for_organization(self, organization_id: int) -> list[dict]:
+        from backend.ta_helpers import table_exists
+
+        payroll = table_exists(self.cursor, "payroll_profiles")
+        name_sql = (
+            "pp.first_name, pp.last_name, u.display_name, COALESCE(u.active, 1) AS user_active"
+            if payroll
+            else "NULL AS first_name, NULL AS last_name, u.display_name, COALESCE(u.active, 1) AS user_active"
+        )
+        join = "LEFT JOIN payroll_profiles pp ON pp.user_id = r.user_id" if payroll else ""
+        self.cursor.execute(
+            f"""
+            SELECT r.id, r.organization_id, r.user_id, r.platform, r.status, r.opted_in,
+                   r.last_verified_at, r.revocation_reason, {name_sql}
+            FROM push_device_registrations r
+            JOIN users u ON u.id = r.user_id AND u.organization_id = r.organization_id
+            {join}
+            WHERE r.organization_id=%s
+            """,
+            (int(organization_id),),
+        )
+        return list(self.cursor.fetchall() or [])
+
+    def active_subscription_ids(self, organization_id: int, user_id: int, *, user_active: bool = True) -> list[str]:
+        if not user_active:
+            return []
+        self.cursor.execute(
+            """
+            SELECT r.subscription_id
+            FROM push_device_registrations r
+            JOIN users u ON u.id = r.user_id AND u.organization_id = r.organization_id
+            WHERE r.organization_id=%s AND r.user_id=%s
+              AND r.status='active' AND r.opted_in=1
+              AND COALESCE(u.active, 1)=1
+            """,
+            (int(organization_id), int(user_id)),
+        )
+        return [str(row["subscription_id"]) for row in (self.cursor.fetchall() or []) if row.get("subscription_id")]
+
+
+def _write(store, decision: dict) -> dict:
+    row = decision.get("row")
+    if decision.get("created") and row is not None:
+        row = store.insert(row)
+        decision["row"] = row
+    elif row is not None and decision.get("event") is not None:
+        row = store.update(row)
+        decision["row"] = row
+    event = decision.get("event")
+    if event and "_event" not in (row or {}):
+        store.add_event(event)
+    extra = (row or {}).pop("_event", None) if row is not None else None
+    if extra:
+        store.add_event(extra)
+    return decision
+
+
+def register_device(store, command: dict, *, employee_name: str) -> dict:
+    if command.get("employee_active") is False:
+        view = public_registration(None, employee_name=employee_name)
+        view["status"] = "inactive"
+        return view
+    subscription_id = require_uuid(command.get("subscription_id"), field="subscription")
+    installation = command.get("installation_id")
+    if installation:
+        installation = require_uuid(installation, field="installation")
+    provider = command.get("provider_sync") or "unavailable"
+    if provider == "mismatch":
+        view = public_registration(None, employee_name=employee_name)
+        view["provider_sync"] = "mismatch"
+        return view
+    if provider == "missing":
+        existing = store.get_by_subscription(subscription_id)
+        if (
+            existing
+            and int(existing["organization_id"]) == int(command["organization_id"])
+            and int(existing["user_id"]) == int(command["user_id"])
+            and existing.get("status") == "active"
+        ):
+            revoke_device(
+                store,
+                existing,
+                reason="stale_subscription",
+                relink_blocked=False,
+                now=command["now"],
+                actor_user_id=command["user_id"],
+            )
+        view = public_registration(None, employee_name=employee_name)
+        view["provider_sync"] = "missing"
+        return view
+    if provider == "unconfirmed":
+        existing = store.get_by_subscription(subscription_id)
+        if existing and (
+            int(existing["organization_id"]) != int(command["organization_id"])
+            or int(existing["user_id"]) != int(command["user_id"])
+        ):
+            return public_registration(None, employee_name=employee_name)
+    prepared = dict(command)
+    prepared["subscription_id"] = subscription_id
+    prepared["installation_id"] = installation
+    prepared["platform"] = normalize_platform(command.get("platform"))
+    prepared["external_id"] = external_user_id(command["organization_id"], command["user_id"])
+    if installation and command.get("source") != "check":
+        for prior in store.list_for_user(command["organization_id"], command["user_id"]):
+            if (
+                prior.get("installation_id") == installation
+                and prior.get("subscription_id") != subscription_id
+                and prior.get("status") == "active"
+            ):
+                revoke_device(
+                    store,
+                    prior,
+                    reason="subscription_replaced",
+                    relink_blocked=False,
+                    now=command["now"],
+                    actor_user_id=command["user_id"],
+                )
+    existing = store.get_by_subscription(subscription_id)
+    decision = apply_registration(existing, prepared)
+    if decision.get("blocked"):
+        view = public_registration(decision.get("row"), employee_name=employee_name, blocked=True)
+        return view
+    if decision.get("event") or decision.get("created"):
+        _write(store, decision)
+    return public_registration(decision.get("row"), employee_name=employee_name)
+
+
+def revoke_device(store, row: dict, *, reason: str, relink_blocked: bool, now: datetime, actor_user_id: int | None) -> dict:
+    revoked = apply_revoke(row, reason=reason, relink_blocked=relink_blocked, now=now, actor_user_id=actor_user_id)
+    event = revoked.pop("_event", None)
+    if not event:
+        return revoked
+    store.update(revoked)
+    store.add_event(event)
+    return revoked
+
+
+def allow_device_reconnect(store, row: dict, *, now: datetime, actor_user_id: int | None) -> dict:
+    """Clear an administrative block. The device stays revoked until the employee reconnects."""
+    updated = dict(row)
+    updated["relink_blocked"] = 0
+    if updated.get("revocation_reason") in _BLOCKING_REASONS:
+        updated["revocation_reason"] = "reconnect_allowed"
+    updated["updated_at"] = now
+    store.update(updated)
+    store.add_event(
+        {
+            "organization_id": updated["organization_id"],
+            "user_id": updated.get("user_id"),
+            "subscription_id": updated["subscription_id"],
+            "action": "reconnect_allowed",
+            "reason": "reconnect_allowed",
+            "actor_user_id": actor_user_id,
+            "created_at": now,
+        }
+    )
+    return updated
+
+
+def revoke_user_devices(store, *, organization_id: int, user_id: int, reason: str, relink_blocked: bool, now: datetime, actor_user_id: int | None = None) -> int:
+    count = 0
+    for row in store.list_for_user(organization_id, user_id):
+        if row.get("status") != "active":
+            continue
+        revoke_device(
+            store,
+            row,
+            reason=reason,
+            relink_blocked=relink_blocked,
+            now=now,
+            actor_user_id=actor_user_id,
+        )
+        count += 1
+    return count
+
+
+def sync_push_devices_for_account_change(store, *, organization_id: int, user_id: int, changed: dict, now: datetime, actor_user_id: int | None = None) -> str:
+    """Password reset and deactivation revoke. A PIN change keeps the phones."""
+    closing = ("active" in changed and not changed.get("active")) or bool(changed.get("termination_date"))
+    if closing:
+        revoke_user_devices(
+            store,
+            organization_id=organization_id,
+            user_id=user_id,
+            reason="account_deactivated",
+            relink_blocked=False,
+            now=now,
+            actor_user_id=actor_user_id,
+        )
+        return "account_deactivated"
+    if changed.get("password"):
+        revoke_user_devices(
+            store,
+            organization_id=organization_id,
+            user_id=user_id,
+            reason="credential_reset",
+            relink_blocked=True,
+            now=now,
+            actor_user_id=actor_user_id,
+        )
+        return "credential_reset"
+    if "attendance_pin" in changed:
+        retain_devices_on_pin_change(store.list_for_user(organization_id, user_id))
+        return "pin_retained"
+    return "unchanged"
+
+
+def active_subscription_ids(cursor, organization_id: int, user_id: int) -> list[str]:
+    return CursorDeviceStore(cursor).active_subscription_ids(organization_id, user_id)
+
+
+def _employee_row(cursor, organization_id: int, user_id: int) -> dict | None:
+    from backend.ta_helpers import table_exists
+
+    if table_exists(cursor, "payroll_profiles"):
+        cursor.execute(
+            """
+            SELECT u.active, u.display_name, pp.first_name, pp.last_name
+            FROM users u
+            LEFT JOIN payroll_profiles pp ON pp.user_id = u.id
+            WHERE u.id=%s AND u.organization_id=%s
+            LIMIT 1
+            """,
+            (int(user_id), int(organization_id)),
+        )
+    else:
+        cursor.execute(
+            """
+            SELECT active, display_name, NULL AS first_name, NULL AS last_name
+            FROM users
+            WHERE id=%s AND organization_id=%s
+            LIMIT 1
+            """,
+            (int(user_id), int(organization_id)),
+        )
+    return cursor.fetchone()
+
+
+def handle_pin_push_action(conn, data: dict | None, *, action: str) -> tuple[dict, int]:
+    """PIN session required to link or unlink. Expiry returns 401 and leaves the row in place."""
+    from backend.employee_pin_hub import verify_hub_session_token
+    from backend.onesignal_client import external_user_id, lookup_subscription_identity
+    from backend.payroll_identity import eastern_now_naive
+    from backend.ta_helpers import table_exists
+
+    payload = data or {}
+    token = str(payload.get("hub_token") or "").strip()
+    if not token:
+        return {"ok": False, "error": "pin_required"}, 401
+    try:
+        claims = verify_hub_session_token(token)
+    except ValueError:
+        return {"ok": False, "error": "session_expired"}, 401
+    cursor = conn.cursor(dictionary=True)
+    try:
+        if not table_exists(cursor, "push_device_registrations"):
+            return {"ok": False, "error": "schema_missing", "migration": MIGRATION_FILE}, 503
+        org_id = int(claims["organization_id"])
+        user_id = int(claims["employee_id"])
+        person = _employee_row(cursor, org_id, user_id)
+        if not person or int(person.get("active") if person.get("active") is not None else 1) != 1:
+            return {"ok": False, "error": "inactive_employee"}, 403
+        name = employee_label(person)
+        store = CursorDeviceStore(cursor)
+        now = eastern_now_naive()
+        try:
+            subscription_id = require_uuid(payload.get("subscription_id"), field="subscription")
+        except PushDeviceError as exc:
+            return {"ok": False, "error": exc.code}, 400
+        if action == "unlink":
+            row = store.get_by_subscription(subscription_id)
+            if not row or int(row["organization_id"]) != org_id or int(row["user_id"]) != user_id:
+                return {"ok": False, "error": "not_found"}, 404
+            revoke_device(
+                store,
+                row,
+                reason="unlinked",
+                relink_blocked=False,
+                now=now,
+                actor_user_id=user_id,
+            )
+            view = public_registration(None, employee_name=name)
+            view["status"] = "revoked"
+            return view, 200
+        source = str(payload.get("source") or "pin_login")
+        if source not in ("pin_login", "reconnect", "check"):
+            source = "pin_login"
+        state, found_external = lookup_subscription_identity(subscription_id)
+        expected = external_user_id(org_id, user_id)
+        if state == "present" and found_external and found_external != expected:
+            provider = "mismatch"
+        elif state == "present" and found_external == expected:
+            provider = "confirmed"
+        elif state == "present":
+            provider = "unconfirmed"
+        elif state == "missing":
+            provider = "missing"
+        else:
+            provider = "unavailable"
+        try:
+            view = register_device(
+                store,
+                {
+                    "organization_id": org_id,
+                    "user_id": user_id,
+                    "subscription_id": subscription_id,
+                    "installation_id": payload.get("installation_id"),
+                    "platform": payload.get("platform"),
+                    "opted_in": bool(payload.get("opted_in")),
+                    "permission": str(payload.get("permission") or "")[:16] or None,
+                    "provider_sync": provider,
+                    "source": source,
+                    "now": now,
+                },
+                employee_name=name,
+            )
+        except PushDeviceError as exc:
+            return {"ok": False, "error": exc.code}, 400
+        return view, 200
+    finally:
+        cursor.close()
+
+
+def sync_account_change(cursor, *, organization_id: int, user_id: int, changed: dict) -> str:
+    from backend.payroll_identity import eastern_now_naive
+    from backend.ta_helpers import table_exists
+
+    if not table_exists(cursor, "push_device_registrations"):
+        return "schema_missing"
+    return sync_push_devices_for_account_change(
+        CursorDeviceStore(cursor),
+        organization_id=int(organization_id),
+        user_id=int(user_id),
+        changed=changed or {},
+        now=eastern_now_naive(),
+    )

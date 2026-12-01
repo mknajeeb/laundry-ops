@@ -61,7 +61,13 @@ import { SUPERVISOR_PORTAL_PILOT } from "../supervisor/pilotAccess";
 import { applyAppIconFromOrganizationLogo } from "../utils/appIcon";
 import { applyAttendancePwaManifest } from "../utils/attendancePwaManifest";
 import { saveMtlPinSession } from "../utils/maintenanceTaskListHelpers";
-import { applyPinPushAssociation } from "../onesignalUser";
+import { registerPinPushDevice, unlinkPinPushDevice } from "../api";
+import {
+  applyPinPushAssociation,
+  registrationFromServer,
+  registrationSummary,
+  unlinkPushSubscription,
+} from "../onesignalUser";
 import { safePinIssuesPath } from "../opsMobile/pinIssuesDeepLink";
 import {
   clearPinHubAppSession,
@@ -167,7 +173,8 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
   const [loading, setLoading] = useState(false);
   const [featureLoading, setFeatureLoading] = useState("");
   const [error, setError] = useState("");
-  const [phonePush, setPhonePush] = useState("");
+  const [phonePush, setPhonePush] = useState(null);
+  const [phonePushChecking, setPhonePushChecking] = useState(false);
   const phonePushRequest = useRef(0);
   const [branding, setBranding] = useState(null);
   const [breakConfirmOpen, setBreakConfirmOpen] = useState(false);
@@ -285,6 +292,52 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
     };
   }, [slug]);
 
+  const refreshPhonePush = useCallback((body, source = "pin_login") => {
+    const pushRequest = phonePushRequest.current + 1;
+    phonePushRequest.current = pushRequest;
+    setPhonePush(null);
+    setPhonePushChecking(true);
+    applyPinPushAssociation(body).then(async (local) => {
+      if (phonePushRequest.current !== pushRequest) return;
+      const sync = local && typeof local === "object" ? local.sync : null;
+      const token = body?.token || body?.hub_token;
+      if (!sync || !token) {
+        setPhonePush(local && typeof local === "object" ? local : null);
+        setPhonePushChecking(false);
+        return;
+      }
+      try {
+        const res = await registerPinPushDevice({ hub_token: token, source, ...sync });
+        if (phonePushRequest.current !== pushRequest) return;
+        if (!res || res.status >= 400) {
+          setPhonePush({
+            status: "unknown",
+            linked: false,
+            notificationsOn: false,
+            provider: "unavailable",
+            localOptedIn: local?.notificationsOn === true,
+            employeeName: body?.employee_name || "",
+            sync,
+          });
+          return;
+        }
+        setPhonePush(registrationFromServer(res?.data, local));
+      } catch {
+        if (phonePushRequest.current !== pushRequest) return;
+        setPhonePush({
+          status: "unknown",
+          linked: false,
+          notificationsOn: false,
+          provider: "unavailable",
+          localOptedIn: local?.notificationsOn === true,
+          employeeName: body?.employee_name || "",
+        });
+      } finally {
+        if (phonePushRequest.current === pushRequest) setPhonePushChecking(false);
+      }
+    });
+  }, []);
+
   const applyHubBody = useCallback(
     (body, cleanPin) => {
       const attendance = body.attendance || null;
@@ -306,19 +359,13 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
       };
       savePinHubSession(sess);
       setHub(sess);
-      setPhonePush("");
-      const pushRequest = phonePushRequest.current + 1;
-      phonePushRequest.current = pushRequest;
-      applyPinPushAssociation(body).then((status) => {
-        if (phonePushRequest.current !== pushRequest) return;
-        if (status === "registered" || status === "not_registered") setPhonePush(status);
-      });
+      refreshPhonePush(body);
       // Server-authoritative: open shift_breaks → Break Mode, not the normal launcher.
       setPhase(onBreak ? "break" : "menu");
       setPin("");
       prevPinLenRef.current = 0;
     },
-    [slug],
+    [slug, refreshPhonePush],
   );
 
   const openHubFromPin = useCallback(
@@ -411,15 +458,80 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
     prevPinLenRef.current = 0;
   };
 
+  const phoneEmployeeName =
+    String(phonePush?.employeeName || hub?.employee_name || hub?.employee_first_name || "").trim() ||
+    t("mobileOps.phoneThisPerson");
+  const phoneSummary = phonePushChecking
+    ? { tone: "warn", key: "mobileOps.phoneChecking", name: phoneEmployeeName }
+    : phonePush?.status === "unknown"
+      ? { tone: "warn", key: "mobileOps.phoneUnknown", name: phoneEmployeeName }
+      : registrationSummary(
+          {
+            linked: phonePush?.linked === true,
+            provider: phonePush?.provider,
+            localOptedIn: phonePush?.localOptedIn === true || phonePush?.notificationsOn === true,
+          },
+          phoneEmployeeName,
+        );
+
+  const pushIdentity = () => ({
+    employee_id: hub?.employee_id,
+    organization_id: hub?.organization_id,
+    token: hub?.token,
+    employee_name: phoneEmployeeName,
+  });
+
+  const reconnectPhonePush = () => {
+    if (!hub?.employee_id || !hub?.organization_id || phonePushChecking) return;
+    refreshPhonePush(pushIdentity(), "reconnect");
+  };
+
+  const checkPhonePush = () => {
+    if (!hub?.employee_id || !hub?.organization_id || phonePushChecking) return;
+    refreshPhonePush(pushIdentity(), "check");
+  };
+
+  const unlinkPhonePush = async () => {
+    if (!hub?.token || !hub?.employee_id || phonePushChecking) return;
+    setPhonePushChecking(true);
+    try {
+      const local = await applyPinPushAssociation(pushIdentity());
+      const subscriptionId = local?.sync?.subscription_id;
+      if (subscriptionId) {
+        await unlinkPinPushDevice({ hub_token: hub.token, subscription_id: subscriptionId });
+      }
+      await unlinkPushSubscription();
+      setPhonePush({
+        status: "ready",
+        linked: false,
+        notificationsOn: false,
+        provider: "missing",
+        employeeName: phoneEmployeeName,
+        localOptedIn: false,
+        receipt: "unconfirmed",
+        sync: null,
+      });
+    } catch {
+      setPhonePush({
+        status: "unknown",
+        linked: phonePush?.linked === true,
+        provider: "unavailable",
+        localOptedIn: phonePush?.localOptedIn === true,
+        employeeName: phoneEmployeeName,
+      });
+    } finally {
+      setPhonePushChecking(false);
+    }
+  };
+
   const lockSession = () => {
-    // Clears PIN hub unlock only — does not call punch APIs or change shift data.
-    // The signed-in person's push association stays so alerts still arrive after Lock.
-    // A different PIN replaces it. Explicit sign-out is what removes it.
+    // Lock clears the open menu. The device registration stays with this employee.
     clearPinHubSession();
     clearPinHubAppSession();
     setHub(null);
     phonePushRequest.current += 1;
-    setPhonePush("");
+    setPhonePush(null);
+    setPhonePushChecking(false);
     setPhase("pin");
     setPin("");
     setError("");
@@ -820,16 +932,26 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
             </Alert>
           ) : null}
 
-          {phase === "menu" && phonePush ? (
-            <Typography
-              data-testid="phone-push-status"
-              sx={{ textAlign: "center", fontSize: "0.875rem", fontWeight: 700 }}
-              color={phonePush === "registered" ? "success.main" : "warning.main"}
-            >
-              {phonePush === "registered"
-                ? t("mobileOps.phoneRegistered")
-                : t("mobileOps.phoneNotRegistered")}
-            </Typography>
+          {phase === "menu" && (phonePushChecking || phonePush?.status === "unknown" || phonePush?.status === "ready" || phonePush?.status === "blocked") ? (
+            <Stack spacing={0.5} alignItems="center" data-testid="phone-push-status">
+              <Typography
+                sx={{ textAlign: "center", fontSize: "0.875rem", fontWeight: 700 }}
+                color={phoneSummary.tone === "ready" ? "success.main" : "warning.main"}
+              >
+                {t(phoneSummary.key, { name: phoneSummary.name })}
+              </Typography>
+              <Stack direction="row" spacing={0.5} flexWrap="wrap" justifyContent="center">
+                <Button size="small" variant="text" disabled={phonePushChecking || !hub?.employee_id} onClick={reconnectPhonePush}>
+                  {t("mobileOps.pushReconnect")}
+                </Button>
+                <Button size="small" variant="text" disabled={phonePushChecking || !hub?.employee_id} onClick={checkPhonePush}>
+                  {t("mobileOps.pushCheck")}
+                </Button>
+                <Button size="small" variant="text" color="warning" disabled={phonePushChecking || !hub?.token} onClick={unlinkPhonePush}>
+                  {t("mobileOps.pushUnlink")}
+                </Button>
+              </Stack>
+            </Stack>
           ) : null}
 
           {phase === "menu" && hub?.attendance?.clocked_in ? (

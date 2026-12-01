@@ -42,6 +42,38 @@ def _rest_key() -> str | None:
     return (os.getenv("ONESIGNAL_REST_API_KEY") or "").strip() or None
 
 
+def lookup_subscription_identity(subscription_id: str) -> tuple[str, str | None]:
+    """Return (present|missing|unavailable, external_id). Does not log the subscription id."""
+    app_id = _app_id()
+    key = _rest_key()
+    if not app_id or not key:
+        return "unavailable", None
+    url = f"https://api.onesignal.com/apps/{app_id}/subscriptions/{subscription_id}"
+    req = urllib.request.Request(
+        url,
+        method="GET",
+        headers={"Authorization": f"Key {key}", "Accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            body = resp.read().decode("utf-8", errors="replace")
+        parsed = json.loads(body) if body else {}
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return "missing", None
+        return "unavailable", None
+    except Exception:
+        return "unavailable", None
+    if not isinstance(parsed, dict):
+        return "unavailable", None
+    identity = parsed.get("identity") if isinstance(parsed.get("identity"), dict) else {}
+    external = identity.get("external_id") or parsed.get("external_id")
+    if not external and isinstance(parsed.get("aliases"), dict):
+        external = parsed["aliases"].get("external_id")
+    text = str(external or "").strip()
+    return "present", text or None
+
+
 def onesignal_idempotency_uuid(raw: str | None) -> str | None:
     """OneSignal accepts only a UUID. A business key becomes a stable UUID5."""
     text = str(raw or "").strip()
@@ -141,7 +173,7 @@ def send_push_to_external_user_ids(
     if idem:
         payload["idempotency_key"] = idem
 
-    ok, err = _post_notification(payload, idempotency_key=idem)
+    ok, err, _note_id = _post_notification(payload, idempotency_key=idem)
     if ok:
         return ok, err
     # A rejected create (not an accepted notification with zero devices) can be retried
@@ -159,12 +191,51 @@ def send_push_to_external_user_ids(
             legacy["url"] = url
         if idem:
             legacy["idempotency_key"] = idem
-        return _post_notification(
+        ok, err, _note_id = _post_notification(
             legacy,
             endpoint=ONESIGNAL_NOTIFY_URL_V1,
             idempotency_key=idem,
         )
+        return ok, err
     return ok, err
+
+
+def send_push_to_subscription_ids(
+    subscription_ids: list[str],
+    title: str,
+    body: str,
+    *,
+    data: dict | None = None,
+    url: str | None = None,
+    idempotency_key: str | None = None,
+) -> tuple[bool, str | None, str | None]:
+    """Send to explicit OneSignal subscriptions. The id is provider acceptance, not device receipt."""
+    app_id = _app_id()
+    key = _rest_key()
+    if not app_id or not key:
+        return False, "ONESIGNAL_APP_ID or ONESIGNAL_REST_API_KEY not configured", None
+    ids = []
+    for item in subscription_ids[:2000]:
+        text = str(item or "").strip()
+        if text and text not in ids:
+            ids.append(text)
+    if not ids:
+        return False, "no_registered_device", None
+    payload: dict = {
+        "app_id": app_id,
+        "target_channel": "push",
+        "include_subscription_ids": ids,
+        "headings": {"en": title},
+        "contents": {"en": body},
+    }
+    if data:
+        payload["data"] = {k: v for k, v in data.items() if k != "user_id"}
+    if url:
+        payload["url"] = url
+    idem = onesignal_idempotency_uuid(idempotency_key)
+    if idem:
+        payload["idempotency_key"] = idem
+    return _post_notification(payload, idempotency_key=idem)
 
 
 def send_push_broadcast_subscribed(title: str, body: str, *, data: dict | None = None) -> tuple[bool, str | None]:
@@ -185,7 +256,8 @@ def send_push_broadcast_subscribed(title: str, body: str, *, data: dict | None =
     }
     if data:
         payload["data"] = data
-    return _post_notification(payload)
+    ok, err, _note_id = _post_notification(payload)
+    return ok, err
 
 
 def _post_notification(
@@ -210,15 +282,16 @@ def _post_notification(
             body = resp.read().decode("utf-8", errors="replace")
         parsed = json.loads(body) if body else {}
         ok, err = _classify_push_result(parsed if isinstance(parsed, dict) else None)
+        note_id = str((parsed or {}).get("id") or "").strip() or None
         if not ok:
             logger.warning("OneSignal push not delivered: %s", err)
         else:
             logger.info(
                 "OneSignal push accepted id=%s recipients=%s",
-                (parsed or {}).get("id"),
+                note_id,
                 (parsed or {}).get("recipients"),
             )
-        return ok, err
+        return ok, err, note_id
     except urllib.error.HTTPError as e:
         try:
             detail = e.read().decode("utf-8", errors="replace")
@@ -231,22 +304,24 @@ def _post_notification(
                 with urllib.request.urlopen(retry, timeout=30) as resp:
                     body = resp.read().decode("utf-8", errors="replace")
                 parsed = json.loads(body) if body else {}
-                return _classify_push_result(parsed if isinstance(parsed, dict) else None)
+                ok, err = _classify_push_result(parsed if isinstance(parsed, dict) else None)
+                note_id = str((parsed or {}).get("id") or "").strip() or None
+                return ok, err, note_id
             except urllib.error.HTTPError as retry_err:
                 try:
                     detail = retry_err.read().decode("utf-8", errors="replace")
                 except Exception:
                     detail = str(retry_err)
                 logger.warning("OneSignal HTTP %s: %s", retry_err.code, detail[:300])
-                return False, f"http_{retry_err.code}:{(detail or str(retry_err))[:400]}"
+                return False, f"http_{retry_err.code}:{(detail or str(retry_err))[:400]}", None
             except Exception as ex:
                 logger.warning("OneSignal request failed: %s", ex)
-                return False, str(ex)[:500]
+                return False, str(ex)[:500], None
         logger.warning("OneSignal HTTP %s: %s", e.code, detail[:300])
-        return False, f"http_{e.code}:{(detail or str(e))[:400]}"
+        return False, f"http_{e.code}:{(detail or str(e))[:400]}", None
     except Exception as ex:
         logger.warning("OneSignal request failed: %s", ex)
-        return False, str(ex)[:500]
+        return False, str(ex)[:500], None
 
 
 _geofence_lock = threading.Lock()
