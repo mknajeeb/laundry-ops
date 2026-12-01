@@ -29,13 +29,21 @@ _LEAK_MARKERS = (
 
 
 class _ExhaustedPool:
+    pool_size = 8
+
     def __init__(self) -> None:
         self.attempts = 0
         self.returned = 0
 
-    def get_connection(self):
+    def acquire(self):
         self.attempts += 1
         raise mysql_errors.PoolError("Failed getting connection; pool exhausted")
+
+    def note_checkout_failure(self):
+        return None
+
+    def snapshot(self):
+        return {"available": 0, "checked_out": self.pool_size}
 
 
 def _client():
@@ -107,7 +115,9 @@ def test_health_live_ignores_exhausted_pool(monkeypatch):
     pool = _exhaust(monkeypatch)
     resp = _client().get("/health/live")
     assert resp.status_code == 200
-    assert resp.get_json()["status"] == "alive"
+    body = resp.get_json()
+    assert body["status"] == "alive"
+    assert body["database_checked"] is False
     assert pool.attempts == 0
 
 

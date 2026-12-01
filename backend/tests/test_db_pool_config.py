@@ -69,49 +69,45 @@ def test_resolve_pool_acquire_timeout_independent_of_connect(monkeypatch):
     assert db.resolve_pool_acquire_timeout_sec() == db._DEFAULT_POOL_ACQUIRE_TIMEOUT_SEC
 
 
-def test_failed_reconnect_puts_the_socket_back(monkeypatch):
-    """A stale socket that fails reconnect must not disappear from the pool."""
-    import queue
+def test_failed_reconnect_frees_the_slot(monkeypatch):
+    """A stale socket that cannot be replaced must not stay checked out."""
 
     class _Stale:
         def is_connected(self):
             return False
 
-        def config(self, **_kwargs):
-            return None
-
-        def reconnect(self):
-            raise mysql_errors.OperationalError("MySQL server has gone away")
-
         def disconnect(self):
             return None
 
-    stale = _Stale()
-    holder = queue.Queue(maxsize=1)
-    holder.put(stale)
+    class _Down:
+        def __call__(self):
+            raise mysql_errors.OperationalError("MySQL server has gone away")
 
-    class _Pool:
-        _config_version = 1
-        _cnx_config = {}
-
-        def __init__(self):
-            self._cnx_queue = holder
-
-        def _queue_connection(self, cnx):
-            self._cnx_queue.put(cnx, block=False)
-
+    pool = db.SlotPool(1, opener=_Down())
+    pool._slots[0].connection = _Stale()
     monkeypatch.setenv("MYSQL_POOL_ACQUIRE_TIMEOUT", "0")
-    monkeypatch.setattr(db, "_ensure_pool", lambda: _Pool())
+    monkeypatch.setattr(db, "_ensure_pool", lambda: pool)
     with pytest.raises(db.DatabasePoolBusy):
         db.get_db()
-    assert holder.qsize() == 1
-    assert holder.get(block=False) is stale
+    snap = pool.snapshot()
+    assert snap["checked_out"] == 0
+    assert snap["available"] == 1
+    assert snap["open_connections"] == 0
+    assert snap["reconnect_failures"] >= 1
 
 
 def test_get_db_logs_and_raises_safe_pool_busy(monkeypatch, caplog):
     class _BoomPool:
-        def get_connection(self):
+        pool_size = 8
+
+        def acquire(self):
             raise mysql_errors.PoolError("Failed getting connection; pool exhausted")
+
+        def note_checkout_failure(self):
+            return None
+
+        def snapshot(self):
+            return {"available": 0, "checked_out": 8}
 
     monkeypatch.setenv("MYSQL_POOL_ACQUIRE_TIMEOUT", "0")
     monkeypatch.setattr(db, "_ensure_pool", lambda: _BoomPool())
@@ -129,11 +125,19 @@ def test_get_db_waits_for_pooled_connection_then_succeeds(monkeypatch):
     calls = {"n": 0}
 
     class _FlakyPool:
-        def get_connection(self):
+        pool_size = 8
+
+        def acquire(self):
             calls["n"] += 1
             if calls["n"] == 1:
                 raise mysql_errors.PoolError("Failed getting connection; pool exhausted")
             return "conn-ok"
+
+        def note_checkout_failure(self):
+            return None
+
+        def snapshot(self):
+            return {"available": 0, "checked_out": 1}
 
     monkeypatch.setenv("MYSQL_POOL_ACQUIRE_TIMEOUT", "1")
     monkeypatch.setattr(db, "_ensure_pool", lambda: _FlakyPool())
@@ -144,8 +148,16 @@ def test_get_db_waits_for_pooled_connection_then_succeeds(monkeypatch):
 
 def test_get_db_acquire_wait_is_bounded(monkeypatch):
     class _BoomPool:
-        def get_connection(self):
+        pool_size = 8
+
+        def acquire(self):
             raise mysql_errors.PoolError("Failed getting connection; pool exhausted")
+
+        def note_checkout_failure(self):
+            return None
+
+        def snapshot(self):
+            return {"available": 0, "checked_out": 8}
 
     clock = {"now": 1000.0}
 

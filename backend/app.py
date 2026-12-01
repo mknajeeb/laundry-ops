@@ -38,7 +38,7 @@ except Exception:
 
 from etl.transform_orders import transform_orders
 
-from backend.db import DATABASE_BUSY_MESSAGE, DatabasePoolBusy, get_db
+from backend.db import DATABASE_BUSY_MESSAGE, DatabasePoolBusy, get_db, pool_config_snapshot
 from backend.attendance_pin_punch import (
     get_request_ip,
     list_organizations_for_attendance,
@@ -166,8 +166,12 @@ def health_live():
     Always returns HTTP 200 when this worker can accept the request.
     Does **not** touch MySQL and does **not** evaluate release revision stamps,
     so deploy stamp skew or database degradation cannot create a restart loop.
+
+    ``database_checked`` is false on purpose. A 200 here is not proof that
+    login, PIN, payroll, or any other database route can get a connection.
+    Use ``/health/db`` for that.
     """
-    return jsonify({"status": "alive"}), 200
+    return jsonify({"status": "alive", "database_checked": False}), 200
 
 
 def _pool_busy_operation(path: str) -> str:
@@ -192,10 +196,16 @@ def _pool_busy_operation(path: str) -> str:
 def handle_database_pool_busy(_exc: DatabasePoolBusy):
     """Pool checkout timed out. Body names the operation; driver details stay in the log."""
     operation = _pool_busy_operation(request.path)
+    snap = pool_config_snapshot()
     app.logger.error(
-        "database_pool_busy method=%s path=%s",
+        "database_pool_busy method=%s path=%s available=%s checked_out=%s pool_size=%s checkout_failures=%s reconnect_failures=%s",
         request.method,
         str(request.path or "").split("?", 1)[0],
+        snap.get("available"),
+        snap.get("checked_out"),
+        snap.get("pool_size"),
+        snap.get("checkout_failures"),
+        snap.get("reconnect_failures"),
     )
     return jsonify(
         {
@@ -10891,7 +10901,7 @@ def health_db():
         cursor = conn.cursor()
         cursor.execute("SELECT 1")
         cursor.fetchone()
-        return jsonify({"ok": True})
+        return jsonify({"ok": True, "pool": pool_config_snapshot()})
     except DatabasePoolBusy:
         raise
     except Exception as e:
