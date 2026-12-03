@@ -212,7 +212,12 @@ describe("PIN Lock keeps the notification association", () => {
       subscriptionId: "sub-1",
       permission: "granted",
       optedIn: false,
-    })).toEqual({ status: "permission", reason: "opted_out" });
+    })).toEqual({ status: "opted_out", reason: "opted_out" });
+    expect(describePushReadiness({
+      subscriptionId: "sub-1",
+      permission: "default",
+      optedIn: false,
+    })).toEqual({ status: "permission", reason: "permission_required" });
     expect(compactPushStatus(
       { status: "ready", linked: true, provider: "confirmed", localOptedIn: true },
       "Super",
@@ -224,7 +229,11 @@ describe("PIN Lock keeps the notification association", () => {
       "Super Admin",
     ).key).toBe("mobileOps.pushNotLinked");
     expect(registrationSummary(
-      { status: "ready", linked: true, provider: "invalid", localOptedIn: true },
+      { status: "ready", linked: true, provider: "invalid", localOptedIn: false },
+      "Sarah Kamran",
+    ).key).toBe("mobileOps.pushOptedOut");
+    expect(registrationSummary(
+      { status: "permission" },
       "Sarah Kamran",
     ).key).toBe("mobileOps.pushPermissionRequired");
     expect(registrationSummary(

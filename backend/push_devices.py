@@ -202,6 +202,36 @@ def apply_registration(existing: dict | None, command: dict) -> dict:
     }
 
 
+def classify_registration(row: dict | None) -> dict:
+    """Separate a saved phone from assignment and from delivery.
+
+    An active opted-in phone stays eligible when provider verification has not
+    completed. Opted out and missing permission need attention. Only a revoked
+    row is revoked, and a self-unlink is not an administrator block.
+    """
+    record = row or {}
+    status = str(record.get("status") or "")
+    reason = str(record.get("revocation_reason") or "")
+    blocked = int(record.get("relink_blocked") or 0) == 1
+    if status == "revoked" and (blocked or reason in _BLOCKING_REASONS or reason == "account_deactivated"):
+        return {"group": "revoked", "reason": "admin_revoked", "action": "allow_reconnect"}
+    if status == "revoked":
+        return {"group": "revoked", "reason": reason or "unlinked", "action": "employee_reconnect"}
+    permission = str(record.get("permission_state") or record.get("permission") or "")
+    if not record.get("opted_in"):
+        if permission in ("denied", "default"):
+            return {"group": "attention", "reason": "permission_required", "action": "grant_permission"}
+        return {"group": "attention", "reason": "opted_out", "action": "reconnect"}
+    if permission in ("denied", "default"):
+        return {"group": "attention", "reason": "permission_required", "action": "grant_permission"}
+    provider = str(record.get("provider_sync") or "")
+    if provider == "invalid":
+        return {"group": "attention", "reason": "provider_invalid", "action": "reconnect"}
+    if provider == "unavailable":
+        return {"group": "eligible", "reason": "verification_pending", "action": "none"}
+    return {"group": "eligible", "reason": "ready", "action": "none"}
+
+
 def summarize_devices(rows: list[dict]) -> list[dict]:
     """One line per employee. No subscription ids or tokens."""
     grouped: dict[int, dict] = {}
@@ -220,10 +250,10 @@ def summarize_devices(rows: list[dict]) -> list[dict]:
             }
             grouped[uid] = bucket
         status = str(row.get("status") or "")
-        active = status == "active" and bool(row.get("opted_in")) and int(row.get("user_active") or 1) == 1
+        classified = classify_registration(row)
         if status == "active":
             bucket["active_devices"] += 1
-        if active:
+        if classified["group"] == "eligible" and int(row.get("user_active") or 1) == 1:
             bucket["eligible"] = True
         platform = str(row.get("platform") or "web")
         if platform not in bucket["platforms"]:
@@ -237,14 +267,27 @@ def summarize_devices(rows: list[dict]) -> list[dict]:
                 "platform": platform,
                 "status": status,
                 "opted_in": bool(row.get("opted_in")),
+                "provider_sync": row.get("provider_sync"),
+                "permission_state": row.get("permission_state") or row.get("permission"),
+                "group": classified["group"],
+                "reason": classified["reason"],
+                "action": classified["action"],
                 "last_verified_at": verified if isinstance(verified, str) else (_stamp(verified) if verified else None),
                 "revocation_reason": row.get("revocation_reason"),
             }
         )
     result = []
     for bucket in grouped.values():
-        if not bucket["eligible"]:
-            bucket["active_devices"] = sum(1 for device in bucket["devices"] if device["status"] == "active")
+        groups = {device.get("group") for device in bucket["devices"]}
+        if "eligible" in groups:
+            bucket["group"] = "eligible"
+        elif "attention" in groups:
+            bucket["group"] = "attention"
+        else:
+            bucket["group"] = "revoked"
+        bucket["verification_pending"] = any(
+            device.get("reason") == "verification_pending" for device in bucket["devices"]
+        )
         result.append(bucket)
     result.sort(key=lambda item: item["employee_name"].lower())
     return result
@@ -427,6 +470,7 @@ class CursorDeviceStore:
         self.cursor.execute(
             f"""
             SELECT r.id, r.organization_id, r.user_id, r.platform, r.status, r.opted_in,
+                   r.permission_state, r.provider_sync, r.relink_blocked,
                    r.last_verified_at, r.revocation_reason, {name_sql}
             FROM push_device_registrations r
             JOIN users u ON u.id = r.user_id AND u.organization_id = r.organization_id
@@ -875,10 +919,54 @@ def device_management_report(cursor, organization_id: int) -> dict:
     return {
         "persistent_device_routing_active": persistent_routing_is_active(cursor, organization_id),
         "eligible_employee_count": len(eligible),
+        "attention_employee_count": sum(1 for row in employees if row.get("group") == "attention"),
+        "revoked_employee_count": sum(1 for row in employees if row.get("group") == "revoked"),
         "registered_employee_count": len(employees),
         "missing_recipients": missing,
         "employees": employees,
+        "deliveries": recent_push_deliveries(cursor, organization_id),
     }
+
+
+def recent_push_deliveries(cursor, organization_id: int, limit: int = 8) -> list[dict]:
+    """Recent provider results. Acceptance is not proof the phone displayed it."""
+    from backend.ta_helpers import table_exists
+
+    if not table_exists(cursor, "notification_delivery_log"):
+        return []
+    cursor.execute(
+        """
+        SELECT l.created_at, l.event_key, l.user_id, l.channel, l.status
+        FROM notification_delivery_log l
+        WHERE l.organization_id=%s AND l.channel='push'
+        ORDER BY l.id DESC
+        LIMIT %s
+        """,
+        (int(organization_id), int(limit)),
+    )
+    rows = []
+    for row in cursor.fetchall() or []:
+        status = str(row.get("status") or "")
+        if status == "sent":
+            outcome = "accepted"
+        elif status in ("no_subscription", "no_subscribed_devices"):
+            outcome = "no_device"
+        else:
+            outcome = "failed"
+        created = row.get("created_at")
+        rows.append(
+            {
+                "created_at": created if isinstance(created, str) else (_stamp(created) if created else None),
+                "event_key": row.get("event_key"),
+                "user_id": row.get("user_id"),
+                "employee_name": employee_label(_employee_row(cursor, organization_id, int(row["user_id"])))
+                if row.get("user_id")
+                else "Employee",
+                "status": status,
+                "outcome": outcome,
+            }
+        )
+    return rows
 
 
 def _employee_row(cursor, organization_id: int, user_id: int) -> dict | None:

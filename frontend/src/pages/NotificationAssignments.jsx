@@ -22,12 +22,10 @@ import {
 import {
   allowNotificationDeviceReconnect,
   getNotificationDevices,
-  putNotificationDeviceRouting,
   getNotificationManagement,
   getNotificationManagementUsers,
   putNotificationManagementCategory,
   putNotificationManagementRouting,
-  revokeNotificationDevice,
 } from "../api";
 
 function compactName(value) {
@@ -54,9 +52,23 @@ export function deviceEmployeeLabel(employee) {
   const count = Number(employee.active_devices) || 0;
   const platforms = (employee.platforms || []).filter(Boolean).join(", ") || "none";
   const verified = employee.last_verified_at || "Never";
-  const eligibility = employee.eligible ? "Eligible" : "No eligible push subscription";
-  const status = employee.eligible ? "active" : "revoked";
+  const group = employee.group || (employee.eligible ? "eligible" : "attention");
+  const status = group === "eligible" ? "active" : group === "revoked" ? "revoked" : "needs attention";
+  const eligibility = group === "eligible"
+    ? "Eligible"
+    : group === "revoked"
+      ? "Revoked"
+      : "No eligible push subscription";
   return `${employee.employee_name} · ${count} ${count === 1 ? "device" : "devices"} · ${platforms} · ${verified} · ${status} · ${eligibility}`;
+}
+
+export function recipientReadiness(employee) {
+  if (!employee) return "No registered phone";
+  if (employee.eligible && employee.verification_pending) return "Phone registered · verification pending";
+  if (employee.eligible) return "Phone ready";
+  if (employee.group === "attention") return "Phone needs attention";
+  if (employee.group === "revoked") return "Phone unlinked";
+  return "No registered phone";
 }
 
 export function addRecipient(selected, person) {
@@ -64,7 +76,7 @@ export function addRecipient(selected, person) {
   return [...selected, { ...person, active: true }];
 }
 
-function CategoryEditor({ category, onSaved }) {
+function CategoryEditor({ category, onSaved, readinessFor }) {
   const [enabled, setEnabled] = useState(category.enabled !== false);
   const [selected, setSelected] = useState(category.recipients || []);
   const [query, setQuery] = useState("");
@@ -147,7 +159,7 @@ function CategoryEditor({ category, onSaved }) {
           selected.map((person) => (
             <Chip
               key={person.id}
-              label={personLabel(person)}
+              label={`${personLabel(person)} — ${readinessFor ? readinessFor(person.id) : "Phone not checked"}`}
               color={person.active === false ? "warning" : "default"}
               onDelete={() => setSelected((rows) => rows.filter((row) => row.id !== person.id))}
             />
@@ -213,6 +225,7 @@ export default function NotificationAssignments() {
   const [routingIntent, setRoutingIntent] = useState("");
   const [routingError, setRoutingError] = useState("");
   const [routingBusy, setRoutingBusy] = useState(false);
+  const [deviceReport, setDeviceReport] = useState(null);
 
   const load = useCallback(async () => {
     const res = await getNotificationManagement();
@@ -228,10 +241,24 @@ export default function NotificationAssignments() {
       .catch((err) => {
         if (!cancel) setError(err?.response?.data?.error || err?.message || "Could not load notifications.");
       });
+    getNotificationDevices()
+      .then((res) => {
+        if (!cancel) setDeviceReport(res.data || null);
+      })
+      .catch(() => {
+        if (!cancel) setDeviceReport(null);
+      });
     return () => {
       cancel = true;
     };
   }, []);
+
+  const readinessByUser = useMemo(() => {
+    const map = new Map();
+    for (const employee of deviceReport?.employees || []) map.set(employee.user_id, employee);
+    return map;
+  }, [deviceReport]);
+  const readinessFor = (userId) => recipientReadiness(readinessByUser.get(userId));
 
   const needle = filter.trim().toLowerCase();
   const modules = (data?.modules || [])
@@ -294,7 +321,7 @@ export default function NotificationAssignments() {
         <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ alignItems: { sm: "center" } }}>
           <Chip
             data-testid="routing-status"
-            label={routingActive ? "Routing Active" : "Routing Inactive"}
+            label={routingActive ? "Assignment routing on" : "Assignment routing off"}
             color={routingActive ? "success" : "default"}
           />
           <Typography variant="body2">
@@ -330,7 +357,7 @@ export default function NotificationAssignments() {
               setRoutingIntent("activate");
             }}
           >
-            Activate Routing
+            Turn assignment routing on
           </Button>
           <Button
             data-testid="deactivate-routing"
@@ -341,12 +368,14 @@ export default function NotificationAssignments() {
               setRoutingIntent("deactivate");
             }}
           >
-            Deactivate Routing
+            Turn assignment routing off
           </Button>
         </Stack>
       </Box>
       <Dialog open={Boolean(routingIntent)} onClose={() => (routingBusy ? null : setRoutingIntent(""))} fullWidth>
-        <DialogTitle>{routingIntent === "activate" ? "Activate routing?" : "Deactivate routing?"}</DialogTitle>
+        <DialogTitle>
+          {routingIntent === "activate" ? "Turn assignment routing on?" : "Turn assignment routing off?"}
+        </DialogTitle>
         <DialogContent>
           <Stack spacing={1.5} sx={{ pt: 1 }}>
             {routingIntent === "activate" ? (
@@ -374,10 +403,14 @@ export default function NotificationAssignments() {
             Cancel
           </Button>
           <Button data-testid="confirm-routing" variant="contained" onClick={confirmRouting} disabled={routingBusy}>
-            {routingBusy ? "Saving…" : routingIntent === "activate" ? "Activate Routing" : "Deactivate Routing"}
+            {routingBusy ? "Saving…" : routingIntent === "activate" ? "Turn assignment routing on" : "Turn assignment routing off"}
           </Button>
         </DialogActions>
       </Dialog>
+      <Typography sx={{ fontWeight: 700 }}>Notification assignments</Typography>
+      <Typography variant="body2" color="text.secondary">
+        These are the people management selected. A registered phone does not add someone to a category.
+      </Typography>
       <TextField
         size="small"
         label="Search modules or categories"
@@ -416,7 +449,9 @@ export default function NotificationAssignments() {
                           : `${count} recipient${count === 1 ? "" : "s"}`}
                     </Typography>
                   </Button>
-                  {expanded ? <CategoryEditor category={category} onSaved={load} /> : null}
+                  {expanded ? (
+                    <CategoryEditor category={category} onSaved={load} readinessFor={readinessFor} />
+                  ) : null}
                 </Box>
               );
             })}
@@ -455,9 +490,7 @@ function RegisteredDevices() {
   const [report, setReport] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [confirmActive, setConfirmActive] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [deviceFilter, setDeviceFilter] = useState("open");
 
   const load = useCallback(() => {
     setLoading(true);
@@ -487,114 +520,106 @@ function RegisteredDevices() {
     }
   };
 
-  const revoke = async (registrationId) => {
-    setError("");
-    try {
-      await revokeNotificationDevice(registrationId, "admin_revoked");
-      load();
-    } catch (err) {
-      setError(err?.response?.data?.error || err?.message || "Could not revoke that device.");
-    }
-  };
-
   const employees = report?.employees || [];
   const missing = report?.missing_recipients || [];
   const routingOn = report?.persistent_device_routing_active === true;
+  const visible = employees.filter((employee) => {
+    const group = employee.group || (employee.eligible ? "eligible" : "attention");
+    if (deviceFilter === "revoked") return group === "revoked";
+    if (deviceFilter === "attention") return group === "attention";
+    if (deviceFilter === "eligible") return group === "eligible";
+    return group !== "revoked";
+  });
 
-  const askRouting = (active) => {
-    setConfirmActive(active);
-    setConfirmOpen(true);
-  };
-
-  const saveRouting = async () => {
-    setSaving(true);
-    setError("");
-    try {
-      await putNotificationDeviceRouting({
-        active: confirmActive,
-        confirm_missing: confirmActive && missing.length > 0,
-      });
-      setConfirmOpen(false);
-      load();
-    } catch (err) {
-      const data = err?.response?.data;
-      if (data?.error === "missing_recipients") {
-        setError(routingConfirmation(data.missing_recipients || missing));
-      } else {
-        setError(data?.error || err?.message || "Could not change persistent routing.");
-      }
-    } finally {
-      setSaving(false);
-    }
+  const actionLabel = {
+    reconnect: "Employee can reconnect",
+    grant_permission: "Allow notification permission",
+    allow_reconnect: "Allow reconnect",
+    employee_reconnect: "Employee can reconnect",
+    none: "None",
   };
 
   return (
-    <Accordion disableGutters data-testid="registered-devices">
-      <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-        <Typography sx={{ fontWeight: 700 }}>Registered Devices</Typography>
-      </AccordionSummary>
-      <AccordionDetails>
-        <Stack spacing={1} sx={{ mb: 1 }}>
-          <Typography variant="body2" color="text.secondary">
-            Phones can register while routing stays inactive. Activation is a separate step.
-          </Typography>
-          <Typography sx={{ fontWeight: 700 }} data-testid="device-routing-status">
-            {routingOn ? "Routing Active" : "Routing Inactive"}
-          </Typography>
-          <Typography variant="body2">
-            {report?.eligible_employee_count || 0} employees with an eligible device.{" "}
-            {report?.registered_employee_count || 0} employees in the registry.
-          </Typography>
-          <Typography variant="body2">{routingConfirmation(missing)}</Typography>
-          <Stack direction="row" spacing={1}>
-            <Button size="small" variant="contained" disabled={loading || routingOn} onClick={() => askRouting(true)}>
-              Activate
+    <Stack spacing={2}>
+      <Box data-testid="registered-devices" sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 2 }}>
+        <Typography sx={{ fontWeight: 700, mb: 0.5 }}>Registered devices</Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+          A registered phone is not an assignment. Device routing is {routingOn ? "on" : "off"} and stays off until a separate approval.
+        </Typography>
+        <Typography variant="body2" data-testid="device-routing-status" sx={{ mb: 1 }}>
+          {report?.eligible_employee_count || 0} can receive a push.{" "}
+          {report?.attention_employee_count || 0} need attention.{" "}
+          {report?.revoked_employee_count || 0} revoked.{" "}
+          {report?.registered_employee_count || 0} in the registry.
+        </Typography>
+        {missing.length ? (
+          <Alert severity="info" sx={{ mb: 1 }}>
+            Assigned people with no ready phone: {routingConfirmation(missing).replace(
+              "These assigned recipients have no eligible device and will stop receiving pushes: ",
+              "",
+            )}
+          </Alert>
+        ) : null}
+        <Stack direction="row" spacing={1} sx={{ mb: 1, flexWrap: "wrap" }} useFlexGap>
+          {[
+            ["open", "Open"],
+            ["eligible", "Ready"],
+            ["attention", "Needs attention"],
+            ["revoked", "Revoked"],
+          ].map(([id, label]) => (
+            <Button
+              key={id}
+              size="small"
+              variant={deviceFilter === id ? "contained" : "outlined"}
+              onClick={() => setDeviceFilter(id)}
+              sx={{ textTransform: "none", px: 1.5 }}
+            >
+              {label}
             </Button>
-            <Button size="small" variant="outlined" disabled={loading || !routingOn} onClick={() => askRouting(false)}>
-              Deactivate
-            </Button>
-          </Stack>
+          ))}
         </Stack>
         {loading ? <CircularProgress size={22} /> : null}
         {error ? <Alert severity="warning">{error}</Alert> : null}
-        {!loading && employees.length === 0 ? (
-          <Typography variant="body2">No registered devices.</Typography>
+        {!loading && visible.length === 0 ? (
+          <Typography variant="body2">Nothing in this view.</Typography>
         ) : null}
-        {employees.map((employee) => (
+        {visible.map((employee) => (
           <Box key={employee.user_id} sx={{ py: 1, borderTop: 1, borderColor: "divider" }}>
             <Typography sx={{ fontWeight: 600 }}>{deviceEmployeeLabel(employee)}</Typography>
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
-              {(employee.devices || []).map((device) =>
-                device.status === "active" ? (
-                  <Button key={device.id} size="small" variant="outlined" onClick={() => revoke(device.id)}>
-                    {device.platform} · Revoke
-                  </Button>
-                ) : (
-                  <Button key={device.id} size="small" variant="text" onClick={() => allowReconnect(device.id)}>
-                    {device.platform} · Allow reconnect
-                  </Button>
-                ),
-              )}
+              {(employee.devices || []).map((device) => (
+                <Stack key={device.id} direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                  <Typography variant="body2" color="text.secondary">
+                    {device.platform} · {actionLabel[device.action] || "Review"}
+                    {device.reason === "verification_pending" ? " · verification pending" : ""}
+                  </Typography>
+                  {device.group === "revoked" && device.action === "allow_reconnect" ? (
+                    <Button size="small" sx={{ textTransform: "none", px: 1.5 }} onClick={() => allowReconnect(device.id)}>
+                      Allow reconnect
+                    </Button>
+                  ) : null}
+                </Stack>
+              ))}
             </Stack>
           </Box>
         ))}
-        <Dialog open={confirmOpen} onClose={() => setConfirmOpen(false)}>
-          <DialogTitle>{confirmActive ? "Activate persistent routing" : "Deactivate persistent routing"}</DialogTitle>
-          <DialogContent>
-            <Typography variant="body2">
-              {confirmActive
-                ? routingConfirmation(missing)
-                : "Registrations stay in place. Delivery returns to the external-id route. Devices revoked for security stay disabled and are not turned back on."}
+      </Box>
+      <Box data-testid="delivery-health" sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 2 }}>
+        <Typography sx={{ fontWeight: 700, mb: 0.5 }}>Delivery health</Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+          Accepted by the provider does not mean the phone displayed it.
+        </Typography>
+        {(report?.deliveries || []).length === 0 ? (
+          <Typography variant="body2">No recent push deliveries.</Typography>
+        ) : (
+          (report.deliveries || []).map((row, index) => (
+            <Typography key={`${row.user_id}-${row.created_at}-${index}`} variant="body2" sx={{ py: 0.4 }}>
+              {row.created_at || "—"} · {row.employee_name} · {row.event_key} ·{" "}
+              {row.outcome === "accepted" ? "Provider accepted" : row.outcome === "no_device" ? "No subscribed device" : "Provider failed"}
             </Typography>
-          </DialogContent>
-          <DialogActions>
-            <Button onClick={() => setConfirmOpen(false)}>Cancel</Button>
-            <Button variant="contained" disabled={saving} onClick={saveRouting}>
-              {confirmActive ? "Activate" : "Deactivate"}
-            </Button>
-          </DialogActions>
-        </Dialog>
-      </AccordionDetails>
-    </Accordion>
+          ))
+        )}
+      </Box>
+    </Stack>
   );
 }

@@ -106,8 +106,14 @@ export function registrationSummary({ status, linked, provider, localOptedIn } =
   if (status === "registering" || status === "pending") {
     return { tone: "warn", key: "mobileOps.pushRegistering", name: person };
   }
+  if (status === "blocked") {
+    return { tone: "warn", key: "mobileOps.pushBlocked", name: person };
+  }
   if (status === "permission") {
     return { tone: "warn", key: "mobileOps.pushPermissionRequired", name: person };
+  }
+  if (status === "opted_out") {
+    return { tone: "warn", key: "mobileOps.pushOptedOut", name: person };
   }
   if (status === "failed" || status === "unknown") {
     return { tone: "warn", key: "mobileOps.pushRegistrationFailed", name: person };
@@ -115,14 +121,11 @@ export function registrationSummary({ status, linked, provider, localOptedIn } =
   if (provider === "unavailable") {
     return { tone: "quiet", key: "mobileOps.pushVerificationUnavailable", name: person };
   }
-  if (provider === "invalid") {
-    return { tone: "warn", key: "mobileOps.pushPermissionRequired", name: person };
+  if (provider === "invalid" || (linked && localOptedIn === false)) {
+    return { tone: "warn", key: "mobileOps.pushOptedOut", name: person };
   }
   if (linked && provider === "confirmed" && localOptedIn) {
     return { tone: "ready", key: "mobileOps.pushLinkedEmployee", name: person };
-  }
-  if (linked && (provider === "confirmed" || provider === "invalid") && !localOptedIn) {
-    return { tone: "warn", key: "mobileOps.pushPermissionRequired", name: person };
   }
   return { tone: "quiet", key: "mobileOps.pushNotLinked", name: person };
 }
@@ -151,7 +154,12 @@ export function compactPushStatus(state, headerName, linkedName) {
 /** A local identity match is not a completed registration. The server must confirm it. */
 export function describePushReadiness({ subscriptionId, permission, timedOut, loginFailed, optedIn } = {}) {
   if (loginFailed) return { status: "failed", reason: "login_failed" };
-  if (subscriptionId && optedIn === false) return { status: "permission", reason: "opted_out" };
+  if (subscriptionId && optedIn === false) {
+    if (permission === "denied" || permission === "default") {
+      return { status: "permission", reason: "permission_required" };
+    }
+    return { status: "opted_out", reason: "opted_out" };
+  }
   if (subscriptionId) return { status: "ready", reason: null };
   if (!timedOut) return { status: "registering", reason: null };
   if (permission === "denied" || permission === "default") {

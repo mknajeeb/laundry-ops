@@ -330,18 +330,25 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
       }
       if (!sync || sync.opted_in !== true) {
         const reason = local?.reason || (sync ? "opted_out" : "subscription_pending");
-        const permission = local?.status === "permission" || reason === "opted_out" || reason === "permission_required";
-        try {
-          await registerPinPushDevice({
-            hub_token: token,
-            source,
-            diagnostic: permission ? "permission_required" : reason,
-          });
-        } catch {
-          /* The visible status is the failure. A diagnostic miss is not a success. */
+        const kind = reason === "opted_out" || local?.status === "opted_out"
+          ? "opted_out"
+          : local?.status === "permission" || reason === "permission_required"
+            ? "permission"
+            : "failed";
+        const diagnostic = kind === "permission"
+          ? "permission_required"
+          : ["subscription_pending", "login_failed", "sdk_timeout", "sdk_unavailable"].includes(reason)
+            ? reason
+            : "";
+        if (diagnostic) {
+          try {
+            await registerPinPushDevice({ hub_token: token, source, diagnostic });
+          } catch {
+            /* The visible status is the failure. A diagnostic miss is not a success. */
+          }
         }
         if (!stillCurrent()) return;
-        showFailure(permission ? "permission" : "failed", reason);
+        showFailure(kind, reason);
         return;
       }
       const payload = { hub_token: token, source, ...sync };
@@ -1010,6 +1017,8 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
                       "mobileOps.pushNotLinked": "mobileOps.pushRowOff",
                       "mobileOps.pushRegistering": "mobileOps.pushRowRegistering",
                       "mobileOps.pushPermissionRequired": "mobileOps.pushRowPermission",
+                      "mobileOps.pushOptedOut": "mobileOps.pushRowOptedOut",
+                      "mobileOps.pushBlocked": "mobileOps.pushRowBlocked",
                       "mobileOps.pushVerificationUnavailable": "mobileOps.pushRowVerify",
                       "mobileOps.pushRegistrationFailed": "mobileOps.pushRowFailed",
                       "mobileOps.pushIdentityMismatch": "mobileOps.pushRowMismatch",

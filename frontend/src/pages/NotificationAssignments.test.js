@@ -1,5 +1,11 @@
 import { readFileSync } from "node:fs";
-import { addRecipient, deviceEmployeeLabel, personLabel, routingConfirmation } from "./NotificationAssignments";
+import {
+  addRecipient,
+  deviceEmployeeLabel,
+  personLabel,
+  recipientReadiness,
+  routingConfirmation,
+} from "./NotificationAssignments";
 
 describe("assignment directory labels", () => {
   it("shows the payroll name when the login name is only a surname", () => {
@@ -57,7 +63,22 @@ describe("registered device labels", () => {
         last_verified_at: null,
         eligible: false,
       }),
-    ).toContain("No eligible push subscription");
+    ).toContain("needs attention");
+    expect(
+      deviceEmployeeLabel({
+        employee_name: "Jasanpreet Singh",
+        active_devices: 0,
+        platforms: ["android"],
+        last_verified_at: null,
+        eligible: false,
+      }),
+    ).not.toContain("revoked");
+    expect(recipientReadiness(null)).toBe("No registered phone");
+    expect(recipientReadiness({ eligible: true, verification_pending: true })).toBe(
+      "Phone registered · verification pending",
+    );
+    expect(recipientReadiness({ eligible: false, group: "attention" })).toBe("Phone needs attention");
+    expect(recipientReadiness({ eligible: false, group: "revoked" })).toBe("Phone unlinked");
   });
 });
 

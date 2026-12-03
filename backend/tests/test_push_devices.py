@@ -6,6 +6,7 @@ from pathlib import Path
 from backend.push_devices import (
     MemoryDeviceStore,
     allow_device_reconnect,
+    classify_registration,
     apply_registration,
     handle_pin_push_action,
     register_device,
@@ -182,6 +183,43 @@ def test_duplicate_registration_is_idempotent_and_summary_hides_secrets():
         "now": NOW,
     })
     assert revoked["created"] is False
+
+
+def test_opted_out_phone_is_not_classified_as_revoked():
+    assert classify_registration({
+        "status": "active",
+        "opted_in": 0,
+        "permission_state": "granted",
+        "provider_sync": "invalid",
+        "relink_blocked": 0,
+    }) == {"group": "attention", "reason": "opted_out", "action": "reconnect"}
+    assert classify_registration({
+        "status": "active",
+        "opted_in": 1,
+        "permission_state": "granted",
+        "provider_sync": "unavailable",
+    })["group"] == "eligible"
+    assert classify_registration({
+        "status": "revoked",
+        "opted_in": 0,
+        "revocation_reason": "unlinked",
+        "relink_blocked": 0,
+    })["reason"] == "unlinked"
+    assert classify_registration({
+        "status": "revoked",
+        "opted_in": 0,
+        "revocation_reason": "admin_revoked",
+        "relink_blocked": 1,
+    })["action"] == "allow_reconnect"
+    rows = [
+        {"user_id": 16, "first_name": "Francis", "last_name": "Arita", "status": "active", "opted_in": 1, "platform": "ios", "provider_sync": "unavailable", "permission_state": "granted", "user_active": 1},
+        {"user_id": 23, "first_name": "Super", "last_name": "Admin", "status": "active", "opted_in": 0, "platform": "ios", "provider_sync": "invalid", "permission_state": "granted", "user_active": 1},
+    ]
+    summary = {row["user_id"]: row for row in summarize_devices(rows)}
+    assert summary[16]["eligible"] is True
+    assert summary[16]["group"] == "eligible"
+    assert summary[23]["eligible"] is False
+    assert summary[23]["group"] == "attention"
 
 
 def test_schema_and_dispatch_use_registered_subscriptions(monkeypatch):
