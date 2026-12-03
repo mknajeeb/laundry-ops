@@ -10,7 +10,7 @@ attendance windows, and they can sit alongside the employee's timed shift that d
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Mapping, Sequence
 
 from backend.planned_weekly_schedule import (
@@ -283,6 +283,56 @@ def responsibility_change_patch(
 
 def list_week_responsibilities(cursor, organization_id: int, *, week_start: date) -> list[dict[str, Any]]:
     return annotate_assignment_members(_fetch_week_rows(cursor, organization_id, week_start))
+
+
+def list_task_review(cursor, organization_id: int, *, through: date, weeks: int = 8) -> list[dict[str, Any]]:
+    """Assignments for the selected display week and the weeks before it.
+
+    Read-only. Rows stay in the caller's organization. A shared group's status
+    is the same annotation the week board already uses.
+    """
+    from backend.weekly_schedule_week import display_week_storage, schedule_monday_containing
+
+    count = max(0, min(int(weeks), 12))
+    monday = through - timedelta(days=through.weekday())
+    mondays = {monday - timedelta(days=7 * offset) for offset in range(count + 1)}
+    storage_keys: set[date] = set()
+    for item in mondays:
+        earlier, later = display_week_storage(item)
+        storage_keys.update((earlier, later, item))
+    loaded: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    for key in sorted(storage_keys):
+        for row in list_week_responsibilities(cursor, organization_id, week_start=key):
+            row_id = int(row.get("id") or 0)
+            if row_id and row_id in seen:
+                continue
+            stored = date.fromisoformat(str(row.get("week_start"))[:10])
+            calendar = stored + timedelta(days=int(row.get("day_of_week") or 0))
+            display = schedule_monday_containing(calendar)
+            if display not in mondays:
+                continue
+            if row_id:
+                seen.add(row_id)
+            row["display_week"] = display.isoformat()
+            row["calendar_date"] = calendar.isoformat()
+            loaded.append(row)
+    annotated = annotate_responsibility_activity(cursor, organization_id, loaded)
+    user_ids = sorted({int(row.get("user_id") or 0) for row in annotated if int(row.get("user_id") or 0)})
+    names: dict[int, str] = {}
+    if user_ids:
+        placeholders = ",".join(["%s"] * len(user_ids))
+        cursor.execute(
+            f"SELECT id, display_name FROM users WHERE organization_id = %s AND id IN ({placeholders})",
+            (int(organization_id), *user_ids),
+        )
+        for row in cursor.fetchall() or []:
+            if isinstance(row, dict):
+                names[int(row.get("id") or 0)] = str(row.get("display_name") or "")
+    for row in annotated:
+        row["employee_name"] = names.get(int(row.get("user_id") or 0)) or ""
+    annotated.sort(key=lambda row: (str(row.get("calendar_date") or ""), str(row.get("employee_name") or ""), int(row.get("id") or 0)))
+    return annotated
 
 
 def get_responsibility(cursor, organization_id: int, responsibility_id: int) -> dict[str, Any] | None:

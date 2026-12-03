@@ -386,3 +386,58 @@ def test_task_assignment_stays_inside_the_company():
     assert visible.status_code == 200
     assert all(int(row.get("organization_id") or 1) != 3 for row in visible.get_json()["daily_responsibilities"])
     assert all(int(row["user_id"]) != 39 for row in visible.get_json()["daily_responsibilities"])
+
+
+def test_task_review_stays_inside_the_company_and_keeps_history():
+    prepare()
+    conn = connect()
+    cursor = conn.cursor()
+    cursor.execute(
+        "INSERT INTO organizations (id, slug, name) VALUES (3, 'veewash', 'VeeWash') "
+        "ON DUPLICATE KEY UPDATE slug=VALUES(slug)"
+    )
+    cursor.execute(
+        """
+        INSERT INTO users (id, organization_id, display_name, username, email, active)
+        VALUES (39, 3, 'Rinse Viewer', 'rinse39', 'rinse39@example.test', 1)
+        ON DUPLICATE KEY UPDATE organization_id=3
+        """
+    )
+    cursor.execute(
+        "DELETE FROM planned_weekly_schedule_responsibilities WHERE role IN ('review-overdue','review-done','review-foreign')"
+    )
+    cursor.execute(
+        """
+        INSERT INTO planned_weekly_schedule_responsibilities
+          (organization_id, week_start, user_id, day_of_week, role, timing_mode, execution_mode)
+        VALUES
+          (1, '2026-10-04', 7, 1, 'review-overdue', 'anytime', 'individual'),
+          (1, '2026-11-29', 8, 4, 'review-done', 'specific_time', 'individual'),
+          (3, '2026-10-04', 39, 1, 'review-foreign', 'anytime', 'individual')
+        """
+    )
+    conn.commit()
+    done_id = _rows(
+        "SELECT id FROM planned_weekly_schedule_responsibilities WHERE organization_id=1 AND role='review-done'",
+        (),
+    )[0]["id"]
+    cursor.execute(
+        "INSERT INTO cleaning_task_activities (organization_id, responsibility_id, status, activity_kind) VALUES (1, %s, 'completed', 'standalone')",
+        (done_id,),
+    )
+    conn.commit()
+    cursor.close()
+    conn.close()
+
+    client = build_app().test_client()
+    response = client.get("/operations-planner/v2/task-review?week_start=2026-11-30&weeks=8")
+    assert response.status_code == 200, response.get_json()
+    tasks = response.get_json()["tasks"]
+    assert all(int(row.get("organization_id") or 1) == 1 for row in tasks)
+    assert all(int(row["user_id"]) != 39 for row in tasks)
+    overdue = next(row for row in tasks if row["role"] == "review-overdue")
+    done = next(row for row in tasks if row["role"] == "review-done")
+    assert overdue["calendar_date"] == "2026-10-05"
+    assert overdue["employee_name"] == "Amina Cole"
+    assert done["activity_status"] == "completed"
+    assert done["calendar_date"] == "2026-12-03"

@@ -55,3 +55,30 @@ export function hiddenTask(task) {
 export function sharedTask(task) {
   return Boolean(task?.assignment_group_id) || task?.execution_mode === "shared";
 }
+
+export function taskCalendarDate(displayWeek, dayOfWeek) {
+  const match = String(displayWeek || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return "";
+  const offset = Number(dayOfWeek) === 0 ? 6 : Number(dayOfWeek) - 1;
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + offset));
+  return date.toISOString().slice(0, 10);
+}
+
+export function clockMinutes(value) {
+  const match = String(value || "").match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return null;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+/** Unfinished work past its due date. Anytime work is overdue only after that calendar day. */
+export function taskIsOverdue(task, { displayWeek = "", today = "", minutes = 0 } = {}) {
+  const label = taskStatusLabel(task);
+  if (label !== "Assigned" && label !== "In progress") return false;
+  const calendar = task?.calendar_date || taskCalendarDate(task?.display_week || displayWeek, task?.day_of_week);
+  if (!calendar || !today) return false;
+  if (calendar > today) return false;
+  if (calendar < today) return true;
+  if (task?.timing_mode !== "specific_time") return false;
+  const due = clockMinutes(task?.end_time) ?? clockMinutes(task?.start_time);
+  return due != null && minutes > due;
+}

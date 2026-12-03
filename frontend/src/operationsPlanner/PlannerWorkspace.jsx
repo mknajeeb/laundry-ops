@@ -736,6 +736,8 @@ export default function PlannerWorkspace({
   onDay,
   weekLabel,
   orgName,
+  reviewTasks,
+  onOpenWeek,
   saveError,
   saveConflict,
   onReload,
@@ -1143,7 +1145,8 @@ export default function PlannerWorkspace({
           <button type="button" className="btn" onClick={onRedo} disabled={!canRedo}>Redo</button>
           <button type="button" className="btn" onClick={onDiscard}>Discard</button>
           <button type="button" className="btn" onClick={() => onReview({ repeat: true })} disabled={!dirty}>Future weeks</button>
-          <button type="button" className="btn primary" onClick={() => onReview()} disabled={!dirty}>Save changes</button>
+          <button type="button" className="btn primary" onClick={() => onReview()} disabled={!dirty || saving}>Save</button>
+          <button type="button" className="btn primary" onClick={() => onReview({ closeAfter: true })} disabled={!dirty || saving}>Save & Close</button>
         </div>
       ) : null}
       <div className="workspace">
@@ -1344,6 +1347,8 @@ export default function PlannerWorkspace({
               weekLabel={weekLabel}
               orgName={orgName}
               catalog={catalog}
+              reviewTasks={reviewTasks}
+              onOpenWeek={onOpenWeek}
               onMode={onMode}
               onDay={onDay}
               onChange={(next) => onCommit({ tasks: next }, "Updated the task draft. Not saved.")}

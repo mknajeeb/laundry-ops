@@ -633,6 +633,36 @@ def register_operations_planner_v2_routes(
             cursor.close()
             conn.close()
 
+    @app.route("/operations-planner/v2/task-review", methods=["GET"])
+    def operations_planner_v2_task_review():
+        """Recent assignment history for the signed-in company. Does not write."""
+        from backend.planned_weekly_schedule_responsibilities import list_task_review
+
+        conn, cursor, me, denied = _manager()
+        if denied:
+            return denied
+        try:
+            org = user_org_id(me)
+            flags = load_flags(cursor, org)
+            if not flags["manager_pilot"]:
+                return jsonify({"error": "Operations Planner pilot is off", "code": "manager_pilot_disabled"}), 403
+            monday = _monday_arg(request.args.get("week_start")) or current_schedule_monday(business_today())
+            try:
+                weeks = int(request.args.get("weeks") or 8)
+            except (TypeError, ValueError):
+                weeks = 8
+            tasks = list_task_review(cursor, org, through=monday, weeks=weeks)
+            return jsonify({
+                "week_start": monday.isoformat(),
+                "weeks": max(0, min(weeks, 12)),
+                "tasks": tasks,
+            })
+        except Exception as exc:
+            return _error_response(exc)
+        finally:
+            cursor.close()
+            conn.close()
+
     @app.route("/operations-planner/v2/task-assignments", methods=["POST"])
     def operations_planner_v2_task_assignments():
         conn, cursor, me, denied = _manager()

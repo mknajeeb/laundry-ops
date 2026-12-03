@@ -129,6 +129,7 @@ export default function OperationsPlannerV2Page() {
   const [lens, setLens] = useState("schedule");
   const [day, setDay] = useState(1);
   const [payload, setPayload] = useState(null);
+  const [reviewTasks, setReviewTasks] = useState([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [full, setFull] = useState(false);
@@ -198,6 +199,23 @@ export default function OperationsPlannerV2Page() {
   useEffect(() => {
     setScheduleRoleCatalog(payload?.role_catalog || null);
   }, [payload]);
+
+  useEffect(() => {
+    if (lens !== "tasks") return undefined;
+    const monday = week || payload?.planner?.week_monday;
+    if (!monday) return undefined;
+    let cancelled = false;
+    api("/operations-planner/v2/task-review", { params: { week_start: monday, weeks: 8 } })
+      .then((response) => {
+        if (!cancelled) setReviewTasks(response.data?.tasks || []);
+      })
+      .catch(() => {
+        if (!cancelled) setReviewTasks([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [lens, week, payload]);
 
   useEffect(() => {
     load(week).catch((err) => {
@@ -890,7 +908,7 @@ export default function OperationsPlannerV2Page() {
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2 6.5 4.5 9 10 3" stroke="white" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
           </span>
           <strong>Operations Planner</strong>
-          <em>VeeWash</em>
+          <em>{user?.organization_name || "VeeWash"}</em>
         </div>
         <div className="when-week">
           <button type="button" aria-label="Previous week" disabled={snapshot} onClick={() => requestWeek(shiftIso(monday, -7))}>‹</button>
@@ -1020,6 +1038,8 @@ export default function OperationsPlannerV2Page() {
           onDay={setDay}
           weekLabel={payload?.week_label || period}
           orgName={user?.organization_name || "VeeWash"}
+          reviewTasks={reviewTasks}
+          onOpenWeek={(value) => requestWeek(value)}
           onMove={moveDraft}
           onCopyRequest={(kind, target) => {
             const chosen = target?.entry || entries.find((entry) => shiftKey(entry) === selectedKey);

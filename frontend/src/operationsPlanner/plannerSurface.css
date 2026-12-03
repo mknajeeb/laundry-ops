@@ -39,8 +39,8 @@
 .ops-planner.ops-v2 select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .ops-planner.ops-v2 header.top {
-  height: auto; min-height: 44px; flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
-  padding: 8px 12px; border-bottom: 1px solid var(--line); background: #fff; color: var(--ink);
+  height: auto; min-height: 52px; flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 10px 12px;
+  padding: 10px 16px 0; border-bottom: 1px solid var(--line); background: #fff; color: var(--ink);
   position: relative; z-index: 40; overflow: visible; justify-content: flex-start;
 }
 .ops-v2 .brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -54,11 +54,11 @@
   padding-left: 8px; margin-left: 2px; border-left: 1px solid var(--line-strong);
 }
 .ops-v2 .when-week {
-  display: flex; align-items: center; gap: 2px; height: 28px; padding: 0 4px 0 2px;
+  display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 6px 0 4px;
   border: 1px solid var(--line); border-radius: 8px; background: var(--bg);
 }
 .ops-v2 .when-week span { padding: 0 6px; font-weight: 600; font-size: 12.5px; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.ops-v2 .when-week button { width: 22px; height: 22px; color: var(--muted); }
+.ops-v2 .when-week button { min-width: 32px; height: 32px; color: var(--muted); }
 .ops-v2 .when-week button:hover:not(:disabled) { background: #fff; color: var(--ink); }
 .ops-v2 .when-week input[type="date"] {
   border: 0; background: transparent; font-weight: 600; font-size: 12.5px;
@@ -72,8 +72,8 @@
 .ops-v2 .status-pill.approved { background: #e7f6ee; color: #067647; }
 .ops-v2 .status-pill.published { background: var(--accent-soft); color: var(--accent); }
 .ops-v2 .seg { display: flex; padding: 2px; background: var(--bg); border-radius: 8px; border: 1px solid var(--line); }
-.ops-v2 .seg button, .ops-v2 .days button, .ops-v2 .tabs button { color: var(--muted); height: 26px; }
-.ops-v2 .seg button { padding: 0 10px; font-weight: 550; }
+.ops-v2 .seg button, .ops-v2 .days button, .ops-v2 .tabs button { color: var(--muted); min-height: 36px; }
+.ops-v2 .seg button { padding: 0 12px; font-weight: 550; }
 .ops-v2 .seg button[aria-pressed="true"],
 .ops-planner.ops-v2 .seg button.active {
   background: #fff; color: var(--ink);
@@ -83,15 +83,15 @@
 .ops-v2 .days button { padding: 0 8px; font-variant-numeric: tabular-nums; font-weight: 550; }
 .ops-v2 .days button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 650; }
 .ops-v2 .spacer { flex: 1; }
-.ops-v2 .tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; height: auto; width: 100%; border-top: 1px solid var(--line); margin: 4px -12px -8px; padding: 0 12px; }
-.ops-v2 .tabs button { height: 32px; padding: 0 10px; border-radius: 0; font-weight: 550; position: relative; }
+.ops-v2 .tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; height: auto; width: 100%; border-top: 1px solid var(--line); margin: 8px -16px 0; padding: 4px 16px 0; }
+.ops-v2 .tabs button { height: 40px; padding: 0 14px; border-radius: 0; font-weight: 600; position: relative; }
 .ops-v2 .tabs button[aria-pressed="true"] { color: var(--ink); font-weight: 650; }
 .ops-v2 .tabs button[aria-pressed="true"]::after {
   content: ""; position: absolute; left: 10px; right: 10px; bottom: 0; height: 2px; background: var(--accent); border-radius: 2px 2px 0 0;
 }
 .ops-v2 .menu { position: relative; }
 .ops-v2 .menu > summary {
-  list-style: none; height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line-strong);
+  list-style: none; height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line-strong);
   display: flex; align-items: center; font-weight: 600; cursor: pointer; background: #fff;
 }
 .ops-v2 .menu > summary::-webkit-details-marker { display: none; }
@@ -413,7 +413,7 @@
 .ops-v2 .break-times { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .ops-v2 .actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .ops-v2 .btn {
-  height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line-strong); background: #fff; font-weight: 640; font-size: 13px; flex: none;
+  min-height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line-strong); background: #fff; font-weight: 640; font-size: 13px; flex: none;
 }
 .ops-planner.ops-v2 .btn { background: #fff; border: 1px solid var(--line-strong); }
 .ops-v2 .btn:hover:not(:disabled) { background: var(--bg); }
@@ -641,7 +641,26 @@
 .ops-v2 .plan-head { z-index: 3; }
 .ops-v2 .plan-row > strong { z-index: 2; }
 .ops-v2 .task-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
-.ops-v2 .lens-detail, .ops-v2 .lens-dialog { position: fixed; z-index: 30; top: 64px; right: 16px; width: min(380px, calc(100vw - 24px)); max-height: calc(100vh - 80px); overflow: auto; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: #fff; box-shadow: 0 12px 40px rgba(15, 23, 42, .12); }
+.ops-v2 .lens-detail, .ops-v2 .lens-dialog { position: fixed; z-index: 30; top: 72px; right: 16px; width: min(460px, calc(100vw - 24px)); max-height: calc(100vh - 88px); overflow: auto; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: #fff; box-shadow: 0 12px 40px rgba(15, 23, 42, .12); display: flex; flex-direction: column; gap: 12px; }
+.ops-v2 .lens-detail footer, .ops-v2 .lens-dialog footer { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--line); }
+.ops-v2 .lens-detail footer .btn.danger { margin-left: auto; }
+.ops-v2 .lens-detail header p { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
+.ops-v2 .lens-fields { display: grid; gap: 10px; }
+.ops-v2 .lens-fields label { display: grid; gap: 4px; font-size: 12px; font-weight: 650; color: var(--muted); }
+.ops-v2 .lens-fields input, .ops-v2 .lens-fields select, .ops-v2 .lens-fields textarea { min-height: 36px; padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: #fff; font: inherit; color: var(--ink); }
+.ops-v2 .people-picker { display: grid; gap: 6px; }
+.ops-v2 .people-picker > span { font-size: 12px; font-weight: 650; color: var(--muted); }
+.ops-v2 .people-picker input { min-height: 36px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 8px; }
+.ops-v2 .people-picker ul { list-style: none; margin: 0; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.ops-v2 .people-picker li button { width: 100%; min-height: 36px; text-align: left; padding: 0 8px; }
+.ops-v2 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.ops-v2 .chips button { min-height: 32px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--accent-soft); }
+.ops-v2 .chips em { color: var(--faint); font-style: normal; font-size: 12px; }
+.ops-v2 .task-ledger { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.ops-v2 .task-ledger li { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.ops-v2 .ledger-meta { display: flex; align-items: center; gap: 8px; }
+.ops-v2 .ledger-meta span { color: var(--muted); font-size: 12px; }
+.ops-v2 .ledger-meta .btn { margin-left: auto; }
 .ops-v2 .lens-detail header, .ops-v2 .lens-dialog header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
 .ops-v2 .lens-detail h2, .ops-v2 .lens-dialog h2, .ops-v2 .lens-detail h3 { margin: 0; font-size: 15px; }
 .ops-v2 .lens-fields { display: grid; gap: 8px; margin-top: 10px; }

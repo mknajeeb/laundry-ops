@@ -3,8 +3,9 @@ import { DEFAULT_CATEGORY_TABS } from "../components/tasks/taskDashboardLabels";
 import { scheduleRoleCatalog, scheduleRoleLabel } from "../components/weeklySchedule/weeklyScheduleRoles";
 import { TASK_TIMING, TASK_TIMING_OPTIONS } from "../components/weeklySchedule/weeklyScheduleTaskTiming";
 import { DAY_ORDER } from "./plannerModel";
+import { businessTodayYmd } from "../utils/businessTime";
 import { taskScheduleText, plannerDateLabel, taskTimingText } from "./plannerClipboard";
-import { hiddenTask, sharedTask, taskStatusLabel } from "./plannerTaskStatus";
+import { hiddenTask, sharedTask, taskIsOverdue, taskStatusLabel } from "./plannerTaskStatus";
 import {
   copyIndividual,
   deleteAssignment,
@@ -17,11 +18,45 @@ import CopyScheduleDialog from "./CopyScheduleDialog";
 
 const SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const STATUSES = ["Assigned", "In progress", "Completed", "Pending verification", "Verified"];
+const VIEWS = [
+  ["active", "Active"],
+  ["overdue", "Overdue"],
+  ["history", "Completed"],
+  ["all", "All tasks"],
+  ["week", "Week"],
+];
 const AXIS_START = 6 * 60;
 const AXIS_END = 22 * 60;
 
-function personName(employees, userId) {
-  return employees.find((employee) => Number(employee.user_id) === Number(userId))?.display_name || `Employee ${userId}`;
+function personName(employees, userId, fallback = "") {
+  return employees.find((employee) => Number(employee.user_id) === Number(userId))?.display_name || fallback || `Employee ${userId}`;
+}
+
+function businessMinutesNow() {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "America/New_York",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date());
+  const hour = Number(parts.find((part) => part.type === "hour")?.value || 0);
+  const minute = Number(parts.find((part) => part.type === "minute")?.value || 0);
+  return hour * 60 + minute;
+}
+
+function outsideShift(task, entries) {
+  if (task?.timing_mode !== "specific_time" || !task?.start_time) return "";
+  const shifts = (entries || []).filter((entry) => Number(entry.user_id) === Number(task.user_id) && Number(entry.day_of_week) === Number(task.day_of_week));
+  const start = clockMinutes(task.start_time);
+  const end = clockMinutes(task.end_time) ?? start;
+  if (start == null) return "";
+  if (!shifts.length) return "This time is outside the employee's scheduled shift. The scheduled time stays as entered.";
+  const fits = shifts.some((shift) => {
+    const open = clockMinutes(shift.start_time);
+    const close = clockMinutes(shift.end_time);
+    return open != null && close != null && start >= open && end <= close;
+  });
+  return fits ? "" : "This time is outside the employee's scheduled shift. The scheduled time stays as entered.";
 }
 
 function taskTitle(task) {
@@ -76,13 +111,15 @@ export default function TaskBoard({
   weekLabel = "",
   orgName = "VeeWash",
   catalog,
+  reviewTasks = [],
+  onOpenWeek,
   onChange,
   onMode,
   onDay,
 }) {
   const [assignOpen, setAssignOpen] = useState(false);
-  const [showCompleted, setShowCompleted] = useState(false);
-  const [withTasks, setWithTasks] = useState(false);
+  const [view, setView] = useState("active");
+  const [allEmployees, setAllEmployees] = useState(false);
   const [filters, setFilters] = useState({ employees: [], category: "", status: "", query: "" });
   const [detail, setDetail] = useState(null);
   const [menu, setMenu] = useState(null);
@@ -108,24 +145,42 @@ export default function TaskBoard({
     };
   }, [menu]);
 
+  const today = businessTodayYmd();
+  const minutesNow = businessMinutesNow();
+  const dueContext = { today, minutes: minutesNow };
+
+  const library = useMemo(() => {
+    const currentIds = new Set((tasks || []).map((task) => String(task.id)));
+    const earlier = (reviewTasks || []).filter((task) => task.display_week !== weekStart && !currentIds.has(String(task.id)));
+    return [...(tasks || []), ...earlier];
+  }, [tasks, reviewTasks, weekStart]);
+
+  function due(task) {
+    return taskIsOverdue(task, { ...dueContext, displayWeek: task.display_week || weekStart });
+  }
+
   const counts = useMemo(() => {
-    const rows = (tasks || []).filter((task) => !hiddenTask(task) && days.includes(Number(task.day_of_week)));
+    const rows = library.filter((task) => !hiddenTask(task));
     return {
-      assigned: rows.filter((task) => taskStatusLabel(task) === "Assigned").length,
-      progress: rows.filter((task) => taskStatusLabel(task) === "In progress").length,
+      active: rows.filter((task) => !due(task) && ["Assigned", "In progress"].includes(taskStatusLabel(task)) && (task.display_week || weekStart) === weekStart).length,
+      overdue: rows.filter((task) => due(task)).length,
       completed: rows.filter((task) => ["Completed", "Pending verification", "Verified"].includes(taskStatusLabel(task))).length,
     };
-  }, [tasks, days]);
+  }, [library, weekStart, today, minutesNow]);
 
-  const visible = (tasks || []).filter((task) => {
+  const visible = library.filter((task) => {
     if (hiddenTask(task)) return false;
-    if (!showCompleted && ["Completed", "Pending verification", "Verified"].includes(taskStatusLabel(task))) return false;
-    if (!days.includes(Number(task.day_of_week))) return false;
+    const currentWeek = (task.display_week || weekStart) === weekStart;
+    if (view === "week" && !currentWeek) return false;
+    if (view === "week" && !days.includes(Number(task.day_of_week))) return false;
+    if (view === "active" && (!currentWeek || due(task) || !["Assigned", "In progress"].includes(taskStatusLabel(task)))) return false;
+    if (view === "overdue" && !due(task)) return false;
+    if (view === "history" && !["Completed", "Pending verification", "Verified"].includes(taskStatusLabel(task))) return false;
     if (filters.employees.length && !filters.employees.includes(String(task.user_id))) return false;
     if (filters.category && task.category_code && task.category_code !== filters.category) return false;
     if (filters.status && taskStatusLabel(task) !== filters.status) return false;
     if (filters.query) {
-      const blob = `${taskTitle(task)} ${personName(employees, task.user_id)}`.toLowerCase();
+      const blob = `${taskTitle(task)} ${personName(employees, task.user_id, task.employee_name)}`.toLowerCase();
       if (!blob.includes(filters.query.toLowerCase())) return false;
     }
     return true;
@@ -134,7 +189,7 @@ export default function TaskBoard({
   const shownEmployees = employees.filter((employee) => {
     if (filters.employees.length && !filters.employees.includes(String(employee.user_id))) return false;
     const mine = visible.filter((task) => Number(task.user_id) === Number(employee.user_id));
-    if (withTasks && !mine.length) return false;
+    if (!allEmployees && !mine.length) return false;
     if (filters.query && !mine.length && !String(employee.display_name || "").toLowerCase().includes(filters.query.toLowerCase())) return false;
     return true;
   });
@@ -198,7 +253,7 @@ export default function TaskBoard({
       employees,
       catalog: source,
       groupBy: "employee",
-      showCompleted,
+      showCompleted: view !== "active",
     });
     try {
       await navigator.clipboard.writeText(text);
@@ -220,9 +275,10 @@ export default function TaskBoard({
   return (
     <section className="lens-board" aria-label="Tasks">
       <div className="lens-toolbar">
-        <div className="seg" role="group" aria-label="Day or week">
-          <button type="button" aria-pressed={mode === "day"} onClick={() => onMode?.("day")}>Day</button>
-          <button type="button" aria-pressed={mode === "week"} onClick={() => onMode?.("week")}>Week</button>
+        <div className="seg" role="group" aria-label="Task view">
+          {VIEWS.map(([id, label]) => (
+            <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>
+          ))}
         </div>
         <input aria-label="Search employees or tasks" placeholder="Search employee or task" value={filters.query} onChange={(event) => setFilters({ ...filters, query: event.target.value })} />
         <select aria-label="Category" value={filters.category} onChange={(event) => setFilters({ ...filters, category: event.target.value })}>
@@ -233,25 +289,35 @@ export default function TaskBoard({
           <option value="">All statuses</option>
           {STATUSES.map((status) => <option key={status} value={status}>{status}</option>)}
         </select>
-        <label className="check">
-          <input type="checkbox" checked={withTasks} onChange={(event) => setWithTasks(event.target.checked)} />
-          With tasks
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={showCompleted} onChange={(event) => setShowCompleted(event.target.checked)} />
-          Show completed
-        </label>
+        {view === "week" ? (
+          <label className="check">
+            <input type="checkbox" checked={allEmployees} onChange={(event) => setAllEmployees(event.target.checked)} />
+            All employees
+          </label>
+        ) : null}
         <button type="button" className="btn" onClick={copySchedule}>{copied ? "Copied" : "Copy schedule"}</button>
         <button type="button" className="btn primary" onClick={() => openAssign()}>Add task</button>
       </div>
       <p className="task-summary">
-        <span>{counts.assigned} assigned</span>
-        <span>{counts.progress} in progress</span>
+        <span>{counts.active} active this week</span>
+        <span>{counts.overdue} overdue</span>
         <span>{counts.completed} completed or verified</span>
         {weekLabel ? <span>{weekLabel}</span> : null}
       </p>
       {note ? <p className="lens-note" role="status">{note}</p> : null}
-      {mode === "day" ? (
+      {view !== "week" ? (
+        <TaskLedger
+          tasks={visible}
+          allTasks={library}
+          employees={employees}
+          weekStart={weekStart}
+          onOpen={(task) => { setDetail(task); setTip(null); }}
+          onMenu={openMenu}
+          onTip={showTip}
+          onTipEnd={() => setTip(null)}
+          onOpenWeek={onOpenWeek}
+        />
+      ) : mode === "day" ? (
         <DayBoard
           employees={shownEmployees}
           tasks={visible}
@@ -342,6 +408,7 @@ export default function TaskBoard({
           task={activeTask}
           intent={detail.intent}
           tasks={tasks}
+          roster={library}
           employees={employees}
           entries={entries}
           weekStart={weekStart}
@@ -367,8 +434,38 @@ export default function TaskBoard({
   );
 }
 
-function TaskCard({ task, tasks, employees, onOpen, onMenu, onTip, onTipEnd, onDragStart, onDragEnd }) {
-  const locked = Boolean(protectionReason(task));
+function TaskLedger({ tasks, allTasks, employees, weekStart, onOpen, onMenu, onTip, onTipEnd, onOpenWeek }) {
+  if (!tasks.length) return <p className="quiet">Nothing in this view.</p>;
+  return (
+    <ul className="task-ledger">
+      {tasks.map((task) => {
+        const otherWeek = Boolean(task.display_week && task.display_week !== weekStart);
+        return (
+          <li key={task.id || `${task.role}-${task.user_id}-${task.calendar_date}`}>
+            <div className="ledger-meta">
+              <strong>{personName(employees, task.user_id, task.employee_name)}</strong>
+              <span>{task.calendar_date || plannerDateLabel(task.display_week || weekStart, task.day_of_week)}</span>
+              {otherWeek ? <button type="button" className="btn" onClick={() => onOpenWeek?.(task.display_week)}>Open week</button> : null}
+            </div>
+            <TaskCard
+              task={task}
+              tasks={allTasks}
+              employees={employees}
+              readOnly={otherWeek}
+              onOpen={() => onOpen(task)}
+              onMenu={(event) => onMenu(event, task)}
+              onTip={(event) => onTip(event, task)}
+              onTipEnd={onTipEnd}
+            />
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function TaskCard({ task, tasks, employees, onOpen, onMenu, onTip, onTipEnd, onDragStart, onDragEnd, readOnly = false }) {
+  const locked = readOnly || Boolean(protectionReason(task));
   const shared = sharedTask(task);
   const people = groupMembers(tasks, task);
   return (
@@ -411,7 +508,7 @@ function TaskCard({ task, tasks, employees, onOpen, onMenu, onTip, onTipEnd, onD
       <span className="task-side">
         <span className={`status-dot is-${taskStatusLabel(task).toLowerCase().replaceAll(" ", "-")}`} title={taskStatusLabel(task)} aria-label={taskStatusLabel(task)} />
         {shared ? <span className="shared-mark" title={`${people.length} participants`}>Shared</span> : null}
-        <button type="button" className="task-menu" aria-haspopup="menu" aria-label={`Actions for ${taskTitle(task)}`} onClick={onMenu}>Actions</button>
+        {readOnly ? null : <button type="button" className="task-menu" aria-haspopup="menu" aria-label={`Actions for ${taskTitle(task)}`} onClick={onMenu}>Actions</button>}
       </span>
     </div>
   );
@@ -526,88 +623,136 @@ function DayBoard({ employees, tasks, allTasks, day, drag, onDrag, onDrop, onOpe
   );
 }
 
-function TaskDetail({ task, intent, tasks, employees, entries, weekStart, onClose, onApply, onRemove }) {
+function PeoplePicker({ label, employees, selected, onChange }) {
+  const [query, setQuery] = useState("");
+  const chosen = employees.filter((employee) => selected.includes(String(employee.user_id)));
+  const matches = query.trim()
+    ? employees.filter((employee) => !selected.includes(String(employee.user_id)) && String(employee.display_name || "").toLowerCase().includes(query.trim().toLowerCase())).slice(0, 8)
+    : [];
+  return (
+    <div className="people-picker">
+      <span>{label}</span>
+      <div className="chips">
+        {chosen.map((employee) => (
+          <button key={employee.user_id} type="button" onClick={() => onChange(selected.filter((id) => id !== String(employee.user_id)))}>
+            {employee.display_name} <span aria-hidden="true">×</span>
+          </button>
+        ))}
+        {!chosen.length ? <em>None selected</em> : null}
+      </div>
+      <input aria-label={label} placeholder="Search employees" value={query} onChange={(event) => setQuery(event.target.value)} />
+      {matches.length ? (
+        <ul>
+          {matches.map((employee) => (
+            <li key={employee.user_id}>
+              <button type="button" onClick={() => { onChange([...selected, String(employee.user_id)]); setQuery(""); }}>{employee.display_name}</button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+function TaskDetail({ task, intent, tasks, roster, employees, entries, weekStart, onClose, onApply, onRemove }) {
   const locked = Boolean(protectionReason(task));
+  const otherWeek = Boolean(task.display_week && task.display_week !== weekStart);
   const shared = sharedTask(task);
-  const people = groupMembers(tasks, task);
+  const people = groupMembers(roster || tasks, task);
+  const [timing, setTiming] = useState(task.timing_mode === "specific_time" ? "specific_time" : "anytime");
+  const [start, setStart] = useState(String(task.start_time || "").slice(0, 5));
+  const [end, setEnd] = useState(String(task.end_time || "").slice(0, 5));
+  const [minutes, setMinutes] = useState(task.estimated_minutes || "");
+  const [remarks, setRemarks] = useState(task.remarks || "");
   const [copyPeople, setCopyPeople] = useState([]);
   const [copyDays, setCopyDays] = useState([]);
   const [moveUser, setMoveUser] = useState(String(task.user_id));
   const [moveDay, setMoveDay] = useState(String(task.day_of_week));
   const [participants, setParticipants] = useState(people.map((item) => String(item.user_id)));
+  const draftTask = {
+    ...task,
+    timing_mode: timing,
+    start_time: timing === "specific_time" ? start : null,
+    end_time: timing === "specific_time" ? end : null,
+  };
+  const shiftNote = outsideShift(draftTask, entries);
 
-  function patch(next) {
-    if (locked) return;
+  function save(close) {
+    if (locked || otherWeek || shiftNote) return;
     const ids = shared ? new Set(people.map((item) => item.id)) : new Set([task.id]);
-    onApply?.({
-      tasks: tasks.map((item) => (ids.has(item.id) ? { ...item, ...next, changed: !item.draft } : item)),
-    });
+    let next = tasks.map((item) => (
+      ids.has(item.id)
+        ? {
+          ...item,
+          timing_mode: timing,
+          start_time: timing === "specific_time" ? start : null,
+          end_time: timing === "specific_time" ? end : null,
+          estimated_minutes: timing === "specific_time" ? null : (Number(minutes) || null),
+          remarks,
+          changed: !item.draft,
+        }
+        : item
+    ));
+    let result = { tasks: next };
+    if (shared) result = setSharedParticipants(next, { ...task, ...result.tasks.find((item) => item.id === task.id) }, participants);
+    next = result.tasks || next;
+    if (intent === "move") result = dropTaskAssignment(next, task, shared ? task.user_id : Number(moveUser), Number(moveDay));
+    if (!locked && !shared && intent === "copy") result = copyIndividual(result.tasks || next, task, copyPeople.map(Number), copyDays.map(Number));
+    onApply?.(result);
+    if (close) onClose();
   }
 
   return (
     <aside className="lens-detail" aria-label="Task detail">
       <header>
-        <h2>{taskTitle(task)}</h2>
-        <button type="button" className="btn" onClick={onClose}>Close</button>
+        <div>
+          <h2>{taskTitle(task)}</h2>
+          <p>{personName(employees, task.user_id, task.employee_name)} · {task.calendar_date || plannerDateLabel(weekStart, task.day_of_week)} · {taskStatusLabel(task)}</p>
+        </div>
+        <button type="button" className="btn" onClick={onClose}>Cancel</button>
       </header>
-      <TaskFacts task={task} tasks={tasks} employees={employees} entries={entries} weekStart={weekStart} />
-      {locked ? null : (
+      <TaskFacts task={task} tasks={roster || tasks} employees={employees} entries={entries} weekStart={task.display_week || weekStart} />
+      {otherWeek ? <p className="quiet">This assignment is on another week. Open that week to edit it.</p> : null}
+      {locked ? <p className="quiet">{protectionReason(task)}</p> : null}
+      {!locked && !otherWeek ? (
         <div className="lens-fields">
           <label>
             Timing
-            <select aria-label="Task timing" value={task.timing_mode === "specific_time" ? "specific_time" : "anytime"} onChange={(event) => patch(event.target.value === "anytime" ? { timing_mode: "anytime", start_time: null, end_time: null } : { timing_mode: "specific_time" })}>
-              <option value="anytime">Duration only</option>
+            <select aria-label="Task timing" value={timing} onChange={(event) => setTiming(event.target.value)}>
+              <option value="anytime">Anytime</option>
               <option value="specific_time">Timed</option>
             </select>
           </label>
-          {task.timing_mode === "specific_time" ? (
+          {timing === "specific_time" ? (
             <>
-              <label>Start <input aria-label="Task start" type="time" step="900" value={String(task.start_time || "").slice(0, 5)} onChange={(event) => patch({ timing_mode: "specific_time", start_time: event.target.value })} /></label>
-              <label>End <input aria-label="Task end" type="time" step="900" value={String(task.end_time || "").slice(0, 5)} onChange={(event) => patch({ timing_mode: "specific_time", end_time: event.target.value })} /></label>
+              <label>Start <input aria-label="Task start" type="time" step="900" value={start} onChange={(event) => setStart(event.target.value)} /></label>
+              <label>End <input aria-label="Task end" type="time" step="900" value={end} onChange={(event) => setEnd(event.target.value)} /></label>
             </>
           ) : (
-            <label>Estimated minutes <input aria-label="Estimated minutes" type="number" min="1" step="5" value={task.estimated_minutes || ""} onChange={(event) => patch({ timing_mode: "anytime", estimated_minutes: Number(event.target.value) || null, start_time: null, end_time: null })} /></label>
+            <label>Estimated minutes <input aria-label="Estimated minutes" type="number" min="1" step="5" value={minutes} onChange={(event) => setMinutes(event.target.value)} /></label>
           )}
-          <label>Note <input aria-label="Assignment note" value={task.remarks || ""} onChange={(event) => patch({ remarks: event.target.value })} /></label>
-        </div>
-      )}
-      {shared && !locked ? (
-        <div className="lens-fields">
-          <h3>Participants</h3>
-          <div className="pick-row">
-            {employees.map((employee) => (
-              <label key={employee.user_id}>
-                <input type="checkbox" checked={participants.includes(String(employee.user_id))} onChange={() => setParticipants((current) => toggleValue(current, employee.user_id))} />
-                {employee.display_name}
-              </label>
-            ))}
-          </div>
-          <button type="button" className="btn" onClick={() => { onApply?.(setSharedParticipants(tasks, task, participants)); onClose(); }}>Update participants</button>
+          <label>Note <textarea aria-label="Assignment note" rows={3} value={remarks} onChange={(event) => setRemarks(event.target.value)} /></label>
+          {shiftNote ? <p className="note" role="alert">{shiftNote}</p> : null}
         </div>
       ) : null}
-      {!locked && !shared && intent === "copy" ? (
+      {shared && !locked && !otherWeek ? (
+        <PeoplePicker label="Shared participants" employees={employees} selected={participants} onChange={setParticipants} />
+      ) : null}
+      {!locked && !shared && !otherWeek && intent === "copy" ? (
         <div className="lens-fields">
-          <h3>Copy</h3>
-          <div className="pick-row">
-            {employees.map((employee) => (
-              <label key={employee.user_id}>
-                <input type="checkbox" checked={copyPeople.includes(String(employee.user_id))} onChange={() => setCopyPeople((current) => toggleValue(current, employee.user_id))} />
-                {employee.display_name}
-              </label>
-            ))}
-          </div>
-          <div className="pick-row">
+          <h3>Copy to</h3>
+          <PeoplePicker label="Employees" employees={employees} selected={copyPeople} onChange={setCopyPeople} />
+          <div className="pick-row" role="group" aria-label="Days">
             {DAY_ORDER.map((value) => (
               <label key={value}>
                 <input type="checkbox" checked={copyDays.includes(String(value))} onChange={() => setCopyDays((current) => toggleValue(current, value))} />
-                {SHORT[value]}
+                {SHORT[value]} {plannerDateLabel(weekStart, value).split(",")[0]}
               </label>
             ))}
           </div>
-          <button type="button" className="btn" onClick={() => { onApply?.(copyIndividual(tasks, task, copyPeople.map(Number), copyDays.map(Number))); onClose(); }}>Copy task</button>
         </div>
       ) : null}
-      {!locked && intent === "move" ? (
+      {!locked && !otherWeek && intent === "move" ? (
         <div className="lens-fields">
           <h3>Move</h3>
           {shared ? <p className="quiet">The whole group moves to the new day. Participants stay the same.</p> : (
@@ -616,12 +761,16 @@ function TaskDetail({ task, intent, tasks, employees, entries, weekStart, onClos
             </select>
           )}
           <select aria-label="Move to day" value={moveDay} onChange={(event) => setMoveDay(event.target.value)}>
-            {DAY_ORDER.map((value) => <option key={value} value={value}>{SHORT[value]}</option>)}
+            {DAY_ORDER.map((value) => <option key={value} value={value}>{SHORT[value]} {plannerDateLabel(weekStart, value)}</option>)}
           </select>
-          <button type="button" className="btn" onClick={() => { onApply?.(dropTaskAssignment(tasks, task, shared ? task.user_id : Number(moveUser), Number(moveDay))); onClose(); }}>Move task</button>
         </div>
       ) : null}
-      {locked ? null : <button type="button" className="btn danger" onClick={onRemove}>Delete</button>}
+      <footer>
+        {!locked && !otherWeek ? <button type="button" className="btn primary" disabled={Boolean(shiftNote)} onClick={() => save(false)}>Save</button> : null}
+        {!locked && !otherWeek ? <button type="button" className="btn primary" disabled={Boolean(shiftNote)} onClick={() => save(true)}>Save & Close</button> : null}
+        <button type="button" className="btn" onClick={onClose}>Cancel</button>
+        {!locked && !otherWeek ? <button type="button" className="btn danger" onClick={onRemove}>Delete</button> : null}
+      </footer>
     </aside>
   );
 }
@@ -637,7 +786,6 @@ function AssignTask({ employees, catalog, seed, onClose, onAdd }) {
   const [minutes, setMinutes] = useState("20");
   const [sharing, setSharing] = useState("individual");
   const [query, setQuery] = useState("");
-  const [employeeQuery, setEmployeeQuery] = useState("");
   const choices = (catalog || []).filter((item) => item.uses_time_slots === false && item.active !== false && `${item.name || ""} ${item.code || ""}`.toLowerCase().includes(query.toLowerCase()));
 
   function submit(event) {
@@ -685,15 +833,7 @@ function AssignTask({ employees, catalog, seed, onClose, onAdd }) {
         <option value="">Choose a task</option>
         {choices.map((item) => <option key={item.code} value={item.code}>{item.name || scheduleRoleLabel(item.code)}</option>)}
       </select>
-      <input aria-label="Find an employee" placeholder="Find an employee" value={employeeQuery} onChange={(event) => setEmployeeQuery(event.target.value)} />
-      <div className="pick-row" role="group" aria-label="Employees">
-        {employees.filter((employee) => String(employee.display_name || "").toLowerCase().includes(employeeQuery.toLowerCase())).map((employee) => (
-          <label key={employee.user_id}>
-            <input type="checkbox" checked={people.includes(String(employee.user_id))} onChange={() => setPeople((current) => toggleValue(current, employee.user_id))} />
-            {employee.display_name}
-          </label>
-        ))}
-      </div>
+      <PeoplePicker label="Employees" employees={employees} selected={people} onChange={setPeople} />
       <select aria-label="Assignment kind" value={sharing} onChange={(event) => setSharing(event.target.value)}>
         <option value="individual">Individual</option>
         <option value="shared">Shared</option>
