@@ -24,6 +24,7 @@ import {
   Typography,
 } from "@mui/material";
 import { ArrowBack, Add, DeleteOutline, ExpandMore } from "@mui/icons-material";
+import { permissionRoleCodes } from "../authRoles";
 import MobilePinAccessPanel from "../components/MobilePinAccessPanel";
 import {
   createTaUser,
@@ -878,9 +879,7 @@ export default function UserProfilePage({ user: sessionUser }) {
         setWpUsername(w.username || "");
         setWpDisplay(w.display_name || "");
         setWpActive(!!w.active);
-        setWpRoles(
-          [...(w.roles || [])].map((c) => String(c || "").trim().toUpperCase()).filter(Boolean),
-        );
+        setWpRoles(permissionRoleCodes(w.roles, bundle.roles_catalog || []));
         setWpPassword("");
         setWashproRoleChoices(
           (bundle.roles_catalog || []).map((r) => ({
@@ -909,15 +908,13 @@ export default function UserProfilePage({ user: sessionUser }) {
       setWpUsername(auth.username || "");
       setWpDisplay(auth.display_name || "");
       setWpActive(!!auth.active);
-      const wpRoleCodes = [...(auth.roles || [])]
-        .map((c) => String(c || "").trim().toUpperCase())
-        .filter(Boolean);
-      setWpRoles(wpRoleCodes);
-      setWpPassword("");
       const normalizedWashproChoices = (rRes.data || []).map((r) => ({
         ...r,
         code: String(r.code || "").trim().toUpperCase(),
       }));
+      const wpRoleCodes = permissionRoleCodes(auth.roles, normalizedWashproChoices);
+      setWpRoles(wpRoleCodes);
+      setWpPassword("");
       const choiceCodes = new Set(normalizedWashproChoices.map((r) => r.code));
       const orphanWashpro = wpRoleCodes
         .filter((c) => c && !choiceCodes.has(c))
@@ -1034,7 +1031,7 @@ export default function UserProfilePage({ user: sessionUser }) {
           username: wpUsername.trim(),
           display_name: wpDisplay.trim(),
           active: wpActive,
-          roles: wpRoles,
+          roles: permissionRoleCodes(wpRoles, washproRoleChoices),
         };
         if (wpPassword.trim()) washpro.password = wpPassword.trim();
         await putPlatformUserProfile(uid, { organization_id: oid, washpro });
@@ -1158,7 +1155,7 @@ export default function UserProfilePage({ user: sessionUser }) {
         username: wpUsername.trim(),
         display_name: wpDisplay.trim(),
         active: wpActive,
-        roles: wpRoles,
+        roles: permissionRoleCodes(wpRoles, washproRoleChoices),
         password: wpPassword.trim() || undefined,
       });
 

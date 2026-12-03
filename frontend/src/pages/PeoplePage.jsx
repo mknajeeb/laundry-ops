@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { permissionRoleCodes } from "../authRoles";
 import { useNavigate } from "react-router-dom";
 import { MoreVert } from "@mui/icons-material";
 import {
@@ -323,9 +324,7 @@ function PeoplePage({ user }) {
       username: u.username,
       display_name: u.display_name || "",
       active: !!u.active,
-      roles: [...(u.roles || [])]
-        .map((c) => String(c || "").trim().toUpperCase())
-        .filter(Boolean),
+      roles: permissionRoleCodes(u.roles, wpRoles),
       password: "",
     });
     setWpDialog("edit");
@@ -353,7 +352,7 @@ function PeoplePage({ user }) {
         username: wpForm.username,
         display_name: wpForm.display_name,
         active: wpForm.active,
-        roles: wpForm.roles || [],
+        roles: permissionRoleCodes(wpForm.roles, wpRoles),
         password: wpForm.password || undefined,
       });
       setWpDialog(null);

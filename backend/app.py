@@ -1195,21 +1195,15 @@ def current_user_from_token(cursor):
 
 def fetch_user_roles(cursor, user_id):
     cursor.execute("""
-        SELECT r.code, r.name
+        SELECT r.code
         FROM user_roles ur
         JOIN roles r ON r.id = ur.role_id
         WHERE ur.user_id = %s
+        ORDER BY r.code
     """, (user_id,))
-    found = []
-    seen = set()
-    for row in cursor.fetchall() or []:
-        values = (row.get("code"), row.get("name")) if isinstance(row, dict) else (row[0], None)
-        for raw in values:
-            token = str(raw or "").upper().strip()
-            if token and token not in seen:
-                seen.add(token)
-                found.append(token)
-    return found
+    from backend.washpro_roles import role_codes_from_rows
+
+    return role_codes_from_rows(cursor.fetchall() or [])
 
 
 def require_admin(cursor):
@@ -1332,91 +1326,82 @@ def require_super_admin(cursor):
     return me, None, None
 
 
-def _platform_resolve_role_ids(cursor, org_id, role_codes):
-    """Resolve Washpro role codes to role ids (platform templates org_id=0 + tenant roles)."""
-    codes = []
+def _role_lookup_tokens(role_codes):
+    tokens = []
     seen = set()
-    for r in role_codes or []:
-        c = str(r).upper().strip()
-        if not c or c in seen:
+    for raw in role_codes or []:
+        token = str(raw or "").upper().strip()
+        if not token or token in seen:
             continue
-        seen.add(c)
-        codes.append(c)
-    if not codes:
+        seen.add(token)
+        tokens.append(token)
+    return tokens
+
+
+def _load_permission_role_rows(cursor, org_id, tokens):
+    """Load permission rows by code or label. Tenant rows are ordered before templates."""
+    if not tokens:
         return []
-    ph = ",".join(["%s"] * len(codes))
-    if table_has_column(cursor, "roles", "organization_id"):
+    ph = ",".join(["%s"] * len(tokens))
+    has_org = table_has_column(cursor, "roles", "organization_id")
+    has_name = table_has_column(cursor, "roles", "name")
+    name_col = ", name" if has_name else ""
+    name_match = f" OR UPPER(TRIM(name)) IN ({ph})" if has_name else ""
+    name_params = tuple(tokens) if has_name else ()
+    if has_org:
         cursor.execute(
             f"""
-            SELECT id, code, organization_id FROM roles
-            WHERE UPPER(TRIM(code)) IN ({ph})
-              AND (organization_id = 0 OR organization_id = %s)
+            SELECT id, code{name_col}, organization_id FROM roles
+            WHERE (organization_id = 0 OR organization_id = %s)
+              AND (UPPER(TRIM(code)) IN ({ph}){name_match})
             ORDER BY organization_id DESC
             """,
-            tuple(codes) + (int(org_id),),
+            (int(org_id or 1), *tokens, *name_params),
         )
-        rows = cursor.fetchall() or []
     else:
         cursor.execute(
-            f"SELECT id, code FROM roles WHERE UPPER(TRIM(code)) IN ({ph})",
-            tuple(codes),
+            f"""
+            SELECT id, code{name_col} FROM roles
+            WHERE UPPER(TRIM(code)) IN ({ph}){name_match}
+            """,
+            tuple(tokens) + name_params,
         )
-        rows = cursor.fetchall() or []
-    pick = {}
-    for r in rows:
-        k = str(r["code"]).upper().strip()
-        if k not in pick:
-            pick[k] = int(r["id"])
-    missing = [c for c in codes if c not in pick]
+    return cursor.fetchall() or []
+
+
+def _platform_resolve_role_ids(cursor, org_id, role_codes):
+    """Resolve permission codes or labels to role ids. Does not change payroll classification."""
+    from backend.washpro_roles import permission_role_ids
+
+    tokens = _role_lookup_tokens(role_codes)
+    if not tokens:
+        return []
+    ids, missing = permission_role_ids(
+        _load_permission_role_rows(cursor, org_id, tokens),
+        tokens,
+    )
     if missing:
         return None
-    return [pick[c] for c in codes]
+    return ids
 
 
 def _tenant_resolve_washpro_role_ids(cursor, org_id, role_codes):
     """
-    Map Washpro role codes to role IDs for tenant user create/update.
+    Map permission codes or their labels to role IDs.
     Includes platform template roles (organization_id=0) and the tenant org's roles.
     Prefers a tenant row over a template when the same code exists in both.
+    A payroll classification label matches only when it is that permission's own label.
     Returns (role_ids, None) or (None, missing_codes).
     """
-    codes = []
-    seen = set()
-    for r in role_codes or []:
-        c = str(r).upper().strip()
-        if not c or c in seen:
-            continue
-        seen.add(c)
-        codes.append(c)
-    if not codes:
+    from backend.washpro_roles import permission_role_ids
+
+    tokens = _role_lookup_tokens(role_codes)
+    if not tokens:
         return [], None
-    ph = ",".join(["%s"] * len(codes))
-    if table_has_column(cursor, "roles", "organization_id"):
-        cursor.execute(
-            f"""
-            SELECT id, code, organization_id FROM roles
-            WHERE UPPER(TRIM(code)) IN ({ph})
-              AND (organization_id = 0 OR organization_id = %s)
-            ORDER BY organization_id DESC
-            """,
-            tuple(codes) + (int(org_id or 1),),
-        )
-        rows = cursor.fetchall() or []
-    else:
-        cursor.execute(
-            f"SELECT id, code FROM roles WHERE UPPER(TRIM(code)) IN ({ph})",
-            tuple(codes),
-        )
-        rows = cursor.fetchall() or []
-    pick = {}
-    for r in rows:
-        k = str(r["code"]).upper().strip()
-        if k not in pick:
-            pick[k] = int(r["id"])
-    missing = [c for c in codes if c not in pick]
-    if missing:
-        return None, missing
-    return [pick[c] for c in codes], None
+    return permission_role_ids(
+        _load_permission_role_rows(cursor, org_id, tokens),
+        tokens,
+    )
 
 
 def auth_platform_user_bundle(cursor, conn, user_id):
@@ -7452,18 +7437,17 @@ def auth_user_detail(user_id):
             vals,
         )
 
+        tenant_oid = int(me.get("organization_id") or 1) if table_has_column(cursor, "users", "organization_id") else 1
+        role_ids, missing = _tenant_resolve_washpro_role_ids(cursor, tenant_oid, role_codes)
+        if missing:
+            conn.rollback()
+            return jsonify({"error": "Unknown role(s): " + ", ".join(missing)}), 400
         cursor.execute("DELETE FROM user_roles WHERE user_id=%s", (user_id,))
-        if role_codes:
-            tenant_oid = int(me.get("organization_id") or 1) if table_has_column(cursor, "users", "organization_id") else 1
-            role_ids, missing = _tenant_resolve_washpro_role_ids(cursor, tenant_oid, role_codes)
-            if missing:
-                conn.rollback()
-                return jsonify({"error": "Unknown role(s): " + ", ".join(missing)}), 400
-            for rid in role_ids:
-                cursor.execute(
-                    "INSERT INTO user_roles (user_id, role_id) VALUES (%s, %s)",
-                    (user_id, rid),
-                )
+        for rid in role_ids:
+            cursor.execute(
+                "INSERT INTO user_roles (user_id, role_id) VALUES (%s, %s)",
+                (user_id, rid),
+            )
 
         conn.commit()
         return jsonify({"status": "ok"})
