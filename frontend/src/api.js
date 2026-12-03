@@ -212,6 +212,14 @@ export const revokeNotificationDevice = (registrationId, reason) =>
   });
 export const allowNotificationDeviceReconnect = (registrationId) =>
   axios.post(`${API_BASE}/auth/notifications/management/devices/${registrationId}/allow-reconnect`, {});
+export const getNotificationCenter = () =>
+  axios.get(`${API_BASE}/auth/notifications/center`);
+export const previewNotificationBroadcast = (body) =>
+  axios.post(`${API_BASE}/auth/notifications/center/broadcast/preview`, body);
+export const sendNotificationBroadcast = (body) =>
+  axios.post(`${API_BASE}/auth/notifications/center/broadcast`, body, {
+    validateStatus: (status) => status >= 200 && status < 500,
+  });
 
 /** Single in-flight GET /auth/me (App bootstrap + refresh events can overlap). */
 let _authMeInflight = null;

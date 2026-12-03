@@ -821,3 +821,96 @@ def register_notification_routes(app):
         finally:
             cursor.close()
             conn.close()
+
+    @app.route("/auth/notifications/center", methods=["GET"])
+    def notif_center():
+        from backend.app import get_db, require_admin
+        from backend.notification_center import load_center
+
+        conn = get_db()
+        cursor = conn.cursor(dictionary=True)
+        try:
+            me, err, st = require_admin(cursor)
+            if err is not None:
+                return err, st
+            oid, oerr, ost = _notification_org_id(me)
+            if oerr is not None:
+                return oerr, ost
+            return jsonify(load_center(cursor, oid))
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
+        finally:
+            cursor.close()
+            conn.close()
+
+    @app.route("/auth/notifications/center/broadcast/preview", methods=["POST"])
+    def notif_center_broadcast_preview():
+        from backend.app import get_db, require_admin
+        from backend.notification_center import load_center, plan_broadcast
+
+        conn = get_db()
+        cursor = conn.cursor(dictionary=True)
+        try:
+            me, err, st = require_admin(cursor)
+            if err is not None:
+                return err, st
+            oid, oerr, ost = _notification_org_id(me)
+            if oerr is not None:
+                return oerr, ost
+            body = request.json or {}
+            center = load_center(cursor, oid)
+            from backend.notification_assignments import search_active_users
+
+            employees = [
+                {**row, "organization_id": oid, "active": 1}
+                for row in search_active_users(cursor, oid, "")
+            ]
+            from backend.push_devices import CursorDeviceStore
+            from backend.ta_helpers import table_exists
+
+            devices = CursorDeviceStore(cursor).list_for_organization(oid) if table_exists(cursor, "push_device_registrations") else []
+            groups = []
+            for group in center.get("groups") or []:
+                groups.append({**group, "organization_id": oid})
+            plan = plan_broadcast(
+                organization_id=oid,
+                audience=str(body.get("audience") or ""),
+                selected_ids=body.get("user_ids") or [],
+                group_id=body.get("group_id"),
+                employees=employees,
+                devices=devices,
+                groups=groups,
+                actor_user_id=int(me["user_id"]),
+                title=str(body.get("title") or ""),
+                message=str(body.get("message") or ""),
+            )
+            status = 200 if plan.get("ok") else 400
+            return jsonify(plan), status
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
+        finally:
+            cursor.close()
+            conn.close()
+
+    @app.route("/auth/notifications/center/broadcast", methods=["POST"])
+    def notif_center_broadcast_send():
+        from backend.app import get_db, require_admin
+        from backend.notification_center import dispatch_broadcast
+
+        conn = get_db()
+        cursor = conn.cursor(dictionary=True)
+        try:
+            me, err, st = require_admin(cursor)
+            if err is not None:
+                return err, st
+            oid, oerr, ost = _notification_org_id(me)
+            if oerr is not None:
+                return oerr, ost
+            # Authorization is checked above. Sending stays disabled and writes nothing.
+            del oid, me
+            return jsonify(dispatch_broadcast({})), 403
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
+        finally:
+            cursor.close()
+            conn.close()

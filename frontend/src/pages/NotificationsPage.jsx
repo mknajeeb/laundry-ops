@@ -42,7 +42,7 @@ import {
 import { useAuth } from "../context/AuthContext";
 import { useI18n } from "../i18n/I18nContext";
 import { clearOneSignalUser, syncOneSignalUser } from "../onesignalUser";
-import NotificationAssignments from "./NotificationAssignments";
+import NotificationCenter from "./NotificationCenter";
 
 const NOTIF_OUTLINE_ACCORDION_SX = {
   border: 1,
@@ -170,33 +170,9 @@ function PrefsSection({ canTest = false }) {
         }
         label={t("notifications.channelPush")}
       />
-      <FormControlLabel
-        control={
-          <Checkbox
-            checked={prefs.email_out}
-            onChange={(_, v) => setPrefs((p) => ({ ...p, email_out: v }))}
-          />
-        }
-        label={t("notifications.channelEmail")}
-      />
-      <FormControlLabel
-        control={
-          <Checkbox
-            checked={prefs.sms_out}
-            onChange={(_, v) => setPrefs((p) => ({ ...p, sms_out: v }))}
-          />
-        }
-        label={t("notifications.channelSms")}
-      />
-      <FormControlLabel
-        control={
-          <Checkbox
-            checked={prefs.whatsapp_out}
-            onChange={(_, v) => setPrefs((p) => ({ ...p, whatsapp_out: v }))}
-          />
-        }
-        label={t("notifications.channelWhatsapp")}
-      />
+      <Typography variant="body2" color="text.secondary">
+        Push is the only working channel. Email, SMS, and WhatsApp are not connected.
+      </Typography>
       <Button variant="contained" onClick={save} disabled={saving}>
         {saving ? t("common.saving") : t("common.save")}
       </Button>
@@ -1070,22 +1046,25 @@ export default function NotificationsPage({ user }) {
 
   return (
     <Box sx={{ p: { xs: 1, md: 2 }, maxWidth: 1100 }}>
-      <Typography variant="h5" gutterBottom>
+      <Typography variant="h5" gutterBottom sx={{ fontWeight: 800 }}>
         {t("notifications.title")}
       </Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        {t("notifications.intro")}
-      </Typography>
-      <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}>
-        {canAssignNotifications && <Tab label="Assignments" />}
-        <Tab label={t("notifications.tabPrefs")} />
-        {isAdmin && <Tab label={t("notifications.tabGroups")} />}
-        {isAdmin && <Tab label={t("notifications.tabEvents")} />}
-      </Tabs>
-      {canAssignNotifications && tab === 0 && <NotificationAssignments />}
-      {tab === (canAssignNotifications ? 1 : 0) && <PrefsSection canTest={canSendOwnPush(user)} />}
-      {isAdmin && tab === (canAssignNotifications ? 2 : 1) && <GroupsSection />}
-      {isAdmin && tab === (canAssignNotifications ? 3 : 2) && <EventsSection />}
+      {canAssignNotifications ? <NotificationCenter /> : null}
+      <Accordion sx={{ ...NOTIF_OUTLINE_ACCORDION_SX, mt: 2 }} disableGutters>
+        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+          <Typography sx={{ fontWeight: 700 }}>Advanced</Typography>
+        </AccordionSummary>
+        <AccordionDetails>
+          <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}>
+            <Tab label={t("notifications.tabPrefs")} />
+            {isAdmin && <Tab label={t("notifications.tabGroups")} />}
+            {isAdmin && <Tab label={t("notifications.tabEvents")} />}
+          </Tabs>
+          {tab === 0 && <PrefsSection canTest={canSendOwnPush(user)} />}
+          {isAdmin && tab === 1 && <GroupsSection />}
+          {isAdmin && tab === 2 && <EventsSection />}
+        </AccordionDetails>
+      </Accordion>
     </Box>
   );
 }

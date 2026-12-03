@@ -1,0 +1,40 @@
+/** Selection helpers for the announcement composer. Sending stays on the server. */
+
+export function employeeId(person) {
+  return Number(person?.user_id ?? person?.id);
+}
+
+export function toggleEmployee(selected, id) {
+  const key = Number(id);
+  const current = Array.isArray(selected) ? selected.map(Number) : [];
+  return current.includes(key) ? current.filter((row) => row !== key) : [...current, key];
+}
+
+export function selectEmployees(people) {
+  return [...new Set((people || []).map(employeeId).filter((id) => Number.isFinite(id)))];
+}
+
+export function clearEmployees() {
+  return [];
+}
+
+export function formatDeliveryWhen(value) {
+  const text = String(value || "");
+  const match = text.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
+  if (!match) return text || "—";
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const hour = Number(match[4]);
+  const suffix = hour >= 12 ? "PM" : "AM";
+  const displayHour = hour % 12 || 12;
+  return `${months[Number(match[2]) - 1]} ${Number(match[3])} · ${displayHour}:${match[5]} ${suffix}`;
+}
+
+export function resultLabel(result) {
+  return {
+    accepted: "Accepted by provider",
+    no_device: "No eligible device",
+    failed: "Provider failed",
+    queued: "Queued",
+    submitted: "Submitted",
+  }[result] || "Provider failed";
+}
