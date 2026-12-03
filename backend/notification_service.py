@@ -287,6 +287,7 @@ def dispatch_notification_event(
                         data=push_data,
                         url=url,
                         idempotency_key=idem,
+                        organization_id=int(organization_id),
                     )
                 elif plan["mode"] == "subscriptions":
                     from backend.onesignal_client import send_push_to_subscription_ids

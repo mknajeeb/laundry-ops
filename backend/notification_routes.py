@@ -517,6 +517,7 @@ def register_notification_routes(app):
                 data={"type": "notification.test_self", "open_path": open_path},
                 url=public_web_url(open_path),
                 idempotency_key=None,
+                organization_id=int(oid),
             )
             status = "sent" if ok else ("no_subscription" if detail and "no_subscribed" in detail else "failed")
             log_delivery(

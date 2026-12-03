@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { getTaBootstrap, login as apiLogin } from "../api";
+import { getAuthToken, getTaBootstrap, login as apiLogin } from "../api";
 import { clearOneSignalUser, isSharedKioskPath, syncOneSignalUser } from "../onesignalUser";
 
 const AuthContext = createContext(null);
@@ -25,19 +25,19 @@ const DEFAULT_OPS_UI = {
 
 export function AuthProvider({ children }) {
   const [token, setToken] = useState(
-    () => localStorage.getItem("ta_token") || localStorage.getItem("washpro_token") || ""
+    () => localStorage.getItem("ta_token") || getAuthToken() || ""
   );
   const [user, setUser] = useState(null);
   const [permissions, setPermissions] = useState([]);
   const [opsUi, setOpsUi] = useState(() => ({ ...DEFAULT_OPS_UI }));
   const [loading, setLoading] = useState(
-    !!(localStorage.getItem("ta_token") || localStorage.getItem("washpro_token"))
+    !!(localStorage.getItem("ta_token") || getAuthToken())
   );
   const userRef = useRef(null);
   userRef.current = user;
 
   const refreshMe = useCallback(async () => {
-    const t = localStorage.getItem("ta_token") || localStorage.getItem("washpro_token");
+    const t = localStorage.getItem("ta_token") || getAuthToken();
     if (!t) {
       setUser(null);
       setPermissions([]);
@@ -69,7 +69,7 @@ export function AuthProvider({ children }) {
       });
     } catch {
       localStorage.removeItem("ta_token");
-      setToken(localStorage.getItem("washpro_token") || "");
+      setToken(getAuthToken() || "");
       setUser(null);
       setPermissions([]);
       setOpsUi({ ...DEFAULT_OPS_UI });
@@ -80,7 +80,7 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     const sync = () => {
-      setToken(localStorage.getItem("ta_token") || localStorage.getItem("washpro_token") || "");
+      setToken(localStorage.getItem("ta_token") || getAuthToken() || "");
     };
     sync();
     window.addEventListener("washpro-session-changed", sync);

@@ -1551,7 +1551,13 @@ def _default_tenant_modules():
 
 
 def load_tenant_modules_map(cursor, org_id):
-    """Nav/feature toggles per tenant; empty table means all modules on."""
+    """Nav/feature toggles per tenant.
+
+    Zero entitlement rows keep every module on. Once any row exists, a missing
+    key is off so a new module cannot turn itself on.
+    """
+    from backend.tenant_entitlements import resolve_tenant_modules
+
     if not table_exists(cursor, "tenant_entitlements"):
         return _default_tenant_modules()
     cursor.execute(
@@ -1559,14 +1565,7 @@ def load_tenant_modules_map(cursor, org_id):
         (int(org_id),),
     )
     rows = cursor.fetchall() or []
-    if not rows:
-        return _default_tenant_modules()
-    out = _default_tenant_modules()
-    for row in rows:
-        k = str(row.get("module_key") or "").strip()
-        if k in TENANT_MODULE_KEYS:
-            out[k] = bool(row.get("enabled"))
-    return out
+    return resolve_tenant_modules(rows, TENANT_MODULE_KEYS)
 
 
 def _organizations_public_columns_sql(cursor):
@@ -1601,6 +1600,61 @@ def require_user(cursor):
 def user_org_id(me):
     """Tenant id for Washpro operational data; aligns with users.organization_id."""
     return int(me.get("organization_id") or 1)
+
+
+@app.before_request
+def enforce_disabled_tenant_module():
+    """Authenticated callers cannot use an API whose module is off for their organization."""
+    from backend.tenant_entitlements import module_key_for_path
+
+    if request.method == "OPTIONS":
+        return None
+    module_key = module_key_for_path(request.path)
+    if not module_key:
+        return None
+    conn = get_db()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        me = current_user_from_token(cursor)
+        if not me:
+            return None
+        modules = load_tenant_modules_map(cursor, user_org_id(me))
+        if not modules.get(module_key):
+            return jsonify({"error": "Module is not enabled for this organization"}), 403
+        return None
+    finally:
+        cursor.close()
+        conn.close()
+
+
+def fetch_org_geofence(cursor, organization_id):
+    """Active clock geofence for one organization. Never reads another company's row."""
+    if not table_exists(cursor, "geofences") or not table_has_column(cursor, "geofences", "organization_id"):
+        return None
+    cursor.execute(
+        """
+        SELECT id, name AS label, latitude, longitude, radius_meters AS radius_m, active
+        FROM geofences
+        WHERE organization_id = %s AND active = 1
+        ORDER BY id DESC
+        LIMIT 1
+        """,
+        (int(organization_id),),
+    )
+    return cursor.fetchone()
+
+
+def organization_id_for_employee(cursor, employee_id):
+    if not table_has_column(cursor, "users", "organization_id"):
+        return None
+    cursor.execute(
+        "SELECT organization_id FROM users WHERE id = %s LIMIT 1",
+        (int(employee_id),),
+    )
+    row = cursor.fetchone()
+    if not row or row.get("organization_id") in (None, 0):
+        return None
+    return int(row["organization_id"])
 
 
 def order_belongs_to_user_org(cursor, order_id, oid):
@@ -4716,22 +4770,29 @@ def update_employee_profile(profile_id):
 
 @app.route("/issues", methods=["GET"])
 def get_issues():
-
     conn = get_db()
     cursor = conn.cursor(dictionary=True)
-
-    cursor.execute("""
-        SELECT id, issue_name
-        FROM issue_types
-        ORDER BY issue_name
-    """)
-
-    rows = cursor.fetchall()
-
-    cursor.close()
-    conn.close()
-
-    return jsonify(rows)
+    try:
+        me = current_user_from_token(cursor)
+        if not me:
+            return jsonify({"error": "Unauthorized"}), 401
+        if not table_exists(cursor, "issue_types"):
+            return jsonify([])
+        if not table_has_column(cursor, "issue_types", "organization_id"):
+            return jsonify([])
+        cursor.execute(
+            """
+            SELECT id, issue_name
+            FROM issue_types
+            WHERE organization_id = %s
+            ORDER BY issue_name
+            """,
+            (user_org_id(me),),
+        )
+        return jsonify(cursor.fetchall() or [])
+    finally:
+        cursor.close()
+        conn.close()
 
 # ---------------------------------------------------
 # Start Folder Shift
@@ -4740,30 +4801,37 @@ def get_issues():
 
 @app.route("/folder_shift/start", methods=["POST"])
 def start_shift():
-
-    data = request.json
-
-    employee_id = data["employee_id"]
-    start_time = data["start_time"]
-
     conn = get_db()
-    cursor = conn.cursor()
-
-    cursor.execute("""
-
-        INSERT INTO folder_shifts
-        (employee_id, shift_date, shift_start_time)
-
-        VALUES (%s, CURDATE(), %s)
-
-    """, (employee_id, start_time))
-
-    conn.commit()
-
-    cursor.close()
-    conn.close()
-
-    return jsonify({"status": "shift_started"})
+    cursor = conn.cursor(dictionary=True)
+    try:
+        me = current_user_from_token(cursor)
+        if not me:
+            return jsonify({"error": "Unauthorized"}), 401
+        if not table_exists(cursor, "folder_shifts") or not table_has_column(
+            cursor, "folder_shifts", "organization_id"
+        ):
+            return jsonify({"error": "Folder shifts are not organization-scoped"}), 409
+        data = request.json or {}
+        employee_id = data.get("employee_id")
+        start_time = data.get("start_time")
+        if employee_id in (None, "") or start_time in (None, ""):
+            return jsonify({"error": "employee_id and start_time are required"}), 400
+        owner = organization_id_for_employee(cursor, employee_id)
+        if owner != user_org_id(me):
+            return jsonify({"error": "Not found"}), 404
+        cursor.execute(
+            """
+            INSERT INTO folder_shifts
+            (organization_id, employee_id, shift_date, shift_start_time)
+            VALUES (%s, %s, CURDATE(), %s)
+            """,
+            (user_org_id(me), employee_id, start_time),
+        )
+        conn.commit()
+        return jsonify({"status": "shift_started"})
+    finally:
+        cursor.close()
+        conn.close()
 
 # ---------------------------------------------------
 # Get Current Shift
@@ -4771,26 +4839,30 @@ def start_shift():
 
 @app.route("/folder_shift/current", methods=["GET"])
 def current_shift():
-
     conn = get_db()
     cursor = conn.cursor(dictionary=True)
-
-    cursor.execute("""
-
-        SELECT *
-        FROM folder_shifts
-        WHERE shift_date = CURDATE()
-        ORDER BY id DESC
-        LIMIT 1
-
-    """)
-
-    row = cursor.fetchone()
-
-    cursor.close()
-    conn.close()
-
-    return jsonify(row)
+    try:
+        me = current_user_from_token(cursor)
+        if not me:
+            return jsonify({"error": "Unauthorized"}), 401
+        if not table_exists(cursor, "folder_shifts") or not table_has_column(
+            cursor, "folder_shifts", "organization_id"
+        ):
+            return jsonify(None)
+        cursor.execute(
+            """
+            SELECT *
+            FROM folder_shifts
+            WHERE organization_id = %s AND shift_date = CURDATE()
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (user_org_id(me),),
+        )
+        return jsonify(cursor.fetchone())
+    finally:
+        cursor.close()
+        conn.close()
 
 # ---------------------------------------------------
 # Enter Folding Record
@@ -4964,25 +5036,29 @@ def scoreboard():
 
 @app.route("/issues/add", methods=["POST"])
 def add_issue():
-
-    data=request.json
-
-    conn=get_db()
-    cursor=conn.cursor()
-
-    cursor.execute("""
-
-    INSERT INTO issue_types(issue_name)
-    VALUES(%s)
-
-    """,(data["issue_name"],))
-
-    conn.commit()
-
-    cursor.close()
-    conn.close()
-
-    return jsonify({"status":"added"})
+    conn = get_db()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        me = current_user_from_token(cursor)
+        if not me:
+            return jsonify({"error": "Unauthorized"}), 401
+        if not table_exists(cursor, "issue_types") or not table_has_column(
+            cursor, "issue_types", "organization_id"
+        ):
+            return jsonify({"error": "Issue types are not organization-scoped"}), 409
+        data = request.json or {}
+        name = (data.get("issue_name") or "").strip()
+        if not name:
+            return jsonify({"error": "issue_name is required"}), 400
+        cursor.execute(
+            "INSERT INTO issue_types (organization_id, issue_name) VALUES (%s, %s)",
+            (user_org_id(me), name),
+        )
+        conn.commit()
+        return jsonify({"status": "added"})
+    finally:
+        cursor.close()
+        conn.close()
 
 
 # ---------------------------------------------------
@@ -4991,18 +5067,16 @@ def add_issue():
 
 @app.route("/geofence/config", methods=["GET"])
 def get_geofence_config():
-
     conn = get_db()
     cursor = conn.cursor(dictionary=True)
-
     try:
-        geofence = fetch_active_geofence(cursor)
-
+        me = current_user_from_token(cursor)
+        if not me:
+            return jsonify({"error": "Unauthorized"}), 401
+        geofence = fetch_org_geofence(cursor, user_org_id(me))
         if not geofence:
             return jsonify({"configured": False, "geofence": None})
-
         return jsonify({"configured": True, "geofence": geofence})
-
     finally:
         cursor.close()
         conn.close()
@@ -6769,7 +6843,9 @@ def auth_platform_organizations_create():
         )
         conn.commit()
         new_id = cursor.lastrowid
-        bootstrap_organization_supporting_rows(cursor, conn, int(new_id), slug)
+        from backend.org_provisioning import provision_organization
+
+        provision_organization(cursor, conn, int(new_id), slug, display_name, TENANT_MODULE_KEYS)
         sel = _organizations_public_columns_sql(cursor)
         cursor.execute(f"SELECT {sel} FROM organizations WHERE id = %s LIMIT 1", (int(new_id),))
         row = cursor.fetchone()
@@ -6777,6 +6853,38 @@ def auth_platform_organizations_create():
         if org_payload and org_payload.get("logo_url"):
             org_payload["logo_url"] = rewrite_org_logo_url_for_client(org_payload["logo_url"])
         return jsonify({"organization": org_payload}), 201
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@app.route("/auth/platform/organizations/<int:org_id>/provision", methods=["POST"])
+def auth_platform_organizations_provision(org_id):
+    """Idempotent configuration for an existing organization. Does not copy operational data."""
+    conn = get_db()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        _, err, code = require_super_admin(cursor)
+        if err:
+            return err, code
+        cursor.execute(
+            "SELECT id, slug, display_name FROM organizations WHERE id=%s LIMIT 1",
+            (int(org_id),),
+        )
+        row = cursor.fetchone()
+        if not row:
+            return jsonify({"error": "Not found"}), 404
+        from backend.org_provisioning import provision_organization
+
+        report = provision_organization(
+            cursor,
+            conn,
+            int(row["id"]),
+            row.get("slug") or "",
+            row.get("display_name") or "",
+            TENANT_MODULE_KEYS,
+        )
+        return jsonify(report)
     finally:
         cursor.close()
         conn.close()
@@ -8195,92 +8303,41 @@ def maintenance_agenda_api():
 
 @app.route("/geofence/config", methods=["POST", "DELETE"])
 def save_geofence_config():
-
-    if request.method == "DELETE":
-        conn = get_db()
-        cursor = conn.cursor()
-        try:
-            cursor.execute("UPDATE geofence_settings SET active = FALSE")
-            conn.commit()
-            return jsonify({"status": "cleared"})
-        except Exception as e:
-            conn.rollback()
-            return jsonify({"error": str(e)}), 500
-        finally:
-            cursor.close()
-            conn.close()
-
-    data = request.json or {}
-
-    label = (data.get("label") or "").strip() or "Primary"
-    latitude = data.get("latitude")
-    longitude = data.get("longitude")
-    radius_m = data.get("radius_m")
-    updated_by = (data.get("updated_by") or "").strip() or "admin"
-    active = bool(data.get("active", True))
-
-    try:
-        latitude = float(latitude)
-        longitude = float(longitude)
-        radius_m = int(radius_m)
-    except Exception:
-        return jsonify({"error": "latitude, longitude, radius_m are required numeric values"}), 400
-
-    if radius_m <= 0:
-        return jsonify({"error": "radius_m must be > 0"}), 400
-
     conn = get_db()
-    cursor = conn.cursor()
-
+    cursor = conn.cursor(dictionary=True)
     try:
-        if active:
-            cursor.execute("UPDATE geofence_settings SET active = FALSE")
-
-        cursor.execute("""
-            INSERT INTO geofence_settings
-            (
-                label,
-                latitude,
-                longitude,
-                radius_m,
-                active,
-                updated_by
-            )
-            VALUES (%s, %s, %s, %s, %s, %s)
-        """, (
-            label,
-            latitude,
-            longitude,
-            radius_m,
-            active,
-            updated_by
-        ))
-
-        conn.commit()
-
-        cur_u = conn.cursor(dictionary=True)
-        me, err_user, _ = require_user(cur_u)
-        if not err_user and me and me.get("organization_id") is not None:
-            try:
-                sync_maintenance_geofence_to_ta_geofences(
-                    conn,
-                    user_org_id(me),
-                    label,
-                    latitude,
-                    longitude,
-                    radius_m,
-                    active,
+        me = current_user_from_token(cursor)
+        if not me:
+            return jsonify({"error": "Unauthorized"}), 401
+        oid = user_org_id(me)
+        if request.method == "DELETE":
+            if table_exists(cursor, "geofences") and table_has_column(cursor, "geofences", "organization_id"):
+                cursor.execute(
+                    "UPDATE geofences SET active = 0 WHERE organization_id = %s",
+                    (oid,),
                 )
                 conn.commit()
-            except Exception as sync_e:
-                app.logger.exception("sync_maintenance_geofence_to_ta_geofences: %s", sync_e)
+            return jsonify({"status": "cleared"})
 
+        data = request.json or {}
+        label = (data.get("label") or "").strip() or "Primary"
+        try:
+            latitude = float(data.get("latitude"))
+            longitude = float(data.get("longitude"))
+            radius_m = int(data.get("radius_m"))
+        except Exception:
+            return jsonify({"error": "latitude, longitude, radius_m are required numeric values"}), 400
+        if radius_m <= 0:
+            return jsonify({"error": "radius_m must be > 0"}), 400
+        active = bool(data.get("active", True))
+        sync_maintenance_geofence_to_ta_geofences(
+            conn, oid, label, latitude, longitude, radius_m, active
+        )
+        conn.commit()
         return jsonify({"status": "saved"})
-
     except Exception as e:
         conn.rollback()
         return jsonify({"error": str(e)}), 500
-
     finally:
         cursor.close()
         conn.close()
@@ -8338,7 +8395,8 @@ def attendance_punch():
 
     try:
         ensure_attendance_monitor_tables(cursor)
-        geofence = fetch_active_geofence(cursor)
+        employee_org = organization_id_for_employee(cursor, employee_id)
+        geofence = fetch_org_geofence(cursor, employee_org) if employee_org else None
 
         if not geofence:
             return jsonify({"error": "No geofence configured"}), 400
@@ -8461,7 +8519,8 @@ def attendance_location_ping():
 
     try:
         ensure_attendance_monitor_tables(cursor)
-        geofence = fetch_active_geofence(cursor)
+        employee_org = organization_id_for_employee(cursor, employee_id)
+        geofence = fetch_org_geofence(cursor, employee_org) if employee_org else None
 
         if not geofence:
             return jsonify({"error": "No geofence configured"}), 400
@@ -8824,7 +8883,7 @@ def attendance_my_punch():
         if not emp:
             return jsonify({"error": "No employee record mapped for this user"}), 400
 
-        geofence = fetch_active_geofence(cursor)
+        geofence = fetch_org_geofence(cursor, user_org_id(me))
         if not geofence:
             return jsonify({"error": "No geofence configured"}), 400
 

@@ -394,6 +394,38 @@ def _build_permission_hierarchy(flat_perms):
     return out_routes
 
 
+def _payroll_pair_in_scope(conn, user_id: int, payroll_cycle_id: int) -> bool:
+    """User and cycle must belong to the same organization, and the caller may see that user."""
+    c = conn.cursor(dictionary=True)
+    c.execute("SELECT organization_id FROM users WHERE id=%s LIMIT 1", (int(user_id),))
+    user = c.fetchone()
+    c.execute(
+        "SELECT organization_id FROM payroll_cycles WHERE id=%s LIMIT 1",
+        (int(payroll_cycle_id),),
+    )
+    cycle = c.fetchone()
+    if not user or not cycle:
+        return False
+    user_org = int(user.get("organization_id") or 0)
+    cycle_org = int(cycle.get("organization_id") or 0)
+    if user_org < 1 or user_org != cycle_org:
+        return False
+    if user_org == _tenant_id():
+        return True
+    return _ta_user_can_access_payroll_subject(conn, int(user_id))
+
+
+def _shift_session_in_scope(conn, session_row) -> bool:
+    if not session_row or session_row.get("organization_id") in (None, 0):
+        return False
+    if int(session_row.get("organization_id") or 0) == _tenant_id():
+        return True
+    try:
+        return _ta_user_can_access_payroll_subject(conn, int(session_row.get("user_id") or 0))
+    except (TypeError, ValueError):
+        return False
+
+
 def _user_belongs_to_tenant(conn, user_id: int) -> bool:
     c = conn.cursor(dictionary=True)
     c.execute("SELECT organization_id FROM users WHERE id=%s LIMIT 1", (int(user_id),))
@@ -1551,6 +1583,7 @@ def maybe_clock_in_geofence_reminder(
         "You're at work — tap to clock in.",
         data={"type": "clock_in_reminder", "open_path": "/clock"},
         url=click_url,
+        organization_id=int(organization_id),
     )
     if not ok:
         current_app.logger.debug("clock_in reminder push: %s", err)
@@ -4652,7 +4685,7 @@ def force_clock_out(sid):
         c = conn.cursor(dictionary=True)
         c.execute("SELECT * FROM shift_sessions WHERE id=%s", (sid,))
         sess = c.fetchone()
-        if not sess or sess["status"] != "active":
+        if not sess or sess["status"] != "active" or not _shift_session_in_scope(conn, sess):
             return jsonify({"error": "No active session"}), 400
 
         if get_open_break(conn, sid):
@@ -4713,7 +4746,7 @@ def adjust_times(sid):
         c = conn.cursor(dictionary=True)
         c.execute("SELECT * FROM shift_sessions WHERE id=%s", (sid,))
         sess = c.fetchone()
-        if not sess:
+        if not sess or not _shift_session_in_scope(conn, sess):
             return jsonify({"error": "Not found"}), 400
 
         cin = data.get("clock_in_at")
@@ -4761,6 +4794,11 @@ def create_adjustment():
 
     conn = get_db()
     try:
+        if not _ta_user_can_access_payroll_subject(conn, int(uid)):
+            return jsonify({"error": "Not found"}), 404
+        cycle_id = data.get("payroll_cycle_id")
+        if cycle_id not in (None, "") and not _payroll_pair_in_scope(conn, int(uid), int(cycle_id)):
+            return jsonify({"error": "Not found"}), 404
         c = conn.cursor()
         c.execute(
             """
@@ -4797,9 +4835,14 @@ def list_exceptions():
         c = conn.cursor(dictionary=True)
         c.execute(
             """
-            SELECT * FROM shift_exceptions
-            ORDER BY created_at DESC LIMIT 200
-            """
+            SELECT e.*
+            FROM shift_exceptions e
+            JOIN users u ON u.id = e.user_id
+            WHERE u.organization_id = %s
+            ORDER BY e.created_at DESC
+            LIMIT 200
+            """,
+            (_tenant_id(),),
         )
         return jsonify([json_safe(r) for r in c.fetchall()])
     finally:
@@ -5116,6 +5159,8 @@ def payments_upsert():
             return jsonify({"error": f"Missing {k}"}), 400
     conn = get_db()
     try:
+        if not _payroll_pair_in_scope(conn, int(data["user_id"]), int(data["payroll_cycle_id"])):
+            return jsonify({"error": "Not found"}), 404
         c = conn.cursor()
         c.execute(
             """
@@ -5157,6 +5202,8 @@ def bag_count_increment():
         return jsonify({"error": "user_id and payroll_cycle_id required"}), 400
     conn = get_db()
     try:
+        if not _payroll_pair_in_scope(conn, int(uid), int(pc_id)):
+            return jsonify({"error": "Not found"}), 404
         c = conn.cursor(dictionary=True)
         c.execute(
             "SELECT * FROM bag_count_summary WHERE user_id=%s AND payroll_cycle_id=%s",

@@ -136,6 +136,7 @@ import {
 import { useAuth } from "./context/AuthContext";
 import { formatSystemDateLong } from "./utils/formatDateLocal";
 import { applyAppIconFromOrganizationLogo } from "./utils/appIcon";
+import { clearOneSignalUser } from "./onesignalUser";
 import { lockSessionToKiosk } from "./utils/kioskLockNavigation";
 import {
   clearPinHubAppSession,
@@ -359,6 +360,7 @@ function LoginWithOrgSlugRoute({ user, setUser }) {
         /* ignore */
       }
       clearAuthSession();
+      clearOneSignalUser();
       setUser(null);
     }
   }, [user, slug, userSlug, setUser]);
@@ -474,6 +476,7 @@ function AppShell() {
 
   const doLogout = async () => {
     try { await authLogout(); } catch { /* ignore */ }
+    clearOneSignalUser();
     clearAuthSession();
     washproSessionSyncedRef.current = false;
     setUser(null);

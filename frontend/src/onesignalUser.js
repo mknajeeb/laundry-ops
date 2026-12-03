@@ -21,6 +21,15 @@ export function isSharedKioskPath(pathname) {
   return p === "/kiosk" || p.startsWith("/kiosk/");
 }
 
+/** One installed app holds one push identity. A company change logs the previous id out first. */
+export function nextPushIdentityAction(currentExternalId, nextExternalId) {
+  const next = String(nextExternalId || "");
+  const current = String(currentExternalId || "");
+  if (!next) return "skip";
+  if (current && current !== next) return "replace";
+  return "login";
+}
+
 export function buildOneSignalExternalUserId(user) {
   if (!user || user.id == null || user.id === undefined) return null;
   const org = Number(user.organization_id ?? 1);
@@ -317,6 +326,13 @@ async function preparePushIdentity(OneSignal, externalId, { requestPermission = 
     return { status: "failed", reason: "sdk_unavailable", linked: false, notificationsOn: false, sync: null };
   }
   try {
+    const current = OneSignal.User?.externalId || "";
+    if (
+      nextPushIdentityAction(current, externalId) === "replace" &&
+      typeof OneSignal.logout === "function"
+    ) {
+      await OneSignal.logout();
+    }
     await Promise.race([
       OneSignal.login(externalId),
       new Promise((_resolve, reject) => setTimeout(() => reject(new Error("login_timeout")), 8000)),
@@ -420,6 +436,13 @@ export function syncOneSignalUser(user) {
   deferredPush(async function linkUser(OneSignal) {
     try {
       if (!OneSignal || typeof OneSignal.login !== "function") return;
+      const current = OneSignal.User?.externalId || "";
+      if (
+        nextPushIdentityAction(current, externalId) === "replace" &&
+        typeof OneSignal.logout === "function"
+      ) {
+        await OneSignal.logout();
+      }
       await OneSignal.login(externalId);
     } catch (e) {
       console.warn("OneSignal.login failed", e);

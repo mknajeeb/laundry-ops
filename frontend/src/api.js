@@ -35,12 +35,65 @@ export function getWashproApiBase() {
 
 const AUTH_TOKEN_KEY = "washpro_token";
 const AUTH_USER_KEY = "washpro_user";
+const ACTIVE_ORG_KEY = "lo_active_org";
 
-export const getAuthToken = () => localStorage.getItem(AUTH_TOKEN_KEY) || "";
+function scopedTokenKey(slug) {
+  return `lo_token_${String(slug || "").toLowerCase()}`;
+}
+
+function scopedUserKey(slug) {
+  return `lo_user_${String(slug || "").toLowerCase()}`;
+}
+
+/** Company slug from a login, PIN, attendance, or kiosk URL. Empty on shared app routes. */
+export function orgSlugFromLocation() {
+  if (typeof window === "undefined") return "";
+  const path = String(window.location.pathname || "");
+  const nested = path.match(/^\/attendance\/(?:role|maintenance)\/([a-z0-9-]+)\/?$/i);
+  if (nested) return nested[1].toLowerCase();
+  const top = path.match(/^\/(?:login|pin|attendance|kiosk)\/([a-z0-9-]+)\/?$/i);
+  return top ? top[1].toLowerCase() : "";
+}
+
+function readUserRecord(raw) {
+  try {
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function legacyMatchesSlug(slug) {
+  const user = readUserRecord(localStorage.getItem(AUTH_USER_KEY));
+  return Boolean(slug) && String(user?.organization_slug || "").toLowerCase() === slug;
+}
+
+function copyLegacySessionToSlug(slug) {
+  if (!legacyMatchesSlug(slug)) return "";
+  const token = localStorage.getItem(AUTH_TOKEN_KEY) || "";
+  const user = localStorage.getItem(AUTH_USER_KEY) || "";
+  if (token) localStorage.setItem(scopedTokenKey(slug), token);
+  if (user) localStorage.setItem(scopedUserKey(slug), user);
+  localStorage.setItem(ACTIVE_ORG_KEY, slug);
+  return token;
+}
+
+export const getAuthToken = () => {
+  const pathSlug = orgSlugFromLocation();
+  if (pathSlug) {
+    return localStorage.getItem(scopedTokenKey(pathSlug)) || copyLegacySessionToSlug(pathSlug) || "";
+  }
+  const active = String(localStorage.getItem(ACTIVE_ORG_KEY) || "").toLowerCase();
+  if (active) {
+    const scoped = localStorage.getItem(scopedTokenKey(active));
+    if (scoped) return scoped;
+  }
+  return localStorage.getItem(AUTH_TOKEN_KEY) || "";
+};
 
 /** True when any API token exists (Washpro or legacy TA). */
 export const hasAuthToken = () =>
-  !!(localStorage.getItem(AUTH_TOKEN_KEY) || localStorage.getItem("ta_token"));
+  !!(getAuthToken() || localStorage.getItem("ta_token"));
 /** Dedupe + TTL: many components call clock-payroll-ui on first paint (Sidebar, gate, clock page). */
 let _clockPayrollUiCache = { res: null, at: 0, inflight: null };
 const CLOCK_PAYROLL_UI_TTL_MS = 90000;
@@ -50,24 +103,50 @@ function invalidateClockPayrollUiSettingsCache() {
 }
 
 export const setAuthSession = ({ token, user }) => {
+  const previous = readUserRecord(localStorage.getItem(AUTH_USER_KEY));
+  const previousSlug = String(previous?.organization_slug || "").toLowerCase();
+  const previousToken = localStorage.getItem(AUTH_TOKEN_KEY) || "";
+  if (previousSlug && previousToken && !localStorage.getItem(scopedTokenKey(previousSlug))) {
+    localStorage.setItem(scopedTokenKey(previousSlug), previousToken);
+    localStorage.setItem(scopedUserKey(previousSlug), JSON.stringify(previous));
+  }
+  const slug = String(user?.organization_slug || orgSlugFromLocation() || "").toLowerCase();
+  if (slug) {
+    if (token) localStorage.setItem(scopedTokenKey(slug), token);
+    if (user) localStorage.setItem(scopedUserKey(slug), JSON.stringify(user));
+    localStorage.setItem(ACTIVE_ORG_KEY, slug);
+  }
   if (token) localStorage.setItem(AUTH_TOKEN_KEY, token);
   if (user) localStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
   invalidateClockPayrollUiSettingsCache();
   window.dispatchEvent(new CustomEvent("washpro-session-changed"));
 };
 export const clearAuthSession = () => {
+  const slug = String(orgSlugFromLocation() || localStorage.getItem(ACTIVE_ORG_KEY) || "").toLowerCase();
+  if (slug) {
+    localStorage.removeItem(scopedTokenKey(slug));
+    localStorage.removeItem(scopedUserKey(slug));
+  }
+  localStorage.removeItem(ACTIVE_ORG_KEY);
   localStorage.removeItem(AUTH_TOKEN_KEY);
   localStorage.removeItem(AUTH_USER_KEY);
   invalidateClockPayrollUiSettingsCache();
   window.dispatchEvent(new CustomEvent("washpro-session-changed"));
 };
 export const getSavedUser = () => {
-  try {
-    const raw = localStorage.getItem(AUTH_USER_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch {
+  const pathSlug = orgSlugFromLocation();
+  if (pathSlug) {
+    const scoped = readUserRecord(localStorage.getItem(scopedUserKey(pathSlug)));
+    if (scoped) return scoped;
+    if (legacyMatchesSlug(pathSlug)) return readUserRecord(localStorage.getItem(AUTH_USER_KEY));
     return null;
   }
+  const active = String(localStorage.getItem(ACTIVE_ORG_KEY) || "").toLowerCase();
+  if (active) {
+    const scoped = readUserRecord(localStorage.getItem(scopedUserKey(active)));
+    if (scoped) return scoped;
+  }
+  return readUserRecord(localStorage.getItem(AUTH_USER_KEY));
 };
 
 axios.interceptors.request.use((config) => {

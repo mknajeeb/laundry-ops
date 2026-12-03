@@ -1805,6 +1805,7 @@ def run_document_compliance_tick(conn, *, dry_run: bool = False) -> dict:
                         body,
                         data={"type": "document_compliance", "record_id": int(row["id"])},
                         url=push_url,
+                        organization_id=int(org_id),
                     )
                     if ok:
                         stats["pushes_sent"] += 1

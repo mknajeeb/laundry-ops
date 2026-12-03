@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 import time
 import urllib.error
@@ -32,6 +33,29 @@ _IDEMPOTENCY_NAMESPACE = uuid.UUID("6ba7b810-9dad-11d1-80b4-00c04fd430c8")
 def external_user_id(organization_id: int, user_id: int) -> str:
     """Stable External User ID for OneSignal (matches browser OneSignal.login)."""
     return f"lo-{int(organization_id)}-{int(user_id)}"
+
+
+_EXTERNAL_ID = re.compile(r"^lo-(\d+)-\d+$")
+
+
+def scoped_external_ids(
+    external_ids: list[str], organization_id: int | None = None
+) -> tuple[list[str], str | None]:
+    """Keep ids for one organization. Reject any id that is not lo-{org}-{user}."""
+    kept: list[str] = []
+    orgs: set[int] = set()
+    for item in external_ids:
+        text = str(item or "").strip()
+        match = _EXTERNAL_ID.match(text)
+        if not match:
+            return [], "external id must be lo-{organization}-{user}"
+        orgs.add(int(match.group(1)))
+        kept.append(text)
+    if len(orgs) != 1:
+        return [], "external ids span more than one organization"
+    if organization_id is not None and int(organization_id) not in orgs:
+        return [], "external id is not in this organization"
+    return kept, None
 
 
 def _app_id() -> str | None:
@@ -245,6 +269,7 @@ def send_push_to_external_user_ids(
     data: dict | None = None,
     url: str | None = None,
     idempotency_key: str | None = None,
+    organization_id: int | None = None,
 ) -> tuple[bool, str | None]:
     """
     Send a web push to specific External User IDs (every device currently linked to that user).
@@ -260,6 +285,9 @@ def send_push_to_external_user_ids(
     ids = [str(item) for item in external_ids[:2000] if str(item or "").strip()]
     if not ids:
         return False, "no external_ids"
+    ids, scope_err = scoped_external_ids(ids, organization_id)
+    if scope_err:
+        return False, scope_err
     payload: dict = {
         "app_id": app_id,
         "target_channel": "push",
@@ -341,25 +369,9 @@ def send_push_to_subscription_ids(
 
 
 def send_push_broadcast_subscribed(title: str, body: str, *, data: dict | None = None) -> tuple[bool, str | None]:
-    """Send to all subscribed users (typical segment for web push)."""
-    app_id = _app_id()
-    key = _rest_key()
-    if not app_id or not key:
-        return False, "ONESIGNAL_APP_ID or ONESIGNAL_REST_API_KEY not configured"
-
-    segment = (
-        os.getenv("ONESIGNAL_BROADCAST_SEGMENT") or "Subscribed Users"
-    ).strip() or "Subscribed Users"
-    payload: dict = {
-        "app_id": app_id,
-        "included_segments": [segment],
-        "headings": {"en": title},
-        "contents": {"en": body},
-    }
-    if data:
-        payload["data"] = data
-    ok, err, _note_id = _post_notification(payload)
-    return ok, err
+    """Provider-wide segments include every company. They are refused."""
+    del title, body, data
+    return False, "segment broadcast is disabled; send to organization external ids only"
 
 
 def _post_notification(
@@ -457,6 +469,7 @@ def notify_geofence_outside_cooldown(
         title,
         body,
         data={"type": "geofence_outside", "distance_m": int(distance_m)},
+        organization_id=int(organization_id),
     )
     if not ok:
         logger.debug("Geofence push skipped or failed: %s", err)

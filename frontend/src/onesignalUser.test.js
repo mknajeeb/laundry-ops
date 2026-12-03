@@ -7,6 +7,7 @@ import {
   browserNotificationPermission,
   describePushReadiness,
   phoneRegistrationState,
+  nextPushIdentityAction,
   pinPushAssociation,
   compactPushStatus,
   employeePushStatusKey,
@@ -27,6 +28,15 @@ function block(text, signature) {
   expect(start).toBeGreaterThan(-1);
   return text.slice(start, start + 700);
 }
+
+describe("company push identity", () => {
+  it("replaces the previous company and keeps the same identity on reconnect", () => {
+    expect(nextPushIdentityAction("lo-1-4", "lo-3-9")).toBe("replace");
+    expect(nextPushIdentityAction("lo-3-9", "lo-3-9")).toBe("login");
+    expect(nextPushIdentityAction("", "lo-3-9")).toBe("login");
+    expect(nextPushIdentityAction("lo-3-9", "")).toBe("skip");
+  });
+});
 
 describe("PIN push association", () => {
   it("links an authorized reviewer and replaces the previous person", () => {

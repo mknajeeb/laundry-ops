@@ -197,8 +197,10 @@ def _tenant_modules_enabled(conn, org_id: int, module_keys: tuple[str, ...]) -> 
             "SELECT 1 FROM tenant_entitlements WHERE organization_id = %s LIMIT 1",
             (int(org_id),),
         )
-        if c.fetchone() is None:
+        exists = c.fetchone()
+        if not isinstance(exists, dict):
             return out
+        out = {str(k): False for k in module_keys}
         placeholders = ", ".join(["%s"] * len(module_keys))
         c.execute(
             f"""
@@ -208,7 +210,8 @@ def _tenant_modules_enabled(conn, org_id: int, module_keys: tuple[str, ...]) -> 
             """,
             (int(org_id), *[str(k) for k in module_keys]),
         )
-        for row in c.fetchall() or []:
+        fetched = c.fetchall()
+        for row in fetched if isinstance(fetched, (list, tuple)) else []:
             key = str(row.get("module_key") or "")
             if key in out:
                 out[key] = bool(row.get("enabled"))
