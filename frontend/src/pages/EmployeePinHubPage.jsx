@@ -897,7 +897,9 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
                   textAlign: "center",
                 }}
               >
-                {t("mobileOps.title")}
+                {branding?.display_name
+                  ? `${branding.display_name} ${t("mobileOps.titleSuffix")}`
+                  : t("mobileOps.titleSuffix")}
               </Typography>
             </Stack>
           )}

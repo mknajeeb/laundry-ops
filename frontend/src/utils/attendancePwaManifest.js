@@ -42,7 +42,7 @@ const MODE_META = {
     fileInfix: "-maintenance",
   },
   hub: {
-    shortName: "VeeWash Mobile Ops",
+    shortName: "Mobile Ops",
     titleSuffix: "Mobile Ops",
     description: "Switch role, checklist, and inventory with your attendance PIN.",
     pathPrefix: (slug) => (slug ? `/pin/${slug}` : "/pin"),
