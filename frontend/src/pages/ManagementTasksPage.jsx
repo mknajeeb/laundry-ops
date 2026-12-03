@@ -28,7 +28,6 @@ import TaskManualCompletionDialog from "../components/tasks/TaskManualCompletion
 import TaskExcuseDialog from "../components/tasks/TaskExcuseDialog";
 import TaskParticipationDialog from "../components/tasks/TaskParticipationDialog";
 import { groupOperations, operationsBucketLabel } from "../components/tasks/operationsGrouping";
-import TaskManageDialog from "../components/tasks/TaskManageDialog";
 import TaskAssignmentCard from "../components/tasks/TaskAssignmentCard";
 import TaskRecordDialog from "../components/tasks/TaskRecordDialog";
 import { DEFAULT_CATEGORY_TABS } from "../components/tasks/taskDashboardLabels";
@@ -246,7 +245,6 @@ export default function ManagementTasksPage() {
   const [customEnd, setCustomEnd] = useState(today);
   const [assignmentPage, setAssignmentPage] = useState(0);
   const [historyPage, setHistoryPage] = useState(0);
-  const [manageOpen, setManageOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [participationOpen, setParticipationOpen] = useState(false);
   const [excuseOpen, setExcuseOpen] = useState(false);
@@ -568,7 +566,7 @@ export default function ManagementTasksPage() {
       <Box sx={{ maxWidth: 1100, mx: "auto", px: { xs: 1.5, sm: 2 }, pt: 2 }}>
         {!readOnly ? (
           <Box className="no-print">
-            <ManagementHubNav />
+            <ManagementHubNav activeId="tasks" />
           </Box>
         ) : null}
 
@@ -607,7 +605,8 @@ export default function ManagementTasksPage() {
               <Button
                 size="small"
                 variant="contained"
-                onClick={() => setManageOpen(true)}
+                component={RouterLink}
+                to="/management/task-library"
                 sx={{
                   bgcolor: VEEWASH_DASHBOARD.primaryBlue,
                   "&:hover": { bgcolor: VEEWASH_DASHBOARD.primaryBlueDark },
@@ -624,16 +623,6 @@ export default function ManagementTasksPage() {
                 sx={{ bgcolor: "#fff" }}
               >
                 {t("nav.lostFound")}
-              </Button>
-            ) : null}
-            {canManage ? (
-              <Button
-                size="small"
-                component={RouterLink}
-                to="/management/task-management"
-                sx={{ bgcolor: "#fff" }}
-              >
-                {t("tasks.dashboard.fullEditor")}
               </Button>
             ) : null}
           </Stack>
@@ -1032,9 +1021,6 @@ export default function ManagementTasksPage() {
         ) : null}
       </Box>
 
-      {canManage ? (
-        <TaskManageDialog open={manageOpen} onClose={() => setManageOpen(false)} onSaved={load} />
-      ) : null}
       {canManual ? (
         <TaskParticipationDialog
           open={participationOpen}

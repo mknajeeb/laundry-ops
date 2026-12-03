@@ -124,7 +124,7 @@ export default function TaskManageDialog({ open, onClose }) {
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
           Add, rename, or deactivate tasks without deleting history. Assignments stay on Weekly
           Schedule.{" "}
-          <Button component={RouterLink} to="/management/task-management" size="small">
+          <Button component={RouterLink} to="/management/task-library" size="small">
             Open full Task Management
           </Button>
         </Typography>

@@ -72,8 +72,8 @@ function textToSchema(text) {
 }
 
 /**
- * Task Management — categories, task definitions, checklists, input schemas.
- * Assignments remain on Weekly Schedule.
+ * Task Library — task definitions, shared activities, and checklists.
+ * Scheduling stays in Operations Planner.
  */
 export default function ManagementTaskConfigPage() {
   const { locale, t } = useI18n();
@@ -94,6 +94,7 @@ export default function ManagementTaskConfigPage() {
   const [busy, setBusy] = useState(false);
   const [assignees, setAssignees] = useState([]);
   const [scheduleRoles, setScheduleRoles] = useState([]);
+  const [librarySection, setLibrarySection] = useState("tasks");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -427,7 +428,7 @@ export default function ManagementTaskConfigPage() {
 
   return (
     <Box sx={{ p: { xs: 1.5, md: 2.5 }, maxWidth: 1100, mx: "auto" }}>
-      <ManagementHubNav />
+      <ManagementHubNav activeId="task_library" />
       <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" sx={{ mb: 2 }} spacing={1}>
         <Box>
           <Typography variant="h5" sx={{ fontWeight: 800 }}>
@@ -437,6 +438,9 @@ export default function ManagementTaskConfigPage() {
             {t("tasks.config.intro")}
           </Typography>
         </Box>
+        <Button component={RouterLink} to="/performance/operations-planner" size="small" variant="outlined">
+          Operations Planner
+        </Button>
         <Button component={RouterLink} to="/management/tasks" size="small" variant="outlined">
           {t("tasks.config.openDashboard")}
         </Button>
@@ -460,7 +464,19 @@ export default function ManagementTaskConfigPage() {
         <Typography>{t("tasks.config.loading")}</Typography>
       ) : (
         <Stack spacing={2.5}>
-          <Paper variant="outlined" sx={{ p: 1.5 }}>
+          <Tabs
+            value={librarySection}
+            onChange={(_event, value) => setLibrarySection(value)}
+            variant="scrollable"
+            scrollButtons="auto"
+          >
+            <Tab value="tasks" label={t("tasks.config.sectionTasks")} />
+            <Tab value="shared" label={t("tasks.config.sectionShared")} />
+            <Tab value="checklists" label={t("tasks.config.sectionChecklists")} />
+          </Tabs>
+          <Box component="details" sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, px: 1.5, py: 1 }}>
+            <Box component="summary" sx={{ cursor: "pointer", fontWeight: 800 }}>Advanced</Box>
+          <Paper variant="outlined" sx={{ p: 1.5, mt: 1 }}>
               <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
                 <Typography sx={{ fontWeight: 800 }}>{t("tasks.config.global")}</Typography>
                 <Button
@@ -582,10 +598,12 @@ export default function ManagementTaskConfigPage() {
               ))}
             </Stack>
           </Paper>
+          </Box>
 
+          <Box sx={{ display: librarySection === "shared" ? "block" : "none" }}>
                     <Paper variant="outlined" sx={{ p: 1.5 }}>
             <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
-              <Typography sx={{ fontWeight: 800 }}>{t("tasks.config.groups")}</Typography>
+              <Typography sx={{ fontWeight: 800 }}>{t("tasks.config.sectionShared")}</Typography>
               <Stack direction="row" spacing={1}>
                 <Button size="small" variant="contained" disabled={busy} onClick={startEndOfDay}>
                   {t("tasks.config.endOfDay")}
@@ -947,9 +965,11 @@ export default function ManagementTaskConfigPage() {
               ))}
             </Stack>
           </Box>
+          </Box>
+          <Box sx={{ display: librarySection === "tasks" ? "block" : "none" }}>
           <Paper variant="outlined" sx={{ p: 1.5 }}>
             <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
-              <Typography sx={{ fontWeight: 800 }}>{t("tasks.config.standalone")}</Typography>
+              <Typography sx={{ fontWeight: 800 }}>{t("tasks.config.sectionTasks")}</Typography>
               <Button
                 size="small"
                 variant="outlined"
@@ -1009,9 +1029,24 @@ export default function ManagementTaskConfigPage() {
                         {task.checklist_id ? ` · ${t("tasks.config.checklistRef", { id: task.checklist_id })}` : ""}
                       </Typography>
                     </Box>
+                    <Stack direction="row" spacing={0.5}>
                     <Button size="small" onClick={() => openTask(task)}>
                       {t("tasks.config.edit")}
                     </Button>
+                    <Button
+                      size="small"
+                      onClick={() =>
+                        openTask({
+                          ...task,
+                          code: `custom_task_${Date.now().toString(36).slice(-4)}`,
+                          name: `${task.name || "Task"} copy`,
+                          _isNew: true,
+                        })
+                      }
+                    >
+                      {t("tasks.config.duplicate")}
+                    </Button>
+                    </Stack>
                   </Stack>
                 </Paper>
               ))}
@@ -1233,10 +1268,12 @@ export default function ManagementTaskConfigPage() {
               </Stack>
             </Paper>
           ) : null}
+          </Box>
 
+          <Box sx={{ display: librarySection === "checklists" ? "block" : "none" }}>
 <Paper variant="outlined" sx={{ p: 1.5 }}>
             <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
-              <Typography sx={{ fontWeight: 800 }}>{t("tasks.config.checklists")}</Typography>
+              <Typography sx={{ fontWeight: 800 }}>{t("tasks.config.sectionChecklists")}</Typography>
               <Button
                 size="small"
                 variant="outlined"
@@ -1525,6 +1562,7 @@ export default function ManagementTaskConfigPage() {
               </Stack>
             </Paper>
           ) : null}
+          </Box>
         </Stack>
       )}
     </Box>

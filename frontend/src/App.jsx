@@ -79,8 +79,6 @@ import TaskDashboardPhase3PreviewPage from "./pages/TaskDashboardPhase3PreviewPa
 import BreaksTasksPlannerPreviewPage from "./pages/BreaksTasksPlannerPreviewPage";
 import ActivityResponsibilityPreviewPage from "./pages/ActivityResponsibilityPreviewPage";
 import ManagementTaskConfigPage from "./pages/ManagementTaskConfigPage";
-import MaintenanceTaskListReportsPage from "./pages/MaintenanceTaskListReportsPage";
-import MaintenanceTaskSettingsPage from "./pages/MaintenanceTaskSettingsPage";
 import PartnerRosterPage from "./pages/PartnerRosterPage";
 import InventoryPage from "./pages/InventoryPage";
 import DiscrepanciesPage from "./pages/DiscrepanciesPage";
@@ -1270,11 +1268,15 @@ function AppShell() {
             <Route
               path="/performance/weekly-schedule/employee/:userId"
               element={
-                <TenantOnlyRoute user={user}>
-                  <GuardedRoute user={user} roles={["ADMIN", "OPS", "RINSE"]}>
-                    <WeeklyScheduleEmployeeViewPage />
-                  </GuardedRoute>
-                </TenantOnlyRoute>
+                isRinseScheduleOnlyUser(user) ? (
+                  <TenantOnlyRoute user={user}>
+                    <GuardedRoute user={user} roles={["RINSE"]}>
+                      <WeeklyScheduleEmployeeViewPage />
+                    </GuardedRoute>
+                  </TenantOnlyRoute>
+                ) : (
+                  <Navigate to="/performance/operations-planner" replace />
+                )
               }
             />
             <Route
@@ -1290,11 +1292,15 @@ function AppShell() {
             <Route
               path="/performance/weekly-schedule"
               element={
-                <TenantOnlyRoute user={user}>
-                  <GuardedRoute user={user} roles={["ADMIN", "OPS", "RINSE"]}>
-                    <WeeklySchedulePage />
-                  </GuardedRoute>
-                </TenantOnlyRoute>
+                isRinseScheduleOnlyUser(user) ? (
+                  <TenantOnlyRoute user={user}>
+                    <GuardedRoute user={user} roles={["RINSE"]}>
+                      <WeeklySchedulePage />
+                    </GuardedRoute>
+                  </TenantOnlyRoute>
+                ) : (
+                  <Navigate to="/performance/operations-planner" replace />
+                )
               }
             />
             <Route
@@ -1366,26 +1372,8 @@ function AppShell() {
               }
             />
             <Route path="/maintenance" element={<TenantOnlyRoute user={user}><GuardedRoute user={user}><MaintenancePage /></GuardedRoute></TenantOnlyRoute>} />
-            <Route
-              path="/maintenance/task-lists"
-              element={
-                <TenantOnlyRoute user={user}>
-                  <GuardedRoute user={user} roles={["ADMIN", "OPS"]}>
-                    <MaintenanceTaskListReportsPage />
-                  </GuardedRoute>
-                </TenantOnlyRoute>
-              }
-            />
-            <Route
-              path="/maintenance/task-settings"
-              element={
-                <TenantOnlyRoute user={user}>
-                  <GuardedRoute user={user} roles={["ADMIN"]}>
-                    <MaintenanceTaskSettingsPage />
-                  </GuardedRoute>
-                </TenantOnlyRoute>
-              }
-            />
+            <Route path="/maintenance/task-lists" element={<Navigate to="/management/tasks" replace />} />
+            <Route path="/maintenance/task-settings" element={<Navigate to="/management/task-library" replace />} />
             <Route
               path="/maintenance/supply-usage"
               element={
@@ -1539,7 +1527,7 @@ function AppShell() {
               }
             />
             <Route
-              path="/management/task-management"
+              path="/management/task-library"
               element={
                 <TenantOnlyRoute user={user}>
                   <GuardedRoute user={user} roles={["ADMIN", "OPS", "MANAGER"]}>
@@ -1548,6 +1536,7 @@ function AppShell() {
                 </TenantOnlyRoute>
               }
             />
+            <Route path="/management/task-management" element={<Navigate to="/management/task-library" replace />} />
             <Route
               path="/management/revenue"
               element={

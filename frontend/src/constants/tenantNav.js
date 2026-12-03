@@ -17,7 +17,7 @@ const PORTAL = [...TENANT_PORTAL_ROLES];
 export const RINSE_HUB_NAV_ITEMS = [
   { to: "/rinse/performance", labelKey: "nav.rinsePerformance", label: "Performance" },
   { to: "/performance/weekly-schedule", labelKey: "nav.weeklySchedule", label: "Weekly Schedule" },
-  { to: "/management/tasks", labelKey: "nav.taskDashboard", label: "Task Dashboard" },
+  { to: "/management/tasks", labelKey: "nav.taskReview", label: "Task Review" },
 ];
 
 /** Future modules reserved in architecture — not shown in Phase 1 nav. */
@@ -105,7 +105,7 @@ export const TENANT_NAV_ITEMS = [
   {
     to: "/performance/weekly-schedule",
     labelKey: "nav.weeklySchedule",
-    roles: ["ADMIN", "OPS", "RINSE"],
+    roles: ["RINSE"],
     moduleKey: "scoreboard",
   },
   {
@@ -141,20 +141,6 @@ export const TENANT_NAV_ITEMS = [
   },
   { to: "/rinse/folding-tv", labelKey: "nav.foldingTv", roles: OPS, moduleKey: "scoreboard" },
   { to: "/maintenance", labelKey: "nav.maintenance", roles: OPS, moduleKey: "maintenance" },
-  {
-    to: "/maintenance/task-lists",
-    labelKey: "nav.maintenanceTaskLists",
-    roles: OPS,
-    moduleKey: "maintenance",
-    permissionsAnyOf: ["maintenance.tasks.reports", "maintenance.tasks.manage"],
-  },
-  {
-    to: "/maintenance/task-settings",
-    labelKey: "nav.maintenanceTaskSettings",
-    roles: ["ADMIN"],
-    moduleKey: "maintenance",
-    permissionsAnyOf: ["maintenance.tasks.manage"],
-  },
   { to: "/maintenance/supply-usage", labelKey: "nav.supplyUsage", roles: OPS, moduleKey: "maintenance" },
   { to: "/maintenance/machine-configuration", labelKey: "nav.machineConfiguration", roles: OPS, moduleKey: "maintenance" },
   { to: "/employees", labelKey: "nav.people", roles: ["ADMIN"], moduleKey: "people" },
