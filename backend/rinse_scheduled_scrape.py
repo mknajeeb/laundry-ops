@@ -2996,6 +2996,36 @@ def run_scheduled_scrape_for_org(
     return result
 
 
+def _scheduled_org_may_ingest(conn, organization_id: int) -> bool:
+    """Scheduled scrape runs only for an organization that has the plant module and a vendor id."""
+    from backend.rinse_vendor_config import authorized_rinse_organization_ids
+    from backend.tenant_entitlements import automatic_ingestion_allowed, resolve_tenant_modules
+
+    authorized = authorized_rinse_organization_ids()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        cursor.execute("SHOW TABLES LIKE 'tenant_entitlements'")
+        if not cursor.fetchone():
+            enabled = False
+        else:
+            cursor.execute(
+                """
+                SELECT module_key, enabled
+                FROM tenant_entitlements
+                WHERE organization_id = %s
+                """,
+                (int(organization_id),),
+            )
+            rows = cursor.fetchall() or []
+            enabled = bool(resolve_tenant_modules(rows, ["scoreboard"]).get("scoreboard"))
+    finally:
+        try:
+            cursor.close()
+        except Exception:
+            pass
+    return automatic_ingestion_allowed(enabled, int(organization_id), authorized)
+
+
 def run_all_scheduled_scrapes(
     conn,
     *,
@@ -3022,6 +3052,19 @@ def run_all_scheduled_scrapes(
     results: list[ScheduledScrapeResult] = []
     for i, oid in enumerate(orgs, start=1):
         print(f"--- organization {oid} ({i}/{len(orgs)}) ---", flush=True)
+        if not _scheduled_org_may_ingest(conn, int(oid)):
+            print(
+                f"skip organization {oid}: automatic ingestion is not enabled",
+                flush=True,
+            )
+            results.append(
+                ScheduledScrapeResult(
+                    organization_id=int(oid),
+                    status="skipped",
+                    error_message="automatic ingestion is not enabled for this organization",
+                )
+            )
+            continue
         # Watchdog: retry any prior successful imports whose Stage B failed.
         if not dry_run:
             try:

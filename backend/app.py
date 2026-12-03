@@ -6917,6 +6917,15 @@ def auth_platform_organizations_create():
         if not display_name:
             return jsonify({"error": "display_name is required"}), 400
         display_name = display_name[:200]
+        requested_modules = data.get("modules")
+        if requested_modules is not None and not isinstance(requested_modules, dict):
+            return jsonify({"error": "modules object required"}), 400
+        from backend.tenant_entitlements import merge_company_modules
+
+        try:
+            module_map = merge_company_modules(TENANT_MODULE_KEYS, requested_modules)
+        except ValueError as exc:
+            return jsonify({"error": f"Unknown module_key: {exc}"}), 400
         cursor.execute(
             "SELECT id FROM organizations WHERE slug = %s LIMIT 1",
             (slug,),
@@ -6935,6 +6944,11 @@ def auth_platform_organizations_create():
         from backend.org_provisioning import provision_organization
 
         provision_organization(cursor, conn, int(new_id), slug, display_name, TENANT_MODULE_KEYS)
+        if requested_modules:
+            from backend.org_provisioning import write_module_map
+
+            write_module_map(cursor, int(new_id), module_map)
+            conn.commit()
         sel = _organizations_public_columns_sql(cursor)
         cursor.execute(f"SELECT {sel} FROM organizations WHERE id = %s LIMIT 1", (int(new_id),))
         row = cursor.fetchone()

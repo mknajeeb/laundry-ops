@@ -19,3 +19,18 @@ export const TENANT_MODULES = [
 ];
 
 export const TENANT_MODULE_KEY_SET = new Set(TENANT_MODULES.map((m) => m.key));
+
+/** Matches backend NEW_COMPANY_ENABLED. Plant, Rinse, and manual upload stay off until selected. */
+export const NEW_COMPANY_MODULE_KEYS = new Set([
+  "home",
+  "dashboard",
+  "orders",
+  "checkout",
+  "clock",
+  "maintenance",
+  "people",
+  "payroll",
+  "organization",
+  "permissions",
+  "notifications",
+]);

@@ -45,6 +45,13 @@ def _parse_slug_set(raw: str | None) -> set[str]:
     return {p.strip().lower() for p in re.split(r"[,;\s]+", str(raw).strip()) if p.strip()}
 
 
+def authorized_rinse_organization_ids() -> set[int]:
+    """Organizations with an explicit Rinse vendor account. Unlisted ids are not guessed."""
+    return _parse_id_set(os.getenv("RINSE_WASHPRO_ORG_IDS")) | _parse_id_set(
+        os.getenv("RINSE_VEEWASH_ORG_IDS")
+    )
+
+
 def resolve_rinse_vendor(
     organization_id: int | None,
     *,

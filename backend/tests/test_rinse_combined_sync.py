@@ -726,6 +726,8 @@ class TestCombinedSyncOrchestration:
         conn = MagicMock()
         with patch("backend.rinse_scheduled_scrape.scheduled_scrape_enabled", return_value=True), patch(
             "backend.rinse_scheduled_scrape.parse_scheduled_org_ids", return_value=[3]
+        ), patch(
+            "backend.rinse_scheduled_scrape._scheduled_org_may_ingest", return_value=True
         ):
             results = run_all_scheduled_scrapes(conn, run_type="scheduled")
         mock_combined.assert_called_once_with(conn, 3, run_type="scheduled", dry_run=False)

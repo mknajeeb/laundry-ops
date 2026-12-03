@@ -45,7 +45,7 @@ import {
   uploadPlatformOrganizationLogo,
 } from "../api";
 import PermissionMatrixHierarchy from "../components/PermissionMatrixHierarchy";
-import { TENANT_MODULES } from "../constants/tenantModules";
+import { NEW_COMPANY_MODULE_KEYS, TENANT_MODULES } from "../constants/tenantModules";
 import { useI18n } from "../i18n/I18nContext";
 import { resolveOrgLogoUrl } from "../utils/resolveOrgLogoUrl";
 
@@ -333,6 +333,14 @@ export default function PlatformAdminPage() {
   const [editPhone, setEditPhone] = useState("");
   const [editEmail, setEditEmail] = useState("");
   const [modules, setModules] = useState({});
+  const [modulesReady, setModulesReady] = useState(false);
+  const [createModules, setCreateModules] = useState(() => {
+    const initial = {};
+    TENANT_MODULES.forEach((m) => {
+      initial[m.key] = NEW_COMPANY_MODULE_KEYS.has(m.key);
+    });
+    return initial;
+  });
   const [savingEdit, setSavingEdit] = useState(false);
   const [userSearchQ, setUserSearchQ] = useState("");
   const [userHits, setUserHits] = useState([]);
@@ -409,8 +417,10 @@ export default function PlatformAdminPage() {
       const res = await getPlatformEntitlements(r.id);
       const m = res.data?.modules || {};
       setModules({ ...moduleDefaults, ...m });
+      setModulesReady(true);
     } catch (e) {
-      setModules({ ...moduleDefaults });
+      setModules({});
+      setModulesReady(false);
       setError(e?.response?.data?.error || e?.message || "Could not load modules.");
     }
   }
@@ -423,6 +433,7 @@ export default function PlatformAdminPage() {
       await createPlatformOrganization({
         slug: slug.trim(),
         display_name: displayName.trim(),
+        modules: createModules,
       });
       setSlug("");
       setDisplayName("");
@@ -508,7 +519,9 @@ export default function PlatformAdminPage() {
         phone: editPhone.trim(),
         email: editEmail.trim(),
       });
-      await putPlatformEntitlements(editRow.id, modules);
+      if (modulesReady) {
+        await putPlatformEntitlements(editRow.id, modules);
+      }
       setEditRow(null);
       await load();
     } catch (e) {
@@ -632,6 +645,22 @@ export default function PlatformAdminPage() {
           <Button type="submit" variant="contained" disabled={creating || !displayName.trim()} sx={{ mt: { sm: 0.5 } }}>
             {creating ? t("common.saving") : t("platformOrgs.create")}
           </Button>
+        </Stack>
+        <Stack direction="row" useFlexGap flexWrap="wrap" spacing={0.5} sx={{ mt: 1.5 }}>
+          {TENANT_MODULES.map((m) => (
+            <FormControlLabel
+              key={m.key}
+              control={
+                <Checkbox
+                  checked={!!createModules[m.key]}
+                  onChange={() =>
+                    setCreateModules((prev) => ({ ...prev, [m.key]: !prev[m.key] }))
+                  }
+                />
+              }
+              label={t(m.labelKey)}
+            />
+          ))}
         </Stack>
       </Paper>
 
