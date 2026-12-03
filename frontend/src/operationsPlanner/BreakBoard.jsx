@@ -11,6 +11,7 @@ import {
   visibleBreaks,
 } from "./plannerGeometry";
 import { breakScheduleText, formatRange12, plannerDateLabel } from "./plannerClipboard";
+import CopyScheduleDialog from "./CopyScheduleDialog";
 
 const SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -56,6 +57,7 @@ export default function BreakBoard({
   const [focus, setFocus] = useState(null);
   const [note, setNote] = useState("");
   const [copied, setCopied] = useState(false);
+  const [copyText, setCopyText] = useState("");
   const days = mode === "day" ? [Number(day)] : DAY_ORDER;
   const roster = employees.filter((employee) => {
     if (employeeFilter.length && !employeeFilter.includes(String(employee.user_id))) return false;
@@ -105,7 +107,7 @@ export default function BreakBoard({
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
     } catch {
-      setNote(text);
+      setCopyText(text);
     }
   }
 
@@ -124,16 +126,20 @@ export default function BreakBoard({
           <button type="button" aria-pressed={mode === "day"} onClick={() => onMode?.("day")}>Day</button>
           <button type="button" aria-pressed={mode === "week"} onClick={() => onMode?.("week")}>Week</button>
         </div>
-        {mode === "week" ? (
-          <div className="seg" role="group" aria-label="Break perspective">
-            <button type="button" aria-pressed={perspective === "timeline"} onClick={() => setPerspective("timeline")}>Timeline</button>
-            <button type="button" aria-pressed={perspective === "grid"} onClick={() => setPerspective("grid")}>Employee grid</button>
+        <details className="lens-more">
+          <summary>More</summary>
+          <div className="lens-more-panel">
+            {mode === "week" ? (
+              <div className="seg" role="group" aria-label="Break perspective">
+                <button type="button" aria-pressed={perspective === "timeline"} onClick={() => setPerspective("timeline")}>Timeline</button>
+                <button type="button" aria-pressed={perspective === "grid"} onClick={() => setPerspective("grid")}>Employee grid</button>
+              </div>
+            ) : null}
+            <button type="button" className="btn" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>Filters</button>
+            <button type="button" className="btn" aria-expanded={summaryOpen} onClick={() => setSummaryOpen((open) => !open)}>Overlap</button>
+            <button type="button" className="btn" onClick={copySchedule}>{copied ? "Copied" : "Copy Schedule"}</button>
           </div>
-        ) : null}
-        <button type="button" className="btn" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>Filters</button>
-        <button type="button" className="btn" aria-expanded={summaryOpen} onClick={() => setSummaryOpen((open) => !open)}>Overlap</button>
-        <span className="spacer" />
-        <button type="button" className="btn" onClick={copySchedule}>{copied ? "Copied" : "Copy Schedule"}</button>
+        </details>
       </div>
       {weekLabel ? <p className="lens-when">{mode === "day" ? plannerDateLabel(weekStart, day) : weekLabel}</p> : null}
       {filtersOpen ? (
@@ -180,6 +186,7 @@ export default function BreakBoard({
         </div>
       ) : null}
       {note ? <p className="lens-note" role="status">{note}</p> : null}
+      {copyText ? <CopyScheduleDialog text={copyText} onClose={() => setCopyText("")} /> : null}
       {mode === "day" ? (
         <DayTimeline
           employees={roster}
@@ -233,7 +240,9 @@ export default function BreakBoard({
 }
 
 function DayTimeline({ employees, entries, allEntries, day, axis, hours, focus, onEdit, onCopy, onChange, onMove, onRemove }) {
+  const bands = breakOverlapBands(entries);
   return (
+    <div>
     <div className="break-sheet" aria-label="Breaks for the day">
       <div className="break-head">
         <div className="who">Employee</div>
@@ -245,7 +254,7 @@ function DayTimeline({ employees, entries, allEntries, day, axis, hours, focus, 
       <div className="break-overlap-row">
         <div className="who">On break</div>
         <div className="track">
-          {breakOverlapBands(entries).map((band) => (
+          {bands.map((band) => (
             <span
               key={`${band.start}-${band.end}`}
               className={`count-bar${focus && focus.start === band.start ? " is-on" : ""}`}
@@ -294,6 +303,20 @@ function DayTimeline({ employees, entries, allEntries, day, axis, hours, focus, 
         );
       })}
     </div>
+    <ul className="break-legend">
+      {bands.map((band) => {
+        const label = formatRange12(minutesToClock(band.start), minutesToClock(band.end % (24 * 60)));
+        const available = availableCount(allEntries, day, band.start, band.end, band.userIds);
+        return (
+          <li key={`${band.start}-${band.end}`}>
+            <b>{label}</b>
+            <span>{band.count} on break · {available} available</span>
+            <span>{band.userIds.map((id) => personName(employees, id)).join(", ")}</span>
+          </li>
+        );
+      })}
+    </ul>
+    </div>
   );
 }
 
@@ -302,6 +325,13 @@ function BreakBar({ entry, slot, index, axis, focused, onEdit, onCopy, onChange,
   const start = clockMinutes(slot.start_time);
   let end = clockMinutes(slot.end_time);
   if (end != null && start != null && end <= start) end += 24 * 60;
+  const length = end != null && start != null ? end - start : 0;
+  const [preview, setPreview] = useState(null);
+  const [timeOpen, setTimeOpen] = useState(false);
+  const label = formatRange12(slot.start_time, slot.end_time);
+  const shown = preview
+    ? formatRange12(minutesToClock(preview.start), minutesToClock(preview.end % (24 * 60)))
+    : label;
   function nudge(event) {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
@@ -309,25 +339,32 @@ function BreakBar({ entry, slot, index, axis, focused, onEdit, onCopy, onChange,
     const next = event.shiftKey ? resizeBreak(entry, index, "end", end + delta) : slideBreak(entry, index, start + delta);
     onChange(next);
   }
+  function applyTimes(startValue, endValue) {
+    const nextStart = resizeBreak(entry, index, "start", clockMinutes(startValue));
+    const next = resizeBreak(nextStart, index, "end", clockMinutes(endValue));
+    onChange(next);
+    setTimeOpen(false);
+  }
   return (
     <span className={`break-bar${focused ? " is-on" : ""}`} style={box}>
+      {preview ? <span className="drag-readout" role="status">{shown}</span> : null}
       <button
         type="button"
-        className="break-edge"
-        aria-label={`Shorten or lengthen the start of the break at ${formatRange12(slot.start_time, slot.end_time)}`}
-        onPointerDown={(event) => dragEdge(event, axis, (minutes) => onChange(resizeBreak(entry, index, "start", minutes)))}
+        className="break-edge start"
+        aria-label={`Shorten or lengthen the start of the break at ${label}`}
+        onPointerDown={(event) => dragEdge(event, axis, setPreview, "start", end, (minutes) => onChange(resizeBreak(entry, index, "start", minutes)))}
       />
       <button
         type="button"
         className="break-body"
         draggable
-        aria-label={`Break ${formatRange12(slot.start_time, slot.end_time)}. Arrow keys move it. Shift plus an arrow changes the end.`}
+        aria-label={`Break ${label}. Arrow keys move it. Shift plus an arrow changes the end.`}
         onClick={(event) => {
           if (event.currentTarget.dataset.dragged === "1") {
             delete event.currentTarget.dataset.dragged;
             return;
           }
-          onEdit();
+          setTimeOpen(true);
         }}
         onKeyDown={nudge}
         onDragStart={(event) => {
@@ -336,24 +373,62 @@ function BreakBar({ entry, slot, index, axis, focused, onEdit, onCopy, onChange,
         }}
         onPointerDown={(event) => {
           if (event.button !== 0) return;
-          dragSlide(event, axis, start, (minutes) => onChange(slideBreak(entry, index, minutes)));
+          dragSlide(event, axis, start, length, setPreview, (minutes) => onChange(slideBreak(entry, index, minutes)));
         }}
-      >
-        {formatRange12(slot.start_time, slot.end_time)}
-      </button>
+      />
       <button
         type="button"
-        className="break-edge"
+        className="break-edge end"
         aria-label="Change the break end"
-        onPointerDown={(event) => dragEdge(event, axis, (minutes) => onChange(resizeBreak(entry, index, "end", minutes)))}
+        onPointerDown={(event) => dragEdge(event, axis, setPreview, "end", start, (minutes) => onChange(resizeBreak(entry, index, "end", minutes)))}
       />
+      <button type="button" className="break-mini" aria-label="Edit this break time" onClick={() => setTimeOpen(true)}>Time</button>
+      <button type="button" className="break-mini" aria-label="Open the shift" onClick={onEdit}>Shift</button>
       <button type="button" className="break-mini" aria-label="Copy this break" onClick={onCopy}>Copy</button>
       <button type="button" className="break-mini" aria-label="Delete this break" onClick={onRemove}>Delete</button>
+      {timeOpen ? (
+        <BreakTimeDialog
+          start={String(slot.start_time || "").slice(0, 5)}
+          end={String(slot.end_time || "").slice(0, 5)}
+          onClose={() => setTimeOpen(false)}
+          onApply={applyTimes}
+          onEdit={onEdit}
+        />
+      ) : null}
     </span>
   );
 }
 
-function dragSlide(event, axis, origin, apply) {
+function BreakTimeDialog({ start, end, onClose, onApply, onEdit }) {
+  const [startValue, setStartValue] = useState(start);
+  const [endValue, setEndValue] = useState(end);
+  return (
+    <form
+      className="lens-dialog break-time"
+      role="dialog"
+      aria-label="Break time"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onApply(startValue, endValue);
+      }}
+      onClick={(event) => event.stopPropagation()}
+      onPointerDown={(event) => event.stopPropagation()}
+    >
+      <header>
+        <h2>Break time</h2>
+        <button type="button" className="btn" onClick={onClose}>Close</button>
+      </header>
+      <label>Start <input aria-label="Break start" type="time" step="900" value={startValue} onChange={(event) => setStartValue(event.target.value)} required /></label>
+      <label>End <input aria-label="Break end" type="time" step="900" value={endValue} onChange={(event) => setEndValue(event.target.value)} required /></label>
+      <div className="dialog-actions">
+        <button type="button" className="btn" onClick={onEdit}>Open shift</button>
+        <button type="submit" className="btn primary">Apply</button>
+      </div>
+    </form>
+  );
+}
+
+function dragSlide(event, axis, origin, length, onPreview, apply) {
   const track = event.currentTarget.closest(".track");
   if (!track) return;
   const rect = track.getBoundingClientRect();
@@ -369,10 +444,12 @@ function dragSlide(event, axis, origin, apply) {
     if (Math.abs(next.clientX - startX) < 4) return;
     moved = true;
     last = origin + (minutesAt(next.clientX) - grabbed);
+    onPreview?.({ start: last, end: last + length });
   }
   function up() {
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", up);
+    onPreview?.(null);
     if (moved) {
       event.currentTarget.dataset.dragged = "1";
       apply(last);
@@ -382,7 +459,7 @@ function dragSlide(event, axis, origin, apply) {
   window.addEventListener("pointerup", up);
 }
 
-function dragEdge(event, axis, apply) {
+function dragEdge(event, axis, onPreview, edge, other, apply) {
   event.stopPropagation();
   const track = event.currentTarget.closest(".track");
   if (!track) return;
@@ -392,10 +469,14 @@ function dragEdge(event, axis, apply) {
     const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
     return Math.round((axis.startMin + ratio * axis.span) / 15) * 15;
   }
-  function move(next) { last = minutesAt(next.clientX); }
+  function move(next) {
+    last = minutesAt(next.clientX);
+    onPreview?.(edge === "start" ? { start: last, end: other } : { start: other, end: last });
+  }
   function up() {
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", up);
+    onPreview?.(null);
     if (last != null) apply(last);
   }
   window.addEventListener("pointermove", move);
@@ -449,7 +530,7 @@ function WeekTimeline({ employees, entries, weekStart, onOpenDay }) {
               <small>{plannerDateLabel(weekStart, value).split(", ").slice(1).join(", ")}</small>
             </button>
             <div className="week-scroll">
-              <div className="week-track" style={{ height: 8 + lanes * 28 }}>
+              <div className="week-track" style={{ height: 12 + lanes * 18 }}>
                 {placed.map((band) => {
                   const names = band.userIds.map((id) => personName(employees, id)).join(", ");
                   const label = formatRange12(minutesToClock(band.start), minutesToClock(band.end % (24 * 60)));
@@ -458,21 +539,28 @@ function WeekTimeline({ employees, entries, weekStart, onOpenDay }) {
                       key={`${band.start}-${band.end}`}
                       type="button"
                       className="mini-break"
-                      style={{ ...barBox(minutesToClock(band.start), minutesToClock(band.end % (24 * 60)), axis), top: 4 + band.lane * 28 }}
-                      title={`${label} · ${band.count} on break · ${names}`}
+                      style={{ ...barBox(minutesToClock(band.start), minutesToClock(band.end % (24 * 60)), axis), top: 4 + band.lane * 16 }}
                       aria-label={`${label}, ${band.count} on break, ${names}. Open ${SHORT[value]}.`}
                       onClick={() => onOpenDay(value)}
-                    >
-                      {band.count}
-                    </button>
+                    />
                   );
                 })}
               </div>
             </div>
             {placed.length ? (
-              <p className="week-caption">
-                {placed.map((band) => `${formatRange12(minutesToClock(band.start), minutesToClock(band.end % (24 * 60)))}: ${band.userIds.map((id) => personName(employees, id)).join(", ")}`).join(" · ")}
-              </p>
+              <ul className="week-caption">
+                {placed.map((band) => {
+                  const label = formatRange12(minutesToClock(band.start), minutesToClock(band.end % (24 * 60)));
+                  const available = availableCount(entries, value, band.start, band.end, band.userIds);
+                  return (
+                    <li key={`${band.start}-${band.end}`}>
+                      <button type="button" onClick={() => onOpenDay(value)}>
+                        {label} · {band.count} on break · {available} available · {band.userIds.map((id) => personName(employees, id)).join(", ")}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
             ) : <p className="week-caption">No timed breaks</p>}
           </section>
         );

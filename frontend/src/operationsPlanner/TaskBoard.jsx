@@ -6,6 +6,7 @@ import { DAY_ORDER } from "./plannerModel";
 import { copyTaskAssignments, moveTaskTo } from "./plannerGeometry";
 import { taskScheduleText, taskTimingText } from "./plannerClipboard";
 import { hiddenTask, historyTask, lockedTask, sharedTask, taskStatusLabel } from "./plannerTaskStatus";
+import CopyScheduleDialog from "./CopyScheduleDialog";
 
 const SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const STATUSES = ["Assigned", "In progress", "Completed", "Pending verification", "Verified"];
@@ -62,6 +63,7 @@ export default function TaskBoard({
   const [menu, setMenu] = useState(null);
   const [note, setNote] = useState("");
   const [copied, setCopied] = useState(false);
+  const [copyText, setCopyText] = useState("");
   const [seed, setSeed] = useState(null);
   const days = mode === "day" ? [Number(day)] : DAY_ORDER;
   const source = catalog && catalog.length ? catalog : scheduleRoleCatalog();
@@ -133,7 +135,7 @@ export default function TaskBoard({
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
     } catch {
-      setNote(text);
+      setCopyText(text);
     }
   }
 
@@ -158,18 +160,22 @@ export default function TaskBoard({
           <button type="button" aria-pressed={mode === "day"} onClick={() => onMode?.("day")}>Day</button>
           <button type="button" aria-pressed={mode === "week"} onClick={() => onMode?.("week")}>Week</button>
         </div>
-        <div className="seg" role="group" aria-label="Group tasks">
-          <button type="button" aria-pressed={groupBy === "employee"} onClick={() => setGroupBy("employee")}>By Employee</button>
-          <button type="button" aria-pressed={groupBy === "task"} onClick={() => setGroupBy("task")}>By Task</button>
-        </div>
-        <button type="button" className="btn" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>Filters</button>
-        <label className="check">
-          <input type="checkbox" checked={showCompleted} onChange={(event) => setShowCompleted(event.target.checked)} />
-          Show Completed
-        </label>
-        <span className="spacer" />
-        <button type="button" className="btn" onClick={copySchedule}>{copied ? "Copied" : "Copy Schedule"}</button>
         <button type="button" className="btn primary" onClick={() => openAssign()}>+ Assign Task</button>
+        <details className="lens-more">
+          <summary>More</summary>
+          <div className="lens-more-panel">
+            <div className="seg" role="group" aria-label="Group tasks">
+              <button type="button" aria-pressed={groupBy === "employee"} onClick={() => setGroupBy("employee")}>By Employee</button>
+              <button type="button" aria-pressed={groupBy === "task"} onClick={() => setGroupBy("task")}>By Task</button>
+            </div>
+            <button type="button" className="btn" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>Filters</button>
+            <label className="check">
+              <input type="checkbox" checked={showCompleted} onChange={(event) => setShowCompleted(event.target.checked)} />
+              Show Completed
+            </label>
+            <button type="button" className="btn" onClick={copySchedule}>{copied ? "Copied" : "Copy Schedule"}</button>
+          </div>
+        </details>
       </div>
       {weekLabel ? <p className="lens-when">{weekLabel}</p> : null}
       {filtersOpen ? (
@@ -283,10 +289,14 @@ export default function TaskBoard({
       )}
       {menu ? (
         <div className="context-menu" role="menu" style={{ left: menu.x, top: menu.y }} onMouseDown={(event) => event.stopPropagation()}>
-          <button type="button" role="menuitem" onClick={() => { setDetail(menu.task); setMenu(null); }}>Edit</button>
-          <button type="button" role="menuitem" onClick={() => { setDetail({ ...menu.task, intent: "copy" }); setMenu(null); }}>Copy</button>
-          <button type="button" role="menuitem" onClick={() => { setDetail({ ...menu.task, intent: "move" }); setMenu(null); }}>Move</button>
-          <button type="button" role="menuitem" onClick={() => removeTask(menu.task)}>Delete</button>
+          <button type="button" role="menuitem" onClick={() => { setDetail(menu.task); setMenu(null); }}>Open</button>
+          {sharedTask(menu.task) || lockedTask(menu.task) || historyTask(menu.task) ? null : (
+            <>
+              <button type="button" role="menuitem" onClick={() => { setDetail({ ...menu.task, intent: "copy" }); setMenu(null); }}>Copy</button>
+              <button type="button" role="menuitem" onClick={() => { setDetail({ ...menu.task, intent: "move" }); setMenu(null); }}>Move</button>
+              <button type="button" role="menuitem" onClick={() => removeTask(menu.task)}>Delete</button>
+            </>
+          )}
         </div>
       ) : null}
       {detail ? (
@@ -302,6 +312,7 @@ export default function TaskBoard({
           onRemove={() => removeTask(detail)}
         />
       ) : null}
+      {copyText ? <CopyScheduleDialog text={copyText} onClose={() => setCopyText("")} /> : null}
       {assignOpen ? (
         <AssignTask
           employees={employees}
@@ -356,6 +367,9 @@ function TaskDetail({ task, intent, tasks, employees, entries, onClose, onChange
   const locked = lockedTask(task) || historyTask(task);
   const shared = sharedTask(task);
   const people = participants(tasks, task);
+  const groupLabels = [...new Set(people.map((item) => taskStatusLabel(item)))];
+  const groupStatus = groupLabels.length <= 1 ? (groupLabels[0] || taskStatusLabel(task)) : "Mixed";
+  const sharedLocked = shared && people.some((item) => lockedTask(item) || historyTask(item));
   const [copyPeople, setCopyPeople] = useState([]);
   const [copyDays, setCopyDays] = useState([]);
   const [moveUser, setMoveUser] = useState(String(task.user_id));
@@ -391,17 +405,21 @@ function TaskDetail({ task, intent, tasks, employees, entries, onClose, onChange
         <h2>{taskTitle(task)}</h2>
         <button type="button" className="btn" onClick={onClose}>Close</button>
       </header>
-      <p>{taskTimingText(task)} · {shared ? "Shared" : "Individual"} · {taskStatusLabel(task)}</p>
-      <p>{personName(employees, task.user_id)} · {SHORT[Number(task.day_of_week)]}</p>
+      <p>{taskTimingText(task)} · {shared ? "Shared" : "Individual"} · {SHORT[Number(task.day_of_week)]}</p>
       {shared ? (
         <div>
           <h3>Participants</h3>
-          <ul>{people.map((item) => <li key={item.id || item.user_id}>{personName(employees, item.user_id)} · {taskStatusLabel(item)}</li>)}</ul>
-          <p className="quiet">A shared activity stays with its group. Move and copy stay off so the checklist and participant history are not split.</p>
+          <p>Group status · {groupStatus}</p>
+          <ul>
+            {people.map((item) => (
+              <li key={item.id || item.user_id}>{personName(employees, item.user_id)} · {taskStatusLabel(item)}</li>
+            ))}
+          </ul>
+          <p className="quiet">Shared activity. Copy, move, and delete stay off.</p>
         </div>
-      ) : null}
+      ) : <p>{personName(employees, task.user_id)}</p>}
       {conflicts.map((line) => <p key={line} className="lens-note">{line}</p>)}
-      {locked ? <p className="quiet">This record is read-only.</p> : (
+      {locked ? <p className="quiet">This record is read-only.</p> : shared ? null : (
         <div className="lens-fields">
           <label>
             Timing
@@ -420,7 +438,7 @@ function TaskDetail({ task, intent, tasks, employees, entries, onClose, onChange
           )}
         </div>
       )}
-      {!locked && !shared && intent === "copy" ? (
+      {!locked && !shared && !sharedLocked && intent === "copy" ? (
         <div className="lens-fields">
           <h3>Copy</h3>
           <div className="pick-row">
@@ -442,7 +460,7 @@ function TaskDetail({ task, intent, tasks, employees, entries, onClose, onChange
           <button type="button" className="btn" onClick={copy}>Copy task</button>
         </div>
       ) : null}
-      {!locked && !shared && intent === "move" ? (
+      {!locked && !shared && !sharedLocked && intent === "move" ? (
         <div className="lens-fields">
           <h3>Move</h3>
           <select aria-label="Move to employee" value={moveUser} onChange={(event) => setMoveUser(event.target.value)}>
@@ -454,7 +472,7 @@ function TaskDetail({ task, intent, tasks, employees, entries, onClose, onChange
           <button type="button" className="btn" onClick={move}>Move task</button>
         </div>
       ) : null}
-      {locked ? null : <button type="button" className="btn danger" onClick={onRemove}>Delete</button>}
+      {locked || shared || sharedLocked ? null : <button type="button" className="btn danger" onClick={onRemove}>Delete</button>}
     </aside>
   );
 }
