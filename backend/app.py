@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 import math
@@ -37,6 +38,8 @@ except Exception:
     generate_blob_sas = None
 
 from etl.transform_orders import transform_orders
+
+logger = logging.getLogger(__name__)
 
 from backend.db import DATABASE_BUSY_MESSAGE, DatabasePoolBusy, get_db, pool_config_snapshot
 from backend.attendance_pin_punch import (
@@ -461,7 +464,8 @@ def haversine_meters(lat1, lon1, lat2, lon2):
     return radius_m * c
 
 
-def payroll_cycle_for(dt_value):
+def payroll_cycle_for(dt_value, week_starts_on: int = 0):
+    """Week label for one attendance policy. 0 is Monday, matching payroll_period_settings."""
     if isinstance(dt_value, datetime):
         d = dt_value.date()
     elif isinstance(dt_value, date):
@@ -469,8 +473,9 @@ def payroll_cycle_for(dt_value):
     else:
         d = parse_date_value(dt_value)
 
-    week_start = d - timedelta(days=d.weekday())  # Monday
-    week_end = week_start + timedelta(days=6)     # Sunday
+    anchor = int(week_starts_on or 0) % 7
+    week_start = d - timedelta(days=(d.weekday() - anchor) % 7)
+    week_end = week_start + timedelta(days=6)
     week_num = int(week_start.strftime("%W")) + 1
     cycle_code = f"{week_start.year}-W{week_num:02d}"
     return {
@@ -479,6 +484,23 @@ def payroll_cycle_for(dt_value):
         "week_end": week_end,
         "week_num": week_num,
     }
+
+
+def organization_week_starts_on(cursor, organization_id: int) -> int:
+    """That organization's payroll week anchor. Missing settings stay Monday."""
+    if not table_exists(cursor, "payroll_period_settings") or not table_has_column(
+        cursor, "payroll_period_settings", "week_starts_on"
+    ):
+        return 0
+    cursor.execute(
+        "SELECT week_starts_on FROM payroll_period_settings WHERE organization_id = %s LIMIT 1",
+        (int(organization_id),),
+    )
+    row = cursor.fetchone() or {}
+    try:
+        return int(row.get("week_starts_on") or 0) % 7
+    except (TypeError, ValueError):
+        return 0
 
 
 def ensure_attendance_monitor_tables(cursor):
@@ -794,10 +816,65 @@ def open_exit_discrepancy_if_needed(cursor, employee_id, exit_time, last_exit_ti
     return cursor.lastrowid
 
 
-def auto_clock_out_stale_users(cursor):
+def _note_unresolved_stale_clock_out(cursor, employee_id, organization_id, clock_in_time, reason: str) -> None:
+    """One open exception per stale shift. No clock-out and no payroll change."""
+    logger.warning(
+        "auto clock-out skipped employee_id=%s organization_id=%s reason=%s",
+        employee_id,
+        organization_id,
+        reason,
+    )
+    cursor.execute(
+        """
+        SELECT id FROM attendance_discrepancies
+        WHERE employee_id = %s
+          AND discrepancy_type = 'AUTO_CLOCK_OUT_UNRESOLVED'
+          AND status = 'OPEN'
+          AND start_time = %s
+        LIMIT 1
+        """,
+        (employee_id, clock_in_time),
+    )
+    if cursor.fetchone():
+        return
+    week_starts_on = organization_week_starts_on(cursor, organization_id) if organization_id else 0
+    pc = payroll_cycle_for(clock_in_time, week_starts_on)
+    cursor.execute(
+        """
+        INSERT INTO attendance_discrepancies (
+            employee_id, discrepancy_type, status, start_time,
+            payroll_cycle_code, payroll_week_start, payroll_week_end, notes
+        ) VALUES (%s, 'AUTO_CLOCK_OUT_UNRESOLVED', 'OPEN', %s, %s, %s, %s, %s)
+        """,
+        (
+            employee_id,
+            clock_in_time,
+            pc["cycle_code"],
+            pc["week_start"],
+            pc["week_end"],
+            reason[:255],
+        ),
+    )
+
+
+def auto_clock_out_stale_users(cursor, only_employee_ids=None):
+    """Close a prior-day open clock-in with that employee's organization geofence.
+
+    only_employee_ids limits a test run. Production calls leave it empty and keep
+    the same prior-day threshold.
+    """
     ensure_attendance_monitor_tables(cursor)
 
-    cursor.execute("""
+    employee_filter = ""
+    params = []
+    if only_employee_ids is not None:
+        ids = [int(item) for item in only_employee_ids]
+        if not ids:
+            return 0
+        employee_filter = " AND ae.employee_id IN (" + ",".join(["%s"] * len(ids)) + ")"
+        params = ids
+    cursor.execute(
+        f"""
         SELECT ae.employee_id, ae.event_time AS clock_in_time
         FROM attendance_events ae
         JOIN (
@@ -808,21 +885,33 @@ def auto_clock_out_stale_users(cursor):
         ) x ON x.max_id = ae.id
         WHERE ae.event_type = 'CLOCK_IN'
           AND DATE(ae.event_time) < CURDATE()
-    """)
+          {employee_filter}
+        """,
+        params,
+    )
     stale_rows = cursor.fetchall()
     if not stale_rows:
-        return 0
-
-    geofence = fetch_active_geofence(cursor)
-    if not geofence:
         return 0
 
     inserted = 0
     for row in stale_rows:
         employee_id = row["employee_id"]
         clock_in_time = row["clock_in_time"]
+        organization_id = organization_id_for_employee(cursor, employee_id)
+        geofence = fetch_org_geofence(cursor, organization_id) if organization_id else None
+        if not organization_id:
+            _note_unresolved_stale_clock_out(
+                cursor, employee_id, None, clock_in_time, "no_organization"
+            )
+            continue
+        if not geofence or int(geofence.get("organization_id") or 0) != int(organization_id):
+            _note_unresolved_stale_clock_out(
+                cursor, employee_id, organization_id, clock_in_time, "no_active_geofence"
+            )
+            continue
         clock_day = clock_in_time.date()
         end_of_day = datetime.combine(clock_day, datetime.max.time()).replace(microsecond=0)
+        week_starts_on = organization_week_starts_on(cursor, organization_id)
 
         cursor.execute(
             """
@@ -883,7 +972,7 @@ def auto_clock_out_stale_users(cursor):
             )
         )
 
-        pc = payroll_cycle_for(clock_day)
+        pc = payroll_cycle_for(clock_day, week_starts_on)
         cursor.execute(
             """
             INSERT INTO attendance_discrepancies
@@ -1633,7 +1722,7 @@ def fetch_org_geofence(cursor, organization_id):
         return None
     cursor.execute(
         """
-        SELECT id, name AS label, latitude, longitude, radius_meters AS radius_m, active
+        SELECT id, organization_id, name AS label, latitude, longitude, radius_meters AS radius_m, active
         FROM geofences
         WHERE organization_id = %s AND active = 1
         ORDER BY id DESC
