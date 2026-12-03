@@ -151,6 +151,32 @@ export function compactPushStatus(state, headerName, linkedName) {
   return { ...summary, action };
 }
 
+/** Four employee-facing states. The employee name stays in the hub header. */
+export function employeePushStatusKey(summaryKey) {
+  if (summaryKey === "mobileOps.pushLinkedEmployee" || summaryKey === "mobileOps.pushVerificationUnavailable") {
+    return "mobileOps.pushStatusConnected";
+  }
+  if (summaryKey === "mobileOps.pushPermissionRequired") return "mobileOps.pushStatusPermission";
+  if (summaryKey === "mobileOps.pushBlocked") return "mobileOps.pushStatusBlocked";
+  if (summaryKey === "mobileOps.pushRegistering") return "mobileOps.pushStatusChecking";
+  return "mobileOps.pushStatusOff";
+}
+
+/** Instructions for a problem state. Connected phones do not get a second line. */
+export function pushRefreshNoteKey(summaryKey) {
+  if (summaryKey === "mobileOps.pushPermissionRequired") return "mobileOps.pushNotePermission";
+  if (summaryKey === "mobileOps.pushVerificationUnavailable") return "mobileOps.pushNotePending";
+  if (
+    summaryKey === "mobileOps.pushRegistrationFailed"
+    || summaryKey === "mobileOps.pushNotLinked"
+  ) {
+    return "mobileOps.pushNoteUnavailable";
+  }
+  if (summaryKey === "mobileOps.pushIdentityMismatch") return "mobileOps.pushNoteMismatch";
+  if (summaryKey === "mobileOps.pushBlocked") return "mobileOps.pushNoteBlocked";
+  return "";
+}
+
 /** A local identity match is not a completed registration. The server must confirm it. */
 export function describePushReadiness({ subscriptionId, permission, timedOut, loginFailed, optedIn } = {}) {
   if (loginFailed) return { status: "failed", reason: "login_failed" };

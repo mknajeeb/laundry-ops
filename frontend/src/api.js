@@ -206,10 +206,13 @@ export const getNotificationDevices = () =>
   axios.get(`${API_BASE}/auth/notifications/management/devices`);
 export const putNotificationDeviceRouting = (body) =>
   axios.put(`${API_BASE}/auth/notifications/management/device-routing`, body);
-export const revokeNotificationDevice = (registrationId, reason) =>
+export const revokeNotificationDevice = (registrationId, reason, action = "revoke") =>
   axios.post(`${API_BASE}/auth/notifications/management/devices/${registrationId}/revoke`, {
     reason: reason || "admin_revoked",
+    action,
   });
+export const getNotificationEmployeeDevices = (userId) =>
+  axios.get(`${API_BASE}/auth/notifications/center/employees/${userId}/devices`);
 export const allowNotificationDeviceReconnect = (registrationId) =>
   axios.post(`${API_BASE}/auth/notifications/management/devices/${registrationId}/allow-reconnect`, {});
 export const getNotificationCenter = () =>

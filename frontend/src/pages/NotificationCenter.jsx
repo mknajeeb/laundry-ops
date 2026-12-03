@@ -18,9 +18,12 @@ import {
 } from "@mui/material";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import {
+  allowNotificationDeviceReconnect,
   getNotificationCenter,
+  getNotificationEmployeeDevices,
   getNotificationManagementUsers,
   previewNotificationBroadcast,
+  revokeNotificationDevice,
   saveNotificationBroadcastExclusions,
   sendNotificationBroadcast,
 } from "../api";
@@ -63,6 +66,19 @@ function personLine(person) {
   return `${person.employee_name || "Employee"}${account}`;
 }
 
+function platformLabel(platform) {
+  if (platform === "ios") return "iPhone";
+  if (platform === "android") return "Android";
+  return "Web";
+}
+
+function subscriptionLabel(device) {
+  if (device?.relink_blocked) return "Blocked";
+  if (device?.status === "revoked") return "Unlinked";
+  if (device?.opted_in) return "Opted in";
+  return "Turned off";
+}
+
 function statusTone(code) {
   if (code === "ready" || code === "verification_pending") return OPS_MOBILE.success;
   if (code === "not_registered") return OPS_MOBILE.muted;
@@ -78,6 +94,11 @@ export default function NotificationCenter({ advanced = null }) {
   const [readinessQuery, setReadinessQuery] = useState("");
   const [readinessPage, setReadinessPage] = useState(1);
   const [openEmployee, setOpenEmployee] = useState(null);
+  const [deviceDetail, setDeviceDetail] = useState(null);
+  const [deviceError, setDeviceError] = useState("");
+  const [deviceLoading, setDeviceLoading] = useState(false);
+  const [deviceBusy, setDeviceBusy] = useState(false);
+  const [deviceConfirm, setDeviceConfirm] = useState(null);
   const [audience, setAudience] = useState("all");
   const [selected, setSelected] = useState([]);
   const [groupId, setGroupId] = useState(null);
@@ -154,6 +175,53 @@ export default function NotificationCenter({ advanced = null }) {
       return `${event.title} ${people}`.toLowerCase().includes(needle);
     });
   }, [center, historyQuery]);
+
+  const showEmployeeDevices = async (person) => {
+    if (openEmployee === person.user_id) {
+      setOpenEmployee(null);
+      setDeviceDetail(null);
+      setDeviceConfirm(null);
+      return;
+    }
+    setOpenEmployee(person.user_id);
+    setDeviceDetail(null);
+    setDeviceError("");
+    setDeviceLoading(true);
+    try {
+      const res = await getNotificationEmployeeDevices(person.user_id);
+      setDeviceDetail(res.data || null);
+    } catch (err) {
+      setDeviceError(err?.response?.data?.error || "Devices could not be loaded.");
+    } finally {
+      setDeviceLoading(false);
+    }
+  };
+
+  const confirmDeviceAction = async () => {
+    const target = deviceConfirm;
+    if (!target?.id || deviceBusy) return;
+    setDeviceBusy(true);
+    setDeviceError("");
+    try {
+      if (target.action === "reconnect") {
+        await allowNotificationDeviceReconnect(target.id);
+      } else {
+        await revokeNotificationDevice(
+          target.id,
+          target.action === "unlink" ? "unlinked" : "admin_revoked",
+          target.action === "unlink" ? "unlink" : "revoke",
+        );
+      }
+      const res = await getNotificationEmployeeDevices(target.user_id);
+      setDeviceDetail(res.data || null);
+      setDeviceConfirm(null);
+      await load();
+    } catch (err) {
+      setDeviceError(err?.response?.data?.error || "The device could not be updated.");
+    } finally {
+      setDeviceBusy(false);
+    }
+  };
 
   const openAssistance = () => {
     setFilter("attention");
@@ -481,15 +549,78 @@ export default function NotificationCenter({ advanced = null }) {
                   <Typography variant="body2" sx={{ color: statusTone(person.readiness), fontWeight: 700 }}>{person.readiness_label}</Typography>
                   <Typography variant="body2" sx={{ display: { xs: "none", md: "block" } }}>{person.device_count}</Typography>
                   <Typography variant="body2" sx={{ display: { xs: "none", md: "block" } }}>{person.last_registration ? formatDeliveryWhen(person.last_registration) : "—"}</Typography>
-                  <Button size="small" sx={buttonSx} onClick={() => setOpenEmployee(openEmployee === person.user_id ? null : person.user_id)}>
+                  <Button size="small" sx={buttonSx} onClick={() => showEmployeeDevices(person)}>
                     {openEmployee === person.user_id ? "Hide" : "View details"}
                   </Button>
                 </Box>
                 <Typography variant="body2" color="text.secondary" sx={{ display: { md: "none" } }}>{person.username}</Typography>
                 {openEmployee === person.user_id ? (
-                  <Box sx={{ mt: 0.75 }}>
-                    <Typography variant="body2">{person.device_count} {person.device_count === 1 ? "phone" : "phones"}{person.platforms?.length ? ` · ${person.platforms.join(", ")}` : ""}</Typography>
+                  <Box sx={{ mt: 0.75 }} data-testid="employee-device-details">
                     <Typography variant="body2" color="text.secondary">{person.action}</Typography>
+                    <Typography variant="body2" color="text.secondary">A provider check is not a confirmed delivery.</Typography>
+                    {deviceError ? <Alert severity="warning" sx={{ mt: 0.75 }}>{deviceError}</Alert> : null}
+                    {deviceLoading ? <Typography variant="body2">Loading phones…</Typography> : null}
+                    {deviceDetail && !deviceDetail.devices?.length ? (
+                      <Typography variant="body2">No phone is registered for this employee.</Typography>
+                    ) : null}
+                    {(deviceDetail?.devices || []).map((device) => (
+                      <Box key={device.id} sx={{ mt: 1, p: 1, border: `1px solid ${OPS_MOBILE.border}`, borderRadius: `${OPS_MOBILE.radius.button}px` }}>
+                        <Typography sx={{ fontWeight: 700 }}>{platformLabel(device.platform)}</Typography>
+                        <Typography variant="body2">Permission: {device.permission_state || "Unknown"}</Typography>
+                        <Typography variant="body2">Subscription: {subscriptionLabel(device)}</Typography>
+                        <Typography variant="body2">Provider check: {device.provider_sync || "missing"}</Typography>
+                        <Typography variant="body2">Registered: {device.registered_at || "—"}</Typography>
+                        <Typography variant="body2">Last verification: {device.last_verified_at || "—"}</Typography>
+                        <Typography variant="body2">Registration {device.registration_ref}</Typography>
+                        <Stack direction="row" spacing={1} useFlexGap sx={{ mt: 0.75, flexWrap: "wrap" }}>
+                          <Button
+                            size="small"
+                            sx={buttonSx}
+                            disabled={deviceBusy}
+                            onClick={() => setDeviceConfirm({
+                              ...device,
+                              action: "unlink",
+                              employee_name: deviceDetail.employee_name,
+                              username: deviceDetail.username,
+                              user_id: person.user_id,
+                            })}
+                          >
+                            Unlink
+                          </Button>
+                          <Button
+                            size="small"
+                            color="warning"
+                            sx={buttonSx}
+                            disabled={deviceBusy}
+                            onClick={() => setDeviceConfirm({
+                              ...device,
+                              action: "revoke",
+                              employee_name: deviceDetail.employee_name,
+                              username: deviceDetail.username,
+                              user_id: person.user_id,
+                            })}
+                          >
+                            Revoke
+                          </Button>
+                          {device.can_reconnect ? (
+                            <Button
+                              size="small"
+                              sx={buttonSx}
+                              disabled={deviceBusy}
+                              onClick={() => setDeviceConfirm({
+                                ...device,
+                                action: "reconnect",
+                                employee_name: deviceDetail.employee_name,
+                                username: deviceDetail.username,
+                                user_id: person.user_id,
+                              })}
+                            >
+                              Allow reconnect
+                            </Button>
+                          ) : null}
+                        </Stack>
+                      </Box>
+                    ))}
                   </Box>
                 ) : null}
               </Box>
@@ -501,6 +632,36 @@ export default function NotificationCenter({ advanced = null }) {
             <Typography variant="body2">{readinessSlice.page} / {readinessSlice.pages}</Typography>
             <Button size="small" sx={buttonSx} disabled={readinessSlice.page >= readinessSlice.pages} onClick={() => setReadinessPage((page) => page + 1)}>Next</Button>
           </Stack>
+          <Dialog open={Boolean(deviceConfirm)} onClose={() => { if (!deviceBusy) setDeviceConfirm(null); }} fullWidth maxWidth="xs">
+            <DialogTitle sx={{ fontWeight: 800 }}>
+              {deviceConfirm?.action === "reconnect"
+                ? "Allow this phone to reconnect?"
+                : deviceConfirm?.action === "unlink"
+                  ? "Unlink this phone?"
+                  : "Revoke this phone?"}
+            </DialogTitle>
+            <DialogContent>
+              <Typography sx={{ fontWeight: 700 }}>
+                {deviceConfirm?.employee_name || "Employee"} · {deviceConfirm?.username || "account"}
+              </Typography>
+              <Typography>
+                {platformLabel(deviceConfirm?.platform)} · Registration {deviceConfirm?.registration_ref || "unknown"}
+              </Typography>
+              <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                {deviceConfirm?.action === "revoke"
+                  ? "This phone stays blocked until an administrator allows reconnect."
+                  : deviceConfirm?.action === "unlink"
+                    ? "The employee can register this phone again from Mobile Ops."
+                    : "The block is cleared. The employee still has to refresh from Mobile Ops."}
+              </Typography>
+            </DialogContent>
+            <DialogActions>
+              <Button sx={buttonSx} disabled={deviceBusy} onClick={() => setDeviceConfirm(null)}>Cancel</Button>
+              <Button variant="contained" color={deviceConfirm?.action === "revoke" ? "warning" : "primary"} sx={buttonSx} disabled={deviceBusy} onClick={confirmDeviceAction}>
+                {deviceConfirm?.action === "reconnect" ? "Allow reconnect" : deviceConfirm?.action === "unlink" ? "Unlink" : "Revoke"}
+              </Button>
+            </DialogActions>
+          </Dialog>
         </Stack>
       ) : null}
 

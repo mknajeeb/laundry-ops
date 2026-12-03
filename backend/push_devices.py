@@ -135,7 +135,7 @@ def apply_registration(existing: dict | None, command: dict) -> dict:
         and int(existing["organization_id"]) == int(command["organization_id"])
         and int(existing["user_id"]) == int(command["user_id"])
     )
-    if existing and not same_account and source == "check":
+    if existing and not same_account and source in ("check", "refresh"):
         return {"row": None, "event": None, "created": False, "blocked": False}
     if existing and same_account and existing.get("status") == "revoked" and source == "check":
         return {"row": existing, "event": None, "created": False, "blocked": False}
@@ -230,6 +230,43 @@ def classify_registration(row: dict | None) -> dict:
     if provider == "unavailable":
         return {"group": "eligible", "reason": "verification_pending", "action": "none"}
     return {"group": "eligible", "reason": "ready", "action": "none"}
+
+
+def _shown_time(value: Any) -> str:
+    if isinstance(value, datetime):
+        return _stamp(value)
+    return str(value or "").strip()
+
+
+def registration_reference(subscription_id: Any) -> str:
+    """Short label for an administrator. Never the full subscription id."""
+    compact = re.sub(r"[^0-9a-fA-F]", "", str(subscription_id or ""))
+    return compact[:8].lower()
+
+
+def admin_device_views(rows: list[dict]) -> list[dict]:
+    """Device details for one employee. Omits subscription ids and tokens."""
+    views = []
+    for row in rows or []:
+        classified = classify_registration(row)
+        views.append(
+            {
+                "id": int(row["id"]) if row.get("id") is not None else None,
+                "platform": normalize_platform(row.get("platform")),
+                "status": str(row.get("status") or ""),
+                "permission_state": str(row.get("permission_state") or ""),
+                "opted_in": bool(int(row.get("opted_in") or 0)),
+                "provider_sync": str(row.get("provider_sync") or "missing"),
+                "readiness": classified["reason"],
+                "registered_at": _shown_time(row.get("registered_at")),
+                "last_verified_at": _shown_time(row.get("last_verified_at")),
+                "relink_blocked": int(row.get("relink_blocked") or 0) == 1,
+                "revocation_reason": str(row.get("revocation_reason") or ""),
+                "registration_ref": registration_reference(row.get("subscription_id")),
+                "can_reconnect": classified["action"] == "allow_reconnect",
+            }
+        )
+    return views
 
 
 def summarize_devices(rows: list[dict]) -> list[dict]:
@@ -996,6 +1033,25 @@ def _employee_row(cursor, organization_id: int, user_id: int) -> dict | None:
     return cursor.fetchone()
 
 
+def employee_device_details(cursor, organization_id: int, user_id: int) -> dict | None:
+    """Org-scoped device list for an administrator. No subscription ids."""
+    person = _employee_row(cursor, organization_id, user_id)
+    if not person:
+        return None
+    cursor.execute(
+        "SELECT username FROM users WHERE id=%s AND organization_id=%s LIMIT 1",
+        (int(user_id), int(organization_id)),
+    )
+    account = cursor.fetchone() or {}
+    devices = admin_device_views(CursorDeviceStore(cursor).list_for_user(organization_id, user_id))
+    return {
+        "employee_id": int(user_id),
+        "employee_name": employee_label(person),
+        "username": str(account.get("username") or ""),
+        "devices": devices,
+    }
+
+
 def recheck_existing_registration(store, row: dict, provider: str, now: datetime) -> dict:
     """Refresh provider_sync on one saved row.
 
@@ -1089,7 +1145,7 @@ def handle_pin_push_action(conn, data: dict | None, *, action: str) -> tuple[dic
             view["status"] = "revoked"
             return view, 200
         source = str(payload.get("source") or "pin_login")
-        if source not in ("pin_login", "reconnect", "check", "reopen"):
+        if source not in ("pin_login", "reconnect", "check", "reopen", "refresh"):
             source = "pin_login"
         expected = external_user_id(org_id, user_id)
         existing = store.get_by_subscription(subscription_id)

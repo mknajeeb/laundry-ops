@@ -765,7 +765,20 @@ def register_notification_routes(app):
             row = store.get_by_id(registration_id)
             if not row or int(row["organization_id"]) != int(oid):
                 return jsonify({"error": "not_found"}), 404
-            reason = str((request.json or {}).get("reason") or "admin_revoked")
+            body = request.json or {}
+            action = str(body.get("action") or "revoke")
+            if action == "unlink":
+                revoke_device(
+                    store,
+                    row,
+                    reason="unlinked",
+                    relink_blocked=False,
+                    now=eastern_now_naive(),
+                    actor_user_id=int(me["user_id"]),
+                )
+                conn.commit()
+                return jsonify({"ok": True, "status": "unlinked"})
+            reason = str(body.get("reason") or "admin_revoked")
             if reason not in ("admin_revoked", "lost_stolen"):
                 reason = "admin_revoked"
             revoke_device(
@@ -817,6 +830,33 @@ def register_notification_routes(app):
             return jsonify({"ok": True, "status": "reconnect_allowed"})
         except Exception as e:
             conn.rollback()
+            return jsonify({"error": str(e)}), 500
+        finally:
+            cursor.close()
+            conn.close()
+
+    @app.route("/auth/notifications/center/employees/<int:user_id>/devices", methods=["GET"])
+    def notif_center_employee_devices(user_id: int):
+        from backend.app import get_db, require_admin
+        from backend.push_devices import MIGRATION_FILE, employee_device_details
+        from backend.ta_helpers import table_exists
+
+        conn = get_db()
+        cursor = conn.cursor(dictionary=True)
+        try:
+            me, err, st = require_admin(cursor)
+            if err is not None:
+                return err, st
+            oid, oerr, ost = _notification_org_id(me)
+            if oerr is not None:
+                return oerr, ost
+            if not table_exists(cursor, "push_device_registrations"):
+                return jsonify({"error": f"Run {MIGRATION_FILE}"}), 503
+            details = employee_device_details(cursor, int(oid), int(user_id))
+            if details is None:
+                return jsonify({"error": "not_found"}), 404
+            return jsonify(details)
+        except Exception as e:
             return jsonify({"error": str(e)}), 500
         finally:
             cursor.close()

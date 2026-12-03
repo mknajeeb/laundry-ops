@@ -9,6 +9,8 @@ import {
   phoneRegistrationState,
   pinPushAssociation,
   compactPushStatus,
+  employeePushStatusKey,
+  pushRefreshNoteKey,
   registrationAttemptPlan,
   registrationSummary,
   subscriptionIsReady,
@@ -220,10 +222,12 @@ describe("PIN Lock keeps the notification association", () => {
   it("reattempts registration when the saved menu is opened again", () => {
     const hub = src("pages/EmployeePinHubPage.jsx");
     expect(hub).toContain('refreshPhonePush(existing, "reopen")');
-    expect(hub).toContain("requestPermission: source === \"reconnect\" || source === \"pin_login\"");
+    expect(hub).toContain('requestPermission: source === "reconnect" || source === "pin_login" || source === "refresh"');
     expect(hub).toContain("sync.opted_in !== true");
     expect(hub).toContain('data-testid="phone-push-status"');
-    expect(hub).toContain("setUnlinkConfirmOpen(true)");
+    expect(hub).toContain('data-testid="phone-push-refresh"');
+    expect(hub).not.toContain("setUnlinkConfirmOpen");
+    expect(hub).not.toContain("unlinkPinPushDevice");
   });
 
   it("a successful PIN applies the reviewer association", () => {
@@ -233,15 +237,33 @@ describe("PIN Lock keeps the notification association", () => {
 
   it("names the signed-in employee and can recheck only that account", () => {
     const hub = src("pages/EmployeePinHubPage.jsx");
-    expect(hub).toContain("mobileOps.pushReconnect");
-    expect(hub).toContain('t("mobileOps.pushUnlink")');
+    expect(hub).toContain("mobileOps.pushRefresh");
+    expect(hub).toContain('phonePush?.status === "blocked" ? "check" : "refresh"');
+    expect(hub).not.toContain('t("mobileOps.pushUnlink")');
     expect(hub).toContain("employee_id: hub?.employee_id");
     expect(hub).toContain("organization_id: hub?.organization_id");
-    const reconnect = hub.slice(
-      hub.indexOf("const reconnectPhonePush = () => {"),
+    const refresh = hub.slice(
+      hub.indexOf("const refreshNotifications = () => {"),
       hub.indexOf("const lockSession = () => {"),
     );
-    expect(reconnect).not.toContain("clearOneSignalUser");
+    expect(refresh).not.toContain("clearOneSignalUser");
+    expect(refresh).not.toContain("unlink");
+    const lock = hub.slice(hub.indexOf("const lockSession = () => {"), hub.indexOf("const openFeature"));
+    expect(lock).not.toContain("unlink");
+    expect(employeePushStatusKey("mobileOps.pushLinkedEmployee")).toBe("mobileOps.pushStatusConnected");
+    expect(employeePushStatusKey("mobileOps.pushVerificationUnavailable")).toBe("mobileOps.pushStatusConnected");
+    expect(employeePushStatusKey("mobileOps.pushPermissionRequired")).toBe("mobileOps.pushStatusPermission");
+    expect(employeePushStatusKey("mobileOps.pushBlocked")).toBe("mobileOps.pushStatusBlocked");
+    expect(employeePushStatusKey("mobileOps.pushOptedOut")).toBe("mobileOps.pushStatusOff");
+    expect(pushRefreshNoteKey("mobileOps.pushLinkedEmployee")).toBe("");
+    expect(pushRefreshNoteKey("mobileOps.pushPermissionRequired")).toBe("mobileOps.pushNotePermission");
+    expect(pushRefreshNoteKey("mobileOps.pushBlocked")).toBe("mobileOps.pushNoteBlocked");
+    const center = src("pages/NotificationCenter.jsx");
+    const roster = center.slice(center.indexOf('"Employee", "Username"'), center.indexOf("readinessSlice.rows.map"));
+    expect(roster).not.toContain("registration_ref");
+    expect(center).toContain("getNotificationEmployeeDevices");
+    expect(center).toContain("Revoke this phone?");
+    expect(center).toContain("employee-device-details");
     expect(registrationSummary(
       { status: "ready", linked: true, provider: "confirmed", localOptedIn: true },
       "Sarah Kamran",

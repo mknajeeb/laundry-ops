@@ -5,12 +5,14 @@ from pathlib import Path
 
 from backend.push_devices import (
     MemoryDeviceStore,
+    admin_device_views,
     allow_device_reconnect,
     classify_registration,
     apply_registration,
     handle_pin_push_action,
     register_device,
     retain_devices_on_pin_change,
+    revoke_device,
     summarize_devices,
     sync_push_devices_for_account_change,
 )
@@ -807,3 +809,68 @@ def test_recheck_confirms_existing_rows_without_duplicates_or_reassignment():
     assert store.rows[IOS]["provider_sync"] == "confirmed"
     assert store.rows[IOS]["user_id"] == 28
     assert len(store.rows) == 2
+
+
+def test_refresh_verifies_the_same_phone_and_does_not_take_another_account():
+    store = MemoryDeviceStore()
+    _register(store, user_id=33, subscription_id=IOS, platform="ios")
+    checked = _register(store, user_id=33, subscription_id=IOS, platform="ios", source="refresh")
+    assert checked["linked"] is True
+    assert store.rows[IOS]["user_id"] == 33
+    stolen = _register(store, user_id=28, subscription_id=IOS, platform="ios", source="refresh")
+    assert stolen["linked"] is False
+    assert store.rows[IOS]["user_id"] == 33
+    assert store.rows[IOS]["status"] == "active"
+
+
+def test_refresh_recovers_a_self_unlink_and_cannot_clear_an_admin_block():
+    store = MemoryDeviceStore()
+    _register(store, user_id=33, subscription_id=IOS, platform="ios")
+    revoke_device(
+        store,
+        store.get_by_subscription(IOS),
+        reason="unlinked",
+        relink_blocked=False,
+        now=NOW,
+        actor_user_id=33,
+    )
+    restored = _register(store, user_id=33, subscription_id=IOS, platform="ios", source="refresh")
+    assert restored["linked"] is True
+    assert store.rows[IOS]["relink_blocked"] == 0
+    revoke_device(
+        store,
+        store.get_by_subscription(IOS),
+        reason="admin_revoked",
+        relink_blocked=True,
+        now=NOW,
+        actor_user_id=15,
+    )
+    refused = _register(store, user_id=33, subscription_id=IOS, platform="ios", source="refresh")
+    assert refused["status"] == "blocked"
+    assert refused["linked"] is False
+    assert store.rows[IOS]["status"] == "revoked"
+    assert store.rows[IOS]["relink_blocked"] == 1
+    assert any(event["action"] == "revoked" and event["reason"] == "admin_revoked" for event in store.events)
+
+
+def test_admin_device_details_omit_the_subscription_id():
+    store = MemoryDeviceStore()
+    _register(store, user_id=33, subscription_id=IOS, platform="ios")
+    views = admin_device_views(store.list_for_user(3, 33))
+    text = str(views)
+    assert "subscription_id" not in text
+    assert IOS not in text
+    assert views[0]["registration_ref"] == "11111111"
+    assert views[0]["platform"] == "ios"
+    assert views[0]["permission_state"] == "granted"
+    assert views[0]["opted_in"] is True
+    assert views[0]["can_reconnect"] is False
+    routes = Path("backend/notification_routes.py").read_text(encoding="utf-8")
+    details = routes.split('"/auth/notifications/center/employees/', 1)[1][:900]
+    assert "require_admin" in details
+    assert "employee_device_details" in details
+    revoke = routes.split('"/auth/notifications/management/devices/<int:registration_id>/revoke"', 1)[1].split("@app.route", 1)[0]
+    assert "require_admin" in revoke
+    assert 'action == "unlink"' in revoke
+    assert "relink_blocked=False" in revoke
+    assert "relink_blocked=True" in revoke

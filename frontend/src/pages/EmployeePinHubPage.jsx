@@ -12,7 +12,6 @@ import {
   FormControl,
   IconButton,
   InputLabel,
-  Menu,
   MenuItem,
   Paper,
   Select,
@@ -33,7 +32,7 @@ import {
   ReportProblemOutlined,
   Login,
   Logout,
-  MoreVert,
+  Refresh,
   RequestQuote,
   SwapHoriz,
   Timeline,
@@ -63,13 +62,14 @@ import { SUPERVISOR_PORTAL_PILOT } from "../supervisor/pilotAccess";
 import { applyAppIconFromOrganizationLogo } from "../utils/appIcon";
 import { applyAttendancePwaManifest } from "../utils/attendancePwaManifest";
 import { saveMtlPinSession } from "../utils/maintenanceTaskListHelpers";
-import { registerPinPushDevice, unlinkPinPushDevice } from "../api";
+import { registerPinPushDevice } from "../api";
 import {
   applyPinPushAssociation,
   compactPushStatus,
+  employeePushStatusKey,
+  pushRefreshNoteKey,
   registrationFromServer,
   registrationAttemptPlan,
-  unlinkPushSubscription,
 } from "../onesignalUser";
 import { safePinIssuesPath } from "../opsMobile/pinIssuesDeepLink";
 import {
@@ -178,9 +178,6 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
   const [error, setError] = useState("");
   const [phonePush, setPhonePush] = useState(null);
   const [phonePushChecking, setPhonePushChecking] = useState(false);
-  const [pushMenuAnchor, setPushMenuAnchor] = useState(null);
-  const [pushDetailsOpen, setPushDetailsOpen] = useState(false);
-  const [unlinkConfirmOpen, setUnlinkConfirmOpen] = useState(false);
   const phonePushRequest = useRef(0);
   const [branding, setBranding] = useState(null);
   const [breakConfirmOpen, setBreakConfirmOpen] = useState(false);
@@ -306,7 +303,7 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
     setPhonePushChecking(true);
     const stillCurrent = () => phonePushRequest.current === pushRequest;
     applyPinPushAssociation(body, {
-      requestPermission: source === "reconnect" || source === "pin_login",
+      requestPermission: source === "reconnect" || source === "pin_login" || source === "refresh",
     }).then(async (local) => {
       if (!stillCurrent()) return;
       const token = body?.token || body?.hub_token;
@@ -529,47 +526,9 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
     employee_name: phoneEmployeeName,
   });
 
-  const reconnectPhonePush = () => {
+  const refreshNotifications = () => {
     if (!hub?.employee_id || !hub?.organization_id || phonePushChecking) return;
-    refreshPhonePush(pushIdentity(), "reconnect");
-  };
-
-  const checkPhonePush = () => {
-    if (!hub?.employee_id || !hub?.organization_id || phonePushChecking) return;
-    refreshPhonePush(pushIdentity(), "check");
-  };
-
-  const unlinkPhonePush = async () => {
-    if (!hub?.token || !hub?.employee_id || phonePushChecking) return;
-    setPhonePushChecking(true);
-    try {
-      const local = await applyPinPushAssociation(pushIdentity());
-      const subscriptionId = local?.sync?.subscription_id;
-      if (subscriptionId) {
-        await unlinkPinPushDevice({ hub_token: hub.token, subscription_id: subscriptionId });
-      }
-      await unlinkPushSubscription();
-      setPhonePush({
-        status: "ready",
-        linked: false,
-        notificationsOn: false,
-        provider: "missing",
-        employeeName: phoneEmployeeName,
-        localOptedIn: false,
-        receipt: "unconfirmed",
-        sync: null,
-      });
-    } catch {
-      setPhonePush({
-        status: "unknown",
-        linked: phonePush?.linked === true,
-        provider: "unavailable",
-        localOptedIn: phonePush?.localOptedIn === true,
-        employeeName: phoneEmployeeName,
-      });
-    } finally {
-      setPhonePushChecking(false);
-    }
+    refreshPhonePush(pushIdentity(), phonePush?.status === "blocked" ? "check" : "refresh");
   };
 
   const lockSession = () => {
@@ -1002,121 +961,34 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
                     minWidth: 0,
                     fontSize: "0.8125rem",
                     fontWeight: 700,
-                    color: phoneSummary.tone === "ready"
+                    color: employeePushStatusKey(phoneSummary.key) === "mobileOps.pushStatusConnected"
                       ? OPS_MOBILE.success
-                      : phoneSummary.tone === "warn"
-                        ? OPS_MOBILE.danger
-                        : OPS_MOBILE.muted,
+                      : employeePushStatusKey(phoneSummary.key) === "mobileOps.pushStatusOff"
+                        || employeePushStatusKey(phoneSummary.key) === "mobileOps.pushStatusChecking"
+                        ? OPS_MOBILE.muted
+                        : OPS_MOBILE.danger,
                   }}
                 >
                   {t("mobileOps.pushRow")}
                   {" · "}
-                  {t(
-                    {
-                      "mobileOps.pushLinkedEmployee": "mobileOps.pushRowLinked",
-                      "mobileOps.pushNotLinked": "mobileOps.pushRowOff",
-                      "mobileOps.pushRegistering": "mobileOps.pushRowRegistering",
-                      "mobileOps.pushPermissionRequired": "mobileOps.pushRowPermission",
-                      "mobileOps.pushOptedOut": "mobileOps.pushRowOptedOut",
-                      "mobileOps.pushBlocked": "mobileOps.pushRowBlocked",
-                      "mobileOps.pushVerificationUnavailable": "mobileOps.pushRowVerify",
-                      "mobileOps.pushRegistrationFailed": "mobileOps.pushRowFailed",
-                      "mobileOps.pushIdentityMismatch": "mobileOps.pushRowMismatch",
-                    }[phoneSummary.key] || "mobileOps.pushRowOff",
-                    { name: headerName || phoneSummary.name },
-                  )}
+                  {t(employeePushStatusKey(phoneSummary.key))}
                 </Typography>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  disabled={phonePushChecking || !hub?.employee_id}
-                  onClick={phoneSummary.action === "check" ? checkPhonePush : reconnectPhonePush}
-                  sx={{
-                    flexShrink: 0,
-                    minWidth: 0,
-                    px: 1.25,
-                    py: 0.4,
-                    textTransform: "none",
-                    fontWeight: 700,
-                    borderColor: OPS_MOBILE.border,
-                    color: OPS_MOBILE.navy,
-                  }}
-                >
-                  {t(phoneSummary.action === "check" ? "mobileOps.pushCheck" : "mobileOps.pushReconnect")}
-                </Button>
                 <IconButton
                   size="small"
-                  aria-label={t("mobileOps.pushDetails")}
-                  disabled={phonePushChecking}
-                  onClick={(event) => setPushMenuAnchor(event.currentTarget)}
-                  sx={{ color: OPS_MOBILE.navy }}
+                  aria-label={t("mobileOps.pushRefresh")}
+                  data-testid="phone-push-refresh"
+                  disabled={phonePushChecking || !hub?.employee_id}
+                  onClick={refreshNotifications}
+                  sx={{ color: OPS_MOBILE.navy, flexShrink: 0 }}
                 >
-                  <MoreVert fontSize="small" />
+                  {phonePushChecking ? <CircularProgress size={16} /> : <Refresh fontSize="small" />}
                 </IconButton>
               </Stack>
-              {pushDetailsOpen ? (
-                <Typography sx={{ mt: 0.5, px: 1, fontSize: "0.75rem", color: OPS_MOBILE.muted }}>
-                  {t(phoneSummary.key, { name: headerName || phoneSummary.name })}
-                  {phonePush?.reason ? ` (${phonePush.reason})` : ""}
+              {pushRefreshNoteKey(phoneSummary.key) ? (
+                <Typography sx={{ mt: 0.5, px: 0.5, fontSize: "0.75rem", color: OPS_MOBILE.muted }}>
+                  {t(pushRefreshNoteKey(phoneSummary.key))}
                 </Typography>
               ) : null}
-              <Menu
-                anchorEl={pushMenuAnchor}
-                open={Boolean(pushMenuAnchor)}
-                onClose={() => setPushMenuAnchor(null)}
-              >
-                <MenuItem
-                  onClick={() => {
-                    setPushMenuAnchor(null);
-                    checkPhonePush();
-                  }}
-                >
-                  {t("mobileOps.pushCheck")}
-                </MenuItem>
-                <MenuItem
-                  onClick={() => {
-                    setPushMenuAnchor(null);
-                    setPushDetailsOpen((open) => !open);
-                  }}
-                >
-                  {t("mobileOps.pushDetails")}
-                </MenuItem>
-                <MenuItem
-                  disabled={!hub?.token}
-                  onClick={() => {
-                    setPushMenuAnchor(null);
-                    setUnlinkConfirmOpen(true);
-                  }}
-                >
-                  {t("mobileOps.pushUnlink")}
-                </MenuItem>
-              </Menu>
-              <Dialog open={unlinkConfirmOpen} onClose={() => setUnlinkConfirmOpen(false)} fullWidth maxWidth="xs">
-                <DialogTitle sx={{ fontWeight: 800, color: OPS_MOBILE.navy }}>
-                  {t("mobileOps.pushUnlinkConfirm")}
-                </DialogTitle>
-                <DialogContent>
-                  <Typography sx={{ color: OPS_MOBILE.muted }}>
-                    {t("mobileOps.pushUnlinkConfirmBody")}
-                  </Typography>
-                </DialogContent>
-                <DialogActions sx={{ px: 2, pb: 2 }}>
-                  <Button onClick={() => setUnlinkConfirmOpen(false)} sx={{ textTransform: "none" }}>
-                    {t("common.cancel")}
-                  </Button>
-                  <Button
-                    variant="contained"
-                    color="warning"
-                    onClick={() => {
-                      setUnlinkConfirmOpen(false);
-                      unlinkPhonePush();
-                    }}
-                    sx={{ textTransform: "none" }}
-                  >
-                    {t("mobileOps.pushUnlink")}
-                  </Button>
-                </DialogActions>
-              </Dialog>
             </Box>
           ) : null}
 
