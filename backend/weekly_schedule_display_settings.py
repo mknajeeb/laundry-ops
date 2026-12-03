@@ -199,8 +199,6 @@ _ENTRY_LABOR_KEYS = (
     "break_minutes",
     "timed_break_minutes",
     "unscheduled_break_minutes",
-    "break_slots",
-    "end_time",
     "estimated_cost",
     "ot_hours",
     "overtime_hours",
@@ -241,7 +239,6 @@ def _strip_role_assignment_labor(assignments: Sequence[Mapping[str, Any]] | None
         if not isinstance(raw, Mapping):
             continue
         item = dict(raw)
-        item.pop("end_time", None)
         item.pop("hours", None)
         item.pop("duration_minutes", None)
         out.append(item)
@@ -332,8 +329,9 @@ def apply_rinse_viewer_scope(
 ) -> dict[str, Any]:
     """Limit weekly schedule payload to Rinse Exclusive shifts for RINSE role viewers.
 
-    Also strips labor-hour, break-duration, overtime, and wage fields from the API
-    response so Rinse cannot recover them from the network payload.
+    Also strips labor-hour, overtime, and wage fields from the API response.
+    Saved shift start, end, break clocks, and role intervals stay, because those
+    are the committed Operations Planner schedule. Drafts are not in this payload.
     """
     from backend.planned_weekly_schedule import compute_schedule_totals
     from backend.payroll_employer_affiliation import EMPLOYER_AFFILIATION_RINSE
@@ -385,6 +383,7 @@ def apply_rinse_viewer_scope(
     display["show_estimated_cost"] = False
     display["show_employee_rates"] = False
     display["show_break_minutes"] = False
+    display["show_break_clock"] = True
     display["hide_labor_hours"] = True
     display["can_edit_schedule"] = False
     out["display"] = display
@@ -435,6 +434,7 @@ def effective_weekly_schedule_view(
             "show_employee_rates": False,
             "schedule_end_time_enabled": settings["schedule_end_time_enabled"],
             "show_break_minutes": False,
+            "show_break_clock": True,
             "hide_labor_hours": True,
             "can_edit_schedule": False,
             "can_manage_exclusions": False,

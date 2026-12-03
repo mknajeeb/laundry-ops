@@ -162,9 +162,23 @@ def test_apply_rinse_viewer_scope_filters_employees_and_entries():
             {"user_id": 3, "employer_affiliation": "both", "default_hourly_rate": 19},
         ],
         "entries": [
-            {"user_id": 1, "day_of_week": 0, "hours": 7, "role": "fold", "employer_affiliation": "rinse_exclusive"},
+            {
+                "user_id": 1,
+                "day_of_week": 0,
+                "hours": 7,
+                "role": "fold",
+                "start_time": "08:00",
+                "end_time": "16:00",
+                "break_slots": [{"start_time": "12:00", "end_time": "12:30"}],
+                "employer_affiliation": "rinse_exclusive",
+                "estimated_cost": 90,
+            },
             {"user_id": 2, "day_of_week": 0, "hours": 8, "role": "wash", "employer_affiliation": "veewash"},
             {"user_id": 3, "day_of_week": 1, "hours": 6, "role": "sort", "employer_affiliation": "rinse_exclusive"},
+        ],
+        "daily_responsibilities": [
+            {"user_id": 1, "role": "fold", "task_name": "Floor"},
+            {"user_id": 2, "role": "wash", "task_name": "Hidden"},
         ],
         "excluded_user_ids": [1, 2],
         "totals": {},
@@ -176,9 +190,19 @@ def test_apply_rinse_viewer_scope_filters_employees_and_entries():
     # Labor / duration fields must be stripped at the API layer for Rinse.
     assert "total_hours" not in (scoped["totals"].get("employee_totals") or {}).get(3, {})
     assert "default_hourly_rate" not in scoped["employees"][0]
-    assert "hours" not in scoped["entries"][0]
-    assert "gross_hours" not in scoped["entries"][0]
-    assert "end_time" not in scoped["entries"][0]
+    saved = scoped["entries"][0]
+    assert "hours" not in saved
+    assert "gross_hours" not in saved
+    assert "estimated_cost" not in saved
+    assert saved["start_time"] == "08:00"
+    assert saved["end_time"] == "16:00"
+    assert saved["break_slots"][0]["start_time"] == "12:00"
     assert scoped["hide_labor_hours"] is True
     assert scoped["display"]["hide_labor_hours"] is True
     assert scoped["display"]["show_break_minutes"] is False
+    assert scoped["display"]["show_break_clock"] is True
+    assert scoped["display"]["can_edit_schedule"] is False
+    assert all(entry.get("employer_affiliation") == "rinse_exclusive" for entry in scoped["entries"])
+    assert [row.get("task_name") for row in scoped["daily_responsibilities"]] == ["Floor"]
+    unsaved = {"user_id": 1, "role": "fold", "start_time": "09:00", "draft": True}
+    assert unsaved not in scoped["entries"]

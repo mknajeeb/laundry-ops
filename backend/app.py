@@ -7815,6 +7815,11 @@ def maintenance_tasks_api():
     conn = get_db()
     cursor = conn.cursor(dictionary=True)
     try:
+        if request.method != "GET":
+            return jsonify({
+                "error": "retired",
+                "message": "This maintenance task editor is retired. Existing history remains. Schedule employee work in Operations Planner.",
+            }), 403
         if request.method == "GET":
             cursor.execute("""
                 SELECT id, task_code, task_name, category, active, created_at, updated_at
@@ -7874,6 +7879,11 @@ def maintenance_assignments_api():
     conn = get_db()
     cursor = conn.cursor(dictionary=True)
     try:
+        if request.method != "GET":
+            return jsonify({
+                "error": "retired",
+                "message": "This maintenance assignment editor is retired. Existing history remains. Schedule employee work in Operations Planner.",
+            }), 403
         if request.method == "GET":
             status = (request.args.get("status") or "").strip().upper()
             where = ""
@@ -7994,6 +8004,11 @@ def maintenance_logs_api():
     conn = get_db()
     cursor = conn.cursor(dictionary=True)
     try:
+        if request.method != "GET":
+            return jsonify({
+                "error": "retired",
+                "message": "This maintenance log editor is retired. Existing history remains.",
+            }), 403
         if request.method == "GET":
             cursor.execute("""
                 SELECT

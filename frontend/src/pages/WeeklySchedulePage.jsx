@@ -430,7 +430,9 @@ export default function WeeklySchedulePage() {
   const canManageExclusions = display.can_manage_exclusions !== false;
   const showRoleLabels = display.show_role_labels !== false;
   const hideLaborHours = display.hide_labor_hours === true || data?.hide_labor_hours === true;
-  const showBreakMinutes = !hideLaborHours && display.show_break_minutes !== false;
+  const showBreakMinutes =
+    display.show_break_clock === true ||
+    (!hideLaborHours && display.show_break_minutes !== false);
   const showEmployeeRates = !hideLaborHours && display.show_employee_rates !== false;
   const costAllowed = !hideLaborHours && display.show_estimated_cost !== false;
   const canConfigureSharing = display.can_configure_sharing !== false;

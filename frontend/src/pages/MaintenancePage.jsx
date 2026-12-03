@@ -4,21 +4,14 @@ import {
   Box,
   Button,
   Chip,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
   FormControl,
   FormControlLabel,
   FormLabel,
-  MenuItem,
   Radio,
   RadioGroup,
   Paper,
   Stack,
   Switch,
-  Tab,
-  Tabs,
   TextField,
   Typography,
 } from "@mui/material";
@@ -734,22 +727,13 @@ function MaintenancePage() {
         </Typography>
       </Paper>
 
-      <Paper sx={{ mt: 1.2, borderRadius: 2, overflow: "hidden" }}>
-        <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" scrollButtons="auto">
-          <Tab value="ASSIGNED" label="Assigned Tasks" />
-          <Tab value="ADHOC" label="Ad-hoc Log" />
-          <Tab value="TASKS" label="Task Catalog" />
-          <Tab value="GEOFENCE" label="GeoFence" />
-        </Tabs>
-      </Paper>
-
-      {tab === "ASSIGNED" && (
+      {assignments.length > 0 && (
         <Paper sx={{ mt: 1.2, p: 1.5, borderRadius: 2 }}>
-          <Stack direction="row" justifyContent="space-between">
-            <Typography sx={{ fontSize: 20 }}>Assignments</Typography>
-            <Button variant="contained" onClick={openAssignCreate}>Assign Task</Button>
-          </Stack>
-          <Stack spacing={1} sx={{ mt: 1 }}>
+          <Typography sx={{ fontSize: 20 }}>Maintenance history</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+            Older facility assignments stay here for the record. New employee work is scheduled in Operations Planner.
+          </Typography>
+          <Stack spacing={1}>
             {assignments.map((a) => (
               <Stack key={a.id} direction="row" justifyContent="space-between" sx={{ border: "1px solid #e5e7eb", p: 1, borderRadius: 1.5 }}>
                 <Box>
@@ -758,78 +742,15 @@ function MaintenancePage() {
                     Due {String(a.due_date).slice(0, 10)} • {a.assigned_to_name || "Unassigned"}
                   </Typography>
                 </Box>
-                <Stack direction="row" spacing={1} alignItems="center">
-                  <Chip label={a.status} color={String(a.status).toUpperCase() === "COMPLETED" ? "success" : "warning"} />
-                  <Button size="small" onClick={() => openAssignEdit(a)}>Edit</Button>
-                  <Button size="small" color="error" onClick={() => removeAssign(a.id)}>Remove</Button>
-                </Stack>
-              </Stack>
-            ))}
-          </Stack>
-          {agenda.length > 0 && (
-            <>
-              <Typography sx={{ mt: 2, mb: 0.8, fontSize: 18 }}>Upcoming / Overdue</Typography>
-              <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }}>
-                {agenda.slice(0, 20).map((x) => (
-                  <Chip key={`${x.assignment_id}-${x.due_date}`} label={`${x.task_name} • ${String(x.due_date).slice(0, 10)} • ${x.agenda_state}`} />
-                ))}
-              </Stack>
-            </>
-          )}
-        </Paper>
-      )}
-
-      {tab === "ADHOC" && (
-        <Paper sx={{ mt: 1.2, p: 1.5, borderRadius: 2 }}>
-          <Stack direction="row" justifyContent="space-between">
-            <Typography sx={{ fontSize: 20 }}>Task Logs</Typography>
-            <Button variant="contained" onClick={openLogCreate}>Log Task</Button>
-          </Stack>
-          <Stack spacing={1} sx={{ mt: 1 }}>
-            {logs.slice(0, 80).map((l) => (
-              <Stack key={l.id} direction="row" justifyContent="space-between" sx={{ border: "1px solid #e5e7eb", p: 1, borderRadius: 1.5 }}>
-                <Box>
-                  <Typography>{l.task_name}</Typography>
-                  <Typography sx={{ color: "#64748b", fontSize: 13 }}>
-                    {String(l.performed_date).slice(0, 10)} • {l.performed_by_name}
-                  </Typography>
-                </Box>
-                <Stack direction="row" spacing={1} alignItems="center">
-                  <Chip label={l.source_type} />
-                  <Button size="small" onClick={() => openLogEdit(l)}>Edit</Button>
-                  <Button size="small" color="error" onClick={() => removeLog(l.id)}>Remove</Button>
-                </Stack>
+                <Chip label={a.status} color={String(a.status).toUpperCase() === "COMPLETED" ? "success" : "warning"} />
               </Stack>
             ))}
           </Stack>
         </Paper>
       )}
 
-      {tab === "TASKS" && (
-        <Paper sx={{ mt: 1.2, p: 1.5, borderRadius: 2 }}>
-          <Stack direction="row" justifyContent="space-between">
-            <Typography sx={{ fontSize: 20 }}>Task Catalog</Typography>
-            <Button variant="contained" onClick={openTaskCreate}>Add Task</Button>
-          </Stack>
-          <Stack spacing={1} sx={{ mt: 1 }}>
-            {tasks.map((t) => (
-              <Stack key={t.id} direction="row" justifyContent="space-between" sx={{ border: "1px solid #e5e7eb", p: 1, borderRadius: 1.5 }}>
-                <Typography>{t.task_name}</Typography>
-                <Stack direction="row" spacing={1} alignItems="center">
-                  <Chip label={t.task_code} />
-                  <Chip label={t.category} />
-                  <Button size="small" onClick={() => openTaskEdit(t)}>Edit</Button>
-                  <Button size="small" color="error" onClick={() => removeTask(t.id)}>Remove</Button>
-                </Stack>
-              </Stack>
-            ))}
-          </Stack>
-        </Paper>
-      )}
-
-      {tab === "GEOFENCE" && (
-        <Paper sx={{ mt: 1.2, p: 1.5, borderRadius: 2 }}>
-          <Typography sx={{ fontSize: 20, mb: 1 }}>GeoFence Settings</Typography>
+      <Paper sx={{ mt: 1.2, p: 1.5, borderRadius: 2 }}>
+          <Typography sx={{ fontSize: 20, mb: 1 }}>Attendance geofence</Typography>
           <Stack spacing={1}>
             <TextField label="Label" value={geofence.label} onChange={(e) => setGeofence((p) => ({ ...p, label: e.target.value }))} />
             <TextField label="Latitude" value={geofence.latitude} onChange={(e) => setGeofence((p) => ({ ...p, latitude: e.target.value }))} />
@@ -841,95 +762,6 @@ function MaintenancePage() {
             </Stack>
           </Stack>
         </Paper>
-      )}
-
-      <Dialog open={openTask} onClose={() => setOpenTask(false)} fullWidth maxWidth="sm">
-        <DialogTitle>{taskMode === "edit" ? "Edit Task" : "Add Task"}</DialogTitle>
-        <DialogContent>
-          <Stack spacing={1.2} sx={{ mt: 0.8 }}>
-            <TextField label="Task Code" value={taskForm.task_code} onChange={(e) => setTaskForm((p) => ({ ...p, task_code: e.target.value }))} />
-            <TextField label="Task Name" value={taskForm.task_name} onChange={(e) => setTaskForm((p) => ({ ...p, task_name: e.target.value }))} />
-            <TextField select label="Category" value={taskForm.category} onChange={(e) => setTaskForm((p) => ({ ...p, category: e.target.value }))}>
-              <MenuItem value="CLEANING">CLEANING</MenuItem>
-              <MenuItem value="MAINTENANCE">MAINTENANCE</MenuItem>
-              <MenuItem value="INSPECTION">INSPECTION</MenuItem>
-            </TextField>
-          </Stack>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setOpenTask(false)}>Cancel</Button>
-          <Button variant="contained" onClick={saveTask} disabled={saving || !taskForm.task_code || !taskForm.task_name}>Save</Button>
-        </DialogActions>
-      </Dialog>
-
-      <Dialog open={openAssign} onClose={() => setOpenAssign(false)} fullWidth maxWidth="sm">
-        <DialogTitle>{assignMode === "edit" ? "Edit Assignment" : "Assign Task"}</DialogTitle>
-        <DialogContent>
-          <Stack spacing={1.2} sx={{ mt: 0.8 }}>
-            <TextField select label="Task" value={assignForm.task_id} onChange={(e) => setAssignForm((p) => ({ ...p, task_id: e.target.value }))}>
-              {tasks.map((t) => <MenuItem key={t.id} value={t.id}>{t.task_name}</MenuItem>)}
-            </TextField>
-            <TextField select label="Employee" value={assignForm.assigned_to_employee_id} onChange={(e) => {
-              const emp = employees.find((x) => String(x.id) === String(e.target.value));
-              setAssignForm((p) => ({ ...p, assigned_to_employee_id: e.target.value, assigned_to_name: emp?.name || "" }));
-            }}>
-              {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name}</MenuItem>)}
-            </TextField>
-            <TextField type="date" label="Due Date" value={assignForm.due_date} InputLabelProps={{ shrink: true }} onChange={(e) => setAssignForm((p) => ({ ...p, due_date: e.target.value }))} />
-            <TextField select label="Frequency" value={assignForm.frequency_type} onChange={(e) => setAssignForm((p) => ({ ...p, frequency_type: e.target.value }))}>
-              <MenuItem value="ONE_TIME">ONE_TIME</MenuItem>
-              <MenuItem value="DAILY">DAILY</MenuItem>
-              <MenuItem value="WEEKLY">WEEKLY</MenuItem>
-              <MenuItem value="MONTHLY">MONTHLY</MenuItem>
-            </TextField>
-            <TextField select label="Status" value={assignForm.status} onChange={(e) => setAssignForm((p) => ({ ...p, status: e.target.value }))}>
-              <MenuItem value="ASSIGNED">ASSIGNED</MenuItem>
-              <MenuItem value="COMPLETED">COMPLETED</MenuItem>
-              <MenuItem value="OVERDUE">OVERDUE</MenuItem>
-            </TextField>
-            <TextField label="Notes" value={assignForm.notes} onChange={(e) => setAssignForm((p) => ({ ...p, notes: e.target.value }))} />
-          </Stack>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setOpenAssign(false)}>Cancel</Button>
-          <Button variant="contained" onClick={saveAssign} disabled={saving || !assignForm.task_id}>Save</Button>
-        </DialogActions>
-      </Dialog>
-
-      <Dialog open={openLog} onClose={() => setOpenLog(false)} fullWidth maxWidth="sm">
-        <DialogTitle>{logMode === "edit" ? "Edit Activity Log" : "Log Maintenance Activity"}</DialogTitle>
-        <DialogContent>
-          <Stack spacing={1.2} sx={{ mt: 0.8 }}>
-            <TextField select label="Assignment (optional)" value={logForm.assignment_id} onChange={(e) => setLogForm((p) => ({ ...p, assignment_id: e.target.value }))}>
-              <MenuItem value="">None</MenuItem>
-              {assignments.map((a) => <MenuItem key={a.id} value={a.id}>{a.task_name} - {String(a.due_date).slice(0, 10)}</MenuItem>)}
-            </TextField>
-            <TextField select label="Task" value={logForm.task_id} onChange={(e) => setLogForm((p) => ({ ...p, task_id: e.target.value }))}>
-              {tasks.map((t) => <MenuItem key={t.id} value={t.id}>{t.task_name}</MenuItem>)}
-            </TextField>
-            <TextField select label="Performed By" value={logForm.performed_by_employee_id} onChange={(e) => {
-              const emp = employees.find((x) => String(x.id) === String(e.target.value));
-              setLogForm((p) => ({ ...p, performed_by_employee_id: e.target.value, performed_by_name: emp?.name || "" }));
-            }}>
-              {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name}</MenuItem>)}
-            </TextField>
-            <TextField type="date" label="Performed Date" value={logForm.performed_date} InputLabelProps={{ shrink: true }} onChange={(e) => setLogForm((p) => ({ ...p, performed_date: e.target.value }))} />
-            <TextField label="Start Time (09:00 AM)" value={logForm.start_time} onChange={(e) => setLogForm((p) => ({ ...p, start_time: e.target.value }))} />
-            <TextField label="End Time (09:30 AM)" value={logForm.end_time} onChange={(e) => setLogForm((p) => ({ ...p, end_time: e.target.value }))} />
-            <Stack direction="row" spacing={1}>
-              <Button variant={logForm.pit1_done ? "contained" : "outlined"} onClick={() => setLogForm((p) => ({ ...p, pit1_done: !p.pit1_done }))}>Pit 1</Button>
-              <Button variant={logForm.pit2_done ? "contained" : "outlined"} onClick={() => setLogForm((p) => ({ ...p, pit2_done: !p.pit2_done }))}>Pit 2</Button>
-              <Button variant={logForm.big_pit_done ? "contained" : "outlined"} onClick={() => setLogForm((p) => ({ ...p, big_pit_done: !p.big_pit_done }))}>Big Pit</Button>
-            </Stack>
-            <TextField label="Washer No" value={logForm.washer_no} onChange={(e) => setLogForm((p) => ({ ...p, washer_no: e.target.value }))} />
-            <TextField label="Notes" value={logForm.notes} onChange={(e) => setLogForm((p) => ({ ...p, notes: e.target.value }))} />
-          </Stack>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setOpenLog(false)}>Cancel</Button>
-          <Button variant="contained" onClick={saveLog} disabled={saving || !logForm.task_id || !logForm.performed_by_name}>Save</Button>
-        </DialogActions>
-      </Dialog>
     </Box>
   );
 }

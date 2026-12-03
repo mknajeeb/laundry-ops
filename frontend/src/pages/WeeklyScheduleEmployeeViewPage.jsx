@@ -103,7 +103,8 @@ export default function WeeklyScheduleEmployeeViewPage() {
   ]);
   const display = data?.display || {};
   const showRoleLabels = display.show_role_labels !== false;
-  const showBreakMinutes = display.show_break_minutes !== false;
+  const showBreakMinutes =
+    display.show_break_clock === true || display.show_break_minutes !== false;
   const scheduleEndTimeEnabled = display.schedule_end_time_enabled !== false;
   const daysOnly = !scheduleEndTimeEnabled;
   const showBreaks = showBreakMinutes && !daysOnly;
