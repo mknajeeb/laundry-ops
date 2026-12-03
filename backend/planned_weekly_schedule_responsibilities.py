@@ -1480,9 +1480,59 @@ def annotate_responsibility_activity(cursor, organization_id: int, items: Sequen
             if status:
                 item["activity_status"] = status
                 item["activity_status_label"] = labels[status]
+        _attach_activity_times(cursor, organization_id, ids, out)
         return out
     except Exception:
         return out
+
+
+def _activity_clock(value: Any) -> str | None:
+    if value in (None, ""):
+        return None
+    if hasattr(value, "isoformat"):
+        return value.isoformat(sep=" ")[:19]
+    text = str(value)[:19].strip()
+    return text or None
+
+
+def _attach_activity_times(cursor, organization_id: int, ids: list[int], items: list[dict[str, Any]]) -> None:
+    """Project recorded activity clocks when those columns exist.
+
+    Scheduled start and end stay on the assignment. These fields are the
+    activity row's own started_at, ended_at, and duration_seconds.
+    """
+    if not ids:
+        return
+    placeholders = ",".join(["%s"] * len(ids))
+    try:
+        cursor.execute(
+            f"""
+            SELECT responsibility_id, started_at, ended_at, duration_seconds
+            FROM cleaning_task_activities
+            WHERE organization_id = %s AND responsibility_id IN ({placeholders})
+              AND (parent_activity_id IS NULL)
+              AND (activity_kind IS NULL OR activity_kind <> 'group_item')
+            """,
+            (int(organization_id), *ids),
+        )
+    except Exception:
+        return
+    best: dict[int, dict[str, Any]] = {}
+    for row in cursor.fetchall() or []:
+        if not isinstance(row, dict):
+            continue
+        rid = int(row.get("responsibility_id") or 0)
+        if not rid or rid in best:
+            continue
+        best[rid] = row
+    for item in items:
+        row = best.get(int(item.get("id") or 0))
+        if not row:
+            continue
+        item["activity_started_at"] = _activity_clock(row.get("started_at"))
+        item["activity_ended_at"] = _activity_clock(row.get("ended_at"))
+        seconds = row.get("duration_seconds")
+        item["activity_duration_seconds"] = int(seconds) if seconds not in (None, "") else None
 
 
 def sync_day_tasks(

@@ -604,14 +604,42 @@
 .ops-v2 .plan-head { position: sticky; top: 0; background: #f8fafc; z-index: 1; font-size: 12px; font-weight: 700; }
 .ops-v2 .plan-head span, .ops-v2 .plan-head button, .ops-v2 .plan-row > strong, .ops-v2 .plan-cell { padding: 8px; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); }
 .ops-v2 .plan-row > strong { position: sticky; left: 0; background: #fff; z-index: 1; }
-.ops-v2 .plan-cell { display: flex; flex-direction: column; gap: 6px; min-height: 72px; background: #fff; }
-.ops-v2 .plan-cell .cell-add { align-self: flex-start; width: 28px; height: 28px; border: 1px dashed var(--line-strong); border-radius: 8px; color: var(--accent); font-weight: 700; }
-.ops-v2 .task-card { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; padding: 8px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 8px; background: #fff; }
+.ops-v2 .plan-cell { display: flex; flex-direction: column; gap: 4px; min-height: 0; background: #fff; }
+.ops-v2 .plan-cell.is-empty { min-height: 28px; }
+.ops-v2 .plan-cell.is-over { background: var(--accent-soft); }
+.ops-v2 .plan-cell.is-reject, .ops-v2 .day-row.is-reject { background: #fde8e6; }
+.ops-v2 .plan-cell .cell-add { align-self: flex-start; width: 22px; height: 22px; opacity: 0; border: 1px dashed var(--line-strong); border-radius: 6px; color: var(--accent); font-weight: 700; }
+.ops-v2 .plan-cell:hover .cell-add, .ops-v2 .plan-cell:focus-within .cell-add, .ops-v2 .anytime-row:hover .cell-add, .ops-v2 .anytime-row:focus-within .cell-add { opacity: 1; }
+.ops-v2 .task-card { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; align-items: center; column-gap: 4px; width: 100%; text-align: left; padding: 3px 4px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 6px; background: #fff; }
 .ops-v2 .task-card.is-shared { border-left-color: #3730a3; }
 .ops-v2 .task-card.is-locked { background: #f8fafc; color: var(--muted); }
 .ops-v2 .task-card.is-break { border-left-color: var(--amber); background: var(--amber-bg); }
-.ops-v2 .task-card strong { font-size: 12.5px; }
-.ops-v2 .task-card span, .ops-v2 .task-meta { font-size: 11px; color: var(--muted); }
+.ops-v2 .task-card strong { display: block; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ops-v2 .task-card .task-face span, .ops-v2 .task-meta { display: block; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ops-v2 .task-grip { width: 10px; height: 16px; border-radius: 3px; cursor: grab; background: repeating-linear-gradient(to bottom, #cbd5e1, #cbd5e1 2px, transparent 2px, transparent 4px); }
+.ops-v2 .task-card.is-locked .task-grip { cursor: not-allowed; opacity: .4; }
+.ops-v2 .task-face { min-width: 0; background: transparent; border: 0; padding: 0; text-align: left; }
+.ops-v2 .task-side { display: flex; align-items: center; gap: 4px; }
+.ops-v2 .status-dot { width: 8px; height: 8px; border-radius: 99px; background: #0e7c66; }
+.ops-v2 .status-dot.is-in-progress { background: #b45309; }
+.ops-v2 .status-dot.is-completed, .ops-v2 .status-dot.is-verified, .ops-v2 .status-dot.is-pending-verification { background: #64748b; }
+.ops-v2 .shared-mark { font-size: 10px; font-weight: 700; color: #3730a3; }
+.ops-v2 .task-menu { height: 22px; padding: 0 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; font-size: 11px; }
+.ops-v2 .task-summary { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 0; color: var(--muted); font-size: 12px; }
+.ops-v2 .task-popover, .ops-v2 .task-facts { display: grid; gap: 2px; }
+.ops-v2 .task-popover { position: fixed; z-index: 70; width: min(280px, calc(100vw - 16px)); padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: #fff; box-shadow: 0 8px 24px rgba(16,24,40,.12); pointer-events: none; }
+.ops-v2 .task-popover p, .ops-v2 .task-facts p { margin: 0; font-size: 12px; color: var(--muted); }
+.ops-v2 .context-menu p { margin: 4px 8px; font-size: 11px; color: var(--muted); }
+.ops-v2 .lens-toolbar input, .ops-v2 .lens-toolbar select { height: 32px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: #fff; }
+.ops-v2 .day-board { display: flex; flex-direction: column; gap: 8px; }
+.ops-v2 .day-row { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 8px; align-items: start; padding: 6px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.ops-v2 .day-row > strong { position: sticky; left: 0; }
+.ops-v2 .day-track { position: relative; min-height: 72px; border: 1px solid var(--line); border-radius: 8px; background: repeating-linear-gradient(to right, transparent, transparent calc(100% / 16 - 1px), var(--line) calc(100% / 16 - 1px), var(--line) calc(100% / 16)); }
+.ops-v2 .day-card { position: absolute; min-width: 140px; max-width: 240px; }
+.ops-v2 .anytime-row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 4px; }
+.ops-v2 .anytime-row > span { font-size: 11px; color: var(--faint); font-weight: 700; }
+.ops-v2 .plan-head { z-index: 3; }
+.ops-v2 .plan-row > strong { z-index: 2; }
 .ops-v2 .task-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
 .ops-v2 .lens-detail, .ops-v2 .lens-dialog { position: fixed; z-index: 30; top: 64px; right: 16px; width: min(380px, calc(100vw - 24px)); max-height: calc(100vh - 80px); overflow: auto; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: #fff; box-shadow: 0 12px 40px rgba(15, 23, 42, .12); }
 .ops-v2 .lens-detail header, .ops-v2 .lens-dialog header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
