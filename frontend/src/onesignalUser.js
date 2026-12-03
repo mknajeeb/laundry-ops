@@ -113,20 +113,45 @@ export function registrationSummary({ status, linked, provider, localOptedIn } =
     return { tone: "warn", key: "mobileOps.pushRegistrationFailed", name: person };
   }
   if (provider === "unavailable") {
-    return { tone: "warn", key: "mobileOps.pushVerificationUnavailable", name: person };
+    return { tone: "quiet", key: "mobileOps.pushVerificationUnavailable", name: person };
+  }
+  if (provider === "invalid") {
+    return { tone: "warn", key: "mobileOps.pushPermissionRequired", name: person };
   }
   if (linked && provider === "confirmed" && localOptedIn) {
     return { tone: "ready", key: "mobileOps.pushLinkedEmployee", name: person };
   }
-  if (linked && provider === "confirmed") {
+  if (linked && (provider === "confirmed" || provider === "invalid") && !localOptedIn) {
     return { tone: "warn", key: "mobileOps.pushPermissionRequired", name: person };
   }
-  return { tone: "warn", key: "mobileOps.pushNotLinked", name: person };
+  return { tone: "quiet", key: "mobileOps.pushNotLinked", name: person };
+}
+
+export function identityMatchesHeader(headerName, linkedName) {
+  const header = String(headerName || "").trim().toLowerCase();
+  const linked = String(linkedName || "").trim().toLowerCase();
+  if (!header || !linked) return true;
+  return linked === header || linked.startsWith(`${header} `);
+}
+
+export function compactPushStatus(state, headerName, linkedName) {
+  if (
+    state?.linked
+    && state?.provider === "confirmed"
+    && state?.localOptedIn
+    && !identityMatchesHeader(headerName, linkedName)
+  ) {
+    return { tone: "warn", key: "mobileOps.pushIdentityMismatch", name: headerName, action: "check" };
+  }
+  const summary = registrationSummary(state, headerName || linkedName);
+  const action = summary.key === "mobileOps.pushLinkedEmployee" ? "check" : "reconnect";
+  return { ...summary, action };
 }
 
 /** A local identity match is not a completed registration. The server must confirm it. */
-export function describePushReadiness({ subscriptionId, permission, timedOut, loginFailed } = {}) {
+export function describePushReadiness({ subscriptionId, permission, timedOut, loginFailed, optedIn } = {}) {
   if (loginFailed) return { status: "failed", reason: "login_failed" };
+  if (subscriptionId && optedIn === false) return { status: "permission", reason: "opted_out" };
   if (subscriptionId) return { status: "ready", reason: null };
   if (!timedOut) return { status: "registering", reason: null };
   if (permission === "denied" || permission === "default") {
@@ -247,7 +272,8 @@ async function preparePushIdentity(OneSignal, externalId, { requestPermission = 
   } catch {
     return { status: "failed", reason: "login_failed", linked: false, notificationsOn: false, sync: null };
   }
-  if (requestPermission && !readSdkRegistration(OneSignal, externalId).subscriptionId) {
+  const current = readSdkRegistration(OneSignal, externalId);
+  if (requestPermission && (!current.subscriptionId || current.localOptedIn !== true)) {
     const optIn = OneSignal.User?.PushSubscription?.optIn;
     if (typeof optIn === "function") {
       try {
@@ -277,6 +303,7 @@ async function preparePushIdentity(OneSignal, externalId, { requestPermission = 
     subscriptionId: found?.subscriptionId,
     permission: found?.permission,
     timedOut: !found?.subscriptionId,
+    optedIn: found?.localOptedIn === true ? true : found?.sync?.opted_in === true ? true : false,
   });
   return { ...found, status: readiness.status, reason: readiness.reason };
 }

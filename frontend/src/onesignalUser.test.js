@@ -7,6 +7,7 @@ import {
   describePushReadiness,
   phoneRegistrationState,
   pinPushAssociation,
+  compactPushStatus,
   registrationAttemptPlan,
   registrationSummary,
 } from "./onesignalUser";
@@ -173,7 +174,10 @@ describe("PIN Lock keeps the notification association", () => {
   it("reattempts registration when the saved menu is opened again", () => {
     const hub = src("pages/EmployeePinHubPage.jsx");
     expect(hub).toContain('refreshPhonePush(existing, "reopen")');
-    expect(hub).toContain("requestPermission: source === \"reconnect\"");
+    expect(hub).toContain("requestPermission: source === \"reconnect\" || source === \"pin_login\"");
+    expect(hub).toContain("sync.opted_in !== true");
+    expect(hub).toContain('data-testid="phone-push-status"');
+    expect(hub).toContain("setUnlinkConfirmOpen(true)");
   });
 
   it("a successful PIN applies the reviewer association", () => {
@@ -183,7 +187,7 @@ describe("PIN Lock keeps the notification association", () => {
 
   it("names the signed-in employee and can recheck only that account", () => {
     const hub = src("pages/EmployeePinHubPage.jsx");
-    expect(hub).toContain('t("mobileOps.pushReconnect")');
+    expect(hub).toContain("mobileOps.pushReconnect");
     expect(hub).toContain('t("mobileOps.pushUnlink")');
     expect(hub).toContain("employee_id: hub?.employee_id");
     expect(hub).toContain("organization_id: hub?.organization_id");
@@ -204,10 +208,25 @@ describe("PIN Lock keeps the notification association", () => {
       { status: "ready", linked: true, provider: "unavailable", localOptedIn: true },
       "Sarah Kamran",
     ).key).toBe("mobileOps.pushVerificationUnavailable");
+    expect(describePushReadiness({
+      subscriptionId: "sub-1",
+      permission: "granted",
+      optedIn: false,
+    })).toEqual({ status: "permission", reason: "opted_out" });
+    expect(compactPushStatus(
+      { status: "ready", linked: true, provider: "confirmed", localOptedIn: true },
+      "Super",
+      "Sarah Kamran",
+    ).key).toBe("mobileOps.pushIdentityMismatch");
+    expect(compactPushStatus(
+      { status: "ready", linked: false, provider: "missing", localOptedIn: false },
+      "Super",
+      "Super Admin",
+    ).key).toBe("mobileOps.pushNotLinked");
     expect(registrationSummary(
       { status: "ready", linked: true, provider: "invalid", localOptedIn: true },
       "Sarah Kamran",
-    ).key).toBe("mobileOps.pushNotLinked");
+    ).key).toBe("mobileOps.pushPermissionRequired");
     expect(registrationSummary(
       { status: "ready", linked: false, provider: "confirmed", localOptedIn: true },
       "Sarah Kamran",

@@ -292,9 +292,10 @@ def test_registration_while_routing_off_keeps_legacy_delivery(monkeypatch):
 def test_opted_out_registration_is_not_eligible():
     store = MemoryDeviceStore()
     view = _register(store, user_id=33, subscription_id=IOS, platform="ios", opted_in=False)
-    assert view["linked"] is True
+    assert view["linked"] is False
     assert view["notifications_enabled"] is False
-    assert store.rows[IOS]["status"] == "active"
+    assert view["status"] == "permission"
+    assert store.rows == {}
     assert store.active_subscription_ids(3, 33) == []
 
 
@@ -631,6 +632,63 @@ def test_reassigned_device_stays_off_the_previous_employee_when_routing_is_off()
     assert plan["subscription_ids"] == [ANDROID]
     assert store.active_subscription_ids(3, 33) == []
     assert store.active_subscription_ids(3, 28) == [IOS]
+
+
+def test_self_unlink_can_reconnect_and_opted_out_does_not_clear_it():
+    from backend.push_devices import revoke_device
+
+    store = MemoryDeviceStore()
+    _register(store, user_id=23, subscription_id=IOS, platform="ios")
+    revoke_device(
+        store,
+        store.get_by_subscription(IOS),
+        reason="unlinked",
+        relink_blocked=False,
+        now=NOW,
+        actor_user_id=23,
+    )
+    assert store.rows[IOS]["status"] == "revoked"
+    assert store.rows[IOS]["relink_blocked"] == 0
+    opted_out = _register(
+        store,
+        user_id=23,
+        subscription_id=IOS,
+        platform="ios",
+        opted_in=False,
+        provider="invalid",
+        source="reconnect",
+    )
+    assert opted_out["linked"] is False
+    assert opted_out["status"] == "permission"
+    assert store.rows[IOS]["status"] == "revoked"
+    assert store.rows[IOS]["revocation_reason"] == "unlinked"
+    assert len(store.rows) == 1
+    restored = _register(store, user_id=23, subscription_id=IOS, platform="ios", source="reconnect")
+    assert restored["linked"] is True
+    assert store.rows[IOS]["status"] == "active"
+    assert store.rows[IOS]["opted_in"] == 1
+    assert store.rows[IOS]["user_id"] == 23
+    blocked = _register(store, user_id=23, subscription_id=ANDROID, platform="ios", installation_id=None)
+    revoke_device(
+        store,
+        store.get_by_subscription(ANDROID),
+        reason="admin_revoked",
+        relink_blocked=True,
+        now=NOW,
+        actor_user_id=15,
+    )
+    refused = _register(store, user_id=23, subscription_id=ANDROID, platform="ios", installation_id=None, source="pin_login")
+    assert refused["linked"] is False
+    assert refused["status"] == "blocked"
+    allow_device_reconnect(store, store.get_by_subscription(ANDROID), now=NOW, actor_user_id=15)
+    assert _register(
+        store,
+        user_id=23,
+        subscription_id=ANDROID,
+        platform="ios",
+        installation_id=None,
+        source="reconnect",
+    )["linked"] is True
 
 
 def test_user_lookup_confirms_a_matching_opted_in_subscription():

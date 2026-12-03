@@ -518,6 +518,16 @@ def register_device(store, command: dict, *, employee_name: str) -> dict:
     prepared["installation_id"] = installation
     prepared["platform"] = normalize_platform(command.get("platform"))
     prepared["external_id"] = external_user_id(command["organization_id"], command["user_id"])
+    if not command.get("opted_in"):
+        # An opted-out phone is not eligible. Do not clear a self-unlink or an
+        # administrator block by saving that state as an active registration.
+        existing = store.get_by_subscription(subscription_id)
+        if existing and int(existing.get("relink_blocked") or 0) and existing.get("status") == "revoked":
+            return public_registration(existing, employee_name=employee_name, blocked=True)
+        view = public_registration(None, employee_name=employee_name)
+        view["status"] = "permission"
+        view["provider_sync"] = "invalid"
+        return view
     if installation and command.get("source") != "check":
         for prior in store.list_for_user(command["organization_id"], command["user_id"]):
             if (
