@@ -1136,14 +1136,14 @@ export default function PlannerWorkspace({
           {boardNote ? <p className="ops-warn" role="status">{boardNote}</p> : null}
         </div>
       ) : null}
-      {dirty && !showDrawer ? (
+      {(dirty || canRedo) && !showDrawer ? (
         <div className="draft-bar">
-          <p className="state dirty"><i />Unsaved changes</p>
+          <p className={dirty ? "state dirty" : "state"}><i />{dirty ? "Unsaved changes" : "Change undone"}</p>
           <button type="button" className="btn" onClick={onUndo} disabled={!canUndo}>Undo</button>
           <button type="button" className="btn" onClick={onRedo} disabled={!canRedo}>Redo</button>
           <button type="button" className="btn" onClick={onDiscard}>Discard</button>
-          <button type="button" className="btn" onClick={() => onReview({ repeat: true })}>Future weeks</button>
-          <button type="button" className="btn primary" onClick={() => onReview()}>Save changes</button>
+          <button type="button" className="btn" onClick={() => onReview({ repeat: true })} disabled={!dirty}>Future weeks</button>
+          <button type="button" className="btn primary" onClick={() => onReview()} disabled={!dirty}>Save changes</button>
         </div>
       ) : null}
       <div className="workspace">

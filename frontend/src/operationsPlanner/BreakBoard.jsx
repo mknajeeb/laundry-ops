@@ -66,7 +66,7 @@ export default function BreakBoard({
   const dayEntries = visibleEntries.filter((entry) => Number(entry.day_of_week) === Number(day));
   const axis = timelineAxis(mode === "day" ? dayEntries : visibleEntries);
   const hours = [];
-  for (let minute = axis.startMin; minute <= axis.endMin; minute += 60) hours.push(minute);
+  for (let minute = axis.startMin; minute < axis.endMin; minute += 60) hours.push(minute);
   const bands = mode === "day"
     ? breakOverlapBands(dayEntries).map((band) => ({ ...band, day }))
     : DAY_ORDER.flatMap((value) => breakOverlapBands(
@@ -239,7 +239,7 @@ function DayTimeline({ employees, entries, allEntries, day, axis, hours, focus, 
         <div className="who">Employee</div>
         <div className="axis">{hours.map((minute) => {
           const box = barBox(minutesToClock(minute), minutesToClock(minute + 60), axis);
-          return <b key={minute} style={{ left: box.left }}>{formatRange12(minutesToClock(minute), minutesToClock(Math.min(minute + 60, axis.endMin))).split("–")[0]}</b>;
+          return <b key={minute} style={{ left: box.left }}>{hourTick(minute)}</b>;
         })}</div>
       </div>
       <div className="break-overlap-row">
@@ -273,7 +273,7 @@ function DayTimeline({ employees, entries, allEntries, day, axis, hours, focus, 
               onMove(source, { start_time: start, end_time: end, timed: true }, Number(employee.user_id));
             }}
           >
-            <div className="who">{employee.display_name}</div>
+            <div className="who" title={employee.display_name}>{employee.display_name}</div>
             <div className="track">
               {bars.map(({ entry, slot, index }) => (
                 <BreakBar
@@ -402,50 +402,78 @@ function dragEdge(event, axis, apply) {
   window.addEventListener("pointerup", up);
 }
 
+function hourTick(minute) {
+  const clock = minutesToClock(minute % (24 * 60));
+  const hour = Number(clock.slice(0, 2));
+  const suffix = hour >= 12 ? "p" : "a";
+  const display = hour % 12 || 12;
+  return `${display}${suffix}`;
+}
+
+function packBands(bands) {
+  const lanes = [];
+  return bands.map((band) => {
+    let lane = lanes.findIndex((end) => end <= band.start);
+    if (lane < 0) {
+      lane = lanes.length;
+      lanes.push(band.end);
+    } else lanes[lane] = band.end;
+    return { ...band, lane };
+  });
+}
+
 function WeekTimeline({ employees, entries, weekStart, onOpenDay }) {
+  const axis = { startMin: 6 * 60, endMin: 22 * 60, span: 16 * 60 };
+  const hours = [];
+  for (let minute = axis.startMin; minute < axis.endMin; minute += 120) hours.push(minute);
   return (
     <div className="week-timeline" aria-label="Breaks across the week">
+      <div className="week-day week-axis-row">
+        <span />
+        <div className="week-scroll">
+          <div className="week-scale">
+            {hours.map((minute) => (
+              <b key={minute} style={{ left: barBox(minutesToClock(minute), minutesToClock(minute + 60), axis).left }}>{hourTick(minute)}</b>
+            ))}
+          </div>
+        </div>
+      </div>
       {DAY_ORDER.map((value) => {
         const dayEntries = entries.filter((entry) => Number(entry.day_of_week) === Number(value));
-        const axis = timelineAxis(dayEntries);
-        const bands = breakOverlapBands(dayEntries);
+        const placed = packBands(breakOverlapBands(dayEntries));
+        const lanes = Math.max(1, ...placed.map((band) => band.lane + 1));
         return (
-          <section key={value}>
+          <section className="week-day" key={value}>
             <button type="button" className="day-toggle" onClick={() => onOpenDay(value)}>
-              {SHORT[value]} {plannerDateLabel(weekStart, value).split(", ").slice(1).join(", ")}
+              {SHORT[value]}
+              <small>{plannerDateLabel(weekStart, value).split(", ").slice(1).join(", ")}</small>
             </button>
-            <div className="mini-axis">
-              <span>{minutesToClock(axis.startMin)}</span>
-              <span>{minutesToClock(axis.endMin % (24 * 60))}</span>
+            <div className="week-scroll">
+              <div className="week-track" style={{ height: 8 + lanes * 28 }}>
+                {placed.map((band) => {
+                  const names = band.userIds.map((id) => personName(employees, id)).join(", ");
+                  const label = formatRange12(minutesToClock(band.start), minutesToClock(band.end % (24 * 60)));
+                  return (
+                    <button
+                      key={`${band.start}-${band.end}`}
+                      type="button"
+                      className="mini-break"
+                      style={{ ...barBox(minutesToClock(band.start), minutesToClock(band.end % (24 * 60)), axis), top: 4 + band.lane * 28 }}
+                      title={`${label} · ${band.count} on break · ${names}`}
+                      aria-label={`${label}, ${band.count} on break, ${names}. Open ${SHORT[value]}.`}
+                      onClick={() => onOpenDay(value)}
+                    >
+                      {band.count}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div className="week-track">
-              {bands.slice(0, 4).map((band, index) => (
-                <button
-                  key={`${band.start}-${band.end}`}
-                  type="button"
-                  className="mini-break"
-                  style={{ ...barBox(minutesToClock(band.start), minutesToClock(band.end % (24 * 60)), axis), top: 6 + index * 24 }}
-                  onClick={() => onOpenDay(value)}
-                >
-                  {formatRange12(minutesToClock(band.start), minutesToClock(band.end % (24 * 60)))} · {band.count}
-                </button>
-              ))}
-            </div>
-            {employees.map((employee) => {
-              const shifts = dayEntries.filter((entry) => Number(entry.user_id) === Number(employee.user_id));
-              const slots = shifts.flatMap((entry) => visibleBreaks(entry).filter((slot) => slot.start_time));
-              if (!slots.length) return null;
-              return (
-                <div className="mini-row" key={employee.user_id}>
-                  <span>{employee.display_name}</span>
-                  <div className="track">
-                    {slots.map((slot) => (
-                      <i key={`${slot.start_time}-${slot.end_time}`} style={barBox(slot.start_time, slot.end_time, axis)} title={formatRange12(slot.start_time, slot.end_time)} />
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
+            {placed.length ? (
+              <p className="week-caption">
+                {placed.map((band) => `${formatRange12(minutesToClock(band.start), minutesToClock(band.end % (24 * 60)))}: ${band.userIds.map((id) => personName(employees, id)).join(", ")}`).join(" · ")}
+              </p>
+            ) : <p className="week-caption">No timed breaks</p>}
           </section>
         );
       })}
