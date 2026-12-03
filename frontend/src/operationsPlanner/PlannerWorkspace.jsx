@@ -3,10 +3,8 @@ import {
   BREAK_OVERLAP_CAP,
   DAY_NAMES,
   DAY_ORDER,
-  breakAccounting,
   clockMinutes,
   minutesToClock,
-  breakOverlapBands,
   overlappingBreakCount,
   pointerToMinutes,
   spanMinutes,
@@ -44,7 +42,9 @@ import {
   visualPieces,
 } from "./plannerGeometry";
 import { scheduleRoleCatalog, scheduleRoleLabel, scheduleRoleMark } from "../components/weeklySchedule/weeklyScheduleRoles";
-import { CoverageBoard, TaskPlanner } from "./PlannerBoards";
+import { CoverageBoard } from "./PlannerBoards";
+import TaskBoard from "./TaskBoard";
+import BreakBoard from "./BreakBoard";
 
 const SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const DAY_ROLES = ["fold", "sort", "wash", "hd_folder", "hd_operator", "attendant"];
@@ -436,11 +436,9 @@ function editorRows(entry) {
   return [{ role, start_time: hm(entry.start_time), end_time: hm(entry.end_time) }];
 }
 
-/** Role edits keep the stored envelope. Trim and extend are explicit. */
-function scheduleFromRoles(entry, segments, mode) {
-  const decision = applyRoleEdits(entry, segments, mode);
-  if (!mode && decision.confirm) return { ...entry, envelopeConfirm: decision.confirm };
-  return decision.entry;
+/** Role edits set the shift to the earliest role start and the latest role end. */
+function scheduleFromRoles(entry, segments) {
+  return applyRoleEdits(entry, segments).entry;
 }
 
 function segmentsOverlap(segments) {
@@ -466,7 +464,8 @@ function Drawer({ entry, employees, tasks, dayLabel, dirty, saving, canUndo, can
   const [taskCode, setTaskCode] = useState("");
   const [taskQuery, setTaskQuery] = useState("");
   const [roleQuery, setRoleQuery] = useState("");
-  const [envelopeAsk, setEnvelopeAsk] = useState(null);
+  const [openStart, setOpenStart] = useState("");
+  const [openEnd, setOpenEnd] = useState("");
   useLayoutEffect(() => {
     if (!entry) return;
     const next = shiftRange(entry);
@@ -491,10 +490,6 @@ function Drawer({ entry, employees, tasks, dayLabel, dirty, saving, canUndo, can
   const roles = staffingRoles();
   const tasksAvailable = taskRoles().filter((item) => `${item.name || ""} ${item.code}`.toLowerCase().includes(taskQuery.toLowerCase()));
   function patch(next, label) {
-    if (next?.envelopeConfirm) {
-      setEnvelopeAsk(next.envelopeConfirm);
-      return;
-    }
     const { envelopeConfirm, ...rest } = next || {};
     onCommit({ ...entry, ...rest, id: entry.id }, label);
   }
@@ -565,20 +560,30 @@ function Drawer({ entry, employees, tasks, dayLabel, dirty, saving, canUndo, can
             <input aria-label="Segment end" type="time" step="900" value={segEnd} onChange={(event) => setSegEnd(event.target.value)} />
             <button type="button" className="btn" onClick={() => patch(scheduleFromRoles(entry, [...stored, { role: roleCode, start_time: segStart, end_time: segEnd }].filter((item) => item.role && spanMinutes(item.start_time, item.end_time))), "Proposed a role segment. Not saved.")}>Add</button>
           </div>
-          {booked.unallocated > 0.05 ? <p className="ops-warn">Unallocated {booked.unallocated.toFixed(1)}h stays on this shift. Change the shift hours if that time should not be scheduled.</p> : null}
-          {envelopeAsk ? (
-            <div className="ops-warn" role="dialog" aria-label="Confirm scheduled hours">
-              <p>Total scheduled hours {Number(envelopeAsk.before).toFixed(1)}h to {Number(envelopeAsk.after).toFixed(1)}h. The stored envelope stays unchanged until this is confirmed.</p>
-              <button type="button" className="btn" onClick={() => setEnvelopeAsk(null)}>Cancel</button>
-              <button type="button" className="btn primary" onClick={() => {
-                const next = envelopeAsk.kind === "trim"
-                  ? envelopeAsk.apply
-                  : scheduleFromRoles(entry, envelopeAsk.segments, "extend");
-                setEnvelopeAsk(null);
-                patch(next, envelopeAsk.kind === "trim" ? "Trimmed the unallocated time. Not saved." : "Extended the shift to include the role. Not saved.");
-              }}>Confirm</button>
+          {booked.unallocated > 0.05 ? <p className="quiet">Unallocated {booked.unallocated.toFixed(1)}h is inside this shift and not on a role. A gap between roles stays. Open time below is the only extra interval.</p> : null}
+          {(entry.open_intervals || []).map((interval, index) => (
+            <div key={`${interval.start_time}-${index}`} className="role-row">
+              <b>Open</b>
+              <span>{hm(interval.start_time)}</span>
+              <span>{hm(interval.end_time)}</span>
+              <button type="button" className="btn danger" onClick={() => {
+                const next = { ...entry, open_intervals: entry.open_intervals.filter((_, itemIndex) => itemIndex !== index) };
+                patch(scheduleFromRoles(next, editorRows(next)), "Removed open time. Not saved.");
+              }}>Remove</button>
             </div>
-          ) : null}
+          ))}
+          <div className="role-row">
+            <b>Open time</b>
+            <input aria-label="Open time start" type="time" step="900" value={openStart} onChange={(event) => setOpenStart(event.target.value)} />
+            <input aria-label="Open time end" type="time" step="900" value={openEnd} onChange={(event) => setOpenEnd(event.target.value)} />
+            <button type="button" className="btn" onClick={() => {
+              if (!spanMinutes(openStart, openEnd)) return;
+              const next = { ...entry, open_intervals: [...(entry.open_intervals || []), { start_time: openStart, end_time: openEnd }] };
+              patch(scheduleFromRoles(next, editorRows(next)), "Added open time. Not saved.");
+              setOpenStart("");
+              setOpenEnd("");
+            }}>Add</button>
+          </div>
         </div>
         <div className="sec">
           <h3>Break</h3>
@@ -691,29 +696,6 @@ function Drawer({ entry, employees, tasks, dayLabel, dirty, saving, canUndo, can
   );
 }
 
-function BreakLoad({ entries, employees, day, mode }) {
-  const days = mode === "day" ? [Number(day)] : DAY_ORDER;
-  const bands = days.flatMap((value) => breakOverlapBands(
-    (entries || []).filter((entry) => Number(entry.day_of_week) === Number(value)),
-  ).map((band) => ({ ...band, day: value })));
-  const peak = bands.reduce((max, band) => Math.max(max, band.count), 0);
-  const overlaps = bands.filter((band) => band.count > 1);
-  if (!bands.length) return <p className="break-load">No timed breaks {mode === "day" ? "on this day" : "this week"}.</p>;
-  return (
-    <div className="break-load" aria-label="Employees on break at the same time">
-      <strong>Peak {peak} on break</strong>
-      <ul>
-        {(overlaps.length ? overlaps : bands).slice(0, 8).map((band) => (
-          <li key={`${band.day}-${band.start}-${band.end}`} className={band.count > 1 ? "is-hot" : ""}>
-            {mode === "day" ? "" : `${SHORT[band.day]} `}{minutesToClock(band.start)}–{minutesToClock(band.end)} · {band.count}
-            <span>{band.userIds.map((id) => personName(employees, id)).join(", ")}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
 export default function PlannerWorkspace({
   lens,
   mode,
@@ -750,6 +732,10 @@ export default function PlannerWorkspace({
   onMove,
   onCopyRequest,
   catalog,
+  onMode,
+  onDay,
+  weekLabel,
+  orgName,
   saveError,
   saveConflict,
   onReload,
@@ -818,7 +804,6 @@ export default function PlannerWorkspace({
   });
   const roleNames = [...new Set(entries.flatMap((entry) => String(entry.role || "").split(",").map((item) => item.trim()).filter(Boolean)))].sort();
   const addTarget = selected ? Number(selected.user_id) : Number(rosterEmployees[0]?.user_id || employees[0]?.user_id || 0);
-  const breaks = breakAccounting(entries);
   const overlap = overlappingBreakCount(entries.filter((entry) => mode !== "day" || Number(entry.day_of_week) === Number(day)));
   const showDrawer = Boolean(editorOpen && selected && lens !== "tasks");
 
@@ -1161,43 +1146,6 @@ export default function PlannerWorkspace({
           <button type="button" className="btn primary" onClick={() => onReview()}>Save changes</button>
         </div>
       ) : null}
-      {lens === "breaks" || lens === "timeline" ? (
-        <BreakLoad entries={entries} employees={employees} day={day} mode={mode} />
-      ) : null}
-      {lens === "breaks" ? (
-        <div className="board-tools">
-          <button type="button" className="btn" onClick={() => setBreakOpen(true)}>Assign Breaks & Tasks</button>
-          <span className="when">{breaks.unscheduledCount ? `${breaks.unscheduledCount} untimed, not placed on the clock.` : "Timed breaks are on the board."} Peak overlap {overlap}.</span>
-        </div>
-      ) : null}
-      {lens === "breaks" ? (
-        <div className="week-board" role="table" aria-label="Breaks for the week">
-          <div className="week-head"><span>Employee</span>{days.map((value) => <span key={value}>{SHORT[value]}</span>)}</div>
-          {employees.map((employee) => (
-            <div className="week-row" key={employee.user_id}>
-              <strong>{employee.display_name}</strong>
-              {days.map((value) => {
-                const shifts = entries.filter((entry) => Number(entry.user_id) === Number(employee.user_id) && Number(entry.day_of_week) === Number(value));
-                return (
-                  <div key={value}>
-                    {shifts.map((entry) => {
-                      const slots = visibleBreaks(entry);
-                      const label = slots.length
-                        ? slots.map((slot) => (slot.start_time ? `${hm(slot.start_time)}–${hm(slot.end_time)}` : `${slot.minutes} min untimed`)).join(", ")
-                        : "No break";
-                      return (
-                        <button key={shiftKey(entry)} type="button" className={`week-chip${slots.some((slot) => !slot.start_time) ? " is-open" : ""}`} onClick={() => onEdit?.(entry)}>
-                          {label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                );
-              })}
-            </div>
-          ))}
-        </div>
-      ) : null}
       <div className="workspace">
         <div className="board" ref={boardRef} onScroll={rememberScroll}>
           {lens === "timeline" ? (
@@ -1375,6 +1323,7 @@ export default function PlannerWorkspace({
             <div className="sheet roles-sheet">
               <CoverageBoard
                 entries={entries}
+                tasks={tasks}
                 requirements={requirements}
                 employees={employees}
                 day={day}
@@ -1385,15 +1334,39 @@ export default function PlannerWorkspace({
             </div>
           ) : null}
           {lens === "tasks" ? (
-            <TaskPlanner
+            <TaskBoard
               tasks={tasks}
               employees={employees}
               entries={entries}
               day={day}
               mode={mode}
+              weekStart={weekStart}
+              weekLabel={weekLabel}
+              orgName={orgName}
               catalog={catalog}
+              onMode={onMode}
+              onDay={onDay}
               onChange={(next) => onCommit({ tasks: next }, "Updated the task draft. Not saved.")}
-              onReview={() => onReviewBundle("tasks")}
+            />
+          ) : null}
+          {lens === "breaks" ? (
+            <BreakBoard
+              entries={entries}
+              employees={employees}
+              day={day}
+              mode={mode}
+              weekStart={weekStart}
+              weekLabel={weekLabel}
+              orgName={orgName}
+              onMode={onMode}
+              onDay={onDay}
+              onCommit={onCommit}
+              onEdit={onEdit}
+              onCopy={(entry) => {
+                setBreakCopy(entry);
+                setCopyPeople([String(entry.user_id)]);
+                setCopyDays([String(entry.day_of_week)]);
+              }}
             />
           ) : null}
         </div>

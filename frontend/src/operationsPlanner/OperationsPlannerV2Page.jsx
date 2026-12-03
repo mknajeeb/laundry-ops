@@ -1014,6 +1014,10 @@ export default function OperationsPlannerV2Page() {
           onSplit={splitShift}
           onRemove={removeShift}
           onOpenDay={(value) => { setLens("schedule"); setDay(Number(value)); }}
+          onMode={setMode}
+          onDay={setDay}
+          weekLabel={payload?.week_label || period}
+          orgName="VeeWash"
           onMove={moveDraft}
           onCopyRequest={(kind, target) => {
             const chosen = target?.entry || entries.find((entry) => shiftKey(entry) === selectedKey);
@@ -1734,10 +1738,12 @@ function previewPayload() {
       { id: 6, user_id: 8, day_of_week: 3, start_time: "08:00", end_time: "16:00", role: "attendant", break_slots: [{ minutes: 30 }], role_assignments: [{ role: "attendant", start_time: "08:00", end_time: "16:00" }] },
     ],
     daily_responsibilities: [
-      { id: 11, user_id: 7, day_of_week: 1, role: "floor_cleaning", status: "completed", assignment_group_id: "g1" },
-      { id: 12, user_id: 8, day_of_week: 1, role: "floor_cleaning", status: "in_progress", assignment_group_id: "g1" },
-      { id: 13, user_id: 9, day_of_week: 1, role: "drop_off_customer", status: "pending" },
-      { id: 14, user_id: 9, day_of_week: 4, role: "agroup_washer_and_floor_cleaning", timing_mode: "anytime", execution_mode: "individual", status: "assigned" },
+      { id: 11, user_id: 7, day_of_week: 1, role: "floor_cleaning", status: "completed", timing_mode: "anytime", estimated_minutes: 20, assignment_group_id: "g1", execution_mode: "shared" },
+      { id: 12, user_id: 8, day_of_week: 1, role: "floor_cleaning", status: "in_progress", timing_mode: "anytime", estimated_minutes: 20, assignment_group_id: "g1", execution_mode: "shared" },
+      { id: 13, user_id: 9, day_of_week: 1, role: "drop_off_customer", status: "assigned", timing_mode: "specific_time", start_time: "09:00", end_time: "09:15", execution_mode: "individual" },
+      { id: 14, user_id: 9, day_of_week: 4, role: "agroup_washer_and_floor_cleaning", timing_mode: "anytime", estimated_minutes: 30, execution_mode: "individual", status: "assigned" },
+      { id: 15, user_id: 7, day_of_week: 2, role: "floor_cleaning", status: "pending_verification", timing_mode: "anytime", estimated_minutes: 15, execution_mode: "individual" },
+      { id: 16, user_id: 8, day_of_week: 2, role: "drop_off_customer", status: "approved", timing_mode: "specific_time", start_time: "11:00", end_time: "11:20", execution_mode: "individual" },
     ],
     role_catalog: [
       { code: "floor_cleaning", name: "Floor Cleaning", kind: "task", uses_time_slots: false, active: true, display_order: 210, short_code: "FLR" },

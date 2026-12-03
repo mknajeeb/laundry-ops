@@ -1,16 +1,10 @@
 import { useState } from "react";
-import { DAY_NAMES, DAY_ORDER, breakLoad, clockMinutes, roleDayCoverage, staffingHours, taskWindow } from "./plannerModel";
+import { DAY_NAMES, DAY_ORDER, breakLoad, clockMinutes, minutesToClock, productiveRoleHours, staffingHours, taskWindow } from "./plannerModel";
 import { roleColor, staffingFigures, visibleBreaks } from "./plannerGeometry";
-import { DEFAULT_CATEGORY_TABS } from "../components/tasks/taskDashboardLabels";
-import { scheduleRoleCatalog, scheduleRoleLabel } from "../components/weeklySchedule/weeklyScheduleRoles";
-import { TASK_TIMING, TASK_TIMING_OPTIONS } from "../components/weeklySchedule/weeklyScheduleTaskTiming";
+import { scheduleRoleLabel } from "../components/weeklySchedule/weeklyScheduleRoles";
 
 function personName(employees, userId) {
   return employees.find((employee) => Number(employee.user_id) === Number(userId))?.display_name || `Employee ${userId}`;
-}
-
-function lockedTask(task) {
-  return ["in_progress", "pending_approval", "approved", "rejected", "completed"].includes(String(task.activity_status || task.status || ""));
 }
 
 function overlapsWindow(start, end, otherStart, otherEnd) {
@@ -49,8 +43,14 @@ function roleTitle(role) {
   return scheduleRoleLabel(text);
 }
 
-function dayRoleFigures(entries, role, day) {
-  return roleDayCoverage(entries, role, day);
+function dayRoleFigures(entries, tasks, role, day) {
+  return productiveRoleHours(entries, tasks, role, day);
+}
+
+function hourWindowLabel(hour) {
+  const start = minutesToClock(hour * 60);
+  const end = hour + 1 === 24 ? "24:00" : minutesToClock((hour + 1) * 60);
+  return `${start}–${end}`;
 }
 
 function hoursLabel(value) {
@@ -79,7 +79,7 @@ function roleStaff(entries, role, day) {
   });
 }
 
-export function CoverageBoard({ entries, requirements, employees, day, days, onOpenShift }) {
+export function CoverageBoard({ entries, tasks = [], requirements, employees, day, days, onOpenShift }) {
   const shown = (days && days.length ? days : [day]);
   const [picked, setPicked] = useState(null);
   const roles = [...new Set((entries || []).flatMap((entry) => {
@@ -103,7 +103,7 @@ export function CoverageBoard({ entries, requirements, employees, day, days, onO
           <div className="week-row" key={role}>
             <strong>{roleTitle(role)}</strong>
             {shown.map((value) => {
-              const cell = dayRoleFigures(entries, role, value);
+              const cell = dayRoleFigures(entries, tasks, role, value);
               const target = storedTargets.find((item) => item.role === role);
               const short = target && target.required_headcount && cell.people < Number(target.required_headcount);
               return (
@@ -111,7 +111,7 @@ export function CoverageBoard({ entries, requirements, employees, day, days, onO
                   <button
                     type="button"
                     className={`week-chip${short ? " is-open" : ""}${picked?.day === value && picked?.role === role ? " is-on" : ""}`}
-                    aria-label={cell.people ? `${roleTitle(role)} ${DAY_NAMES[value]}: ${cell.people} scheduled, ${hoursLabel(cell.grossHours)} gross, ${hoursLabel(cell.netHours)} net${Number(cell.unallocatedUntimedHours) > 0 ? `, ${hoursLabel(cell.unallocatedUntimedHours)} untimed off the clock` : ""}` : `${roleTitle(role)} ${DAY_NAMES[value]}: nobody scheduled`}
+                    aria-label={cell.people ? `${roleTitle(role)} ${DAY_NAMES[value]}: ${cell.people} scheduled, ${hoursLabel(cell.grossHours)} gross, ${hoursLabel(cell.netHours)} net, ${hoursLabel(cell.productiveHours)} productive${Number(cell.durationOnlyMinutes) ? `, ${cell.durationOnlyMinutes} min anytime` : ""}${Number(cell.unallocatedUntimedHours) > 0 ? `, ${hoursLabel(cell.unallocatedUntimedHours)} untimed off the clock` : ""}` : `${roleTitle(role)} ${DAY_NAMES[value]}: nobody scheduled`}
                     onClick={() => setPicked({ day: value, role, ...cell })}
                   >
                     {cell.people ? (
@@ -119,6 +119,7 @@ export function CoverageBoard({ entries, requirements, employees, day, days, onO
                         <span>{cell.people} scheduled</span>
                         <small>{hoursLabel(cell.grossHours)} gross</small>
                         <small>{hoursLabel(cell.netHours)} net</small>
+                        <small>{hoursLabel(cell.productiveHours)} productive</small>
                         {Number(cell.unallocatedUntimedHours) > 0 ? <small>{hoursLabel(cell.unallocatedUntimedHours)} unassigned</small> : null}
                       </>
                     ) : "—"}
@@ -153,7 +154,10 @@ export function CoverageBoard({ entries, requirements, employees, day, days, onO
       {!storedTargets.length ? <p className="quiet">No target is stored. Open a cell for available staffing. The counts above are scheduled employees and role hours, not shortages.</p> : null}
       {picked ? (
         <div className="cov-day">
-          <h3>{DAY_NAMES[picked.day]} · {roleTitle(picked.role)} · {picked.people} scheduled · {hoursLabel(picked.grossHours)} gross · {hoursLabel(picked.netHours)} net</h3>
+          <h3>{DAY_NAMES[picked.day]} · {roleTitle(picked.role)} · {picked.people} scheduled · {hoursLabel(picked.grossHours)} gross · {hoursLabel(picked.netHours)} net · {hoursLabel(picked.productiveHours)} productive</h3>
+          {Number(picked.timedTaskHours) > 0 ? <p>Productive hours remove {hoursLabel(picked.timedTaskHours)} of timed task time that is not already a break. Payroll hours stay on gross and net.</p> : null}
+          {Number(picked.durationOnlyMinutes) > 0 ? <p>{picked.durationOnlyMinutes} minutes of duration-only work have no clock time, so no hour is reduced.</p> : null}
+          {Number(picked.unattributedDurationMinutes) > 0 ? <p>{picked.unattributedDurationMinutes} minutes of duration-only work are not assigned to one role because the shift has more than one role.</p> : null}
           {picked.shared ? <p>Hours on this role are its share of time that is also assigned to another role.</p> : null}
           {Number(picked.untimedHours) > 0 ? <p>Net includes {hoursLabel(picked.untimedHours)} of untimed break. That break is not placed on the clock.</p> : null}
           {Number(picked.severalRoleUntimedHours) > 0 ? <p>{hoursLabel(picked.severalRoleUntimedHours)} of untimed break is not assigned to {roleTitle(picked.role)} because the shift has more than one role. It is not placed on the clock.</p> : null}
@@ -161,16 +165,17 @@ export function CoverageBoard({ entries, requirements, employees, day, days, onO
           <p className="quiet">The first figure in each hour is scheduled headcount. The second is available headcount. A range means the number changes during that hour.</p>
           <div className="cov-hours">
             {pickedHours.map((row) => {
+              const windowLabel = hourWindowLabel(row.hour);
               const span = row.lowAvailable === row.highAvailable ? `${row.lowAvailable} av` : `${row.lowAvailable}–${row.highAvailable} av`;
               const detail = (row.slices || []).map((slice) => `${slice.start}–${slice.end}: ${slice.scheduled} scheduled, ${slice.available} available`).join(". ");
               return (
                 <div
                   key={row.hour}
                   className={`cov-cell ${row.required == null ? "ok" : row.status}`}
-                  title={detail || `${row.scheduled} scheduled`}
-                  aria-label={`${String(row.hour).padStart(2, "0")}:00, ${row.scheduled} scheduled, ${span}${row.required == null ? "" : `, target ${row.required}`}`}
+                  title={detail || `${windowLabel}: ${row.scheduled} scheduled`}
+                  aria-label={`${windowLabel}, ${row.scheduled} scheduled, ${span}${row.required == null ? "" : `, target ${row.required}`}`}
                 >
-                  <b>{String(row.hour).padStart(2, "0")}</b>
+                  <b>{windowLabel}</b>
                   <span>{row.scheduled} sch</span>
                   <span>{row.required == null ? span : `${span} / ${row.required}`}</span>
                 </div>
@@ -217,246 +222,11 @@ export function BreakImpact({ entries, day, unscheduledCount }) {
       <div className="hour-row">
         {rows.map((row) => (
           <div key={row.hour} className={`hour-chip ${row.onBreak > 2 ? "short" : "ok"}`}>
-            <b>{String(row.hour).padStart(2, "0")}</b>
+            <b>{hourWindowLabel(row.hour)}</b>
             <span>{row.onBreak} on break</span>
             <span>{row.working} working</span>
           </div>
         ))}
-      </div>
-    </section>
-  );
-}
-
-function patchTask(tasks, task, patch) {
-  return tasks.map((item) => (item === task || (task.id && item.id === task.id) ? { ...item, ...patch, changed: !item.draft } : item));
-}
-
-function TaskEdit({ task, tasks, employees, onChange }) {
-  if (lockedTask(task)) return <em>History kept</em>;
-  return (
-    <span className="task-edit">
-      <select aria-label={`Reassign ${task.role}`} value={task.user_id} onChange={(event) => onChange(patchTask(tasks, task, { user_id: Number(event.target.value) }))}>
-        {employees.map((employee) => <option key={employee.user_id} value={employee.user_id}>{employee.display_name}</option>)}
-      </select>
-      <select aria-label={`Reschedule ${task.role}`} value={task.day_of_week} onChange={(event) => onChange(patchTask(tasks, task, { day_of_week: Number(event.target.value) }))}>
-        {DAY_ORDER.map((value) => <option key={value} value={value}>{DAY_NAMES[value]}</option>)}
-      </select>
-      <label><input type="checkbox" checked={task.timing_mode !== "specific_time"} onChange={(event) => onChange(patchTask(tasks, task, event.target.checked ? { timing_mode: "anytime", start_time: null, end_time: null } : { timing_mode: TASK_TIMING.SPECIFIC }))} /> Anytime</label>
-      {task.timing_mode === "specific_time" ? (
-        <>
-          <input aria-label={`Planned start for ${task.role}`} type="time" step="900" value={String(task.start_time || "").slice(0, 5)} onChange={(event) => onChange(patchTask(tasks, task, { timing_mode: TASK_TIMING.SPECIFIC, start_time: event.target.value || null }))} />
-          <input aria-label={`Planned end for ${task.role}`} type="time" step="900" value={String(task.end_time || "").slice(0, 5)} onChange={(event) => onChange(patchTask(tasks, task, { timing_mode: TASK_TIMING.SPECIFIC, end_time: event.target.value || null }))} />
-        </>
-      ) : null}
-      <button type="button" className="btn" onClick={() => onChange(tasks.map((item) => (item === task || item.id === task.id ? { ...item, remove: true } : item)).filter((item) => !(item.draft && item.remove)))}>
-        Remove
-      </button>
-    </span>
-  );
-}
-
-const SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-
-function toggleId(list, value) {
-  const text = String(value);
-  return list.includes(text) ? list.filter((item) => item !== text) : [...list, text];
-}
-
-function TaskGroups({ title, tasks, employees, entries, allTasks, onChange, timed = false }) {
-  const groups = new Map();
-  tasks.forEach((task) => {
-    const key = task.assignment_group_id ? `shared:${task.assignment_group_id}` : `task:${task.role}`;
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(task);
-  });
-  return (
-    <div>
-      <h3>{title}</h3>
-      {[...groups.entries()].map(([key, items]) => (
-        <section key={key} className="task-group">
-          <h4>
-            {roleTitle(items[0].role)} · {items.length}
-            {items[0].assignment_group_id ? " · shared activity" : ""}
-          </h4>
-          <ul className="task-list">
-            {items.map((task) => {
-              const window = taskWindow(task);
-              const notes = timed ? taskConflicts(task, entries) : [];
-              return (
-                <li key={task.id || `${task.user_id}-${task.role}-${window.label}`}>
-                  <b>{personName(employees, task.user_id)}</b>
-                  <span>{SHORT[Number(task.day_of_week)] || ""} · {window.label.replaceAll("_", " ")}</span>
-                  <em>{task.draft ? "Draft" : (task.activity_status || task.status || "assigned")}{task.verification_status ? ` · verification ${task.verification_status}` : ""}</em>
-                  {notes.length ? <em className="warn">{notes.join(". ")}</em> : null}
-                  <TaskEdit task={task} tasks={allTasks} employees={employees} onChange={onChange} />
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      ))}
-    </div>
-  );
-}
-
-export function TaskPlanner({ tasks, employees, entries, day, mode, catalog, onChange, onReview }) {
-  const [people, setPeople] = useState(employees[0] ? [String(employees[0].user_id)] : []);
-  const [days, setDays] = useState([String(day)]);
-  const [role, setRole] = useState("");
-  const [category, setCategory] = useState("intra_day");
-  const [timing, setTiming] = useState(TASK_TIMING.ANYTIME);
-  const [start, setStart] = useState("");
-  const [end, setEnd] = useState("");
-  const [query, setQuery] = useState("");
-  const [joinGroup, setJoinGroup] = useState("");
-  const [employeeQuery, setEmployeeQuery] = useState("");
-  const visible = (tasks || []).filter((task) => !task.remove);
-  const source = catalog && catalog.length ? catalog : scheduleRoleCatalog();
-  const taskRoles = source.filter((item) => item.uses_time_slots === false && item.active !== false);
-  const choices = taskRoles.filter((item) => {
-    const label = `${item.name || ""} ${item.code || ""}`.toLowerCase();
-    return !query || label.includes(query.toLowerCase());
-  });
-  const workload = new Map();
-  visible.forEach((task) => {
-    const key = Number(task.user_id);
-    workload.set(key, (workload.get(key) || 0) + 1);
-  });
-
-  function add(event) {
-    event.preventDefault();
-    const name = role.trim();
-    if (!name || !people.length || !days.length) return;
-    if (timing === TASK_TIMING.SPECIFIC && (!start || !end)) return;
-    const stamp = Date.now();
-    const additions = [];
-    people.forEach((userId) => {
-      days.forEach((value) => {
-        additions.push({
-          id: `draft-task-${stamp}-${userId}-${value}`,
-          draft: true,
-          user_id: Number(userId),
-          day_of_week: Number(value),
-          role: name,
-          category_code: category,
-          timing_mode: timing,
-          start_time: timing === TASK_TIMING.SPECIFIC ? start : null,
-          end_time: timing === TASK_TIMING.SPECIFIC ? end : null,
-          execution_mode: joinGroup ? "shared" : "individual",
-          assignment_group_id: joinGroup || null,
-          status: "assigned",
-        });
-      });
-    });
-    onChange([...tasks, ...additions]);
-  }
-
-  return (
-    <section className="task-planner">
-      <header>
-        <h2>Task planner</h2>
-        <p>Assignments use the existing task records. A task without a specific clock time stays off the timeline. Completed history is not rewritten.</p>
-      </header>
-      <form className="task-form" onSubmit={add}>
-        <select aria-label="Task category" value={category} onChange={(event) => setCategory(event.target.value)}>
-          {DEFAULT_CATEGORY_TABS.map((item) => <option key={item.code} value={item.code}>{item.name}</option>)}
-        </select>
-        <input aria-label="Find a task" value={query} placeholder="Find a task" onChange={(event) => setQuery(event.target.value)} />
-        <select aria-label="Task" value={role} onChange={(event) => setRole(event.target.value)} required>
-          <option value="">Choose a task or activity group</option>
-          {choices.map((item) => {
-            const frequency = item.recurrence?.weekly_frequency || item.weekly_frequency;
-            const recurring = item.recurrence?.mode === "recurring";
-            return (
-              <option key={item.code} value={item.code}>
-                {String(item.code || "").startsWith("agroup_") ? "Activity · " : ""}{item.name || scheduleRoleLabel(item.code)}
-                {recurring && frequency ? ` · ${frequency}/week` : ""}
-              </option>
-            );
-          })}
-        </select>
-        <input aria-label="Find an employee" value={employeeQuery} placeholder="Find an employee" onChange={(event) => setEmployeeQuery(event.target.value)} />
-        <div className="pick-row" role="group" aria-label="Employees">
-          {employees.filter((employee) => String(employee.display_name || "").toLowerCase().includes(employeeQuery.toLowerCase())).map((employee) => (
-            <label key={employee.user_id}>
-              <input type="checkbox" checked={people.includes(String(employee.user_id))} onChange={() => setPeople((current) => toggleId(current, employee.user_id))} />
-              {employee.display_name}
-            </label>
-          ))}
-        </div>
-        <label>
-          Occurrence
-          <select aria-label="Shared occurrence" value={joinGroup} onChange={(event) => setJoinGroup(event.target.value)}>
-            <option value="">Keep this assignment individual</option>
-            {[...new Map(visible.filter((task) => task.role === role && task.assignment_group_id).map((task) => [task.assignment_group_id, task])).values()].map((task) => (
-              <option key={task.assignment_group_id} value={task.assignment_group_id}>Join {roleTitle(task.role)} · {String(task.assignment_group_id).slice(0, 8)}</option>
-            ))}
-          </select>
-        </label>
-        <p className="quiet">{people.length} employees · {days.length} days. Nothing is saved until Save task changes.</p>
-        <div className="pick-row" role="group" aria-label="Days">
-          {DAY_ORDER.map((value) => (
-            <label key={value}>
-              <input type="checkbox" checked={days.includes(String(value))} onChange={() => setDays((current) => toggleId(current, value))} />
-              {SHORT[value]}
-            </label>
-          ))}
-        </div>
-        <select aria-label="Task timing" value={timing} onChange={(event) => setTiming(event.target.value)}>
-          {TASK_TIMING_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-        </select>
-        {timing === TASK_TIMING.SPECIFIC ? (
-          <>
-            <input aria-label="Planned start" type="time" step="900" value={start} onChange={(event) => setStart(event.target.value)} required />
-            <input aria-label="Planned end" type="time" step="900" value={end} onChange={(event) => setEnd(event.target.value)} required />
-          </>
-        ) : null}
-        <button type="submit" className="btn">Assign</button>
-        <button type="button" className="btn primary" disabled={!(tasks || []).some((task) => task.draft || task.remove || task.changed)} onClick={onReview}>Save task changes</button>
-      </form>
-      <div className="workload">
-        {[...workload.entries()].map(([id, count]) => <span key={id}>{personName(employees, id)} · {count}</span>)}
-      </div>
-      {mode !== "day" ? (
-        <div className="week-board" role="table" aria-label="Tasks for the week">
-          <div className="week-head"><span>Employee</span>{DAY_ORDER.map((value) => <span key={value}>{SHORT[value]}</span>)}</div>
-          {employees.map((employee) => (
-            <div className="week-row" key={employee.user_id}>
-              <strong>{employee.display_name}</strong>
-              {DAY_ORDER.map((value) => {
-                const mine = visible.filter((task) => Number(task.user_id) === Number(employee.user_id) && Number(task.day_of_week) === Number(value));
-                return (
-                  <div key={value}>
-                    {mine.map((task) => (
-                      <em key={task.id || task.role} className={lockedTask(task) ? "is-locked" : ""}>
-                        {roleTitle(task.role)} · {task.draft ? "Draft" : (task.activity_status || task.status || "assigned")}
-                      </em>
-                    ))}
-                  </div>
-                );
-              })}
-            </div>
-          ))}
-        </div>
-      ) : null}
-      <div className="task-columns">
-        <TaskGroups
-          title="On the timeline"
-          tasks={visible.filter((task) => (mode !== "day" || Number(task.day_of_week) === Number(day)) && taskWindow(task).scheduled)}
-          employees={employees}
-          entries={entries}
-          allTasks={tasks}
-          onChange={onChange}
-          timed
-        />
-        <TaskGroups
-          title="No clock time"
-          tasks={visible.filter((task) => (mode !== "day" || Number(task.day_of_week) === Number(day)) && !taskWindow(task).scheduled)}
-          employees={employees}
-          entries={entries}
-          allTasks={tasks}
-          onChange={onChange}
-        />
       </div>
     </section>
   );
