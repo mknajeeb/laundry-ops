@@ -181,7 +181,7 @@ export function pushRefreshNoteKey(summaryKey) {
 export function describePushReadiness({ subscriptionId, permission, timedOut, loginFailed, optedIn } = {}) {
   if (loginFailed) return { status: "failed", reason: "login_failed" };
   if (subscriptionId && optedIn === false) {
-    if (permission === "denied" || permission === "default") {
+    if (permission === "denied") {
       return { status: "permission", reason: "permission_required" };
     }
     return { status: "opted_out", reason: "opted_out" };

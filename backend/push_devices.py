@@ -218,12 +218,10 @@ def classify_registration(row: dict | None) -> dict:
     if status == "revoked":
         return {"group": "revoked", "reason": reason or "unlinked", "action": "employee_reconnect"}
     permission = str(record.get("permission_state") or record.get("permission") or "")
-    if not record.get("opted_in"):
-        if permission in ("denied", "default"):
-            return {"group": "attention", "reason": "permission_required", "action": "grant_permission"}
-        return {"group": "attention", "reason": "opted_out", "action": "reconnect"}
-    if permission in ("denied", "default"):
+    if permission == "denied":
         return {"group": "attention", "reason": "permission_required", "action": "grant_permission"}
+    if not record.get("opted_in"):
+        return {"group": "attention", "reason": "opted_out", "action": "reconnect"}
     provider = str(record.get("provider_sync") or "")
     if provider == "invalid":
         return {"group": "attention", "reason": "provider_invalid", "action": "reconnect"}

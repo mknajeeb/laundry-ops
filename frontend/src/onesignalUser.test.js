@@ -285,6 +285,11 @@ describe("PIN Lock keeps the notification association", () => {
       subscriptionId: "sub-1",
       permission: "default",
       optedIn: false,
+    })).toEqual({ status: "opted_out", reason: "opted_out" });
+    expect(describePushReadiness({
+      subscriptionId: "sub-1",
+      permission: "denied",
+      optedIn: false,
     })).toEqual({ status: "permission", reason: "permission_required" });
     expect(compactPushStatus(
       { status: "ready", linked: true, provider: "confirmed", localOptedIn: true },

@@ -33,11 +33,15 @@ import {
   clearEmployees,
   employeeId,
   formatDeliveryWhen,
+  issuesRecipientGaps,
+  matchesReadinessFilter,
+  overviewMetrics,
   pageOf,
   resultLabel,
   selectEmployees,
   setExclusion,
   toggleEmployee,
+  unreachableAssignees,
 } from "../notificationCenter";
 import NotificationAssignments from "./NotificationAssignments";
 
@@ -50,13 +54,46 @@ const cardSx = {
 
 const buttonSx = { textTransform: "none", px: 1.5, py: 0.75, fontWeight: 700, borderRadius: `${OPS_MOBILE.radius.button}px` };
 
-function Stat({ label, value, tone }) {
+function Stat({ label, value, tone, onClick }) {
   return (
-    <Box sx={{ ...cardSx, minWidth: 0 }}>
+    <Box
+      component="button"
+      type="button"
+      onClick={onClick}
+      aria-label={`${label}: ${value}`}
+      sx={{
+        ...cardSx,
+        minWidth: 0,
+        width: "100%",
+        textAlign: "left",
+        cursor: "pointer",
+        font: "inherit",
+        color: "inherit",
+        "&:hover": { borderColor: OPS_MOBILE.navy, bgcolor: OPS_MOBILE.mist },
+        "&:focus-visible": { outline: `2px solid ${OPS_MOBILE.navy}`, outlineOffset: 2 },
+      }}
+    >
       <Typography sx={{ fontSize: "1.5rem", fontWeight: 800, color: tone || OPS_MOBILE.navy, lineHeight: 1.1 }}>
         {value}
       </Typography>
       <Typography variant="body2" color="text.secondary">{label}</Typography>
+    </Box>
+  );
+}
+
+function AffectedAccounts({ title, people }) {
+  return (
+    <Box sx={cardSx} data-testid="affected-accounts">
+      <Typography sx={{ fontWeight: 800, mb: 1 }}>{title}</Typography>
+      {(people || []).map((person) => (
+        <Box key={person.user_id} sx={{ py: 1, borderTop: `1px solid ${OPS_MOBILE.border}` }}>
+          <Typography sx={{ fontWeight: 700 }}>{person.employee_name} · {person.username}</Typography>
+          <Typography variant="body2">Category: {(person.categories || []).join(", ") || "Assigned notification"}</Typography>
+          <Typography variant="body2">Status: {person.readiness_label}</Typography>
+          <Typography variant="body2" color="text.secondary">{person.action}</Typography>
+        </Box>
+      ))}
+      {(people || []).length === 0 ? <Typography variant="body2">No accounts in this view.</Typography> : null}
     </Box>
   );
 }
@@ -119,6 +156,7 @@ export default function NotificationCenter({ advanced = null }) {
   const [audiencePage, setAudiencePage] = useState(1);
   const [savingAudience, setSavingAudience] = useState(false);
   const [audienceNote, setAudienceNote] = useState("");
+  const [recipientFilter, setRecipientFilter] = useState("");
 
   const load = useCallback(() => {
     setLoading(true);
@@ -147,17 +185,15 @@ export default function NotificationCenter({ advanced = null }) {
     return () => clearTimeout(handle);
   }, [announceQuery, audience, view]);
 
-  const counts = center?.counts || {};
   const employees = center?.employees || [];
-  const assistanceCount = Math.max((counts.employees || 0) - (counts.reachable || 0), 0);
+  const metrics = overviewMetrics(employees);
+  const assignedGaps = unreachableAssignees(center?.critical_assignees || []);
+  const issueGaps = issuesRecipientGaps(center?.critical_assignees || []);
   const excludedIds = useMemo(() => new Set(excluded.map(Number)), [excluded]);
   const visibleEmployees = employees.filter((person) => {
     const text = `${person.employee_name} ${person.username}`.toLowerCase();
     if (readinessQuery && !text.includes(readinessQuery.toLowerCase())) return false;
-    if (filter === "ready") return person.reachable;
-    if (filter === "attention") return !person.reachable;
-    if (filter === "missing") return person.readiness === "not_registered";
-    return true;
+    return matchesReadinessFilter(person, filter);
   });
   const readinessSlice = pageOf(visibleEmployees, readinessPage, 20);
   const audienceRows = employees.filter((person) => {
@@ -223,8 +259,14 @@ export default function NotificationCenter({ advanced = null }) {
     }
   };
 
-  const openAssistance = () => {
-    setFilter("attention");
+  const openSummary = (next) => {
+    if (next === "unreachable" || next === "issues") {
+      setRecipientFilter(next);
+      setView("recipients");
+      return;
+    }
+    setFilter(next);
+    setReadinessQuery("");
     setReadinessPage(1);
     setView("readiness");
   };
@@ -299,7 +341,10 @@ export default function NotificationCenter({ advanced = null }) {
             key={id}
             size="small"
             variant={view === id ? "contained" : "outlined"}
-            onClick={() => setView(id)}
+            onClick={() => {
+              if (id === "recipients") setRecipientFilter("");
+              setView(id);
+            }}
             sx={{ ...buttonSx, bgcolor: view === id ? OPS_MOBILE.navy : undefined }}
           >
             {label}
@@ -310,21 +355,23 @@ export default function NotificationCenter({ advanced = null }) {
       {view === "home" ? (
         <Stack spacing={1.5}>
           <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr 1fr", sm: "repeat(4, 1fr)" }, gap: 1 }}>
-            <Stat label="Ready" value={counts.ready || 0} tone={OPS_MOBILE.success} />
-            <Stat label="Need attention" value={counts.needs_attention || 0} tone="#b45309" />
-            <Stat label="No phone" value={counts.not_registered || 0} />
-            <Stat label="Assigned, unreachable" value={(center?.critical_assignees || []).length} tone={OPS_MOBILE.danger} />
+            <Stat label="Ready" value={metrics.ready} tone={OPS_MOBILE.success} onClick={() => openSummary("ready")} />
+            <Stat label="Need attention" value={metrics.attention} tone="#b45309" onClick={() => openSummary("attention")} />
+            <Stat label="No phone" value={metrics.missing} onClick={() => openSummary("missing")} />
+            <Stat label="Assigned, unreachable" value={assignedGaps.length} tone={OPS_MOBILE.danger} onClick={() => openSummary("unreachable")} />
           </Box>
-          <Box sx={{ ...cardSx, display: "flex", justifyContent: "space-between", gap: 1, alignItems: "center" }}>
-            <Typography sx={{ fontWeight: 700 }}>
-              {assistanceCount} {assistanceCount === 1 ? "employee needs" : "employees need"} assistance
-            </Typography>
-            <Button size="small" variant="outlined" sx={buttonSx} onClick={openAssistance}>View</Button>
-          </Box>
-          {(center?.critical_assignees || []).length ? (
-            <Alert severity="warning">
-              Assigned people who cannot receive a push: {(center.critical_assignees || []).map((person) => personLine(person)).join(", ")}
-            </Alert>
+          {issueGaps.length ? (
+            <Box sx={cardSx} data-testid="issues-setup-warning">
+              <Typography sx={{ fontWeight: 800 }}>
+                {issueGaps.length} Issues {issueGaps.length === 1 ? "recipient needs" : "recipients need"} notification setup
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                These assigned accounts don't have a reachable phone.
+              </Typography>
+              <Button size="small" variant="outlined" sx={{ ...buttonSx, mt: 1 }} onClick={() => openSummary("issues")}>
+                View affected accounts
+              </Button>
+            </Box>
           ) : null}
           <Box sx={cardSx}>
             <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", mb: 0.5 }}>
@@ -508,16 +555,28 @@ export default function NotificationCenter({ advanced = null }) {
         </Stack>
       ) : null}
 
-      {view === "recipients" ? <NotificationAssignments embedded /> : null}
+      {view === "recipients" ? (
+        <Stack spacing={1.5}>
+          {recipientFilter ? (
+            <AffectedAccounts
+              title={recipientFilter === "issues" ? "Issues recipients" : "Assigned accounts without a reachable phone"}
+              people={recipientFilter === "issues" ? issueGaps : assignedGaps}
+            />
+          ) : null}
+          <NotificationAssignments embedded />
+        </Stack>
+      ) : null}
 
       {view === "readiness" ? (
         <Stack spacing={1.5}>
           <TextField size="small" label="Search employees" value={readinessQuery} onChange={(event) => { setReadinessQuery(event.target.value); setReadinessPage(1); }} />
           <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
             {[
-              ["attention", "Needs assistance"],
+              ["attention", "Needs attention"],
               ["missing", "Not registered"],
               ["ready", "Ready"],
+              ["pending", "Verification pending"],
+              ["blocked", "Blocked"],
               ["all", "All"],
             ].map(([id, label]) => (
               <Button key={id} size="small" variant={filter === id ? "contained" : "outlined"} sx={buttonSx} onClick={() => { setFilter(id); setReadinessPage(1); }}>

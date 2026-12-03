@@ -50,6 +50,36 @@ export function formatDeliveryWhen(value) {
   return `${months[Number(match[2]) - 1]} ${Number(match[3])} · ${displayHour}:${match[5]} ${suffix}`;
 }
 
+export const ATTENTION_CODES = ["permission_required", "opted_out", "unlinked"];
+export const ISSUES_EVENT = "lost_found.item_reported";
+
+export function matchesReadinessFilter(person, filter) {
+  const code = person?.readiness || "";
+  if (filter === "ready") return code === "ready";
+  if (filter === "attention") return ATTENTION_CODES.includes(code);
+  if (filter === "missing") return code === "not_registered";
+  if (filter === "pending") return code === "verification_pending";
+  if (filter === "blocked") return code === "admin_revoked";
+  return true;
+}
+
+export function overviewMetrics(employees) {
+  const rows = employees || [];
+  return {
+    ready: rows.filter((person) => matchesReadinessFilter(person, "ready")).length,
+    attention: rows.filter((person) => matchesReadinessFilter(person, "attention")).length,
+    missing: rows.filter((person) => matchesReadinessFilter(person, "missing")).length,
+  };
+}
+
+export function unreachableAssignees(assignees) {
+  return (assignees || []).filter((person) => person && person.reachable !== true);
+}
+
+export function issuesRecipientGaps(assignees) {
+  return unreachableAssignees(assignees).filter((person) => (person.event_keys || []).includes(ISSUES_EVENT));
+}
+
 export function resultLabel(result) {
   return {
     accepted: "Accepted by provider",

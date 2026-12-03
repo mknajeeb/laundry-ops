@@ -78,13 +78,27 @@ def test_readiness_labels_do_not_call_opted_out_revoked():
         ],
     )
     by_id = {row["user_id"]: row for row in rows}
-    assert by_id[23]["readiness_label"] == "Notifications turned off"
-    assert by_id[19]["readiness_label"] == "Needs permission"
+    assert by_id[23]["readiness"] == "unlinked"
+    assert by_id[23]["readiness_label"] == "Needs attention"
+    assert by_id[19]["readiness"] == "opted_out"
+    assert by_id[19]["readiness_label"] == "Needs attention"
+    assert "settings" not in by_id[19]["action"].lower()
+    denied = readiness_roster(
+        [_person(18, "Denied Person", "denied")],
+        [_phone(18, opted_in=0, permission="denied")],
+    )
+    assert denied[0]["readiness"] == "permission_required"
+    assert denied[0]["readiness_label"] == "Needs attention"
+    assert "denied" in denied[0]["action"].lower()
     blocked = readiness_roster(
         [_person(4, "Blocked Person", "blocked")],
         [_phone(4, status="revoked", opted_in=0, reason="admin_revoked", blocked=1)],
     )
     assert blocked[0]["readiness"] == "admin_revoked"
+    assert blocked[0]["readiness_label"] == "Blocked"
+    counts = roster_counts(rows + blocked)
+    assert counts["needs_attention"] == 2
+    assert counts["ready"] == 0
 
 
 def test_broadcast_reaches_only_the_selected_active_employees():
@@ -291,3 +305,19 @@ def test_delivery_history_does_not_invent_receipts():
         readiness_roster([_person(1, "Ada", "ada"), _person(3, "Cam", "cam")], [_phone(1, provider="confirmed")]),
     )
     assert [row["user_id"] for row in gaps] == [3]
+    named = critical_assignees(
+        [
+            {"user_id": 9, "employee_name": "Muhammad Najeeb", "event_keys": ["lost_found.item_reported"]},
+            {"user_id": 10, "employee_name": "Muhammad Najeeb", "event_keys": ["lost_found.item_reported"]},
+            {"user_id": 1, "employee_name": "Ada", "event_keys": ["lost_found.item_reported"]},
+        ],
+        readiness_roster(
+            [_person(9, "Muhammad Najeeb", "muhammad"), _person(10, "Muhammad Najeeb", "veeadmin"), _person(1, "Ada", "ada")],
+            [_phone(1, provider="confirmed")],
+        ),
+        {"lost_found.item_reported": "Issue Reported"},
+    )
+    assert [row["username"] for row in named] == ["muhammad", "veeadmin"]
+    assert named[0]["categories"] == ["Issue Reported"]
+    assert named[0]["reachable"] is False
+    assert named[0]["readiness_label"] == "Not registered"

@@ -34,20 +34,20 @@ def readiness_copy(code: str) -> dict[str, str]:
             "The phone is registered. Open Mobile Ops once so the provider check can finish.",
         ),
         "permission_required": (
-            "Needs permission",
-            "Install Mobile Ops on the home screen, open it, and allow notifications.",
+            "Needs attention",
+            "Notifications are denied in the phone settings. Allow them for Mobile Ops, then tap refresh.",
         ),
         "opted_out": (
-            "Notifications turned off",
-            "Open Mobile Ops and tap Reconnect. Do not change the phone's system permission if it is already allowed.",
+            "Needs attention",
+            "Open Mobile Ops and tap refresh. Leave the phone permission allowed.",
         ),
         "admin_revoked": (
-            "Administratively blocked",
-            "An administrator must allow reconnect. The employee cannot fix this from the phone.",
+            "Blocked",
+            "An administrator must allow reconnect. Refresh on the phone cannot clear this block.",
         ),
         "unlinked": (
-            "Notifications turned off",
-            "Open Mobile Ops and tap Reconnect.",
+            "Needs attention",
+            "Open Mobile Ops and tap refresh.",
         ),
         "not_registered": (
             "Not registered",
@@ -137,7 +137,7 @@ def roster_counts(rows: list[dict]) -> dict[str, int]:
     for row in rows:
         counts[row["readiness"]] = counts.get(row["readiness"], 0) + 1
     ready = counts["ready"] + counts["verification_pending"]
-    attention = len(rows) - ready - counts["not_registered"]
+    attention = counts["permission_required"] + counts["opted_out"] + counts["unlinked"]
     return {
         "employees": len(rows),
         "ready": counts["ready"],
@@ -149,22 +149,33 @@ def roster_counts(rows: list[dict]) -> dict[str, int]:
     }
 
 
-def critical_assignees(assignees: list[dict], roster: list[dict]) -> list[dict]:
+def critical_assignees(assignees: list[dict], roster: list[dict], labels: dict[str, str] | None = None) -> list[dict]:
+    """Assigned accounts with no reachable phone. Reachable assignees are omitted."""
     by_id = {int(row["user_id"]): row for row in roster}
+    names = labels or {}
     missing = []
     for person in assignees:
         uid = int(person["user_id"])
         entry = by_id.get(uid)
         if entry and entry["reachable"]:
             continue
+        keys = [str(key) for key in (person.get("event_keys") or [])]
+        code = (entry or {}).get("readiness") or "not_registered"
+        copy = readiness_copy(code)
         missing.append(
             {
                 "user_id": uid,
                 "employee_name": (entry or {}).get("employee_name") or person.get("employee_name") or "Employee",
                 "username": (entry or {}).get("username") or "",
-                "readiness_label": (entry or {}).get("readiness_label") or "Not registered",
+                "readiness": copy["code"],
+                "readiness_label": copy["label"],
+                "action": (entry or {}).get("action") or copy["action"],
+                "event_keys": keys,
+                "categories": [names.get(key) or key for key in keys],
+                "reachable": False,
             }
         )
+    missing.sort(key=lambda item: (item["employee_name"].lower(), item["username"].lower(), item["user_id"]))
     return missing
 
 
@@ -558,14 +569,14 @@ def load_center(cursor, organization_id: int) -> dict[str, Any]:
             for uid in excluded_ids
         ],
         "employees": roster,
-        "critical_assignees": critical_assignees(assignees, roster),
+        "critical_assignees": critical_assignees(assignees, roster, labels),
         "groups": usable_groups(groups, employees, organization_id),
         "deliveries": group_delivery_events(deliveries, labels),
         "checklist": [
             "Add Mobile Ops to the iPhone or Android home screen.",
             "The employee signs in with their own PIN.",
             "Allow notifications when the phone asks.",
-            "If it says Turned off, the employee taps Reconnect.",
+            "If it says Turned off, the employee taps refresh.",
             "A manager cannot allow the phone's notification permission remotely.",
         ],
     }
