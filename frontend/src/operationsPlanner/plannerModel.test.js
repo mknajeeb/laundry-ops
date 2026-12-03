@@ -11,6 +11,7 @@ import {
   roleAvailability,
   roleCoverage,
   roleDayCoverage,
+  productiveRoleHours,
   staffingHours,
   snapMinutes,
   breakAccounting,
@@ -31,6 +32,80 @@ const fold = {
   role: "fold",
   break_slots: [{ start_time: "12:00", end_time: "12:30", timed: true }],
 };
+
+describe("productive role availability", () => {
+  it("keeps payroll gross and net, then removes a timed task that is not already a break", () => {
+    const shift = {
+      user_id: 4,
+      day_of_week: 1,
+      start_time: "06:00",
+      end_time: "16:00",
+      role: "fold",
+      break_slots: [{ start_time: "12:00", end_time: "12:30", timed: true }],
+    };
+    const task = {
+      user_id: 4,
+      day_of_week: 1,
+      role: "floor_cleaning",
+      timing_mode: "specific_time",
+      start_time: "10:00",
+      end_time: "10:30",
+    };
+    const result = productiveRoleHours([shift], [task], "fold", 1);
+    expect(result.grossHours).toBe(10);
+    expect(result.netHours).toBe(9.5);
+    expect(result.productiveHours).toBe(9);
+    expect(result.timedTaskHours).toBe(0.5);
+  });
+
+  it("does not subtract a timed task twice where it overlaps a break, or place an anytime task on the clock", () => {
+    const shift = {
+      user_id: 4,
+      day_of_week: 1,
+      start_time: "08:00",
+      end_time: "16:00",
+      role: "fold",
+      break_slots: [{ start_time: "12:00", end_time: "12:30", timed: true }],
+    };
+    const overlapping = {
+      user_id: 4,
+      day_of_week: 1,
+      timing_mode: "specific_time",
+      start_time: "12:15",
+      end_time: "12:45",
+    };
+    const anytime = {
+      user_id: 4,
+      day_of_week: 1,
+      timing_mode: "anytime",
+      estimated_minutes: 20,
+    };
+    const result = productiveRoleHours([shift], [overlapping, anytime], "fold", 1);
+    expect(result.grossHours).toBe(8);
+    expect(result.netHours).toBe(7.5);
+    expect(result.productiveHours).toBe(7.25);
+    expect(result.durationOnlyMinutes).toBe(20);
+  });
+
+  it("leaves a duration-only task off every role when the shift has more than one role", () => {
+    const shift = {
+      user_id: 4,
+      day_of_week: 1,
+      start_time: "08:00",
+      end_time: "16:00",
+      role: "wash,fold",
+      role_assignments: [
+        { role: "wash", start_time: "08:00", end_time: "12:00" },
+        { role: "fold", start_time: "12:00", end_time: "16:00" },
+      ],
+    };
+    const anytime = { user_id: 4, day_of_week: 1, timing_mode: "anytime", estimated_minutes: 20 };
+    const fold = productiveRoleHours([shift], [anytime], "fold", 1);
+    expect(fold.productiveHours).toBe(fold.grossHours);
+    expect(fold.durationOnlyMinutes).toBe(0);
+    expect(fold.unattributedDurationMinutes).toBe(20);
+  });
+});
 
 describe("planner period and coverage", () => {
   it("keeps week and day filters on the same entries", () => {

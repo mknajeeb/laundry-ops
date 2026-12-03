@@ -551,6 +551,81 @@ export function roleDayCoverage(entries, role, day) {
   };
 }
 
+function taskInterval(task) {
+  if (task?.remove || task?.timing_mode !== "specific_time" || !task?.start_time) return null;
+  const start = clockMinutes(task.start_time);
+  if (start == null) return null;
+  const finish = clockMinutes(task.end_time);
+  let end = finish;
+  if (end == null) {
+    const minutes = Number(task.estimated_minutes || task.duration_minutes);
+    if (!Number.isFinite(minutes) || minutes <= 0) return null;
+    end = start + minutes;
+  }
+  if (end <= start) end += 24 * 60;
+  return [start, end];
+}
+
+function overlapMinutes(start, end, cuts) {
+  let minutes = 0;
+  for (const [open, close] of cuts) {
+    const begin = Math.max(start, open);
+    const finish = Math.min(end, close);
+    if (finish > begin) minutes += finish - begin;
+  }
+  return minutes;
+}
+
+/**
+ * Role time still available after timed breaks and timed tasks.
+ * Gross and net stay on the payroll coverage figures. A timed task reduces only
+ * the role interval it overlaps, and time already on a timed break is not reduced again.
+ * A duration-only task has no clock, so it is reported separately and does not change an hour.
+ */
+export function productiveRoleHours(entries, tasks, role, day) {
+  const coverage = roleDayCoverage(entries, role, day);
+  let productive = 0;
+  let timedTask = 0;
+  let durationOnly = 0;
+  let unattributedDuration = 0;
+  const rolesByUser = new Map();
+  for (const timeline of coverageTimelines(entries, day)) {
+    rolesByUser.set(timeline.userId, (timeline.assignedRoles || []).filter(Boolean));
+    const matched = (timeline.assignedRoles || []).find((item) => rolesMatch(item, role));
+    if (!matched) continue;
+    const busy = (tasks || [])
+      .filter((task) => !task?.remove && Number(task.user_id) === timeline.userId && Number(task.day_of_week) === Number(day))
+      .map(taskInterval)
+      .filter(Boolean);
+    const parts = timeline.parts.get(matched);
+    if (parts) productive += parts.worked;
+    for (const piece of timeline.pieces) {
+      if (piece.onBreak || !piece.roles.some((item) => rolesMatch(item, role))) continue;
+      const share = piece.roles.length || 1;
+      const lost = overlapMinutes(piece.start, piece.end, busy) / 60 / share;
+      timedTask += lost;
+      productive -= lost;
+    }
+  }
+  for (const task of tasks || []) {
+    if (task?.remove || Number(task.day_of_week) !== Number(day)) continue;
+    if (task.timing_mode === "specific_time") continue;
+    const minutes = Number(task.estimated_minutes || task.duration_minutes || 0);
+    if (!Number.isFinite(minutes) || minutes <= 0) continue;
+    const roles = rolesByUser.get(Number(task.user_id)) || [];
+    const onRole = roles.some((item) => rolesMatch(item, role));
+    if (roles.length > 1) unattributedDuration += minutes;
+    else if (onRole) durationOnly += minutes;
+  }
+  return {
+    ...coverage,
+    productiveHours: roundHours(Math.max(0, productive)),
+    timedTaskHours: roundHours(timedTask),
+    durationOnlyMinutes: Math.round(durationOnly),
+    unattributedDurationMinutes: Math.round(unattributedDuration),
+  };
+}
+
 /** Coverage totals beside the existing shift gross, break, and net. This reads those figures and does not change them. */
 export function coverageShiftLedger(entries, day) {
   let shiftGross = 0;
