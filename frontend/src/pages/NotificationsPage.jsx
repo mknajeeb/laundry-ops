@@ -12,13 +12,11 @@ import {
   FormControlLabel,
   Paper,
   Stack,
-  Tab,
   Table,
   TableBody,
   TableCell,
   TableHead,
   TableRow,
-  Tabs,
   TextField,
   Typography,
 } from "@mui/material";
@@ -1035,7 +1033,6 @@ function EventsSection() {
 
 export default function NotificationsPage({ user }) {
   const { t } = useI18n();
-  const [tab, setTab] = useState(0);
   const roles = useMemo(
     () => new Set((user?.roles || []).map((role) => String(role).toUpperCase())),
     [user]
@@ -1049,22 +1046,19 @@ export default function NotificationsPage({ user }) {
       <Typography variant="h5" gutterBottom sx={{ fontWeight: 800 }}>
         {t("notifications.title")}
       </Typography>
-      {canAssignNotifications ? <NotificationCenter /> : null}
-      <Accordion sx={{ ...NOTIF_OUTLINE_ACCORDION_SX, mt: 2 }} disableGutters>
-        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-          <Typography sx={{ fontWeight: 700 }}>Advanced</Typography>
-        </AccordionSummary>
-        <AccordionDetails>
-          <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}>
-            <Tab label={t("notifications.tabPrefs")} />
-            {isAdmin && <Tab label={t("notifications.tabGroups")} />}
-            {isAdmin && <Tab label={t("notifications.tabEvents")} />}
-          </Tabs>
-          {tab === 0 && <PrefsSection canTest={canSendOwnPush(user)} />}
-          {isAdmin && tab === 1 && <GroupsSection />}
-          {isAdmin && tab === 2 && <EventsSection />}
-        </AccordionDetails>
-      </Accordion>
+      {canAssignNotifications ? (
+        <NotificationCenter
+          advanced={(
+            <Stack spacing={2}>
+              <PrefsSection canTest={canSendOwnPush(user)} />
+              {isAdmin ? <GroupsSection /> : null}
+              {isAdmin ? <EventsSection /> : null}
+            </Stack>
+          )}
+        />
+      ) : (
+        <PrefsSection canTest={canSendOwnPush(user)} />
+      )}
     </Box>
   );
 }

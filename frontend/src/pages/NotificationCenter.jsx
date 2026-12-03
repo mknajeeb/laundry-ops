@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Accordion,
+  AccordionDetails,
+  AccordionSummary,
   Alert,
   Box,
   Button,
@@ -13,19 +16,24 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import {
   getNotificationCenter,
   getNotificationManagementUsers,
   previewNotificationBroadcast,
+  saveNotificationBroadcastExclusions,
   sendNotificationBroadcast,
 } from "../api";
 import { OPS_MOBILE } from "../opsMobile/tokens";
 import {
+  bulkExclusion,
   clearEmployees,
   employeeId,
   formatDeliveryWhen,
+  pageOf,
   resultLabel,
   selectEmployees,
+  setExclusion,
   toggleEmployee,
 } from "../notificationCenter";
 import NotificationAssignments from "./NotificationAssignments";
@@ -37,7 +45,7 @@ const cardSx = {
   p: 1.5,
 };
 
-const buttonSx = { textTransform: "none", px: 1.5, py: 0.75, fontWeight: 700 };
+const buttonSx = { textTransform: "none", px: 1.5, py: 0.75, fontWeight: 700, borderRadius: `${OPS_MOBILE.radius.button}px` };
 
 function Stat({ label, value, tone }) {
   return (
@@ -55,30 +63,48 @@ function personLine(person) {
   return `${person.employee_name || "Employee"}${account}`;
 }
 
-export default function NotificationCenter() {
+function statusTone(code) {
+  if (code === "ready" || code === "verification_pending") return OPS_MOBILE.success;
+  if (code === "not_registered") return OPS_MOBILE.muted;
+  return "#b45309";
+}
+
+export default function NotificationCenter({ advanced = null }) {
   const [view, setView] = useState("home");
   const [center, setCenter] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState("attention");
-  const [query, setQuery] = useState("");
+  const [readinessQuery, setReadinessQuery] = useState("");
+  const [readinessPage, setReadinessPage] = useState(1);
+  const [openEmployee, setOpenEmployee] = useState(null);
   const [audience, setAudience] = useState("all");
   const [selected, setSelected] = useState([]);
   const [groupId, setGroupId] = useState(null);
   const [directory, setDirectory] = useState([]);
+  const [announceQuery, setAnnounceQuery] = useState("");
   const [title, setTitle] = useState("");
   const [message, setMessage] = useState("");
   const [preview, setPreview] = useState(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [sendNote, setSendNote] = useState("");
+  const [showExcluded, setShowExcluded] = useState(false);
   const [historyQuery, setHistoryQuery] = useState("");
   const [openEvent, setOpenEvent] = useState("");
+  const [excluded, setExcluded] = useState([]);
+  const [audienceQuery, setAudienceQuery] = useState("");
+  const [audienceFilter, setAudienceFilter] = useState("all");
+  const [audienceChecked, setAudienceChecked] = useState([]);
+  const [audiencePage, setAudiencePage] = useState(1);
+  const [savingAudience, setSavingAudience] = useState(false);
+  const [audienceNote, setAudienceNote] = useState("");
 
   const load = useCallback(() => {
     setLoading(true);
-    getNotificationCenter()
+    return getNotificationCenter()
       .then((res) => {
         setCenter(res.data || null);
+        setExcluded((res.data?.excluded_user_ids || []).map(Number));
         setError("");
       })
       .catch((err) => {
@@ -93,31 +119,47 @@ export default function NotificationCenter() {
   useEffect(() => {
     if (view !== "announce" || audience !== "selected") return undefined;
     const handle = setTimeout(() => {
-      getNotificationManagementUsers(query)
+      getNotificationManagementUsers(announceQuery)
         .then((res) => setDirectory(res.data?.users || []))
         .catch(() => setDirectory([]));
     }, 200);
     return () => clearTimeout(handle);
-  }, [audience, query, view]);
+  }, [announceQuery, audience, view]);
 
   const counts = center?.counts || {};
   const employees = center?.employees || [];
+  const assistanceCount = Math.max((counts.employees || 0) - (counts.reachable || 0), 0);
+  const excludedIds = useMemo(() => new Set(excluded.map(Number)), [excluded]);
   const visibleEmployees = employees.filter((person) => {
     const text = `${person.employee_name} ${person.username}`.toLowerCase();
-    if (query && view === "readiness" && !text.includes(query.toLowerCase())) return false;
+    if (readinessQuery && !text.includes(readinessQuery.toLowerCase())) return false;
     if (filter === "ready") return person.reachable;
     if (filter === "attention") return !person.reachable;
     if (filter === "missing") return person.readiness === "not_registered";
     return true;
   });
+  const readinessSlice = pageOf(visibleEmployees, readinessPage, 20);
+  const audienceRows = employees.filter((person) => {
+    const text = `${person.employee_name} ${person.username}`.toLowerCase();
+    if (audienceQuery && !text.includes(audienceQuery.toLowerCase())) return false;
+    if (audienceFilter === "excluded") return excludedIds.has(Number(person.user_id));
+    return true;
+  });
+  const audienceSlice = pageOf(audienceRows, audiencePage, 20);
   const history = useMemo(() => {
     const needle = historyQuery.trim().toLowerCase();
     return (center?.deliveries || []).filter((event) => {
       if (!needle) return true;
       const people = (event.recipients || []).map((row) => row.employee_name).join(" ");
-      return `${event.title} ${event.event_key} ${people}`.toLowerCase().includes(needle);
+      return `${event.title} ${people}`.toLowerCase().includes(needle);
     });
   }, [center, historyQuery]);
+
+  const openAssistance = () => {
+    setFilter("attention");
+    setReadinessPage(1);
+    setView("readiness");
+  };
 
   const review = async () => {
     setSendNote("");
@@ -159,8 +201,22 @@ export default function NotificationCenter() {
     }
   };
 
-  if (loading) return <CircularProgress size={22} />;
-  if (error) return <Alert severity="warning">{error}</Alert>;
+  const saveAudience = async () => {
+    setSavingAudience(true);
+    setAudienceNote("");
+    try {
+      await saveNotificationBroadcastExclusions(excluded);
+      await load();
+      setAudienceNote("Saved.");
+    } catch (err) {
+      setAudienceNote(err?.response?.data?.error || err?.message || "The audience could not be saved.");
+    } finally {
+      setSavingAudience(false);
+    }
+  };
+
+  if (loading && !center) return <CircularProgress size={22} />;
+  if (error && !center) return <Alert severity="warning">{error}</Alert>;
 
   return (
     <Stack spacing={1.5} data-testid="notification-center">
@@ -170,7 +226,6 @@ export default function NotificationCenter() {
           ["announce", "Send Announcement"],
           ["recipients", "Manage Recipients"],
           ["readiness", "Device Readiness"],
-          ["history", "Delivery History"],
         ].map(([id, label]) => (
           <Button
             key={id}
@@ -192,28 +247,34 @@ export default function NotificationCenter() {
             <Stat label="No phone" value={counts.not_registered || 0} />
             <Stat label="Assigned, unreachable" value={(center?.critical_assignees || []).length} tone={OPS_MOBILE.danger} />
           </Box>
-          {counts.verification_pending ? (
-            <Typography variant="body2" color="text.secondary">
-              {counts.verification_pending} registered {counts.verification_pending === 1 ? "phone is" : "phones are"} waiting for a provider check.
+          <Box sx={{ ...cardSx, display: "flex", justifyContent: "space-between", gap: 1, alignItems: "center" }}>
+            <Typography sx={{ fontWeight: 700 }}>
+              {assistanceCount} {assistanceCount === 1 ? "employee needs" : "employees need"} assistance
             </Typography>
-          ) : null}
+            <Button size="small" variant="outlined" sx={buttonSx} onClick={openAssistance}>View</Button>
+          </Box>
           {(center?.critical_assignees || []).length ? (
             <Alert severity="warning">
-              Assigned people without a reachable phone: {(center.critical_assignees || []).map((person) => personLine(person)).join(", ")}
+              Assigned people who cannot receive a push: {(center.critical_assignees || []).map((person) => personLine(person)).join(", ")}
             </Alert>
           ) : null}
           <Box sx={cardSx}>
-            <Typography sx={{ fontWeight: 800, mb: 0.5 }}>Recent deliveries</Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-              Accepted by the provider does not mean the phone displayed it.
-            </Typography>
+            <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", mb: 0.5 }}>
+              <Typography sx={{ fontWeight: 800 }}>Recent deliveries</Typography>
+              <Button size="small" sx={buttonSx} onClick={() => setView("history")}>View</Button>
+            </Stack>
             {(center?.deliveries || []).slice(0, 4).map((event) => (
               <Typography key={`${event.event_key}-${event.when}`} variant="body2" sx={{ py: 0.4 }}>
-                {event.title} · {formatDeliveryWhen(event.when)} · {event.accepted || 0} accepted · {event.unavailable || 0} unavailable · {event.failed || 0} failed
+                {event.title} · {formatDeliveryWhen(event.when)} · {event.accepted || 0} reached the provider · {event.unavailable || 0} had no phone
               </Typography>
             ))}
-            {(center?.deliveries || []).length === 0 ? <Typography variant="body2">No recent push deliveries.</Typography> : null}
+            {(center?.deliveries || []).length === 0 ? <Typography variant="body2">No recent deliveries.</Typography> : null}
           </Box>
+          {advanced ? (
+            <Button size="small" sx={{ ...buttonSx, alignSelf: "flex-start" }} onClick={() => setView("advanced")}>
+              Advanced
+            </Button>
+          ) : null}
         </Stack>
       ) : null}
 
@@ -221,11 +282,11 @@ export default function NotificationCenter() {
         <Stack spacing={1.5} sx={cardSx}>
           <Typography sx={{ fontWeight: 800 }}>Send announcement</Typography>
           <Typography variant="body2" color="text.secondary">
-            Push only. Sending is turned off until a separate approval. A registered phone does not receive this unless the person is in the audience.
+            Push only. Sending stays off until a separate approval.
           </Typography>
           <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
             {[
-              ["all", "All active employees"],
+              ["all", "All Employees"],
               ["selected", "Selected employees"],
               ["group", "Saved group"],
             ].map(([id, label]) => (
@@ -234,24 +295,37 @@ export default function NotificationCenter() {
               </Button>
             ))}
           </Stack>
+          {audience === "all" ? (
+            <Stack direction="row" spacing={1} sx={{ alignItems: "center", justifyContent: "space-between" }}>
+              <Typography variant="body2">{center?.excluded_count || 0} accounts are excluded from All Employees.</Typography>
+              <Button size="small" sx={buttonSx} onClick={() => setView("audience")}>Manage audience</Button>
+            </Stack>
+          ) : null}
           {audience === "selected" ? (
             <Stack spacing={1}>
-              <TextField size="small" label="Search employees" value={query} onChange={(event) => setQuery(event.target.value)} />
-              <Stack direction="row" spacing={1}>
+              <TextField size="small" label="Search employees" value={announceQuery} onChange={(event) => setAnnounceQuery(event.target.value)} />
+              <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap", alignItems: "center" }}>
                 <Button size="small" sx={buttonSx} onClick={() => setSelected(selectEmployees(directory))}>Select all</Button>
                 <Button size="small" sx={buttonSx} onClick={() => setSelected(clearEmployees())}>Clear</Button>
-                <Typography variant="body2" sx={{ alignSelf: "center" }}>{selected.length} selected</Typography>
+                <Typography variant="body2">{selected.length} selected</Typography>
               </Stack>
-              {directory.map((person) => (
-                <Stack key={person.id} direction="row" spacing={1} sx={{ alignItems: "center" }}>
-                  <Checkbox
-                    size="small"
-                    checked={selected.includes(employeeId(person))}
-                    onChange={() => setSelected((current) => toggleEmployee(current, person.id))}
-                  />
-                  <Typography variant="body2">{person.employee_name || person.display_name || person.username} · {person.username}</Typography>
-                </Stack>
-              ))}
+              {directory.map((person) => {
+                const id = employeeId(person);
+                const heldOut = (center?.excluded_user_ids || []).map(Number).includes(id);
+                return (
+                  <Stack key={person.id} direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                    <Checkbox
+                      size="small"
+                      checked={selected.includes(id)}
+                      onChange={() => setSelected((current) => toggleEmployee(current, person.id))}
+                    />
+                    <Typography variant="body2">
+                      {person.employee_name || person.display_name || person.username} · {person.username}
+                      {heldOut ? " · excluded from All Employees" : ""}
+                    </Typography>
+                  </Stack>
+                );
+              })}
             </Stack>
           ) : null}
           {audience === "group" ? (
@@ -272,70 +346,169 @@ export default function NotificationCenter() {
             <Typography variant="body2" color="text.secondary">Channel: Push</Typography>
           </Box>
           {sendNote ? <Alert severity="info">{sendNote}</Alert> : null}
-          <Button variant="contained" sx={{ ...buttonSx, alignSelf: "flex-start" }} disabled={!title.trim() || !message.trim()} onClick={review}>
+          <Button variant="contained" sx={{ ...buttonSx, alignSelf: "flex-start", bgcolor: OPS_MOBILE.navy }} disabled={!title.trim() || !message.trim()} onClick={review}>
             Review and confirm
           </Button>
           <Dialog open={confirmOpen} onClose={() => setConfirmOpen(false)} fullWidth>
             <DialogTitle>Send this announcement?</DialogTitle>
             <DialogContent>
-              <Typography variant="body2" sx={{ mb: 1 }}>
-                {preview?.recipient_count || 0} people selected. {preview?.reachable_count || 0} can receive a push. {preview?.unreachable_count || 0} cannot.
-              </Typography>
-              <Typography variant="body2" color="text.secondary">
-                {(preview?.unreachable || []).map((person) => person.employee_name).join(", ") || "Everyone selected has a reachable phone."}
-              </Typography>
+              <Stack spacing={0.6}>
+                <Typography variant="body2">Employees in the organization: {preview?.organization_employee_count || 0}</Typography>
+                <Typography variant="body2">Permanently excluded: {preview?.excluded_count || 0}</Typography>
+                <Typography variant="body2">Selected audience: {preview?.recipient_count || 0}</Typography>
+                <Typography variant="body2">Can receive a push: {preview?.reachable_count || 0}</Typography>
+                <Typography variant="body2">No reachable phone: {preview?.unreachable_count || 0}</Typography>
+                {(preview?.override_count || 0) > 0 ? (
+                  <Alert severity="warning">
+                    Explicitly included despite All Employees exclusion: {(preview.overrides || []).map(personLine).join(", ")}
+                  </Alert>
+                ) : null}
+                <Button size="small" sx={{ ...buttonSx, alignSelf: "flex-start" }} onClick={() => setShowExcluded((open) => !open)}>
+                  {showExcluded ? "Hide excluded accounts" : "Excluded accounts"}
+                </Button>
+                {showExcluded ? (
+                  <Typography variant="body2" color="text.secondary">
+                    {(preview?.excluded || []).map(personLine).join(", ") || "No accounts are excluded."}
+                  </Typography>
+                ) : null}
+                {preview?.audience === "selected" ? (
+                  <Typography variant="body2">
+                    Included: {(preview.included || []).map(personLine).join(", ") || "Nobody"}
+                  </Typography>
+                ) : null}
+              </Stack>
             </DialogContent>
             <DialogActions>
               <Button onClick={() => setConfirmOpen(false)} sx={buttonSx}>Cancel</Button>
-              <Button variant="contained" onClick={confirmSend} sx={buttonSx}>Confirm send</Button>
+              <Button variant="contained" onClick={confirmSend} sx={{ ...buttonSx, bgcolor: OPS_MOBILE.navy }}>Confirm send</Button>
             </DialogActions>
           </Dialog>
         </Stack>
       ) : null}
 
-      {view === "recipients" ? <NotificationAssignments /> : null}
+      {view === "audience" ? (
+        <Stack spacing={1.5} sx={cardSx}>
+          <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center" }}>
+            <Typography sx={{ fontWeight: 800 }}>All Employees audience</Typography>
+            <Typography variant="body2">{excluded.length} excluded</Typography>
+          </Stack>
+          <Typography variant="body2" color="text.secondary">
+            Exclusions apply only to All Employees announcements. Issues assignments stay as they are.
+          </Typography>
+          <TextField size="small" label="Search employees" value={audienceQuery} onChange={(event) => { setAudienceQuery(event.target.value); setAudiencePage(1); }} />
+          <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
+            <Button size="small" variant={audienceFilter === "all" ? "contained" : "outlined"} sx={buttonSx} onClick={() => { setAudienceFilter("all"); setAudiencePage(1); }}>All</Button>
+            <Button size="small" variant={audienceFilter === "excluded" ? "contained" : "outlined"} sx={buttonSx} onClick={() => { setAudienceFilter("excluded"); setAudiencePage(1); }}>Excluded</Button>
+            <Button size="small" sx={buttonSx} onClick={() => setExcluded((current) => bulkExclusion(current, audienceChecked, true))}>Bulk exclude</Button>
+            <Button size="small" sx={buttonSx} onClick={() => setExcluded((current) => bulkExclusion(current, audienceChecked, false))}>Bulk include</Button>
+          </Stack>
+          {audienceSlice.rows.map((person) => {
+            const heldOut = excludedIds.has(Number(person.user_id));
+            return (
+              <Stack key={person.user_id} direction="row" spacing={1} sx={{ alignItems: "center", justifyContent: "space-between" }}>
+                <Stack direction="row" spacing={1} sx={{ alignItems: "center", minWidth: 0 }}>
+                  <Checkbox
+                    size="small"
+                    checked={audienceChecked.includes(person.user_id)}
+                    onChange={() => setAudienceChecked((current) => toggleEmployee(current, person.user_id))}
+                  />
+                  <Box sx={{ minWidth: 0 }}>
+                    <Typography sx={{ fontWeight: 700 }} noWrap>{person.employee_name}</Typography>
+                    <Typography variant="body2" color="text.secondary" noWrap>{person.username}</Typography>
+                  </Box>
+                </Stack>
+                <Button
+                  size="small"
+                  variant={heldOut ? "contained" : "outlined"}
+                  sx={buttonSx}
+                  onClick={() => setExcluded((current) => setExclusion(current, person.user_id, !heldOut))}
+                >
+                  {heldOut ? "Excluded" : "Included"}
+                </Button>
+              </Stack>
+            );
+          })}
+          <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+            <Button size="small" sx={buttonSx} disabled={audienceSlice.page <= 1} onClick={() => setAudiencePage((page) => page - 1)}>Previous</Button>
+            <Typography variant="body2">{audienceSlice.page} / {audienceSlice.pages}</Typography>
+            <Button size="small" sx={buttonSx} disabled={audienceSlice.page >= audienceSlice.pages} onClick={() => setAudiencePage((page) => page + 1)}>Next</Button>
+          </Stack>
+          {audienceNote ? <Alert severity="info">{audienceNote}</Alert> : null}
+          <Button variant="contained" sx={{ ...buttonSx, alignSelf: "flex-start", bgcolor: OPS_MOBILE.navy }} disabled={savingAudience} onClick={saveAudience}>
+            {savingAudience ? "Saving…" : "Save"}
+          </Button>
+        </Stack>
+      ) : null}
+
+      {view === "recipients" ? <NotificationAssignments embedded /> : null}
 
       {view === "readiness" ? (
         <Stack spacing={1.5}>
-          <TextField size="small" label="Search employees" value={query} onChange={(event) => setQuery(event.target.value)} />
+          <TextField size="small" label="Search employees" value={readinessQuery} onChange={(event) => { setReadinessQuery(event.target.value); setReadinessPage(1); }} />
           <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
             {[
               ["attention", "Needs assistance"],
               ["missing", "Not registered"],
               ["ready", "Ready"],
-              ["all", "All employees"],
+              ["all", "All"],
             ].map(([id, label]) => (
-              <Button key={id} size="small" variant={filter === id ? "contained" : "outlined"} sx={buttonSx} onClick={() => setFilter(id)}>
+              <Button key={id} size="small" variant={filter === id ? "contained" : "outlined"} sx={buttonSx} onClick={() => { setFilter(id); setReadinessPage(1); }}>
                 {label}
               </Button>
             ))}
           </Stack>
-          <Box sx={cardSx}>
-            <Typography sx={{ fontWeight: 800, mb: 0.5 }}>Onboarding</Typography>
-            {(center?.checklist || []).map((step) => (
-              <Typography key={step} variant="body2" color="text.secondary">{step}</Typography>
-            ))}
-          </Box>
-          {visibleEmployees.map((person) => (
-            <Box key={person.user_id} sx={{ ...cardSx, py: 1 }}>
-              <Typography sx={{ fontWeight: 700 }}>{personLine(person)}</Typography>
-              <Typography variant="body2">
-                {person.readiness_label} · {person.device_count} {person.device_count === 1 ? "phone" : "phones"}
-                {person.platforms?.length ? ` · ${person.platforms.join(", ")}` : ""}
-                {person.last_registration ? ` · ${person.last_registration}` : ""}
-              </Typography>
-              <Typography variant="body2" color="text.secondary">{person.action}</Typography>
+          <Accordion disableGutters>
+            <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+              <Typography sx={{ fontWeight: 700 }}>How an employee registers a phone</Typography>
+            </AccordionSummary>
+            <AccordionDetails>
+              {(center?.checklist || []).map((step) => (
+                <Typography key={step} variant="body2" color="text.secondary">{step}</Typography>
+              ))}
+            </AccordionDetails>
+          </Accordion>
+          <Box sx={{ ...cardSx, p: 0, overflow: "hidden" }}>
+            <Box sx={{ display: { xs: "none", md: "grid" }, gridTemplateColumns: "1.4fr 1fr 1.1fr 0.6fr 1fr auto", gap: 1, px: 1.5, py: 1, bgcolor: OPS_MOBILE.mist }}>
+              {["Employee", "Username", "Status", "Phones", "Last registration", ""].map((label) => (
+                <Typography key={label} variant="body2" sx={{ fontWeight: 700 }}>{label}</Typography>
+              ))}
             </Box>
-          ))}
-          {visibleEmployees.length === 0 ? <Typography variant="body2">No employees in this view.</Typography> : null}
+            {readinessSlice.rows.map((person) => (
+              <Box key={person.user_id} sx={{ px: 1.5, py: 1, borderTop: `1px solid ${OPS_MOBILE.border}` }}>
+                <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr auto", md: "1.4fr 1fr 1.1fr 0.6fr 1fr auto" }, gap: 1, alignItems: "center" }}>
+                  <Typography sx={{ fontWeight: 700 }}>{person.employee_name}</Typography>
+                  <Typography variant="body2" sx={{ display: { xs: "none", md: "block" } }}>{person.username}</Typography>
+                  <Typography variant="body2" sx={{ color: statusTone(person.readiness), fontWeight: 700 }}>{person.readiness_label}</Typography>
+                  <Typography variant="body2" sx={{ display: { xs: "none", md: "block" } }}>{person.device_count}</Typography>
+                  <Typography variant="body2" sx={{ display: { xs: "none", md: "block" } }}>{person.last_registration ? formatDeliveryWhen(person.last_registration) : "—"}</Typography>
+                  <Button size="small" sx={buttonSx} onClick={() => setOpenEmployee(openEmployee === person.user_id ? null : person.user_id)}>
+                    {openEmployee === person.user_id ? "Hide" : "View details"}
+                  </Button>
+                </Box>
+                <Typography variant="body2" color="text.secondary" sx={{ display: { md: "none" } }}>{person.username}</Typography>
+                {openEmployee === person.user_id ? (
+                  <Box sx={{ mt: 0.75 }}>
+                    <Typography variant="body2">{person.device_count} {person.device_count === 1 ? "phone" : "phones"}{person.platforms?.length ? ` · ${person.platforms.join(", ")}` : ""}</Typography>
+                    <Typography variant="body2" color="text.secondary">{person.action}</Typography>
+                  </Box>
+                ) : null}
+              </Box>
+            ))}
+            {readinessSlice.rows.length === 0 ? <Typography variant="body2" sx={{ p: 1.5 }}>No employees in this view.</Typography> : null}
+          </Box>
+          <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+            <Button size="small" sx={buttonSx} disabled={readinessSlice.page <= 1} onClick={() => setReadinessPage((page) => page - 1)}>Previous</Button>
+            <Typography variant="body2">{readinessSlice.page} / {readinessSlice.pages}</Typography>
+            <Button size="small" sx={buttonSx} disabled={readinessSlice.page >= readinessSlice.pages} onClick={() => setReadinessPage((page) => page + 1)}>Next</Button>
+          </Stack>
         </Stack>
       ) : null}
 
       {view === "history" ? (
         <Stack spacing={1}>
-          <TextField size="small" label="Filter by event, person, or result" value={historyQuery} onChange={(event) => setHistoryQuery(event.target.value)} />
+          <TextField size="small" label="Filter by event or person" value={historyQuery} onChange={(event) => setHistoryQuery(event.target.value)} />
           <Typography variant="body2" color="text.secondary">
-            Accepted by the provider is not a confirmed delivery. This app does not record an acknowledgment.
+            A provider acceptance is not a confirmed display. This app does not record an acknowledgment.
           </Typography>
           {history.map((event, index) => {
             const key = `${event.event_key}-${event.when}-${index}`;
@@ -347,7 +520,7 @@ export default function NotificationCenter() {
                   <span>{formatDeliveryWhen(event.when)}</span>
                 </Button>
                 <Typography variant="body2">
-                  Sent to {event.recipient_count} assigned {event.recipient_count === 1 ? "employee" : "employees"} · {event.accepted || 0} accepted · {event.unavailable || 0} unavailable · {event.failed || 0} failed
+                  {event.recipient_count} {event.recipient_count === 1 ? "recipient" : "recipients"} · {event.accepted || 0} reached the provider · {event.unavailable || 0} had no phone · {event.failed || 0} failed
                 </Typography>
                 {open ? (event.recipients || []).map((person, personIndex) => (
                   <Typography key={`${person.user_id}-${personIndex}`} variant="body2" color="text.secondary">
@@ -360,6 +533,8 @@ export default function NotificationCenter() {
           {history.length === 0 ? <Typography variant="body2">No matching deliveries.</Typography> : null}
         </Stack>
       ) : null}
+
+      {view === "advanced" ? advanced : null}
     </Stack>
   );
 }

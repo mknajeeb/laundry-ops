@@ -214,6 +214,8 @@ export const allowNotificationDeviceReconnect = (registrationId) =>
   axios.post(`${API_BASE}/auth/notifications/management/devices/${registrationId}/allow-reconnect`, {});
 export const getNotificationCenter = () =>
   axios.get(`${API_BASE}/auth/notifications/center`);
+export const saveNotificationBroadcastExclusions = (userIds) =>
+  axios.put(`${API_BASE}/auth/notifications/center/exclusions`, { user_ids: userIds });
 export const previewNotificationBroadcast = (body) =>
   axios.post(`${API_BASE}/auth/notifications/center/broadcast/preview`, body);
 export const sendNotificationBroadcast = (body) =>

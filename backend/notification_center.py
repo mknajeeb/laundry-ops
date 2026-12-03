@@ -13,6 +13,7 @@ from backend.push_devices import classify_registration
 
 DISPATCH_ENABLED = False
 SUPPORTED_CHANNELS = ("push",)
+EXCLUSION_TABLE = "notification_broadcast_exclusions"
 
 READINESS_ORDER = (
     "ready",
@@ -272,6 +273,82 @@ def usable_groups(groups: list[dict], employees: list[dict], organization_id: in
     return visible
 
 
+def normalize_exclusion_ids(active_ids, requested_ids) -> list[int]:
+    """Keep only active accounts in this organization. Other ids are ignored."""
+    active = {int(uid) for uid in active_ids}
+    chosen = []
+    seen = set()
+    for raw in requested_ids or []:
+        try:
+            uid = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if uid not in active or uid in seen:
+            continue
+        seen.add(uid)
+        chosen.append(uid)
+    return chosen
+
+
+def all_employee_ids(active_ids, excluded_ids) -> list[int]:
+    """All Employees is every active account minus saved exclusions."""
+    excluded = {int(uid) for uid in excluded_ids or []}
+    return [int(uid) for uid in active_ids if int(uid) not in excluded]
+
+
+def ensure_broadcast_exclusion_table(cursor) -> None:
+    from backend.ta_helpers import table_exists
+
+    if cursor is None or table_exists(cursor, EXCLUSION_TABLE):
+        return
+    cursor.execute(
+        f"""
+        CREATE TABLE IF NOT EXISTS {EXCLUSION_TABLE} (
+          organization_id INT NOT NULL,
+          user_id INT NOT NULL,
+          excluded_by_user_id INT NULL,
+          updated_at DATETIME NOT NULL,
+          PRIMARY KEY (organization_id, user_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        """
+    )
+
+
+def list_broadcast_exclusion_ids(cursor, organization_id: int) -> list[int]:
+    from backend.ta_helpers import table_exists
+
+    if cursor is None or not table_exists(cursor, EXCLUSION_TABLE):
+        return []
+    cursor.execute(
+        f"SELECT user_id FROM {EXCLUSION_TABLE} WHERE organization_id=%s ORDER BY user_id",
+        (int(organization_id),),
+    )
+    return [int(row["user_id"]) for row in cursor.fetchall() or []]
+
+
+def save_broadcast_exclusions(cursor, organization_id: int, requested_ids, actor_user_id: int, active_ids) -> list[int]:
+    """Replace this organization's All Employees exclusions. Does not touch assignments or devices."""
+    from backend.payroll_identity import eastern_now_naive
+
+    ensure_broadcast_exclusion_table(cursor)
+    chosen = normalize_exclusion_ids(active_ids, requested_ids)
+    cursor.execute(
+        f"DELETE FROM {EXCLUSION_TABLE} WHERE organization_id=%s",
+        (int(organization_id),),
+    )
+    stamp = eastern_now_naive().strftime("%Y-%m-%d %H:%M:%S")
+    for uid in chosen:
+        cursor.execute(
+            f"""
+            INSERT INTO {EXCLUSION_TABLE}
+              (organization_id, user_id, excluded_by_user_id, updated_at)
+            VALUES (%s, %s, %s, %s)
+            """,
+            (int(organization_id), uid, int(actor_user_id), stamp),
+        )
+    return chosen
+
+
 def broadcast_key(organization_id: int, actor_user_id: int, title: str, message: str, user_ids: list[int]) -> str:
     raw = "|".join(
         [
@@ -297,13 +374,15 @@ def plan_broadcast(
     actor_user_id: int,
     title: str,
     message: str,
+    excluded_ids: list[int] | None = None,
 ) -> dict[str, Any]:
     """Who would be notified. Does not send and does not include mere device owners."""
     active = _active_in_org(employees, organization_id)
     by_id = {int(employee["id"]): employee for employee in active}
+    excluded = set(normalize_exclusion_ids(by_id, excluded_ids))
     mode = str(audience or "")
     if mode == "all":
-        chosen_ids = list(by_id)
+        chosen_ids = all_employee_ids(by_id, excluded)
     elif mode == "selected":
         chosen_ids = [int(uid) for uid in (selected_ids or []) if int(uid) in by_id]
     elif mode == "group":
@@ -314,7 +393,9 @@ def plan_broadcast(
     else:
         return {"ok": False, "error": "unknown_audience", "dispatch_enabled": False}
     unique_ids = sorted(set(chosen_ids))
-    roster = {row["user_id"]: row for row in readiness_roster([by_id[uid] for uid in unique_ids], devices)}
+    explicit = [] if mode == "all" else [uid for uid in unique_ids if uid in excluded]
+    full_roster = {row["user_id"]: row for row in readiness_roster(active, devices)}
+    roster = {uid: full_roster[uid] for uid in unique_ids}
     reachable = []
     unreachable = []
     targets = []
@@ -344,6 +425,15 @@ def plan_broadcast(
                 targets.append({"user_id": uid})
         else:
             unreachable.append(person)
+
+    def brief(uid: int) -> dict:
+        entry = full_roster[uid]
+        return {
+            "user_id": uid,
+            "employee_name": entry["employee_name"],
+            "username": entry["username"],
+        }
+
     return {
         "ok": True,
         "dispatch_enabled": DISPATCH_ENABLED,
@@ -352,7 +442,13 @@ def plan_broadcast(
         "audience": mode,
         "title": " ".join(str(title or "").split()),
         "message": " ".join(str(message or "").split()),
+        "organization_employee_count": len(by_id),
+        "excluded_count": len(excluded),
+        "excluded": [brief(uid) for uid in sorted(excluded)],
         "recipient_count": len(unique_ids),
+        "included": [brief(uid) for uid in unique_ids],
+        "override_count": len(explicit),
+        "overrides": [brief(uid) for uid in explicit],
         "reachable_count": len(reachable),
         "unreachable_count": len(unreachable),
         "target_count": len(targets),
@@ -396,6 +492,11 @@ def load_center(cursor, organization_id: int) -> dict[str, Any]:
     if table_exists(cursor, "push_device_registrations"):
         devices = CursorDeviceStore(cursor).list_for_organization(organization_id)
     roster = readiness_roster(employees, devices)
+    excluded_ids = [
+        uid for uid in list_broadcast_exclusion_ids(cursor, organization_id)
+        if any(row["user_id"] == uid for row in roster)
+    ]
+    by_roster = {row["user_id"]: row for row in roster}
     assignees = assigned_push_recipients(cursor, organization_id) if table_exists(cursor, "push_device_registrations") else []
     labels = {row["event_key"]: row["label"] for row in (*MANAGEMENT_CATEGORIES, *AUTOMATIC_NOTIFICATIONS)}
     deliveries = []
@@ -446,6 +547,16 @@ def load_center(cursor, organization_id: int) -> dict[str, Any]:
         "channels": list(SUPPORTED_CHANNELS),
         "persistent_device_routing_active": persistent_routing_is_active(cursor, organization_id),
         "counts": roster_counts(roster),
+        "excluded_count": len(excluded_ids),
+        "excluded_user_ids": excluded_ids,
+        "excluded_accounts": [
+            {
+                "user_id": uid,
+                "employee_name": by_roster[uid]["employee_name"],
+                "username": by_roster[uid]["username"],
+            }
+            for uid in excluded_ids
+        ],
         "employees": roster,
         "critical_assignees": critical_assignees(assignees, roster),
         "groups": usable_groups(groups, employees, organization_id),

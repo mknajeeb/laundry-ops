@@ -217,7 +217,7 @@ function activeRecipientCount(category) {
   return (category.recipients || []).filter((person) => person.active !== false).length;
 }
 
-export default function NotificationAssignments() {
+export default function NotificationAssignments({ embedded = false }) {
   const [data, setData] = useState(null);
   const [filter, setFilter] = useState("");
   const [error, setError] = useState("");
@@ -226,6 +226,7 @@ export default function NotificationAssignments() {
   const [routingError, setRoutingError] = useState("");
   const [routingBusy, setRoutingBusy] = useState(false);
   const [deviceReport, setDeviceReport] = useState(null);
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
 
   const load = useCallback(async () => {
     const res = await getNotificationManagement();
@@ -306,8 +307,8 @@ export default function NotificationAssignments() {
     }
   };
 
-  return (
-    <Stack spacing={2}>
+  const routingPanel = (
+    <>
       <Box
         sx={{
           border: 1,
@@ -407,6 +408,27 @@ export default function NotificationAssignments() {
           </Button>
         </DialogActions>
       </Dialog>
+    </>
+  );
+
+  return (
+    <Stack spacing={2}>
+      {embedded ? (
+        <Accordion disableGutters expanded={diagnosticsOpen} onChange={(_, open) => setDiagnosticsOpen(open)}>
+          <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+            <Typography sx={{ fontWeight: 700 }}>View details</Typography>
+          </AccordionSummary>
+          <AccordionDetails>
+            {routingPanel}
+            {diagnosticsOpen ? <RegisteredDevices /> : null}
+          </AccordionDetails>
+        </Accordion>
+      ) : (
+        <>
+          {routingPanel}
+          <RegisteredDevices />
+        </>
+      )}
       <Typography sx={{ fontWeight: 700 }}>Notification assignments</Typography>
       <Typography variant="body2" color="text.secondary">
         These are the people management selected. A registered phone does not add someone to a category.

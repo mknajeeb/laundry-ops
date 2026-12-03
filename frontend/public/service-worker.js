@@ -1,5 +1,5 @@
 // Bump when fetch strategy changes so clients pick up new worker.
-const CACHE_NAME = "laundry-ops-shell-v13-pin-menu";
+const CACHE_NAME = "laundry-ops-shell-v14-notification-center";
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -93,7 +93,7 @@ self.addEventListener("fetch", (event) => {
   }
 
   // Live operational APIs must never be served from cache.
-  if (url.pathname.startsWith("/rinse/") || url.pathname.startsWith("/api/")) {
+  if (url.pathname.startsWith("/rinse/") || url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/")) {
     event.respondWith(fetch(request));
     return;
   }

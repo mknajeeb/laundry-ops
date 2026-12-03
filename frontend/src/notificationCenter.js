@@ -18,6 +18,27 @@ export function clearEmployees() {
   return [];
 }
 
+export function pageOf(rows, page, size = 20) {
+  const list = Array.isArray(rows) ? rows : [];
+  const perPage = Math.max(1, Number(size) || 20);
+  const pages = Math.max(1, Math.ceil(list.length / perPage));
+  const current = Math.min(Math.max(1, Number(page) || 1), pages);
+  const start = (current - 1) * perPage;
+  return { page: current, pages, rows: list.slice(start, start + perPage) };
+}
+
+export function setExclusion(excluded, id, exclude) {
+  const key = Number(id);
+  const current = new Set((excluded || []).map(Number).filter((row) => Number.isFinite(row)));
+  if (exclude) current.add(key);
+  else current.delete(key);
+  return [...current];
+}
+
+export function bulkExclusion(excluded, ids, exclude) {
+  return (ids || []).reduce((current, id) => setExclusion(current, id, exclude), excluded || []);
+}
+
 export function formatDeliveryWhen(value) {
   const text = String(value || "");
   const match = text.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);

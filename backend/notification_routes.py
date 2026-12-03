@@ -836,7 +836,9 @@ def register_notification_routes(app):
             oid, oerr, ost = _notification_org_id(me)
             if oerr is not None:
                 return oerr, ost
-            return jsonify(load_center(cursor, oid))
+            response = jsonify(load_center(cursor, oid))
+            response.headers["Cache-Control"] = "no-store"
+            return response
         except Exception as e:
             return jsonify({"error": str(e)}), 500
         finally:
@@ -846,7 +848,7 @@ def register_notification_routes(app):
     @app.route("/auth/notifications/center/broadcast/preview", methods=["POST"])
     def notif_center_broadcast_preview():
         from backend.app import get_db, require_admin
-        from backend.notification_center import load_center, plan_broadcast
+        from backend.notification_center import list_broadcast_exclusion_ids, load_center, plan_broadcast
 
         conn = get_db()
         cursor = conn.cursor(dictionary=True)
@@ -883,10 +885,46 @@ def register_notification_routes(app):
                 actor_user_id=int(me["user_id"]),
                 title=str(body.get("title") or ""),
                 message=str(body.get("message") or ""),
+                excluded_ids=list_broadcast_exclusion_ids(cursor, oid),
             )
             status = 200 if plan.get("ok") else 400
-            return jsonify(plan), status
+            response = jsonify(plan)
+            response.headers["Cache-Control"] = "no-store"
+            return response, status
         except Exception as e:
+            return jsonify({"error": str(e)}), 500
+        finally:
+            cursor.close()
+            conn.close()
+
+    @app.route("/auth/notifications/center/exclusions", methods=["PUT"])
+    def notif_center_exclusions():
+        from backend.app import get_db, require_admin
+        from backend.notification_assignments import search_active_users
+        from backend.notification_center import save_broadcast_exclusions
+
+        conn = get_db()
+        cursor = conn.cursor(dictionary=True)
+        try:
+            me, err, st = require_admin(cursor)
+            if err is not None:
+                return err, st
+            oid, oerr, ost = _notification_org_id(me)
+            if oerr is not None:
+                return oerr, ost
+            body = request.json or {}
+            active_ids = [int(row["id"]) for row in search_active_users(cursor, oid, "")]
+            saved = save_broadcast_exclusions(
+                cursor,
+                oid,
+                body.get("user_ids") or [],
+                int(me["user_id"]),
+                active_ids,
+            )
+            conn.commit()
+            return jsonify({"ok": True, "excluded_user_ids": saved, "excluded_count": len(saved)})
+        except Exception as e:
+            conn.rollback()
             return jsonify({"error": str(e)}), 500
         finally:
             cursor.close()
