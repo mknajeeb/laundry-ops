@@ -4,12 +4,14 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   awaitSubscriptionId,
+  browserNotificationPermission,
   describePushReadiness,
   phoneRegistrationState,
   pinPushAssociation,
   compactPushStatus,
   registrationAttemptPlan,
   registrationSummary,
+  subscriptionIsReady,
 } from "./onesignalUser";
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -148,6 +150,50 @@ describe("PIN Lock keeps the notification association", () => {
       listen: () => () => {},
     });
     expect(result.subscriptionId).toBe("sub-1");
+  });
+
+  it("waits for opt-in when the subscription id is already present", async () => {
+    let reads = 0;
+    let clock = 0;
+    const result = await awaitSubscriptionId({
+      read: () => ({
+        subscriptionId: "sub-1",
+        localOptedIn: reads++ >= 2,
+        sync: { opted_in: reads > 2 },
+      }),
+      timeoutMs: 5000,
+      intervalMs: 400,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+      now: () => clock,
+      listen: () => () => {},
+      until: (value) => subscriptionIsReady(value, { requireOptIn: true }),
+    });
+    expect(result.localOptedIn).toBe(true);
+  });
+
+  it("keeps a granted browser permission when OneSignal reports opted out", () => {
+    expect(browserNotificationPermission({
+      browserPermission: "granted",
+      nativePermission: "default",
+      sdkPermission: false,
+    })).toBe("granted");
+    expect(browserNotificationPermission({
+      browserPermission: "default",
+      nativePermission: "granted",
+      sdkPermission: false,
+    })).toBe("granted");
+    expect(browserNotificationPermission({
+      browserPermission: "denied",
+      sdkPermission: false,
+    })).toBe("denied");
+    expect(browserNotificationPermission({
+      sdkPermission: false,
+    })).toBe("default");
+    const source = src("onesignalUser.js");
+    expect(source).toContain("sub.optIn()");
+    expect(source).not.toContain("const optIn = OneSignal.User?.PushSubscription?.optIn");
   });
 
   it("keeps a matching OneSignal identity as unfinished until the server is called", () => {

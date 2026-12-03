@@ -137,5 +137,24 @@
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
+    <script>
+      (function () {
+        var current = document.querySelector('script[src*="/assets/index-"]');
+        var src = current ? current.getAttribute("src") || "" : "";
+        if (!src || !window.fetch) return;
+        var stamp = "vw-bundle-reload";
+        fetch("/index.html?vw=" + Date.now(), { cache: "no-store" })
+          .then(function (response) { return response.text(); })
+          .then(function (html) {
+            var match = String(html || "").match(/\/assets\/index-[^"']+\.js/);
+            if (!match || src.indexOf(match[0]) !== -1) return;
+            if (sessionStorage.getItem(stamp) === match[0]) return;
+            sessionStorage.setItem(stamp, match[0]);
+            var join = location.search ? "&" : "?";
+            location.replace(location.pathname + location.search + join + "vwbuild=" + Date.now() + location.hash);
+          })
+          .catch(function () {});
+      })();
+    </script>
   </body>
 </html>

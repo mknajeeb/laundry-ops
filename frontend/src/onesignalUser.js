@@ -174,6 +174,21 @@ export function registrationAttemptPlan(status) {
   return "retry";
 }
 
+/** A granted browser permission wins. OneSignal's boolean is not a denial. */
+export function browserNotificationPermission({ browserPermission, nativePermission, sdkPermission } = {}) {
+  const values = [browserPermission, nativePermission];
+  if (values.includes("granted") || sdkPermission === true) return "granted";
+  if (values.includes("denied")) return "denied";
+  if (values.includes("default")) return "default";
+  return "default";
+}
+
+export function subscriptionIsReady(snapshot, { requireOptIn = false } = {}) {
+  if (!snapshot?.subscriptionId) return false;
+  if (!requireOptIn) return true;
+  return snapshot.localOptedIn === true || snapshot.sync?.opted_in === true;
+}
+
 export async function awaitSubscriptionId({
   read,
   timeoutMs = 12000,
@@ -181,9 +196,11 @@ export async function awaitSubscriptionId({
   listen,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now = () => Date.now(),
+  until,
 }) {
+  const accept = typeof until === "function" ? until : (value) => Boolean(value?.subscriptionId);
   const initial = read();
-  if (initial?.subscriptionId) return initial;
+  if (accept(initial)) return initial;
   let settled = false;
   let stop = () => {};
   let resolvePromise = () => {};
@@ -201,14 +218,14 @@ export async function awaitSubscriptionId({
   });
   if (typeof listen === "function") {
     stop = listen((next) => {
-      if (next?.subscriptionId) resolvePromise(next);
+      if (accept(next)) resolvePromise(next);
     }) || (() => {});
   }
   const started = now();
   while (!settled && now() - started < timeoutMs) {
     await sleep(intervalMs);
     const next = read();
-    if (next?.subscriptionId) {
+    if (accept(next)) {
       resolvePromise(next);
       return done;
     }
@@ -233,11 +250,12 @@ export function registrationFromServer(body, local) {
 }
 
 function readPermission(OneSignal) {
-  const native = OneSignal?.Notifications?.permissionNative;
-  if (native === "granted" || native === "denied" || native === "default") return native;
-  if (OneSignal?.Notifications?.permission === true) return "granted";
-  if (OneSignal?.Notifications?.permission === false) return "denied";
-  return "default";
+  const browser = typeof Notification !== "undefined" ? Notification.permission : "";
+  return browserNotificationPermission({
+    browserPermission: browser,
+    nativePermission: OneSignal?.Notifications?.permissionNative,
+    sdkPermission: OneSignal?.Notifications?.permission,
+  });
 }
 
 function readSdkRegistration(OneSignal, externalId) {
@@ -281,21 +299,34 @@ async function preparePushIdentity(OneSignal, externalId, { requestPermission = 
     return { status: "failed", reason: "login_failed", linked: false, notificationsOn: false, sync: null };
   }
   const current = readSdkRegistration(OneSignal, externalId);
-  if (requestPermission && (!current.subscriptionId || current.localOptedIn !== true)) {
-    const optIn = OneSignal.User?.PushSubscription?.optIn;
-    if (typeof optIn === "function") {
+  const needsOptIn = requestPermission && current.localOptedIn !== true && current.permission !== "denied";
+  if (needsOptIn) {
+    const notes = OneSignal.Notifications;
+    if (current.permission === "default" && notes && typeof notes.requestPermission === "function") {
       try {
         await Promise.race([
-          optIn(),
+          notes.requestPermission(),
+          new Promise((_resolve, reject) => setTimeout(() => reject(new Error("permission_timeout")), 8000)),
+        ]);
+      } catch {
+        /* A dismissed prompt stays permission-required. */
+      }
+    }
+    const sub = OneSignal.User?.PushSubscription;
+    if (sub && typeof sub.optIn === "function") {
+      try {
+        await Promise.race([
+          sub.optIn(),
           new Promise((_resolve, reject) => setTimeout(() => reject(new Error("opt_in_timeout")), 8000)),
         ]);
       } catch {
-        /* The prompt can fail. The status below stays permission or pending. */
+        /* Opt-in did not finish. The status below stays turned off, not permission. */
       }
     }
   }
   const found = await awaitSubscriptionId({
     timeoutMs,
+    until: (value) => subscriptionIsReady(value, { requireOptIn: needsOptIn }),
     read: () => readSdkRegistration(OneSignal, externalId),
     listen: (notify) => {
       const sub = OneSignal.User?.PushSubscription;
