@@ -290,7 +290,12 @@ def test_task_assignment_stays_inside_the_company():
         """
     )
     cursor.execute(
-        "DELETE FROM planned_weekly_schedule_responsibilities WHERE user_id=39 OR assignment_group_id='cross-company'"
+        """
+        DELETE FROM planned_weekly_schedule_responsibilities
+        WHERE user_id=39
+           OR assignment_group_id='cross-company'
+           OR (organization_id=1 AND user_id=7 AND week_start='2027-09-05' AND role='floor-cleaning')
+        """
     )
     conn.commit()
     cursor.close()
