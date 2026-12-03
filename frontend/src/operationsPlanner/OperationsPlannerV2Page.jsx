@@ -29,6 +29,7 @@ import { laborComparison } from "./plannerLabor";
 import { affectedShiftCount, explainSaveError, incompleteShiftLines, interpretSaveResponse, patternCells, reviewLines, scopeDecision, staffingChanges, taskChanges } from "./plannerReview";
 import { recordDraft, redoDraftHistory, undoDraftHistory } from "./draftHistory";
 import { setScheduleRoleCatalog } from "../components/weeklySchedule/weeklyScheduleRoles";
+import { useAuth } from "../context/AuthContext";
 
 const LENSES = [
   ["schedule", "Schedule"],
@@ -121,6 +122,7 @@ function entryShift(entry) {
 }
 
 export default function OperationsPlannerV2Page() {
+  const { user } = useAuth();
   const [flags, setFlags] = useState(null);
   const [week, setWeek] = useState("");
   const [mode, setMode] = useState("week");
@@ -1017,7 +1019,7 @@ export default function OperationsPlannerV2Page() {
           onMode={setMode}
           onDay={setDay}
           weekLabel={payload?.week_label || period}
-          orgName="VeeWash"
+          orgName={user?.organization_name || "VeeWash"}
           onMove={moveDraft}
           onCopyRequest={(kind, target) => {
             const chosen = target?.entry || entries.find((entry) => shiftKey(entry) === selectedKey);

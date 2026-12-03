@@ -118,6 +118,28 @@ def _error_response(exc, *, rolled_back: bool = False):
     return jsonify({"error": str(exc), "rolled_back": rolled_back}), 500
 
 
+def _assignment_outside_company(conn, organization_id: int, body: dict) -> str | None:
+    """A task write may name only employees stored in the caller's company."""
+    from backend.payroll_schedule import worker_exists_in_schedule_grid
+
+    message = "A task can only be assigned to an employee in this company."
+    for key in ("updates", "tasks"):
+        for item in body.get(key) or []:
+            if not isinstance(item, dict):
+                continue
+            if key == "updates" and not item.get("id"):
+                continue
+            if "user_id" not in item and key == "updates":
+                continue
+            try:
+                user_id = int(item.get("user_id"))
+            except (TypeError, ValueError):
+                return message
+            if user_id <= 0 or not worker_exists_in_schedule_grid(conn, organization_id, user_id):
+                return message
+    return None
+
+
 def _no_store(response):
     for key, value in NO_STORE.items():
         response.headers[key] = value
@@ -625,6 +647,9 @@ def register_operations_planner_v2_routes(
             if monday is None:
                 return jsonify({"error": "week_start is required"}), 400
             org = user_org_id(me)
+            outside = _assignment_outside_company(conn, org, body)
+            if outside:
+                return jsonify({"error": outside}), 400
             removed = []
             updated = []
             for item in body.get("updates") or []:

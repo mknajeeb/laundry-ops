@@ -375,6 +375,8 @@ function TaskCard({ task, tasks, employees, onOpen, onMenu, onTip, onTipEnd, onD
     <div className={`task-card${locked ? " is-locked" : ""}${shared ? " is-shared" : ""}`}>
       <span
         className="task-grip"
+        role="button"
+        tabIndex={locked ? -1 : 0}
         draggable={!locked}
         aria-label={locked ? "This assignment cannot be dragged" : `Drag ${taskTitle(task)}`}
         title={locked ? protectionReason(task) : (shared ? "Drag onto this employee to change the day" : "Drag to another employee or day")}

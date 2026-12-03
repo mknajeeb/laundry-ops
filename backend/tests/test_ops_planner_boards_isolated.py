@@ -271,3 +271,113 @@ def test_boards_survive_save_reload_and_refuse_protected_rows():
         "SELECT id FROM planned_weekly_schedule_responsibilities WHERE organization_id=%s AND assignment_group_id=%s AND user_id=9",
         (ORG, "group-floor"),
     )
+
+
+def test_task_assignment_stays_inside_the_company():
+    prepare()
+    foreign_week = "2027-09-06"
+    conn = connect()
+    cursor = conn.cursor()
+    cursor.execute(
+        "INSERT INTO organizations (id, slug, name) VALUES (3, 'veewash', 'VeeWash') "
+        "ON DUPLICATE KEY UPDATE slug=VALUES(slug)"
+    )
+    cursor.execute(
+        """
+        INSERT INTO users (id, organization_id, display_name, username, email, active)
+        VALUES (39, 3, 'Rinse Viewer', 'rinse39', 'rinse39@example.test', 1)
+        ON DUPLICATE KEY UPDATE organization_id=3, display_name=VALUES(display_name)
+        """
+    )
+    cursor.execute(
+        "DELETE FROM planned_weekly_schedule_responsibilities WHERE user_id=39 OR assignment_group_id='cross-company'"
+    )
+    conn.commit()
+    cursor.close()
+    conn.close()
+
+    app = build_app()
+    client = app.test_client()
+    status, rejected = _tasks(client, {
+        "week_start": foreign_week,
+        "tasks": [{
+            "user_id": 39, "day_of_week": 1, "role": "floor-cleaning",
+            "timing_mode": "anytime", "execution_mode": "individual",
+        }],
+    }, ok=False)
+    assert status == 400
+    assert "this company" in rejected["error"]
+    assert not _rows(
+        "SELECT id FROM planned_weekly_schedule_responsibilities WHERE user_id=39",
+        (),
+    )
+
+    status, mixed = _tasks(client, {
+        "week_start": foreign_week,
+        "tasks": [
+            {
+                "user_id": 7, "day_of_week": 1, "role": "floor-cleaning", "timing_mode": "anytime",
+                "execution_mode": "shared", "shared": True, "assignment_group_id": "cross-company",
+            },
+            {
+                "user_id": 39, "day_of_week": 1, "role": "floor-cleaning", "timing_mode": "anytime",
+                "execution_mode": "shared", "shared": True, "assignment_group_id": "cross-company",
+            },
+        ],
+    }, ok=False)
+    assert status == 400
+    assert not _rows(
+        "SELECT id FROM planned_weekly_schedule_responsibilities WHERE assignment_group_id=%s",
+        ("cross-company",),
+    )
+
+    status, added = _tasks(client, {
+        "week_start": foreign_week,
+        "tasks": [{
+            "user_id": 7, "day_of_week": 1, "role": "floor-cleaning",
+            "timing_mode": "anytime", "execution_mode": "individual",
+        }],
+    })
+    assert status == 200 and added["inserted"] == 1
+    stored = _rows(
+        """
+        SELECT id, organization_id, user_id FROM planned_weekly_schedule_responsibilities
+        WHERE organization_id=%s AND week_start=%s AND user_id=7 AND role='floor-cleaning'
+        ORDER BY id DESC LIMIT 1
+        """,
+        (ORG, "2027-09-05"),
+    )[0]
+    assert int(stored["organization_id"]) == ORG
+    status, moved = _tasks(client, {
+        "week_start": foreign_week,
+        "updates": [{
+            "id": stored["id"], "user_id": 39, "day_of_week": 2,
+            "role": "floor-cleaning", "timing_mode": "anytime",
+        }],
+    }, ok=False)
+    assert status == 400
+    kept = _rows(
+        "SELECT organization_id, user_id, day_of_week FROM planned_weekly_schedule_responsibilities WHERE id=%s",
+        (stored["id"],),
+    )[0]
+    assert int(kept["organization_id"]) == ORG
+    assert int(kept["user_id"]) == 7
+    assert int(kept["day_of_week"]) == 1
+
+    hidden = connect()
+    hidden_cursor = hidden.cursor()
+    hidden_cursor.execute(
+        """
+        INSERT INTO planned_weekly_schedule_responsibilities
+          (organization_id, week_start, user_id, day_of_week, role, timing_mode, execution_mode)
+        VALUES (3, %s, 39, 1, 'floor-cleaning', 'anytime', 'individual')
+        """,
+        ("2027-09-05",),
+    )
+    hidden.commit()
+    hidden_cursor.close()
+    hidden.close()
+    visible = client.get(f"/operations-planner/v2/week?week_start={foreign_week}")
+    assert visible.status_code == 200
+    assert all(int(row.get("organization_id") or 1) != 3 for row in visible.get_json()["daily_responsibilities"])
+    assert all(int(row["user_id"]) != 39 for row in visible.get_json()["daily_responsibilities"])
