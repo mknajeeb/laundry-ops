@@ -648,6 +648,26 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
         navigate(`/attendance/maintenance/${encodeURIComponent(slug)}?from=hub`);
         return;
       }
+      if (featureId === "checkout" || featureId === "rush_checkout") {
+        const feature = hub?.features?.[featureId];
+        if (tile?.disabled || feature?.disabled || !feature?.allowed) {
+          return;
+        }
+        const res = await authAttendancePinUnlock(slug, hub.pin, {
+          hubToken: hub.token,
+          pinHubModule: featureId,
+        });
+        const payload = res?.data || {};
+        if (!payload?.token || !payload?.user) {
+          throw new Error(payload?.error || "Could not open checkout");
+        }
+        markPinHubAppSession(slug);
+        setAuthSession(payload);
+        onLoggedIn?.(payload.user);
+        const lane = featureId === "rush_checkout" ? "RUSH" : "NON-RUSH";
+        navigate(`/checkout?lane=${lane}`, { replace: true });
+        return;
+      }
       if (featureId === "inventory") {
         if (tile?.disabled || hub?.features?.inventory?.disabled) {
           return;

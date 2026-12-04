@@ -25,6 +25,8 @@ export const MOBILE_PIN_ACCESS_MODULES = [
   { key: "inventory", label: "Inventory" },
   { key: "revenue_cost", label: "Revenue / Cash" },
   { key: "team_status", label: "Team Status" },
+  { key: "checkout", label: "Checkout" },
+  { key: "rush_checkout", label: "Rush Checkout" },
 ];
 
 export const ISSUES_ACCESS_CHOICES = [
@@ -61,6 +63,8 @@ export function normalizeMobilePinAccess(data = {}) {
     inventory: !!data.inventory,
     revenue_cost: !!data.revenue_cost,
     team_status: !!data.team_status,
+    checkout: !!data.checkout,
+    rush_checkout: !!data.rush_checkout,
     issues_access: issuesAccessFromPayload(data),
     issues_effective:
       data.issues_effective === undefined || data.issues_effective === null
@@ -79,6 +83,8 @@ export function mobilePinAccessSaveBody(values = {}) {
     inventory: !!values.inventory,
     revenue_cost: !!values.revenue_cost,
     team_status: !!values.team_status,
+    checkout: !!values.checkout,
+    rush_checkout: !!values.rush_checkout,
   };
   if (values.issues_access === "allow") body.issues = true;
   else if (values.issues_access === "deny") body.issues = false;

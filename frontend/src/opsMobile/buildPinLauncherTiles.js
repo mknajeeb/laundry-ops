@@ -44,6 +44,16 @@ export const PIN_LAUNCHER_META = {
     color: "#0e7490",
     iconKey: "stock",
   },
+  checkout: {
+    label: "Checkout",
+    color: "#1d4ed8",
+    iconKey: "tasks",
+  },
+  rush_checkout: {
+    label: "Rush Checkout",
+    color: "#b91c1c",
+    iconKey: "tasks",
+  },
   team_status: {
     label: "Team Status",
     color: "#1d4ed8",
@@ -137,6 +147,8 @@ export const PIN_HOME_FEATURE_ORDER = [
   "revenue_cost",
   "checklist",
   "inventory",
+  "checkout",
+  "rush_checkout",
   "my_schedule",
   "my_hours",
   "my_paystubs",

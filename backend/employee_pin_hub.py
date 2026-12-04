@@ -81,6 +81,16 @@ PIN_HUB_FEATURE_DEFS = (
         "path": "/inventory",
     },
     {
+        "id": "checkout",
+        "label": "Checkout",
+        "path": "/checkout?lane=NON-RUSH",
+    },
+    {
+        "id": "rush_checkout",
+        "label": "Rush Checkout",
+        "path": "/checkout?lane=RUSH",
+    },
+    {
         "id": "team_status",
         "label": "Team Status",
         "path": "/team-status",
@@ -498,6 +508,11 @@ def _user_may_use_feature(
             return bool(mods.get("finance", True))
         return bool(_tenant_module_enabled(conn, org_id, "finance"))
 
+    if feature_id in ("checkout", "rush_checkout"):
+        if mods is not None:
+            return bool(mods.get("checkout", True))
+        return bool(_tenant_module_enabled(conn, org_id, "checkout"))
+
     if feature_id == "team_status":
         # Manager/supervisor roster — gated only by Mobile PIN Access grant.
         return True
@@ -552,7 +567,7 @@ def resolve_hub_features(
             except Exception:
                 pass
 
-    tenant_modules = _tenant_modules_enabled(conn, org_id, ("inventory", "finance"))
+    tenant_modules = _tenant_modules_enabled(conn, org_id, ("inventory", "finance", "checkout"))
     # Task Review is the supervisor grant already stored on the employee.
     supervisor_grant = bool(isinstance(emp_access, dict) and emp_access.get("cleaning_task_review"))
 

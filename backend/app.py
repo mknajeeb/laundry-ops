@@ -2350,12 +2350,49 @@ def orders_lookup_scan_route():
 # Checkout Single Order
 # ---------------------------------------------------
 
+def _checkout_lane_column_sql(cursor):
+    parts = []
+    for col in ("rush_type", "rush_date"):
+        if table_has_column(cursor, "orders_staging", col):
+            parts.append(col)
+    return "".join(f", {col}" for col in parts)
+
+
+def _checked_out_by_select(cursor, alias=""):
+    if not table_has_column(cursor, "checkout_log", "checked_out_by"):
+        return ""
+    prefix = f"{alias}." if alias else ""
+    return f", {prefix}checked_out_by"
+
+
+def _checkout_denied_response(exc):
+    return jsonify({"error": exc.message}), exc.status
+
+
+@app.route("/checkout/lane-access", methods=["GET"])
+def checkout_lane_access():
+    """Lanes for this session. PIN grants are read again on every request."""
+    from backend.checkout_accountability import ensure_checkout_identity_schema, lane_access_for_session
+
+    conn = get_db()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        me, err_resp, err_code = require_user(cursor)
+        if err_resp:
+            return err_resp, err_code
+        ensure_checkout_identity_schema(cursor)
+        access = lane_access_for_session(cursor, me)
+        return jsonify(access)
+    finally:
+        cursor.close()
+        conn.close()
+
+
 @app.route("/checkout", methods=["POST"])
 def checkout_order():
 
     data = request.json or {}
     order_id = data.get("order_id")
-    employee = (data.get("employee") or "").strip() or "Unknown"
 
     if order_id in [None, ""]:
         return jsonify({"error": "order_id is required"}), 400
@@ -2383,6 +2420,7 @@ def checkout_order():
                 {logistics_sql},
                 status
                 {", organization_id" if has_org else ""}
+                {_checkout_lane_column_sql(cursor)}
             FROM orders_staging
             WHERE id = %s
         """
@@ -2400,6 +2438,7 @@ def checkout_order():
         if (order.get("logistics_status") or "").upper() in ["SENT_TO_RINSE", "CHECKED_OUT"]:
             return jsonify({"error": "Order already checked out"}), 409
 
+        from backend.checkout_accountability import CheckoutDenied, authorize_checkout, ensure_checkout_identity_schema
         from backend.record_ownership import insert_checkout_log, require_same_organization
 
         if has_org:
@@ -2408,7 +2447,15 @@ def checkout_order():
                 return jsonify({"error": "Order not found"}), 404
         else:
             owned = oid
-        insert_checkout_log(cursor, order, employee, owned)
+        ensure_checkout_identity_schema(cursor)
+        try:
+            actor = authorize_checkout(conn, cursor, me, [order])
+        except CheckoutDenied as denied:
+            conn.rollback()
+            return _checkout_denied_response(denied)
+        insert_checkout_log(
+            cursor, order, actor["employee"], owned, checked_out_by=actor["checked_out_by"]
+        )
 
         set_parts = []
         if cap["has_logistics"]:
@@ -2452,7 +2499,6 @@ def checkout_bulk():
 
     data = request.json or {}
     order_ids = data.get("order_ids") or []
-    employee = (data.get("employee") or "").strip() or "Unknown"
 
     if not isinstance(order_ids, list) or not order_ids:
         return jsonify({"error": "order_ids must be a non-empty array"}), 400
@@ -2473,6 +2519,7 @@ def checkout_bulk():
         logistics_sql = orders_logistics_select_sql(cap)
 
         format_strings = ",".join(["%s"] * len(order_ids))
+        has_staging_org = table_has_column(cursor, "orders_staging", "organization_id")
         bulk_sql = f"""
             SELECT
                 id,
@@ -2483,11 +2530,11 @@ def checkout_bulk():
                 {logistics_sql},
                 status
                 {", organization_id" if has_staging_org else ""}
+                {_checkout_lane_column_sql(cursor)}
             FROM orders_staging
             WHERE id IN ({format_strings})
         """
         bulk_args = list(order_ids)
-        has_staging_org = table_has_column(cursor, "orders_staging", "organization_id")
         if has_staging_org:
             bulk_sql += " AND organization_id = %s"
             bulk_args.append(tenant_oid)
@@ -2520,10 +2567,27 @@ def checkout_bulk():
 
             checkout_candidates.append(row)
 
+        from backend.checkout_accountability import CheckoutDenied, authorize_checkout, ensure_checkout_identity_schema
         from backend.record_ownership import insert_checkout_log
 
+        ensure_checkout_identity_schema(cursor)
+        if checkout_candidates:
+            try:
+                actor = authorize_checkout(conn, cursor, me, checkout_candidates)
+            except CheckoutDenied as denied:
+                conn.rollback()
+                return _checkout_denied_response(denied)
+        else:
+            actor = None
+
         for order in checkout_candidates:
-            insert_checkout_log(cursor, order, employee, tenant_oid)
+            insert_checkout_log(
+                cursor,
+                order,
+                actor["employee"],
+                tenant_oid,
+                checked_out_by=actor["checked_out_by"],
+            )
 
         if checkout_candidates:
             checkout_ids = [row["id"] for row in checkout_candidates]
@@ -2612,6 +2676,11 @@ def get_checkout_log():
         tid_sel = ", o.ticket_id" if has_ticket_id else ""
         has_staging_org = table_has_column(cursor, "orders_staging", "organization_id")
         has_log_org = table_has_column(cursor, "checkout_log", "organization_id")
+        from backend.checkout_accountability import ensure_checkout_identity_schema
+
+        ensure_checkout_identity_schema(cursor)
+        actor_sel = _checked_out_by_select(cursor, "c")
+        actor_plain = _checked_out_by_select(cursor)
         join_sql = ""
         log_params = []
         if has_staging_org:
@@ -2633,6 +2702,7 @@ def get_checkout_log():
                         c.rush_date,
                         c.checkout_time,
                         c.employee
+                        {actor_sel}
                         {tid_sel}
                     FROM checkout_log c
                     {join_sql}
@@ -2650,7 +2720,8 @@ def get_checkout_log():
                             c.service,
                             c.rush_date,
                             c.checkout_time,
-                            c.employee,
+                            c.employee
+                            {actor_sel},
                             o.ticket_id
                         FROM checkout_log c
                         LEFT JOIN orders_staging o ON o.id = c.order_id
@@ -2658,7 +2729,7 @@ def get_checkout_log():
                         ORDER BY c.checkout_time DESC, c.id DESC
                     """, (checkout_date,))
                 else:
-                    cursor.execute("""
+                    cursor.execute(f"""
                         SELECT
                             id,
                             order_id,
@@ -2668,6 +2739,7 @@ def get_checkout_log():
                             rush_date,
                             checkout_time,
                             employee
+                            {actor_plain}
                         FROM checkout_log
                         WHERE DATE(checkout_time) = %s
                         ORDER BY checkout_time DESC, id DESC
@@ -2685,6 +2757,7 @@ def get_checkout_log():
                         c.rush_date,
                         c.checkout_time,
                         c.employee
+                        {actor_sel}
                         {tid_sel}
                     FROM checkout_log c
                     {join_sql}
@@ -2694,7 +2767,7 @@ def get_checkout_log():
                 """, tuple(log_params))
             else:
                 if has_ticket_id:
-                    cursor.execute("""
+                    cursor.execute(f"""
                         SELECT
                             c.id,
                             c.order_id,
@@ -2703,7 +2776,8 @@ def get_checkout_log():
                             c.service,
                             c.rush_date,
                             c.checkout_time,
-                            c.employee,
+                            c.employee
+                            {actor_sel},
                             o.ticket_id
                         FROM checkout_log c
                         LEFT JOIN orders_staging o ON o.id = c.order_id
@@ -2712,7 +2786,7 @@ def get_checkout_log():
                         LIMIT 200
                     """)
                 else:
-                    cursor.execute("""
+                    cursor.execute(f"""
                         SELECT
                             id,
                             order_id,
@@ -2722,6 +2796,7 @@ def get_checkout_log():
                             rush_date,
                             checkout_time,
                             employee
+                            {actor_plain}
                         FROM checkout_log
                         WHERE checkout_time >= DATE_SUB(NOW(), INTERVAL 14 DAY)
                         ORDER BY checkout_time DESC, id DESC
@@ -5352,6 +5427,9 @@ def attendance_pin_unlock():
             """,
             (matched["id"], token, expires_at),
         )
+        from backend.checkout_accountability import tag_pin_unlock_session
+
+        tag_pin_unlock_session(cursor, token, pin_hub_module)
 
         conn.commit()
 

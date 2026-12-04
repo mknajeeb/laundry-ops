@@ -1014,17 +1014,18 @@ export const deleteOrder = (id) =>
    CHECKOUT
 ========================================= */
 
-export const checkoutOrder = (order_id, employee) =>
+export const checkoutOrder = (order_id) =>
   axios.post(`${API_BASE}/checkout`, {
     order_id: order_id,
-    employee: employee
   });
 
-export const checkoutBulk = (order_ids, employee) =>
+export const checkoutBulk = (order_ids) =>
   axios.post(`${API_BASE}/checkout_bulk`, {
     order_ids: order_ids,
-    employee: employee
   });
+
+export const getCheckoutLaneAccess = () =>
+  axios.get(`${API_BASE}/checkout/lane-access`);
 
 export const getCheckoutLog = (dateValue = "") =>
   axios.get(`${API_BASE}/checkout_log`, {

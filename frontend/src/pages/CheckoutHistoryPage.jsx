@@ -205,7 +205,10 @@ export default function CheckoutHistoryPage() {
                         <TableCell>{String(c.checkout_time || "").replace("T", " ").slice(0, 19)}</TableCell>
                         <TableCell>{c.name}</TableCell>
                         <TableCell>{c.service}</TableCell>
-                        <TableCell>{c.employee || "—"}</TableCell>
+                        <TableCell>
+                          {c.employee || "—"}
+                          {c.checked_out_by ? ` (#${c.checked_out_by})` : ""}
+                        </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>

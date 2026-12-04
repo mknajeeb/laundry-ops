@@ -32,6 +32,8 @@ def test_feature_defs_include_revenue_and_inventory_labels():
         "revenue_cost",
         "checklist",
         "inventory",
+        "checkout",
+        "rush_checkout",
         "team_status",
         "issues",
         "ops_dashboard",

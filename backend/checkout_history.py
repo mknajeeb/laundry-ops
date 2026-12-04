@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 import mysql.connector
 
-from backend.ta_helpers import table_exists, table_has_column
+from backend.ta_helpers import invalidate_schema_cache, table_exists, table_has_column
 
 EST = ZoneInfo("America/New_York")
 
@@ -105,11 +105,38 @@ def ensure_checkout_history_schema(cursor) -> None:
           rush_date DATE NULL,
           checkout_time DATETIME NULL,
           employee VARCHAR(255) NULL,
+          checked_out_by VARCHAR(100) NULL,
           KEY ix_ch_co_snap (snapshot_id),
           KEY ix_ch_co_org (organization_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
         """
     )
+    if table_exists(cursor, "checkout_history_checkouts") and not table_has_column(
+        cursor, "checkout_history_checkouts", "checked_out_by"
+    ):
+        cursor.execute(
+            """
+            ALTER TABLE checkout_history_checkouts
+            ADD COLUMN checked_out_by VARCHAR(100) NULL
+            """
+        )
+        invalidate_schema_cache()
+
+
+def history_checkout_copy_sql(*, include_checked_out_by: bool) -> tuple[str, str]:
+    """Column list for a new nightly snapshot. Does not rewrite older snapshots."""
+    columns = (
+        "snapshot_id, organization_id, source_order_id, "
+        "name, weight, service, rush_date, checkout_time, employee"
+    )
+    selected = (
+        "%s, %s, c.order_id, c.name, c.weight, c.service, "
+        "c.rush_date, c.checkout_time, c.employee"
+    )
+    if include_checked_out_by:
+        columns += ", checked_out_by"
+        selected += ", c.checked_out_by"
+    return columns, selected
 
 
 def _normalize_trigger(raw: Any) -> str:
@@ -378,13 +405,16 @@ def maybe_run_daily_operational_reset(
             history_params = [snap_id, tenant_oid, tenant_oid]
             if has_log_org:
                 history_params.append(tenant_oid)
+            include_actor = table_has_column(cursor, "checkout_log", "checked_out_by") and table_has_column(
+                cursor, "checkout_history_checkouts", "checked_out_by"
+            )
+            copy_cols, copy_sel = history_checkout_copy_sql(include_checked_out_by=include_actor)
             cursor.execute(
                 f"""
                 INSERT INTO checkout_history_checkouts (
-                  snapshot_id, organization_id, source_order_id,
-                  name, weight, service, rush_date, checkout_time, employee
+                  {copy_cols}
                 )
-                SELECT %s, %s, c.order_id, c.name, c.weight, c.service, c.rush_date, c.checkout_time, c.employee
+                SELECT {copy_sel}
                 FROM checkout_log c
                 INNER JOIN orders_staging o ON o.id = c.order_id AND o.organization_id = %s
                 WHERE 1 = 1{owned_sql}
@@ -393,13 +423,16 @@ def maybe_run_daily_operational_reset(
             )
             checkout_n = cursor.rowcount or 0
         elif table_exists(cursor, "checkout_log") and not has_staging_org:
+            include_actor = table_has_column(cursor, "checkout_log", "checked_out_by") and table_has_column(
+                cursor, "checkout_history_checkouts", "checked_out_by"
+            )
+            copy_cols, copy_sel = history_checkout_copy_sql(include_checked_out_by=include_actor)
             cursor.execute(
-                """
+                f"""
                 INSERT INTO checkout_history_checkouts (
-                  snapshot_id, organization_id, source_order_id,
-                  name, weight, service, rush_date, checkout_time, employee
+                  {copy_cols}
                 )
-                SELECT %s, %s, c.order_id, c.name, c.weight, c.service, c.rush_date, c.checkout_time, c.employee
+                SELECT {copy_sel}
                 FROM checkout_log c
                 """,
                 (snap_id, tenant_oid),

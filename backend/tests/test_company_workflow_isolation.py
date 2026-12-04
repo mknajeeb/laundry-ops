@@ -56,7 +56,9 @@ def test_manual_upload_is_separate_from_rinse_admin():
     assert module_key_for_path("/upload_conflicts") == "upload"
     assert module_key_for_path("/admin/rinse/import-upload-batch") == "scoreboard"
     assert module_key_for_path("/rinse/scheduled-sync") == "scoreboard"
-    assert module_key_for_path("/checkout") is None
+    assert module_key_for_path("/checkout") == "checkout"
+    assert module_key_for_path("/checkout_bulk") == "checkout"
+    assert module_key_for_path("/checkout/lane-access") == "checkout"
 
     modules = new_company_module_map(["upload", "checkout", "orders", "scoreboard", "production"])
     assert modules["checkout"] is True

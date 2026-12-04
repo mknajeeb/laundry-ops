@@ -49,6 +49,8 @@ MODULE_KEYS = (
     "team_status",
     "cleaning_tasks",
     "cleaning_task_review",
+    "checkout",
+    "rush_checkout",
 )
 
 # People → Mobile PIN Access checkboxes (and required PUT body fields).
@@ -61,6 +63,8 @@ PEOPLE_MOBILE_PIN_ACCESS_KEYS = (
     "team_status",
     "cleaning_tasks",
     "cleaning_task_review",
+    "checkout",
+    "rush_checkout",
 )
 
 # Hub / PIN enforcement AND-gates. Clock is never employee-enforced.
@@ -75,8 +79,13 @@ ENFORCED_EMPLOYEE_MOBILE_PIN_MODULES = frozenset(
         "team_status",
         "cleaning_tasks",
         "cleaning_task_review",
+        "checkout",
+        "rush_checkout",
     }
 )
+
+# Stay off in the pre-marker missing-row fallback and in legacy backfill inserts.
+DEFAULT_OFF_EVEN_WHEN_UNMARKED = frozenset({"checkout", "rush_checkout"})
 
 # DB column ↔ API/feature key
 COLUMN_BY_KEY = {
@@ -89,6 +98,8 @@ COLUMN_BY_KEY = {
     "team_status": "allow_team_status",
     "cleaning_tasks": "allow_cleaning_tasks",
     "cleaning_task_review": "allow_cleaning_task_review",
+    "checkout": "allow_checkout",
+    "rush_checkout": "allow_rush_checkout",
 }
 
 KEY_BY_COLUMN = {v: k for k, v in COLUMN_BY_KEY.items()}
@@ -132,8 +143,11 @@ def _all_false() -> dict[str, bool]:
 
 
 def _all_true() -> dict[str, bool]:
-    """Pre-marker compatibility defaults — same as new-employee floor defaults."""
-    return _new_employee_default_grants()
+    """Pre-marker compatibility defaults — Role + Take a Break, checkout lanes off."""
+    grants = _new_employee_default_grants()
+    for key in DEFAULT_OFF_EVEN_WHEN_UNMARKED:
+        grants[key] = False
+    return grants
 
 
 def _new_employee_default_grants() -> dict[str, bool]:
@@ -237,6 +251,15 @@ def ensure_employee_mobile_pin_access_tables(cursor) -> None:
             """
         )
         invalidate_schema_cache()
+    for column in ("allow_checkout", "allow_rush_checkout"):
+        if table_exists(cursor, ACCESS_TABLE) and not table_has_column(cursor, ACCESS_TABLE, column):
+            cursor.execute(
+                f"""
+                ALTER TABLE {ACCESS_TABLE}
+                  ADD COLUMN {column} TINYINT(1) NOT NULL DEFAULT 0
+                """
+            )
+            invalidate_schema_cache()
     # Existing floor staff kept Take a Break; DEFAULT 1 avoids trapping workers.
     if table_exists(cursor, ACCESS_TABLE) and not table_has_column(
         cursor, ACCESS_TABLE, "allow_take_break"
@@ -310,6 +333,8 @@ def ensure_org_mobile_pin_access_backfill(cursor, organization_id: int) -> None:
             not table_has_column(cursor, ACCESS_TABLE, "allow_team_status")
             or not table_has_column(cursor, ACCESS_TABLE, "allow_take_break")
             or not table_has_column(cursor, ACCESS_TABLE, "allow_issues")
+            or not table_has_column(cursor, ACCESS_TABLE, "allow_checkout")
+            or not table_has_column(cursor, ACCESS_TABLE, "allow_rush_checkout")
         ):
             ensure_employee_mobile_pin_access_tables(cursor)
         ensure_role_take_break_defaults_migration(cursor, oid)
@@ -645,13 +670,16 @@ def get_access_row(cursor, organization_id: int, user_id: int) -> Optional[dict]
         if table_has_column(cursor, ACCESS_TABLE, "allow_issues")
         else ""
     )
+    # Columns are added by ensure_employee_mobile_pin_access_tables before this read.
+    lane_sql = ", allow_checkout, allow_rush_checkout"
     cursor.execute(
         f"""
         SELECT organization_id, user_id,
                allow_clock, allow_switch_role, allow_take_break, allow_checklist,
                allow_inventory, allow_revenue_cost, allow_team_status,
                allow_cleaning_tasks, allow_cleaning_task_review
-               {issues_sql},
+               {issues_sql}
+               {lane_sql},
                updated_at, updated_by_user_id, created_at
         FROM {ACCESS_TABLE}
         WHERE organization_id = %s AND user_id = %s
@@ -1037,7 +1065,12 @@ def save_employee_mobile_pin_access(
     before = serialize_mobile_pin_access(cursor, oid, uid)
     after: dict[str, bool] = {}
     for key in PEOPLE_MOBILE_PIN_ACCESS_KEYS:
-        if key not in grants:
+        if key not in grants or (
+            key in DEFAULT_OFF_EVEN_WHEN_UNMARKED and grants.get(key) is None
+        ):
+            if key in DEFAULT_OFF_EVEN_WHEN_UNMARKED:
+                after[key] = False
+                continue
             raise ValueError(f"Missing required field: {key}")
         after[key] = _coerce_bool(grants[key], key)
     after["clock"] = False
@@ -1068,8 +1101,9 @@ def save_employee_mobile_pin_access(
            allow_clock, allow_switch_role, allow_take_break, allow_checklist,
            allow_inventory, allow_revenue_cost, allow_team_status,
            allow_cleaning_tasks, allow_cleaning_task_review, allow_issues,
+           allow_checkout, allow_rush_checkout,
            updated_by_user_id, created_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
         ON DUPLICATE KEY UPDATE
           allow_clock = VALUES(allow_clock),
           allow_switch_role = VALUES(allow_switch_role),
@@ -1081,6 +1115,8 @@ def save_employee_mobile_pin_access(
           allow_cleaning_tasks = VALUES(allow_cleaning_tasks),
           allow_cleaning_task_review = VALUES(allow_cleaning_task_review),
           {issues_update},
+          allow_checkout = VALUES(allow_checkout),
+          allow_rush_checkout = VALUES(allow_rush_checkout),
           updated_by_user_id = VALUES(updated_by_user_id),
           updated_at = NOW()
         """,
@@ -1097,6 +1133,8 @@ def save_employee_mobile_pin_access(
             1 if after["cleaning_tasks"] else 0,
             1 if after["cleaning_task_review"] else 0,
             issues_value,
+            1 if after["checkout"] else 0,
+            1 if after["rush_checkout"] else 0,
             int(actor_user_id) if actor_user_id is not None else None,
         ),
     )

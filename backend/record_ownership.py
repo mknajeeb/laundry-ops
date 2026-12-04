@@ -32,8 +32,13 @@ def organization_column_clause(cursor, table, alias=""):
     return f" AND {prefix}organization_id = %s", True
 
 
-def insert_checkout_log(cursor, order, employee, organization_id, table="checkout_log"):
-    """Insert one checkout. The organization column is written when it exists."""
+def insert_checkout_log(
+    cursor, order, employee, organization_id, table="checkout_log", checked_out_by=None
+):
+    """Insert one checkout. The organization column is written when it exists.
+
+    checked_out_by is the authenticated user id. Existing rows are not updated.
+    """
     owned = require_same_organization(organization_id, organization_id)
     if owned is None:
         raise ValueError("checkout organization is not proven")
@@ -49,6 +54,9 @@ def insert_checkout_log(cursor, order, employee, organization_id, table="checkou
     if table_has_column(cursor, table, "organization_id"):
         columns.append("organization_id")
         values.append(owned)
+    if table_has_column(cursor, table, "checked_out_by"):
+        columns.append("checked_out_by")
+        values.append(None if checked_out_by in (None, "") else str(checked_out_by)[:100])
     placeholders = ", ".join(["%s"] * len(values))
     cursor.execute(
         f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({placeholders})",

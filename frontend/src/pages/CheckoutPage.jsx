@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, useDeferredValue, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   Alert,
   Box,
@@ -29,7 +30,8 @@ import {
   SortByAlpha,
   Undo,
 } from "@mui/icons-material";
-import { checkoutOrder, getCheckoutBatchSummary, getCheckoutLog, getOrders, undoCheckout } from "../api";
+import { checkoutOrder, getCheckoutBatchSummary, getCheckoutLaneAccess, getCheckoutLog, getOrders, undoCheckout } from "../api";
+import { initialRushTab, orderVisibleForLanes, visibleRushTabs } from "../opsMobile/checkoutLanes";
 import TaOperationalBanner from "../components/TaOperationalBanner";
 import { useTaOperationalGate } from "../hooks/useTaOperationalGate";
 import StandardScreenHeader from "../components/layout/StandardScreenHeader";
@@ -80,6 +82,13 @@ function CheckoutPage() {
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState("");
   const deferredSearch = useDeferredValue(search);
+  const [searchParams] = useSearchParams();
+  const requestedLane = searchParams.get("lane");
+  const [laneAccess, setLaneAccess] = useState({
+    ready: false,
+    allow_standard: false,
+    allow_rush: false,
+  });
   const [rushTab, setRushTab] = useState("ALL");
   const [openAlpha, setOpenAlpha] = useState(null);
   const [showBrowse, setShowBrowse] = useState(() => scanBrowseDefaultsFromOpsUi(opsUi).browse);
@@ -94,10 +103,11 @@ function CheckoutPage() {
   const load = useCallback(async () => {
     try {
       setLoading(true);
-      const [ordersRes, checkedRes, summaryRes] = await Promise.allSettled([
+      const [ordersRes, checkedRes, summaryRes, laneRes] = await Promise.allSettled([
         getOrders({ checkout_batch: true }),
         getCheckoutLog(),
         getCheckoutBatchSummary(),
+        getCheckoutLaneAccess(),
       ]);
 
       if (ordersRes.status === "fulfilled") {
@@ -117,6 +127,18 @@ function CheckoutPage() {
         setBatchSummary(summaryRes.value?.data || null);
       } else {
         setBatchSummary(null);
+      }
+
+      if (laneRes.status === "fulfilled") {
+        const data = laneRes.value?.data || {};
+        setLaneAccess({
+          ready: true,
+          allow_standard: !!data.allow_standard,
+          allow_rush: !!data.allow_rush,
+          checkout_enabled: data.checkout_enabled !== false,
+        });
+      } else {
+        setLaneAccess({ ready: true, allow_standard: false, allow_rush: false, checkout_enabled: false });
       }
     } catch (error) {
       console.error(error);
@@ -162,6 +184,12 @@ function CheckoutPage() {
     return "NON-RUSH";
   };
 
+  const laneTabs = useMemo(() => visibleRushTabs(laneAccess), [laneAccess]);
+
+  useEffect(() => {
+    setRushTab((current) => initialRushTab(laneAccess, requestedLane || current));
+  }, [laneAccess, requestedLane]);
+
   const serviceOf = (r) => normalizeCode(r?.service_type);
   const isHD = (r) => serviceOf(r) === "HD";
   const measureOf = (r) => {
@@ -192,9 +220,10 @@ function CheckoutPage() {
   }, []);
 
   const searchFilteredRows = useMemo(() => {
+    const visible = rows.filter((r) => orderVisibleForLanes(r, laneAccess, rushOf));
     const q = deferredSearch.trim().toLowerCase();
-    if (!q) return rows;
-    return rows.filter((r) => {
+    if (!q) return visible;
+    return visible.filter((r) => {
       const name = String(r?.name_clean || "").toLowerCase();
       const disp = displayCustomerName(r?.name_clean || "").toLowerCase();
       const tid = String(r?.ticket_id || "").toLowerCase();
@@ -210,7 +239,7 @@ function CheckoutPage() {
         w.includes(q)
       );
     });
-  }, [rows, deferredSearch]);
+  }, [rows, deferredSearch, laneAccess]);
 
   const queueForRushTab = useMemo(() => {
     if (rushTab === "ALL") return searchFilteredRows;
@@ -322,7 +351,8 @@ function CheckoutPage() {
     }
     try {
       setBusy(true);
-      await checkoutOrder(activeRow.id, "FrontDesk");
+      if (!orderVisibleForLanes(activeRow, laneAccess, rushOf)) return;
+      await checkoutOrder(activeRow.id);
       setActiveRow(null);
       await load();
     } catch (error) {
@@ -333,6 +363,7 @@ function CheckoutPage() {
   };
 
   const onSelectForCheckout = (row) => {
+    if (!orderVisibleForLanes(row, laneAccess, rushOf)) return;
     const key = normalizeName(row?.name_clean);
     const sameName = searchFilteredRows.filter((r) => normalizeName(r?.name_clean) === key);
     if (sameName.length > 1) {
@@ -576,6 +607,9 @@ function CheckoutPage() {
             onPickOrder={(o) => onSelectForCheckout(o)}
           />
 
+          {laneTabs.length === 0 ? (
+            <Alert severity="info">Checkout is not enabled for this PIN.</Alert>
+          ) : (
           <RushTabCountBar
             variant="cards"
             fullWidth
@@ -606,8 +640,9 @@ function CheckoutPage() {
                 Icon: CheckCircle,
                 accent: "#0f766e",
               },
-            ]}
+            ].filter((tab) => laneTabs.includes(tab.key))}
           />
+          )}
 
           {effectiveShowBrowse && (
             <OpsSearchBar value={search} onChange={setSearch} placeholder={t("ops.searchNameHint")} />
@@ -782,6 +817,8 @@ function CheckoutPage() {
                         ) : null}
                         <Typography sx={{ fontSize: 12.5, color: "text.secondary", lineHeight: 1.4 }}>
                           #{r.order_id} • {formatDate(r.rush_date || r.checkout_time)} • {logMeasureOf(r)}
+                          {r.employee ? ` • ${r.employee}` : ""}
+                          {r.checked_out_by ? ` • #${r.checked_out_by}` : ""}
                         </Typography>
                       </Stack>
                       <Button

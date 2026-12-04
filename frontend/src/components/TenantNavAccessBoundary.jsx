@@ -23,7 +23,9 @@ export default function TenantNavAccessBoundary({ user, payrollNavVisible = true
   // Phone PIN menu inventory: org assigned the tile; do not apply sidebar role gates.
   if (
     isPinHubAppSessionActive() &&
-    (p === "/inventory" || p.startsWith("/inventory/"))
+    (p === "/inventory" ||
+      p.startsWith("/inventory/") ||
+      p === "/checkout")
   ) {
     return children;
   }
