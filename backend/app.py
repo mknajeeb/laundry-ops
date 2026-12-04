@@ -667,17 +667,19 @@ def ensure_employee_profiles_table(cursor):
         cursor.execute("ALTER TABLE employee_profiles ADD COLUMN updated_at DATETIME NULL")
 
 
-def fetch_today_events_for_employee(cursor, employee_id):
-    cursor.execute(
-        """
+def fetch_today_events_for_employee(cursor, employee_id, organization_id=None):
+    sql = """
         SELECT id, event_type, event_time
         FROM attendance_events
         WHERE employee_id = %s
           AND DATE(event_time) = CURDATE()
-        ORDER BY event_time ASC, id ASC
-        """,
-        (employee_id,)
-    )
+    """
+    params = [employee_id]
+    if organization_id is not None and table_has_column(cursor, "attendance_events", "organization_id"):
+        sql += " AND organization_id = %s"
+        params.append(int(organization_id))
+    sql += " ORDER BY event_time ASC, id ASC"
+    cursor.execute(sql, tuple(params))
     return cursor.fetchall()
 
 
@@ -941,36 +943,43 @@ def auto_clock_out_stale_users(cursor, only_employee_ids=None):
         lon = float(p.get("longitude") or geofence["longitude"])
         distance_m = haversine_meters(lat, lon, float(geofence["latitude"]), float(geofence["longitude"]))
 
-        cursor.execute(
-            """
-            INSERT INTO attendance_events
-            (
-                employee_id,
-                event_type,
-                event_time,
-                device_time,
-                latitude,
-                longitude,
-                within_geofence,
-                distance_m,
-                geofence_id,
-                notes,
-                personal_bags
-            )
-            VALUES (%s, 'CLOCK_OUT', %s, %s, %s, %s, %s, %s, %s, %s, NULL)
-            """,
-            (
-                employee_id,
-                auto_out_time,
-                auto_out_time.isoformat(),
-                lat,
-                lon,
-                False,
-                round(distance_m, 2),
-                geofence["id"],
-                "AUTO_CLOCK_OUT",
-            )
+        attendance_values = (
+            employee_id,
+            auto_out_time,
+            auto_out_time.isoformat(),
+            lat,
+            lon,
+            False,
+            round(distance_m, 2),
+            geofence["id"],
+            "AUTO_CLOCK_OUT",
         )
+        if table_has_column(cursor, "attendance_events", "organization_id"):
+            cursor.execute(
+                """
+                INSERT INTO attendance_events
+                (
+                    employee_id, event_type, event_time, device_time,
+                    latitude, longitude, within_geofence, distance_m,
+                    geofence_id, notes, personal_bags, organization_id
+                )
+                VALUES (%s, 'CLOCK_OUT', %s, %s, %s, %s, %s, %s, %s, %s, NULL, %s)
+                """,
+                (*attendance_values, int(organization_id)),
+            )
+        else:
+            cursor.execute(
+                """
+                INSERT INTO attendance_events
+                (
+                    employee_id, event_type, event_time, device_time,
+                    latitude, longitude, within_geofence, distance_m,
+                    geofence_id, notes, personal_bags
+                )
+                VALUES (%s, 'CLOCK_OUT', %s, %s, %s, %s, %s, %s, %s, %s, NULL)
+                """,
+                attendance_values,
+            )
 
         pc = payroll_cycle_for(clock_day, week_starts_on)
         cursor.execute(
@@ -2373,6 +2382,7 @@ def checkout_order():
                 service_type,
                 {logistics_sql},
                 status
+                {", organization_id" if has_org else ""}
             FROM orders_staging
             WHERE id = %s
         """
@@ -2390,25 +2400,15 @@ def checkout_order():
         if (order.get("logistics_status") or "").upper() in ["SENT_TO_RINSE", "CHECKED_OUT"]:
             return jsonify({"error": "Order already checked out"}), 409
 
-        cursor.execute("""
-            INSERT INTO checkout_log
-            (
-                order_id,
-                name,
-                weight,
-                service,
-                rush_date,
-                employee
-            )
-            VALUES (%s, %s, %s, %s, %s, %s)
-        """, (
-            order["id"],
-            order["name_clean"],
-            order["weight_num"],
-            order["service_type"],
-            order["date_clean"],
-            employee
-        ))
+        from backend.record_ownership import insert_checkout_log, require_same_organization
+
+        if has_org:
+            owned = require_same_organization(order.get("organization_id"), oid)
+            if owned is None:
+                return jsonify({"error": "Order not found"}), 404
+        else:
+            owned = oid
+        insert_checkout_log(cursor, order, employee, owned)
 
         set_parts = []
         if cap["has_logistics"]:
@@ -2482,6 +2482,7 @@ def checkout_bulk():
                 service_type,
                 {logistics_sql},
                 status
+                {", organization_id" if has_staging_org else ""}
             FROM orders_staging
             WHERE id IN ({format_strings})
         """
@@ -2510,28 +2511,19 @@ def checkout_bulk():
                 already_checked_out.append(req_id)
                 continue
 
+            if has_staging_org:
+                from backend.record_ownership import require_same_organization
+
+                if require_same_organization(row.get("organization_id"), tenant_oid) is None:
+                    not_found.append(req_id)
+                    continue
+
             checkout_candidates.append(row)
 
+        from backend.record_ownership import insert_checkout_log
+
         for order in checkout_candidates:
-            cursor.execute("""
-                INSERT INTO checkout_log
-                (
-                    order_id,
-                    name,
-                    weight,
-                    service,
-                    rush_date,
-                    employee
-                )
-                VALUES (%s, %s, %s, %s, %s, %s)
-            """, (
-                order["id"],
-                order["name_clean"],
-                order["weight_num"],
-                order["service_type"],
-                order["date_clean"],
-                employee
-            ))
+            insert_checkout_log(cursor, order, employee, tenant_oid)
 
         if checkout_candidates:
             checkout_ids = [row["id"] for row in checkout_candidates]
@@ -2619,9 +2611,15 @@ def get_checkout_log():
         has_ticket_id = table_has_column(cursor, "orders_staging", "ticket_id")
         tid_sel = ", o.ticket_id" if has_ticket_id else ""
         has_staging_org = table_has_column(cursor, "orders_staging", "organization_id")
+        has_log_org = table_has_column(cursor, "checkout_log", "organization_id")
         join_sql = ""
+        log_params = []
         if has_staging_org:
             join_sql = "INNER JOIN orders_staging o ON o.id = c.order_id AND o.organization_id = %s"
+            log_params = [tenant_oid]
+            if has_log_org:
+                join_sql += " AND (c.organization_id = %s OR c.organization_id IS NULL)"
+                log_params.append(tenant_oid)
 
         if checkout_date:
             if has_staging_org:
@@ -2640,7 +2638,7 @@ def get_checkout_log():
                     {join_sql}
                     WHERE DATE(c.checkout_time) = %s
                     ORDER BY c.checkout_time DESC, c.id DESC
-                """, (tenant_oid, checkout_date))
+                """, tuple(log_params + [checkout_date]))
             else:
                 if has_ticket_id:
                     cursor.execute(f"""
@@ -2693,7 +2691,7 @@ def get_checkout_log():
                     WHERE c.checkout_time >= DATE_SUB(NOW(), INTERVAL 14 DAY)
                     ORDER BY c.checkout_time DESC, c.id DESC
                     LIMIT 200
-                """, (tenant_oid,))
+                """, tuple(log_params))
             else:
                 if has_ticket_id:
                     cursor.execute("""
@@ -2932,20 +2930,26 @@ def checkout_undo():
         if not order_row:
             return jsonify({"error": "Order not found"}), 404
 
-        cursor.execute("""
+        undo_sql = """
             SELECT id
             FROM checkout_log
             WHERE order_id = %s
-            ORDER BY checkout_time DESC, id DESC
-            LIMIT 1
-        """, (order_id,))
+        """
+        undo_args = [order_id]
+        if table_has_column(cursor, "checkout_log", "organization_id"):
+            undo_sql += " AND (organization_id = %s OR organization_id IS NULL)"
+            undo_args.append(tenant_oid)
+        undo_sql += " ORDER BY checkout_time DESC, id DESC LIMIT 1"
+        cursor.execute(undo_sql, tuple(undo_args))
         log_row = cursor.fetchone()
 
         if log_row:
-            cursor.execute(
-                "DELETE FROM checkout_log WHERE id = %s",
-                (log_row["id"],)
-            )
+            delete_sql = "DELETE FROM checkout_log WHERE id = %s"
+            delete_args = [log_row["id"]]
+            if table_has_column(cursor, "checkout_log", "organization_id"):
+                delete_sql += " AND (organization_id = %s OR organization_id IS NULL)"
+                delete_args.append(tenant_oid)
+            cursor.execute(delete_sql, tuple(delete_args))
 
         set_parts = []
         if cap["has_logistics"]:
@@ -4048,6 +4052,13 @@ def upload_orders():
 
     try:
 
+        conn = get_db()
+        cursor = conn.cursor(dictionary=True)
+        me, err_resp, err_code = require_user(cursor)
+        if err_resp:
+            return err_resp, err_code
+        tenant_oid = user_org_id(me)
+
         if "file" not in request.files:
             return jsonify({"error": "No file uploaded"}), 400
 
@@ -4065,14 +4076,6 @@ def upload_orders():
         df = pd.read_excel(filepath, header=None)
 
         orders_df, summary_df, ops_summary = transform_orders(df)
-
-        conn = get_db()
-        cursor = conn.cursor(dictionary=True)
-
-        me, err_resp, err_code = require_user(cursor)
-        if err_resp:
-            return err_resp, err_code
-        tenant_oid = user_org_id(me)
 
         requested_batch_date = request.form.get("batch_date")
         batch_date = parse_date_value(requested_batch_date) if requested_batch_date else business_today()
@@ -4122,6 +4125,13 @@ def upload_orders_portal_csv():
     cursor = None
     filepath = None
     try:
+        conn = get_db()
+        cursor = conn.cursor(dictionary=True)
+        me, err_resp, err_code = require_user(cursor)
+        if err_resp:
+            return err_resp, err_code
+        tenant_oid = user_org_id(me)
+
         if "file" not in request.files:
             return jsonify({"error": "No file uploaded"}), 400
 
@@ -4141,14 +4151,6 @@ def upload_orders_portal_csv():
         from backend.rinse_portal_csv import portal_csv_to_orders_df
 
         orders_df = portal_csv_to_orders_df(filepath)
-
-        conn = get_db()
-        cursor = conn.cursor(dictionary=True)
-
-        me, err_resp, err_code = require_user(cursor)
-        if err_resp:
-            return err_resp, err_code
-        tenant_oid = user_org_id(me)
 
         from backend.rinse_combined_upload import dual_csv_required_error
         from backend.upload_batch_requirements import upload_batch_require_both_csv
@@ -4206,6 +4208,13 @@ def upload_orders_rinse_dual_csv():
     portal_path = None
     events_path = None
     try:
+        conn = get_db()
+        cursor = conn.cursor(dictionary=True)
+        me, err_resp, err_code = require_user(cursor)
+        if err_resp:
+            return err_resp, err_code
+        tenant_oid = user_org_id(me)
+
         portal_file = request.files.get("portal_csv")
         events_file = request.files.get("scan_events_csv")
         if not portal_file or portal_file.filename == "":
@@ -4231,14 +4240,6 @@ def upload_orders_rinse_dual_csv():
 
         orders_df = portal_csv_to_orders_df(portal_path)
         events_df, warnings = parse_scan_events_csv(events_path)
-
-        conn = get_db()
-        cursor = conn.cursor(dictionary=True)
-
-        me, err_resp, err_code = require_user(cursor)
-        if err_resp:
-            return err_resp, err_code
-        tenant_oid = user_org_id(me)
 
         requested_batch_date = request.form.get("batch_date")
         batch_date = parse_date_value(requested_batch_date) if requested_batch_date else business_today()
@@ -4451,6 +4452,13 @@ def upload_batch_rinse_scan_events(batch_id: int):
     cursor = None
     filepath = None
     try:
+        conn = get_db()
+        cursor = conn.cursor(dictionary=True)
+        me, err_resp, err_code = require_user(cursor)
+        if err_resp:
+            return err_resp, err_code
+        tenant_oid = user_org_id(me)
+
         if "file" not in request.files:
             return jsonify({"error": "No file uploaded"}), 400
 
@@ -4473,14 +4481,6 @@ def upload_batch_rinse_scan_events(batch_id: int):
         )
 
         events_df, warnings = parse_scan_events_csv(filepath)
-
-        conn = get_db()
-        cursor = conn.cursor(dictionary=True)
-
-        me, err_resp, err_code = require_user(cursor)
-        if err_resp:
-            return err_resp, err_code
-        tenant_oid = user_org_id(me)
 
         from backend.rinse_combined_upload import dual_csv_required_error
         from backend.upload_batch_requirements import upload_batch_require_both_csv
@@ -8497,9 +8497,17 @@ def attendance_punch():
     cursor = conn.cursor(dictionary=True)
 
     try:
-        ensure_attendance_monitor_tables(cursor)
+        from backend.record_ownership import require_same_organization
+
+        me, err_resp, err_code = require_user(cursor)
+        if err_resp:
+            return err_resp, err_code
+        caller_org = user_org_id(me)
         employee_org = organization_id_for_employee(cursor, employee_id)
-        geofence = fetch_org_geofence(cursor, employee_org) if employee_org else None
+        if require_same_organization(employee_org, caller_org) is None:
+            return jsonify({"error": "Employee not found"}), 404
+        ensure_attendance_monitor_tables(cursor)
+        geofence = fetch_org_geofence(cursor, caller_org)
 
         if not geofence:
             return jsonify({"error": "No geofence configured"}), 400
@@ -8519,23 +8527,7 @@ def attendance_punch():
                 "radius_m": geofence["radius_m"]
             }), 403
 
-        cursor.execute("""
-            INSERT INTO attendance_events
-            (
-                employee_id,
-                event_type,
-                event_time,
-                device_time,
-                latitude,
-                longitude,
-                within_geofence,
-                distance_m,
-                geofence_id,
-                notes,
-                personal_bags
-            )
-            VALUES (%s, %s, NOW(), %s, %s, %s, %s, %s, %s, %s, %s)
-        """, (
+        punch_values = (
             employee_id,
             event_type,
             device_time,
@@ -8545,8 +8537,34 @@ def attendance_punch():
             round(distance_m, 2),
             geofence["id"],
             notes,
-            personal_bags
-        ))
+            personal_bags,
+        )
+        if table_has_column(cursor, "attendance_events", "organization_id"):
+            cursor.execute(
+                """
+                INSERT INTO attendance_events
+                (
+                    employee_id, event_type, event_time, device_time,
+                    latitude, longitude, within_geofence, distance_m,
+                    geofence_id, notes, personal_bags, organization_id
+                )
+                VALUES (%s, %s, NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (*punch_values, caller_org),
+            )
+        else:
+            cursor.execute(
+                """
+                INSERT INTO attendance_events
+                (
+                    employee_id, event_type, event_time, device_time,
+                    latitude, longitude, within_geofence, distance_m,
+                    geofence_id, notes, personal_bags
+                )
+                VALUES (%s, %s, NOW(), %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                punch_values,
+            )
 
         if event_type in {"BREAK_START", "CLOCK_OUT"}:
             close_open_discrepancy(
@@ -8621,9 +8639,17 @@ def attendance_location_ping():
     cursor = conn.cursor(dictionary=True)
 
     try:
-        ensure_attendance_monitor_tables(cursor)
+        from backend.record_ownership import require_same_organization
+
+        me, err_resp, err_code = require_user(cursor)
+        if err_resp:
+            return err_resp, err_code
+        caller_org = user_org_id(me)
         employee_org = organization_id_for_employee(cursor, employee_id)
-        geofence = fetch_org_geofence(cursor, employee_org) if employee_org else None
+        if require_same_organization(employee_org, caller_org) is None:
+            return jsonify({"error": "Employee not found"}), 404
+        ensure_attendance_monitor_tables(cursor)
+        geofence = fetch_org_geofence(cursor, caller_org)
 
         if not geofence:
             return jsonify({"error": "No geofence configured"}), 400
@@ -8694,17 +8720,18 @@ def attendance_location_ping():
 
             # Discrepancy tracking:
             # If employee exits while clocked in and not on break, open discrepancy.
-            cursor.execute(
-                """
+            event_sql = """
                 SELECT event_type
                 FROM attendance_events
                 WHERE employee_id = %s
                   AND DATE(event_time) = CURDATE()
-                ORDER BY event_time DESC, id DESC
-                LIMIT 1
-                """,
-                (employee_id,)
-            )
+            """
+            event_args = [employee_id]
+            if table_has_column(cursor, "attendance_events", "organization_id"):
+                event_sql += " AND organization_id = %s"
+                event_args.append(caller_org)
+            event_sql += " ORDER BY event_time DESC, id DESC LIMIT 1"
+            cursor.execute(event_sql, tuple(event_args))
             ev = cursor.fetchone() or {}
             latest_event = (ev.get("event_type") or "").upper()
 
@@ -8753,8 +8780,17 @@ def attendance_alerts():
     cursor = conn.cursor(dictionary=True)
 
     try:
+        me, err_resp, err_code = require_user(cursor)
+        if err_resp:
+            return err_resp, err_code
+        caller_org = user_org_id(me)
+        org_join = ""
+        org_params = []
+        if table_has_column(cursor, "geofences", "organization_id"):
+            org_join = "INNER JOIN geofences g ON g.id = a.geofence_id AND g.organization_id = %s"
+            org_params = [caller_org]
         if since_id not in [None, ""]:
-            cursor.execute("""
+            cursor.execute(f"""
                 SELECT
                     a.id,
                     a.employee_id,
@@ -8763,14 +8799,15 @@ def attendance_alerts():
                     a.distance_m,
                     a.created_at
                 FROM geofence_alerts a
+                {org_join}
                 LEFT JOIN employees e
                 ON e.id = a.employee_id
                 WHERE a.id > %s
                 ORDER BY a.id ASC
                 LIMIT 200
-            """, (int(since_id),))
+            """, tuple([*org_params, int(since_id)]))
         else:
-            cursor.execute("""
+            cursor.execute(f"""
                 SELECT
                     a.id,
                     a.employee_id,
@@ -8779,11 +8816,12 @@ def attendance_alerts():
                     a.distance_m,
                     a.created_at
                 FROM geofence_alerts a
+                {org_join}
                 LEFT JOIN employees e
                 ON e.id = a.employee_id
                 ORDER BY a.id DESC
                 LIMIT 200
-            """)
+            """, tuple(org_params))
 
         return jsonify(cursor.fetchall())
 
@@ -8799,10 +8837,19 @@ def attendance_live():
     cursor = conn.cursor(dictionary=True)
 
     try:
+        me, err_resp, err_code = require_user(cursor)
+        if err_resp:
+            return err_resp, err_code
+        caller_org = user_org_id(me)
         auto_inserted = auto_clock_out_stale_users(cursor)
         if auto_inserted:
             conn.commit()
-        cursor.execute("""
+        org_sql = ""
+        org_params = []
+        if table_has_column(cursor, "attendance_events", "organization_id"):
+            org_sql = " AND organization_id = %s"
+            org_params = [caller_org]
+        cursor.execute(f"""
             SELECT
                 t.employee_id,
                 e.name,
@@ -8821,6 +8868,7 @@ def attendance_live():
                 FROM attendance_events
                 WHERE DATE(event_time) = CURDATE()
                 AND event_type IN ('CLOCK_IN', 'CLOCK_OUT')
+                {org_sql}
                 GROUP BY employee_id
             ) t
             LEFT JOIN employees e
@@ -8828,7 +8876,7 @@ def attendance_live():
             LEFT JOIN employee_geo_presence p
             ON p.employee_id = t.employee_id
             ORDER BY e.name
-        """)
+        """, tuple(org_params))
 
         rows = cursor.fetchall()
 
@@ -8868,7 +8916,8 @@ def attendance_my_state():
             return jsonify({"error": "No employee record mapped for this user"}), 400
 
         employee_id = int(emp["id"])
-        events = fetch_today_events_for_employee(cursor, employee_id)
+        caller_org = user_org_id(me)
+        events = fetch_today_events_for_employee(cursor, employee_id, caller_org)
         work_state = compute_work_state_from_events(events)
 
         cursor.execute(
@@ -8888,8 +8937,13 @@ def attendance_my_state():
         )
         discrepancies = cursor.fetchall()
 
+        org_sql = ""
+        org_params = []
+        if table_has_column(cursor, "attendance_events", "organization_id"):
+            org_sql = " AND organization_id = %s"
+            org_params = [caller_org]
         cursor.execute(
-            """
+            f"""
             SELECT COUNT(*) AS at_work_count
             FROM (
                 SELECT
@@ -8902,10 +8956,12 @@ def attendance_my_state():
                 FROM attendance_events
                 WHERE DATE(event_time) = CURDATE()
                   AND event_type IN ('CLOCK_IN', 'CLOCK_OUT')
+                  {org_sql}
                 GROUP BY employee_id
             ) x
             WHERE UPPER(last_event) = 'CLOCK_IN'
-            """
+            """,
+            tuple(org_params),
         )
         at_work_count = (cursor.fetchone() or {}).get("at_work_count", 0)
 
@@ -9006,37 +9062,55 @@ def attendance_my_punch():
             }), 403
 
         employee_id = int(emp["id"])
-        cursor.execute(
-            """
-            INSERT INTO attendance_events
-            (
-                employee_id,
-                event_type,
-                event_time,
-                device_time,
-                latitude,
-                longitude,
-                within_geofence,
-                distance_m,
-                geofence_id,
-                notes,
-                personal_bags
+        caller_org = user_org_id(me)
+        if table_has_column(cursor, "employees", "organization_id"):
+            from backend.record_ownership import require_same_organization
+
+            cursor.execute(
+                "SELECT organization_id FROM employees WHERE id = %s LIMIT 1",
+                (employee_id,),
             )
-            VALUES (%s, %s, NOW(), %s, %s, %s, %s, %s, %s, %s, %s)
-            """,
-            (
-                employee_id,
-                event_type,
-                device_time,
-                latitude,
-                longitude,
-                within_geofence,
-                round(distance_m, 2),
-                geofence["id"],
-                notes,
-                personal_bags,
-            )
+            employee_row = cursor.fetchone() or {}
+            if require_same_organization(employee_row.get("organization_id"), caller_org) is None:
+                return jsonify({"error": "Employee not found"}), 404
+        punch_values = (
+            employee_id,
+            event_type,
+            device_time,
+            latitude,
+            longitude,
+            within_geofence,
+            round(distance_m, 2),
+            geofence["id"],
+            notes,
+            personal_bags,
         )
+        if table_has_column(cursor, "attendance_events", "organization_id"):
+            cursor.execute(
+                """
+                INSERT INTO attendance_events
+                (
+                    employee_id, event_type, event_time, device_time,
+                    latitude, longitude, within_geofence, distance_m,
+                    geofence_id, notes, personal_bags, organization_id
+                )
+                VALUES (%s, %s, NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (*punch_values, caller_org),
+            )
+        else:
+            cursor.execute(
+                """
+                INSERT INTO attendance_events
+                (
+                    employee_id, event_type, event_time, device_time,
+                    latitude, longitude, within_geofence, distance_m,
+                    geofence_id, notes, personal_bags
+                )
+                VALUES (%s, %s, NOW(), %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                punch_values,
+            )
 
         cursor.execute(
             """
@@ -9103,10 +9177,16 @@ def attendance_payroll_monitor():
 
         cycle_date = request.args.get("cycle_date")
         base_date = parse_date_value(cycle_date) if cycle_date else datetime.now().date()
-        pc = payroll_cycle_for(base_date)
+        pc = payroll_cycle_for(base_date, organization_week_starts_on(cursor, user_org_id(me)))
+        caller_org = user_org_id(me)
+        org_sql = ""
+        org_params = []
+        if table_has_column(cursor, "attendance_events", "organization_id"):
+            org_sql = " AND organization_id = %s"
+            org_params = [caller_org]
 
         cursor.execute(
-            """
+            f"""
             SELECT
                 COUNT(*) AS at_work_count
             FROM (
@@ -9120,38 +9200,42 @@ def attendance_payroll_monitor():
                 FROM attendance_events
                 WHERE DATE(event_time) = CURDATE()
                   AND event_type IN ('CLOCK_IN', 'CLOCK_OUT')
+                  {org_sql}
                 GROUP BY employee_id
             ) x
             WHERE UPPER(last_event) = 'CLOCK_IN'
-            """
+            """,
+            tuple(org_params),
         )
         at_work_count = (cursor.fetchone() or {}).get("at_work_count", 0)
 
         cursor.execute(
-            """
+            f"""
             SELECT DATE(event_time) AS d, COUNT(DISTINCT employee_id) AS workers
             FROM attendance_events
             WHERE event_type = 'CLOCK_IN'
               AND DATE(event_time) BETWEEN %s AND %s
+              {org_sql}
             GROUP BY DATE(event_time)
             ORDER BY d
             """,
-            (pc["week_start"], pc["week_end"])
+            (pc["week_start"], pc["week_end"], *org_params),
         )
         this_week = cursor.fetchall()
 
         prev_start = pc["week_start"] - timedelta(days=7)
         prev_end = pc["week_end"] - timedelta(days=7)
         cursor.execute(
-            """
+            f"""
             SELECT DATE(event_time) AS d, COUNT(DISTINCT employee_id) AS workers
             FROM attendance_events
             WHERE event_type = 'CLOCK_IN'
               AND DATE(event_time) BETWEEN %s AND %s
+              {org_sql}
             GROUP BY DATE(event_time)
             ORDER BY d
             """,
-            (prev_start, prev_end)
+            (prev_start, prev_end, *org_params),
         )
         prev_week = cursor.fetchall()
 
@@ -9173,10 +9257,13 @@ def attendance_payroll_monitor():
             LEFT JOIN employees e ON e.id = d.employee_id
             WHERE d.payroll_week_start = %s
               AND d.payroll_week_end = %s
+              AND d.employee_id IN (
+                SELECT id FROM users WHERE organization_id = %s
+              )
             ORDER BY d.status ASC, d.start_time DESC
             LIMIT 500
             """,
-            (pc["week_start"], pc["week_end"])
+            (pc["week_start"], pc["week_end"], caller_org)
         )
         discrepancies = cursor.fetchall()
 
@@ -9214,7 +9301,20 @@ def attendance_events_today():
     cursor = conn.cursor(dictionary=True)
 
     try:
-        cursor.execute("""
+        from backend.record_ownership import require_same_organization
+
+        me, err_resp, err_code = require_user(cursor)
+        if err_resp:
+            return err_resp, err_code
+        caller_org = user_org_id(me)
+        own_employee = resolve_employee_for_user(cursor, me) or {}
+        same_user = require_same_organization(
+            organization_id_for_employee(cursor, employee_id), caller_org
+        )
+        same_employee = own_employee.get("id") is not None and int(own_employee["id"]) == int(employee_id)
+        if same_user is None and not same_employee:
+            return jsonify({"error": "Employee not found"}), 404
+        event_sql = """
             SELECT
                 id,
                 employee_id,
@@ -9225,8 +9325,13 @@ def attendance_events_today():
             FROM attendance_events
             WHERE employee_id = %s
             AND DATE(event_time) = CURDATE()
-            ORDER BY event_time DESC, id DESC
-        """, (employee_id,))
+        """
+        event_args = [employee_id]
+        if table_has_column(cursor, "attendance_events", "organization_id"):
+            event_sql += " AND organization_id = %s"
+            event_args.append(caller_org)
+        event_sql += " ORDER BY event_time DESC, id DESC"
+        cursor.execute(event_sql, tuple(event_args))
 
         rows = cursor.fetchall()
         return jsonify(rows)

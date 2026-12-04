@@ -84,8 +84,10 @@ def test_clock_out_uses_each_organization_fence_and_week_policy():
     inserts = [params for sql, params in cursor.calls if sql.startswith("INSERT INTO attendance_events")]
     assert len(inserts) == 2
     assert inserts[0][7] == 11
+    assert inserts[0][-1] == 1
     assert float(inserts[0][3]) == 40.1
     assert inserts[1][7] == 33
+    assert inserts[1][-1] == 3
     assert float(inserts[1][3]) == 40.9
     discrepancies = [params for sql, params in cursor.calls if "INSERT INTO attendance_discrepancies" in sql]
     assert discrepancies[0][5] != discrepancies[1][5]

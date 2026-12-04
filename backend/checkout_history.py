@@ -370,8 +370,16 @@ def maybe_run_daily_operational_reset(
 
         checkout_n = 0
         if table_exists(cursor, "checkout_log") and has_staging_org:
+            from backend.record_ownership import organization_column_clause
+
+            owned_sql, has_log_org = organization_column_clause(cursor, "checkout_log", "c")
+            if has_log_org:
+                owned_sql = " AND (c.organization_id = %s OR c.organization_id IS NULL)"
+            history_params = [snap_id, tenant_oid, tenant_oid]
+            if has_log_org:
+                history_params.append(tenant_oid)
             cursor.execute(
-                """
+                f"""
                 INSERT INTO checkout_history_checkouts (
                   snapshot_id, organization_id, source_order_id,
                   name, weight, service, rush_date, checkout_time, employee
@@ -379,8 +387,9 @@ def maybe_run_daily_operational_reset(
                 SELECT %s, %s, c.order_id, c.name, c.weight, c.service, c.rush_date, c.checkout_time, c.employee
                 FROM checkout_log c
                 INNER JOIN orders_staging o ON o.id = c.order_id AND o.organization_id = %s
+                WHERE 1 = 1{owned_sql}
                 """,
-                (snap_id, tenant_oid, tenant_oid),
+                tuple(history_params),
             )
             checkout_n = cursor.rowcount or 0
         elif table_exists(cursor, "checkout_log") and not has_staging_org:
