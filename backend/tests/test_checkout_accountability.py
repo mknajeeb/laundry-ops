@@ -309,3 +309,43 @@ def test_password_and_pin_sessions_share_the_clock_helper():
         authorize_checkout(MagicMock(), MagicMock(), _me(session_id=1), [_order()])
         authorize_checkout(MagicMock(), MagicMock(), _me(session_id=2), [_order()])
     assert calls == [1, 2]
+
+
+class _DuplicateColumn(Exception):
+    errno = 1060
+
+
+def test_identity_schema_ignores_a_concurrent_duplicate_column():
+    from backend.checkout_accountability import ensure_checkout_identity_schema
+
+    cursor = MagicMock()
+    cursor.execute.side_effect = _DuplicateColumn("Duplicate column name 'checked_out_by'")
+    with patch("backend.ta_helpers.table_exists", return_value=True), patch(
+        "backend.ta_helpers.table_has_column", return_value=False
+    ), patch("backend.ta_helpers.invalidate_schema_cache") as invalidate:
+        ensure_checkout_identity_schema(cursor)
+    assert cursor.execute.call_count == 3
+    assert invalidate.call_count == 3
+
+
+def test_identity_schema_does_not_alter_columns_that_exist():
+    from backend.checkout_accountability import ensure_checkout_identity_schema
+
+    cursor = MagicMock()
+    with patch("backend.ta_helpers.table_exists", return_value=True), patch(
+        "backend.ta_helpers.table_has_column", return_value=True
+    ):
+        ensure_checkout_identity_schema(cursor)
+    cursor.execute.assert_not_called()
+
+
+def test_lane_permission_columns_ignore_a_concurrent_duplicate():
+    from backend.employee_mobile_pin_access import ensure_checkout_lane_permission_columns
+
+    cursor = MagicMock()
+    cursor.execute.side_effect = _DuplicateColumn("Duplicate column name 'allow_checkout'")
+    with patch("backend.employee_mobile_pin_access.table_exists", return_value=True), patch(
+        "backend.employee_mobile_pin_access.table_has_column", return_value=False
+    ), patch("backend.employee_mobile_pin_access.invalidate_schema_cache"):
+        ensure_checkout_lane_permission_columns(cursor)
+    assert cursor.execute.call_count == 2

@@ -251,15 +251,7 @@ def ensure_employee_mobile_pin_access_tables(cursor) -> None:
             """
         )
         invalidate_schema_cache()
-    for column in ("allow_checkout", "allow_rush_checkout"):
-        if table_exists(cursor, ACCESS_TABLE) and not table_has_column(cursor, ACCESS_TABLE, column):
-            cursor.execute(
-                f"""
-                ALTER TABLE {ACCESS_TABLE}
-                  ADD COLUMN {column} TINYINT(1) NOT NULL DEFAULT 0
-                """
-            )
-            invalidate_schema_cache()
+    ensure_checkout_lane_permission_columns(cursor)
     # Existing floor staff kept Take a Break; DEFAULT 1 avoids trapping workers.
     if table_exists(cursor, ACCESS_TABLE) and not table_has_column(
         cursor, ACCESS_TABLE, "allow_take_break"
@@ -309,6 +301,30 @@ def _mark_org_backfilled(
         """,
         (int(organization_id), int(employees_granted), str(init_mode)),
     )
+
+
+def ensure_checkout_lane_permission_columns(cursor) -> None:
+    """Add Checkout and Rush Checkout grants. Existing rows receive DEFAULT 0.
+
+    A second or overlapping ADD is ignored. This does not turn any grant on.
+    """
+    if not table_exists(cursor, ACCESS_TABLE):
+        return
+    for column in ("allow_checkout", "allow_rush_checkout"):
+        if table_has_column(cursor, ACCESS_TABLE, column):
+            continue
+        try:
+            cursor.execute(
+                f"""
+                ALTER TABLE {ACCESS_TABLE}
+                  ADD COLUMN {column} TINYINT(1) NOT NULL DEFAULT 0
+                """
+            )
+        except Exception as exc:
+            errno = getattr(exc, "errno", None)
+            if errno != 1060 and "Duplicate column" not in str(exc):
+                raise
+        invalidate_schema_cache()
 
 
 def ensure_org_mobile_pin_access_backfill(cursor, organization_id: int) -> None:

@@ -314,40 +314,56 @@ def tag_pin_unlock_session(cursor, token: str, pin_hub_module: str | None) -> No
     )
 
 
-def ensure_checkout_identity_schema(cursor) -> None:
-    """Add nullable identity columns. Does not update existing FrontDesk rows."""
+def _duplicate_column(exc) -> bool:
+    errno = getattr(exc, "errno", None)
+    return errno == 1060 or "Duplicate column" in str(exc)
+
+
+def add_column_ignoring_duplicate(cursor, table: str, column: str, ddl: str) -> bool:
+    """Add one column. A concurrent ADD of the same column is a no-op, not an error.
+
+    Does not UPDATE existing rows. Nullable columns stay NULL. A NOT NULL DEFAULT
+    in ``ddl`` is applied by MySQL itself.
+    """
     from backend.ta_helpers import invalidate_schema_cache, table_exists, table_has_column
 
-    changed = False
-    if table_exists(cursor, "checkout_log") and not table_has_column(
-        cursor, "checkout_log", "checked_out_by"
-    ):
-        cursor.execute(
-            """
-            ALTER TABLE checkout_log
-            ADD COLUMN checked_out_by VARCHAR(100) NULL
-            """
-        )
-        changed = True
-    if table_exists(cursor, "checkout_history_checkouts") and not table_has_column(
-        cursor, "checkout_history_checkouts", "checked_out_by"
-    ):
-        cursor.execute(
-            """
-            ALTER TABLE checkout_history_checkouts
-            ADD COLUMN checked_out_by VARCHAR(100) NULL
-            """
-        )
-        changed = True
-    if table_exists(cursor, "auth_sessions") and not table_has_column(
-        cursor, "auth_sessions", "pin_hub_module"
-    ):
-        cursor.execute(
-            """
-            ALTER TABLE auth_sessions
-            ADD COLUMN pin_hub_module VARCHAR(32) NULL
-            """
-        )
-        changed = True
-    if changed:
-        invalidate_schema_cache()
+    if not table_exists(cursor, table) or table_has_column(cursor, table, column):
+        return False
+    try:
+        cursor.execute(ddl)
+    except Exception as exc:
+        if not _duplicate_column(exc):
+            raise
+    invalidate_schema_cache()
+    return True
+
+
+def ensure_checkout_identity_schema(cursor) -> None:
+    """Add nullable identity columns. Does not update existing FrontDesk rows."""
+    add_column_ignoring_duplicate(
+        cursor,
+        "checkout_log",
+        "checked_out_by",
+        """
+        ALTER TABLE checkout_log
+        ADD COLUMN checked_out_by VARCHAR(100) NULL
+        """,
+    )
+    add_column_ignoring_duplicate(
+        cursor,
+        "checkout_history_checkouts",
+        "checked_out_by",
+        """
+        ALTER TABLE checkout_history_checkouts
+        ADD COLUMN checked_out_by VARCHAR(100) NULL
+        """,
+    )
+    add_column_ignoring_duplicate(
+        cursor,
+        "auth_sessions",
+        "pin_hub_module",
+        """
+        ALTER TABLE auth_sessions
+        ADD COLUMN pin_hub_module VARCHAR(32) NULL
+        """,
+    )
