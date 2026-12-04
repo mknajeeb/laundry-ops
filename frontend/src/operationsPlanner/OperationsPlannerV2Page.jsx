@@ -205,7 +205,7 @@ export default function OperationsPlannerV2Page() {
     const monday = week || payload?.planner?.week_monday;
     if (!monday) return undefined;
     let cancelled = false;
-    api("/operations-planner/v2/task-review", { params: { week_start: monday, weeks: 8 } })
+    api("/operations-planner/v2/task-review", { params: { week_start: monday } })
       .then((response) => {
         if (!cancelled) setReviewTasks(response.data?.tasks || []);
       })

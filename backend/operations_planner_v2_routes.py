@@ -291,6 +291,11 @@ def register_operations_planner_v2_routes(
                     hidden_by_labor_policy=hidden,
                 )
                 roles.append(row)
+            from backend.planned_weekly_schedule_responsibilities import attach_role_names
+
+            payload["daily_responsibilities"] = attach_role_names(
+                cursor, org, payload.get("daily_responsibilities") or []
+            )
             payload["planner"] = {
                 "week_monday": monday.isoformat(),
                 "status": status.get("status") or "draft",

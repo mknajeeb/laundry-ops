@@ -285,39 +285,62 @@ def list_week_responsibilities(cursor, organization_id: int, *, week_start: date
     return annotate_assignment_members(_fetch_week_rows(cursor, organization_id, week_start))
 
 
-def list_task_review(cursor, organization_id: int, *, through: date, weeks: int = 8) -> list[dict[str, Any]]:
-    """Assignments for the selected display week and the weeks before it.
+def attach_role_names(cursor, organization_id: int, items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Use the organization's stored task name. A code is not a name."""
+    rows = [dict(item) for item in items or []]
+    codes = sorted({str(item.get("role") or "") for item in rows if str(item.get("role") or "")})
+    if not codes or not table_exists(cursor, "weekly_schedule_roles"):
+        return rows
+    placeholders = ",".join(["%s"] * len(codes))
+    cursor.execute(
+        f"""
+        SELECT code, name FROM weekly_schedule_roles
+        WHERE organization_id = %s AND code IN ({placeholders})
+        """,
+        (int(organization_id), *codes),
+    )
+    names = {
+        str(row.get("code") or ""): str(row.get("name") or "").strip()
+        for row in (cursor.fetchall() or [])
+        if isinstance(row, dict) and str(row.get("name") or "").strip()
+    }
+    for item in rows:
+        name = names.get(str(item.get("role") or ""))
+        if name:
+            item["task_name"] = name
+    return rows
 
-    Read-only. Rows stay in the caller's organization. A shared group's status
-    is the same annotation the week board already uses.
+
+def list_task_review(cursor, organization_id: int, *, through: date | None = None, weeks: int | None = None) -> list[dict[str, Any]]:
+    """Every stored assignment for this company.
+
+    ``through`` and ``weeks`` are accepted so older clients keep working. They
+    do not hide earlier weeks. Each person keeps their own activity status.
     """
-    from backend.weekly_schedule_week import display_week_storage, schedule_monday_containing
+    del through, weeks
+    from backend.weekly_schedule_week import schedule_monday_containing
 
-    count = max(0, min(int(weeks), 12))
-    monday = through - timedelta(days=through.weekday())
-    mondays = {monday - timedelta(days=7 * offset) for offset in range(count + 1)}
-    storage_keys: set[date] = set()
-    for item in mondays:
-        earlier, later = display_week_storage(item)
-        storage_keys.update((earlier, later, item))
-    loaded: list[dict[str, Any]] = []
-    seen: set[int] = set()
-    for key in sorted(storage_keys):
-        for row in list_week_responsibilities(cursor, organization_id, week_start=key):
-            row_id = int(row.get("id") or 0)
-            if row_id and row_id in seen:
-                continue
-            stored = date.fromisoformat(str(row.get("week_start"))[:10])
-            calendar = stored + timedelta(days=int(row.get("day_of_week") or 0))
-            display = schedule_monday_containing(calendar)
-            if display not in mondays:
-                continue
-            if row_id:
-                seen.add(row_id)
-            row["display_week"] = display.isoformat()
-            row["calendar_date"] = calendar.isoformat()
-            loaded.append(row)
+    ensure_responsibilities_table(cursor)
+    cursor.execute(
+        f"""
+        SELECT {_COLUMNS}
+        FROM {TABLE}
+        WHERE organization_id = %s
+        ORDER BY week_start ASC, day_of_week ASC, display_order ASC, id ASC
+        """,
+        (int(organization_id),),
+    )
+    loaded = annotate_assignment_members(
+        [serialize_responsibility(row) for row in (cursor.fetchall() or []) if isinstance(row, dict)]
+    )
+    for row in loaded:
+        stored = date.fromisoformat(str(row.get("week_start"))[:10])
+        calendar = stored + timedelta(days=int(row.get("day_of_week") or 0))
+        display = schedule_monday_containing(calendar)
+        row["display_week"] = display.isoformat() if display else ""
+        row["calendar_date"] = calendar.isoformat()
     annotated = annotate_responsibility_activity(cursor, organization_id, loaded)
+    annotated = attach_role_names(cursor, organization_id, annotated)
     user_ids = sorted({int(row.get("user_id") or 0) for row in annotated if int(row.get("user_id") or 0)})
     names: dict[int, str] = {}
     if user_ids:
@@ -1516,17 +1539,8 @@ def annotate_responsibility_activity(cursor, organization_id: int, items: Sequen
             current = best.get(rid)
             if current is None or rank[status] > rank[current]:
                 best[rid] = status
-        by_key: dict[str, str] = {}
         for item in out:
             status = best.get(int(item.get("id") or 0))
-            if not status:
-                continue
-            key = assignment_key(item)
-            current = by_key.get(key)
-            if current is None or rank[status] > rank[current]:
-                by_key[key] = status
-        for item in out:
-            status = by_key.get(assignment_key(item))
             if status:
                 item["activity_status"] = status
                 item["activity_status_label"] = labels[status]

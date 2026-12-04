@@ -441,3 +441,67 @@ def test_task_review_stays_inside_the_company_and_keeps_history():
     assert overdue["employee_name"] == "Amina Cole"
     assert done["activity_status"] == "completed"
     assert done["calendar_date"] == "2026-12-03"
+
+
+def test_task_review_includes_assignments_older_than_eight_weeks():
+    prepare()
+    from backend.planned_weekly_schedule_responsibilities import ensure_responsibilities_table
+
+    conn = connect()
+    cursor = conn.cursor()
+    ensure_responsibilities_table(cursor)
+    cursor.execute("DELETE FROM planned_weekly_schedule_responsibilities WHERE role='review-old'")
+    cursor.execute(
+        """
+        INSERT INTO planned_weekly_schedule_responsibilities
+          (organization_id, week_start, user_id, day_of_week, role, timing_mode, execution_mode)
+        VALUES (1, '2026-01-04', 7, 1, 'review-old', 'anytime', 'individual')
+        """
+    )
+    conn.commit()
+    cursor.close()
+    conn.close()
+    client = build_app().test_client()
+    response = client.get("/operations-planner/v2/task-review?week_start=2026-11-30")
+    assert response.status_code == 200, response.get_json()
+    old = next(row for row in response.get_json()["tasks"] if row["role"] == "review-old")
+    assert old["calendar_date"] == "2026-01-05"
+    assert old["employee_name"] == "Amina Cole"
+
+
+def test_shared_completion_does_not_complete_the_other_person():
+    prepare()
+    from backend.planned_weekly_schedule_responsibilities import ensure_responsibilities_table
+
+    conn = connect()
+    cursor = conn.cursor()
+    ensure_responsibilities_table(cursor)
+    cursor.execute("DELETE FROM planned_weekly_schedule_responsibilities WHERE role='status-own'")
+    cursor.execute(
+        """
+        INSERT INTO planned_weekly_schedule_responsibilities
+          (organization_id, week_start, user_id, day_of_week, role, timing_mode, execution_mode, assignment_group_id)
+        VALUES
+          (1, '2026-11-29', 7, 1, 'status-own', 'anytime', 'shared', 'own-status'),
+          (1, '2026-11-29', 8, 1, 'status-own', 'anytime', 'shared', 'own-status')
+        """
+    )
+    conn.commit()
+    done_id = _rows(
+        "SELECT id FROM planned_weekly_schedule_responsibilities WHERE organization_id=1 AND role='status-own' AND user_id=7",
+        (),
+    )[0]["id"]
+    cursor.execute(
+        "INSERT INTO cleaning_task_activities (organization_id, responsibility_id, status, activity_kind) VALUES (1, %s, 'completed', 'group')",
+        (done_id,),
+    )
+    conn.commit()
+    cursor.close()
+    conn.close()
+    client = build_app().test_client()
+    response = client.get("/operations-planner/v2/week?week_start=2026-11-30")
+    assert response.status_code == 200, response.get_json()
+    rows = [row for row in response.get_json()["daily_responsibilities"] if row["role"] == "status-own"]
+    by_user = {int(row["user_id"]): row for row in rows}
+    assert by_user[7]["activity_status"] == "completed"
+    assert not by_user[8].get("activity_status")

@@ -122,19 +122,15 @@ export default function BreakBoard({
   return (
     <section className="lens-board" aria-label="Breaks">
       <div className="lens-toolbar">
-        <div className="seg" role="group" aria-label="Day or week">
-          <button type="button" aria-pressed={mode === "day"} onClick={() => onMode?.("day")}>Day</button>
-          <button type="button" aria-pressed={mode === "week"} onClick={() => onMode?.("week")}>Week</button>
-        </div>
+        {mode === "week" ? (
+          <div className="seg" role="group" aria-label="Break perspective">
+            <button type="button" aria-pressed={perspective === "timeline"} onClick={() => setPerspective("timeline")}>Timeline</button>
+            <button type="button" aria-pressed={perspective === "grid"} onClick={() => setPerspective("grid")}>Employee grid</button>
+          </div>
+        ) : null}
         <details className="lens-more">
           <summary>More</summary>
           <div className="lens-more-panel">
-            {mode === "week" ? (
-              <div className="seg" role="group" aria-label="Break perspective">
-                <button type="button" aria-pressed={perspective === "timeline"} onClick={() => setPerspective("timeline")}>Timeline</button>
-                <button type="button" aria-pressed={perspective === "grid"} onClick={() => setPerspective("grid")}>Employee grid</button>
-              </div>
-            ) : null}
             <button type="button" className="btn" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>Filters</button>
             <button type="button" className="btn" aria-expanded={summaryOpen} onClick={() => setSummaryOpen((open) => !open)}>Overlap</button>
             <button type="button" className="btn" onClick={copySchedule}>{copied ? "Copied" : "Copy Schedule"}</button>

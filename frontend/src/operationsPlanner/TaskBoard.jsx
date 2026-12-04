@@ -60,7 +60,13 @@ function outsideShift(task, entries) {
 }
 
 function taskTitle(task) {
-  return scheduleRoleLabel(task?.role) || "Task";
+  const named = String(task?.task_name || "").trim();
+  if (named && named !== task?.role) return named;
+  const labeled = scheduleRoleLabel(task?.role);
+  if (labeled && labeled !== task?.role) return labeled;
+  const words = String(task?.role || "").replace(/^agroup_/, "").replace(/[_-]+/g, " ").trim();
+  if (!words) return "Task";
+  return words.replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
 }
 
 function categoryName(code) {

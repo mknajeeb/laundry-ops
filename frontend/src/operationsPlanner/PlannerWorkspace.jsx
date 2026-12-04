@@ -63,7 +63,9 @@ function nice(role) {
   if (!text) return "No role";
   if (text.includes(",")) return text.split(",").map((part) => nice(part.trim())).join(" · ");
   const label = scheduleRoleLabel(text);
-  return label === text ? text.replaceAll("_", " ") : label;
+  if (label && label !== text) return label;
+  const words = text.replace(/^agroup_/, "").replace(/[_-]+/g, " ").trim();
+  return words.replace(/\b[a-z]/g, (letter) => letter.toUpperCase()) || "No role";
 }
 
 function staffingRoles() {
@@ -1134,7 +1136,7 @@ export default function PlannerWorkspace({
       {lens === "schedule" || lens === "timeline" ? (
         <div className="shift-actions">
           <button type="button" className="btn" onClick={() => setBreakOpen(true)}>Assign Breaks & Tasks</button>
-          <button type="button" className="btn" onClick={() => onAdd(addTarget, day)}>Add shift</button>
+          {selected ? <button type="button" className="btn" onClick={() => onAdd(addTarget, day)}>Add shift for {personName(employees, selected.user_id)}</button> : null}
           {boardNote ? <p className="ops-warn" role="status">{boardNote}</p> : null}
         </div>
       ) : null}
@@ -1153,7 +1155,7 @@ export default function PlannerWorkspace({
         <div className="board" ref={boardRef} onScroll={rememberScroll}>
           {lens === "timeline" ? (
             <div className="sheet" style={{ "--cols": days.length, "--name": "168px" }}>
-              <p className="when">Colored bars are shifts. Amber bars are timed breaks. Blue bars are tasks. Peak overlap {overlap}.</p>
+              {overlap ? <p className="when">Peak overlap {overlap}</p> : null}
               <div className="head"><div className="who">Employee</div>{head}</div>
               {employeeRows}
             </div>

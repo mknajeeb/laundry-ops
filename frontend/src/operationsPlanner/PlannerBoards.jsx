@@ -39,8 +39,10 @@ export function taskConflicts(task, entries) {
 function roleTitle(role) {
   const text = String(role || "");
   if (!text) return "No role";
-  if (text.includes(",")) return text.split(",").map((part) => scheduleRoleLabel(part.trim())).join(" · ");
-  return scheduleRoleLabel(text);
+  if (text.includes(",")) return text.split(",").map((part) => roleTitle(part.trim())).join(" · ");
+  const labeled = scheduleRoleLabel(text);
+  if (labeled && labeled !== text) return labeled;
+  return text.replace(/^agroup_/, "").replace(/[_-]+/g, " ").replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
 }
 
 function dayRoleFigures(entries, tasks, role, day) {
@@ -94,8 +96,7 @@ export function CoverageBoard({ entries, tasks = [], requirements, employees, da
     <section className="coverage-board" aria-label="Role coverage">
       <header>
         <h2>Staffing coverage</h2>
-        <p>Each cell is scheduled employees, gross role hours, and net role hours. Gross is scheduled time on that role. Net subtracts a timed break only where it overlaps that role. An untimed break is subtracted only when the shift has that single role. Time on several roles at once is split across those roles. Open a cell to see scheduled and available employees through the day. A shortage appears only where a target is stored.</p>
-        <p className="quiet">Hourly availability excludes only known timed breaks. Untimed breaks cannot be placed on the timeline.</p>
+        <p>Scheduled employees, gross hours, and net hours. A timed break reduces net only where it overlaps that role. Task duration does not change payroll hours.</p>
       </header>
       <div className="coverage-grid week-board" role="table" aria-label="Coverage for the week">
         <div className="week-head"><span>Role</span>{shown.map((value) => <span key={value}>{DAY_NAMES[value].slice(0, 3)}</span>)}</div>
