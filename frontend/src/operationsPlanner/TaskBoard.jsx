@@ -510,10 +510,10 @@ function TaskCard({ task, tasks, employees, onOpen, onMenu, onTip, onTipEnd, onD
       >
         <strong>{taskTitle(task)}</strong>
         <span>{taskTimingText(task)}</span>
+        <span title={shared ? `${people.length} participants` : undefined}>{shared ? `Shared · ${taskStatusLabel(task)}` : taskStatusLabel(task)}</span>
       </button>
       <span className="task-side">
         <span className={`status-dot is-${taskStatusLabel(task).toLowerCase().replaceAll(" ", "-")}`} title={taskStatusLabel(task)} aria-label={taskStatusLabel(task)} />
-        {shared ? <span className="shared-mark" title={`${people.length} participants`}>Shared</span> : null}
         {readOnly ? null : <button type="button" className="task-menu" aria-haspopup="menu" aria-label={`Actions for ${taskTitle(task)}`} onClick={onMenu}>Actions</button>}
       </span>
     </div>

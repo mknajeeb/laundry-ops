@@ -451,20 +451,50 @@ function coverageTimelines(entries, day = null) {
   return timelines;
 }
 
+function taskIntervalsForUser(tasks, userId, day) {
+  return mergeIntervals((tasks || [])
+    .filter((task) => !task?.remove && Number(task.user_id) === Number(userId) && (day == null || Number(task.day_of_week) === Number(day)))
+    .map(taskInterval)
+    .filter(Boolean));
+}
+
+function splitWorkedPiece(start, end, onBreak, cuts) {
+  if (onBreak || !cuts?.length) return [{ start, end, onBreak, onTask: false }];
+  const points = [start, end];
+  cuts.forEach(([open, close]) => {
+    if (open > start && open < end) points.push(open);
+    if (close > start && close < end) points.push(close);
+  });
+  points.sort((left, right) => left - right);
+  const segments = [];
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const open = points[index];
+    const close = points[index + 1];
+    if (close <= open) continue;
+    const onTask = cuts.some(([cutStart, cutEnd]) => cutStart <= open && cutEnd >= close);
+    segments.push({ start: open, end: close, onBreak: false, onTask });
+  }
+  return segments;
+}
+
 /**
  * Available staffing for one role between two clocks.
  * A timed break removes the employee only while it overlaps that role.
+ * A timed task does the same, and only on the role it overlaps. An untimed task has no clock.
  * An untimed break is not given a clock, so it never changes these slices.
  */
-export function roleAvailability(entries, role, { day = null, start = 0, end = 24 * 60 } = {}) {
+export function roleAvailability(entries, role, { day = null, start = 0, end = 24 * 60, tasks = null } = {}) {
   const events = [];
   for (const timeline of coverageTimelines(entries, day)) {
+    const cuts = tasks ? taskIntervalsForUser(tasks, timeline.userId, day) : [];
     for (const piece of timeline.pieces) {
       if (!piece.roles.some((item) => rolesMatch(item, role))) continue;
       const open = Math.max(piece.start, start);
       const close = Math.min(piece.end, end);
       if (close <= open) continue;
-      events.push({ userId: timeline.userId, start: open, end: close, onBreak: piece.onBreak });
+      splitWorkedPiece(open, close, piece.onBreak, cuts).forEach((segment) => {
+        events.push({ userId: timeline.userId, ...segment });
+      });
     }
   }
   const points = [...new Set(events.flatMap((event) => [event.start, event.end]))].sort((a, b) => a - b);
@@ -476,10 +506,11 @@ export function roleAvailability(entries, role, { day = null, start = 0, end = 2
     const covering = events.filter((event) => event.start <= open && event.end >= close);
     const scheduledIds = [...new Set(covering.map((event) => event.userId))].sort((a, b) => a - b);
     const onBreakIds = [...new Set(covering.filter((event) => event.onBreak).map((event) => event.userId))].sort((a, b) => a - b);
-    const breakSet = new Set(onBreakIds);
-    const availableIds = scheduledIds.filter((id) => !breakSet.has(id));
+    const onTaskIds = [...new Set(covering.filter((event) => event.onTask).map((event) => event.userId))].sort((a, b) => a - b);
+    const unavailable = new Set([...onBreakIds, ...onTaskIds]);
+    const availableIds = scheduledIds.filter((id) => !unavailable.has(id));
     if (!scheduledIds.length) continue;
-    raw.push({
+    const slice = {
       start: wallClock(open),
       end: wallClock(close),
       scheduled: scheduledIds.length,
@@ -488,7 +519,9 @@ export function roleAvailability(entries, role, { day = null, start = 0, end = 2
       scheduledIds,
       availableIds,
       onBreakIds,
-    });
+    };
+    if (tasks) slice.onTaskIds = onTaskIds;
+    raw.push(slice);
   }
   const slices = [];
   for (const slice of raw) {
@@ -499,6 +532,7 @@ export function roleAvailability(entries, role, { day = null, start = 0, end = 2
       && sameIdList(last.scheduledIds, slice.scheduledIds)
       && sameIdList(last.availableIds, slice.availableIds)
       && sameIdList(last.onBreakIds, slice.onBreakIds)
+      && sameIdList(last.onTaskIds || [], slice.onTaskIds || [])
     ) last.end = slice.end;
     else slices.push({ ...slice });
   }
@@ -576,11 +610,28 @@ function overlapMinutes(start, end, cuts) {
   return minutes;
 }
 
+function allocatedMinutes(task) {
+  const minutes = Number(task?.estimated_minutes || task?.duration_minutes || 0);
+  return Number.isFinite(minutes) && minutes > 0 ? minutes : 0;
+}
+
+/** One scheduled role when the task names it, or the employee's only role. Otherwise none. */
+function attributedRole(task, roles) {
+  const named = (roles || []).filter(Boolean);
+  const requested = String(task?.role || "").trim();
+  if (requested) {
+    const matches = named.filter((item) => rolesMatch(item, requested));
+    return matches.length === 1 ? matches[0] : null;
+  }
+  return named.length === 1 ? named[0] : null;
+}
+
 /**
- * Role time still available after timed breaks and timed tasks.
- * Gross and net stay on the payroll coverage figures. A timed task reduces only
- * the role interval it overlaps, and time already on a timed break is not reduced again.
- * A duration-only task has no clock, so it is reported separately and does not change an hour.
+ * Productive role hours for one day.
+ * Gross and net stay on the payroll figures.
+ * A timed task reduces the role time it overlaps. Overlapping tasks count once, and time already on a timed break is not reduced again.
+ * An untimed task with allocated minutes reduces this daily total on its attributed role and is not placed on an hour.
+ * An anytime task with no allocated minutes does not reduce productive hours.
  */
 export function productiveRoleHours(entries, tasks, role, day) {
   const coverage = roleDayCoverage(entries, role, day);
@@ -589,14 +640,22 @@ export function productiveRoleHours(entries, tasks, role, day) {
   let durationOnly = 0;
   let unattributedDuration = 0;
   const rolesByUser = new Map();
+  const seen = new Set();
+  const dayTasks = [];
+  for (const task of tasks || []) {
+    if (task?.remove || Number(task.day_of_week) !== Number(day)) continue;
+    if (task.id != null) {
+      const key = `id:${task.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
+    dayTasks.push(task);
+  }
   for (const timeline of coverageTimelines(entries, day)) {
     rolesByUser.set(timeline.userId, (timeline.assignedRoles || []).filter(Boolean));
     const matched = (timeline.assignedRoles || []).find((item) => rolesMatch(item, role));
     if (!matched) continue;
-    const busy = (tasks || [])
-      .filter((task) => !task?.remove && Number(task.user_id) === timeline.userId && Number(task.day_of_week) === Number(day))
-      .map(taskInterval)
-      .filter(Boolean);
+    const busy = taskIntervalsForUser(dayTasks, timeline.userId, day);
     const parts = timeline.parts.get(matched);
     if (parts) productive += parts.worked;
     for (const piece of timeline.pieces) {
@@ -607,15 +666,20 @@ export function productiveRoleHours(entries, tasks, role, day) {
       productive -= lost;
     }
   }
-  for (const task of tasks || []) {
-    if (task?.remove || Number(task.day_of_week) !== Number(day)) continue;
+  for (const task of dayTasks) {
     if (task.timing_mode === "specific_time") continue;
-    const minutes = Number(task.estimated_minutes || task.duration_minutes || 0);
-    if (!Number.isFinite(minutes) || minutes <= 0) continue;
+    const minutes = allocatedMinutes(task);
+    if (!minutes) continue;
     const roles = rolesByUser.get(Number(task.user_id)) || [];
-    const onRole = roles.some((item) => rolesMatch(item, role));
-    if (roles.length > 1) unattributedDuration += minutes;
-    else if (onRole) durationOnly += minutes;
+    if (!roles.length) continue;
+    const assigned = attributedRole(task, roles);
+    if (!assigned) {
+      if (roles.some((item) => rolesMatch(item, role))) unattributedDuration += minutes;
+      continue;
+    }
+    if (!rolesMatch(assigned, role)) continue;
+    durationOnly += minutes;
+    productive -= minutes / 60;
   }
   return {
     ...coverage,
@@ -670,11 +734,12 @@ function coversRoleInWindow(entry, role, begin, end) {
 }
 
 /** Required, scheduled, and available counts for one role during one hour. Availability can change inside the hour. */
-export function roleCoverage(entries, role, hour, required, day = null) {
+export function roleCoverage(entries, role, hour, required, day = null, tasks = null) {
   const begin = hour * 60;
   const end = begin + 60;
-  const slices = roleAvailability(entries, role, { day, start: begin, end });
+  const slices = roleAvailability(entries, role, { day, start: begin, end, tasks });
   const breaking = new Set(slices.flatMap((slice) => slice.onBreakIds));
+  const onTask = new Set(slices.flatMap((slice) => slice.onTaskIds || []));
   const scheduledIds = new Set(slices.flatMap((slice) => slice.scheduledIds));
   const scheduled = [];
   const onBreak = [];
@@ -684,7 +749,7 @@ export function roleCoverage(entries, role, hour, required, day = null) {
     scheduled.push(entry);
     if (breaking.has(Number(entry.user_id))) onBreak.push(entry);
   }
-  const available = scheduled.filter((entry) => !breaking.has(Number(entry.user_id)));
+  const available = scheduled.filter((entry) => !breaking.has(Number(entry.user_id)) && !onTask.has(Number(entry.user_id)));
   const low = slices.length ? Math.min(...slices.map((slice) => slice.available)) : 0;
   const high = slices.length ? Math.max(...slices.map((slice) => slice.available)) : 0;
   const need = required == null || required === "" ? null : Number(required);
@@ -801,12 +866,12 @@ export function periodLabel(mode, weekLabel, dayName) {
 }
 
 /** Scheduled and available employees for a role through the day. A short hour is one where the fewest available people fall below the target. */
-export function staffingHours(entries, requirements, role, day) {
+export function staffingHours(entries, requirements, role, day, tasks = null) {
   const dayEntries = (entries || []).filter((entry) => Number(entry.day_of_week) === Number(day));
   const rows = [];
   for (let hour = 5; hour <= 22; hour += 1) {
     const required = requirementFor(requirements, role, day, hour);
-    const coverage = roleCoverage(dayEntries, role, hour, required, day);
+    const coverage = roleCoverage(dayEntries, role, hour, required, day, tasks);
     const scheduledIds = [...new Set(coverage.scheduled.map((entry) => Number(entry.user_id)))];
     const breakIds = new Set(coverage.onBreak.map((entry) => Number(entry.user_id)));
     const working = scheduledIds.filter((id) => !breakIds.has(id));
@@ -860,10 +925,13 @@ const TASK_MINUTES = 30;
 /** A clock position only when the task itself stores a specific time. */
 export function taskWindow(task) {
   if (task?.timing_mode !== "specific_time" || !task?.start_time) {
-    return { scheduled: false, label: task?.timing_mode && task.timing_mode !== "anytime" ? task.timing_mode : "no clock time" };
+    const minutes = Number(task?.estimated_minutes || task?.duration_minutes || 0);
+    const duration = Number.isFinite(minutes) && minutes > 0 ? `${Math.round(minutes)} min, anytime` : "Anytime";
+    return { scheduled: false, label: duration };
   }
   const start = clockMinutes(task.start_time);
   if (start == null) return { scheduled: false, label: "no clock time" };
-  const duration = Math.max(15, Number(task.estimated_minutes || task.duration_minutes || TASK_MINUTES));
-  return { scheduled: true, start, end: start + duration, label: `${minutesToClock(start)}–${minutesToClock((start + duration) % (24 * 60))}` };
+  const finish = clockMinutes(task.end_time);
+  const end = finish != null && finish !== start ? (finish <= start ? finish + 24 * 60 : finish) : start + Math.max(15, Number(task.estimated_minutes || task.duration_minutes || TASK_MINUTES));
+  return { scheduled: true, start, end, label: `${minutesToClock(start)}–${minutesToClock(end % (24 * 60))}` };
 }

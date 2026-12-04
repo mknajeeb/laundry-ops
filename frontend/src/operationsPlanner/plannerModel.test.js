@@ -83,8 +83,70 @@ describe("productive role availability", () => {
     const result = productiveRoleHours([shift], [overlapping, anytime], "fold", 1);
     expect(result.grossHours).toBe(8);
     expect(result.netHours).toBe(7.5);
-    expect(result.productiveHours).toBe(7.25);
+    expect(result.timedTaskHours).toBe(0.25);
     expect(result.durationOnlyMinutes).toBe(20);
+    expect(result.productiveHours).toBe(6.9167);
+    const hour = roleCoverage([shift], "fold", 10, null, 1, [overlapping, anytime]);
+    expect(hour.lowAvailable).toBe(1);
+    expect(hour.slices.every((slice) => !(slice.onTaskIds || []).length)).toBe(true);
+  });
+
+  it("reduces a single-role day by an untimed allocation and leaves an anytime task with no minutes alone", () => {
+    const shift = {
+      user_id: 4,
+      day_of_week: 1,
+      start_time: "08:00",
+      end_time: "16:00",
+      role: "fold",
+    };
+    const allocated = { user_id: 4, day_of_week: 1, role: "fold", timing_mode: "anytime", estimated_minutes: 20 };
+    const open = { user_id: 4, day_of_week: 1, role: "fold", timing_mode: "anytime" };
+    const withMinutes = productiveRoleHours([shift], [allocated], "fold", 1);
+    expect(withMinutes.grossHours).toBe(8);
+    expect(withMinutes.netHours).toBe(8);
+    expect(withMinutes.productiveHours).toBe(7.6667);
+    expect(withMinutes.durationOnlyMinutes).toBe(20);
+    const without = productiveRoleHours([shift], [open], "fold", 1);
+    expect(without.productiveHours).toBe(8);
+    expect(without.durationOnlyMinutes).toBe(0);
+    expect(roleCoverage([shift], "fold", 10, null, 1, [allocated]).lowAvailable).toBe(1);
+  });
+
+  it("counts overlapping timed tasks once, keeps the break, and gives each shared participant their own time", () => {
+    const person = (user_id) => ({
+      user_id,
+      day_of_week: 1,
+      start_time: "08:00",
+      end_time: "16:00",
+      role: "fold",
+      break_slots: [{ start_time: "12:00", end_time: "12:30", timed: true }],
+    });
+    const overlap = productiveRoleHours([person(4)], [
+      { user_id: 4, day_of_week: 1, timing_mode: "specific_time", start_time: "10:00", end_time: "10:30" },
+      { user_id: 4, day_of_week: 1, timing_mode: "specific_time", start_time: "10:15", end_time: "10:45" },
+      { user_id: 4, day_of_week: 1, timing_mode: "specific_time", start_time: "12:00", end_time: "12:30" },
+    ], "fold", 1);
+    expect(overlap.grossHours).toBe(8);
+    expect(overlap.netHours).toBe(7.5);
+    expect(overlap.timedTaskHours).toBe(0.75);
+    expect(overlap.productiveHours).toBe(6.75);
+    const hour = roleCoverage([person(4)], "fold", 10, null, 1, [
+      { user_id: 4, day_of_week: 1, timing_mode: "specific_time", start_time: "10:00", end_time: "10:30" },
+    ]);
+    expect(hour.lowAvailable).toBe(0);
+    expect(hour.highAvailable).toBe(1);
+    expect(hour.slices.map((slice) => [slice.start, slice.end, slice.available])).toEqual([
+      ["10:00", "10:30", 0],
+      ["10:30", "11:00", 1],
+    ]);
+    const shared = productiveRoleHours([person(7), person(8)], [
+      { id: 1, user_id: 7, day_of_week: 1, timing_mode: "specific_time", start_time: "10:00", end_time: "10:30", assignment_group_id: "g", execution_mode: "shared" },
+      { id: 2, user_id: 8, day_of_week: 1, timing_mode: "specific_time", start_time: "10:00", end_time: "10:30", assignment_group_id: "g", execution_mode: "shared" },
+    ], "fold", 1);
+    expect(shared.people).toBe(2);
+    expect(shared.timedTaskHours).toBe(1);
+    expect(shared.productiveHours).toBe(14);
+    expect(shared.netHours).toBe(15);
   });
 
   it("leaves a duration-only task off every role when the shift has more than one role", () => {
@@ -101,9 +163,22 @@ describe("productive role availability", () => {
     };
     const anytime = { user_id: 4, day_of_week: 1, timing_mode: "anytime", estimated_minutes: 20 };
     const fold = productiveRoleHours([shift], [anytime], "fold", 1);
+    const wash = productiveRoleHours([shift], [anytime], "wash", 1);
     expect(fold.productiveHours).toBe(fold.grossHours);
+    expect(wash.productiveHours).toBe(wash.grossHours);
     expect(fold.durationOnlyMinutes).toBe(0);
     expect(fold.unattributedDurationMinutes).toBe(20);
+    const named = { ...anytime, role: "fold" };
+    const attributed = productiveRoleHours([shift], [named], "fold", 1);
+    const other = productiveRoleHours([shift], [named], "wash", 1);
+    expect(attributed.productiveHours).toBe(3.6667);
+    expect(attributed.durationOnlyMinutes).toBe(20);
+    expect(other.productiveHours).toBe(other.grossHours);
+    expect(other.durationOnlyMinutes).toBe(0);
+    const unrelated = productiveRoleHours([shift], [{ ...anytime, role: "lint" }], "fold", 1);
+    expect(unrelated.productiveHours).toBe(unrelated.grossHours);
+    expect(unrelated.durationOnlyMinutes).toBe(0);
+    expect(unrelated.unattributedDurationMinutes).toBe(20);
   });
 });
 

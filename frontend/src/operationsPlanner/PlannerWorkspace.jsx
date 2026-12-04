@@ -1180,7 +1180,7 @@ export default function PlannerWorkspace({
                     });
                     const shorts = (requirements || []).length
                       ? DAY_ROLES.flatMap((role) => {
-                        const missing = staffingHours(entries, requirements, role, value).filter((row) => row.status === "short").length;
+                        const missing = staffingHours(entries, requirements, role, value, tasks).filter((row) => row.status === "short").length;
                         return missing ? [`${nice(role)} short ${missing}h`] : [];
                       })
                       : [];

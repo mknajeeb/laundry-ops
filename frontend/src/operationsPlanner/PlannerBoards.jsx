@@ -90,13 +90,13 @@ export function CoverageBoard({ entries, tasks = [], requirements, employees, da
     return codes.filter((code) => !String(code).includes(","));
   }))];
   const storedTargets = (requirements || []).filter((item) => item && (item.required_headcount || item.hourly_headcount));
-  const pickedHours = picked ? staffingHours(entries, storedTargets, picked.role, picked.day) : [];
+  const pickedHours = picked ? staffingHours(entries, storedTargets, picked.role, picked.day, tasks) : [];
   const breakWindows = pickedHours.flatMap((row) => (row.slices || []).filter((slice) => slice.onBreak > 0).map((slice) => ({ ...slice, hour: row.hour })));
   return (
     <section className="coverage-board" aria-label="Role coverage">
       <header>
         <h2>Staffing coverage</h2>
-        <p>Scheduled employees, gross hours, and net hours. A timed break reduces net only where it overlaps that role. Task duration does not change payroll hours.</p>
+        <p>Gross and net are payroll hours. Productive is the daily total after task time.</p>
       </header>
       <div className="coverage-grid week-board" role="table" aria-label="Coverage for the week">
         <div className="week-head"><span>Role</span>{shown.map((value) => <span key={value}>{DAY_NAMES[value].slice(0, 3)}</span>)}</div>
@@ -156,14 +156,12 @@ export function CoverageBoard({ entries, tasks = [], requirements, employees, da
       {picked ? (
         <div className="cov-day">
           <h3>{DAY_NAMES[picked.day]} · {roleTitle(picked.role)} · {picked.people} scheduled · {hoursLabel(picked.grossHours)} gross · {hoursLabel(picked.netHours)} net · {hoursLabel(picked.productiveHours)} productive</h3>
-          {Number(picked.timedTaskHours) > 0 ? <p>Productive hours remove {hoursLabel(picked.timedTaskHours)} of timed task time that is not already a break. Payroll hours stay on gross and net.</p> : null}
-          {Number(picked.durationOnlyMinutes) > 0 ? <p>{picked.durationOnlyMinutes} minutes of duration-only work have no clock time, so no hour is reduced.</p> : null}
-          {Number(picked.unattributedDurationMinutes) > 0 ? <p>{picked.unattributedDurationMinutes} minutes of duration-only work are not assigned to one role because the shift has more than one role.</p> : null}
+          {Number(picked.unattributedDurationMinutes) > 0 ? <p>{picked.unattributedDurationMinutes} min not tied to one role.</p> : null}
           {picked.shared ? <p>Hours on this role are its share of time that is also assigned to another role.</p> : null}
           {Number(picked.untimedHours) > 0 ? <p>Net includes {hoursLabel(picked.untimedHours)} of untimed break. That break is not placed on the clock.</p> : null}
           {Number(picked.severalRoleUntimedHours) > 0 ? <p>{hoursLabel(picked.severalRoleUntimedHours)} of untimed break is not assigned to {roleTitle(picked.role)} because the shift has more than one role. It is not placed on the clock.</p> : null}
           {Number(picked.openTimeUntimedHours) > 0 ? <p>{hoursLabel(picked.openTimeUntimedHours)} of untimed break is not placed on the clock. It stays off {roleTitle(picked.role)} because part of the shift has no role.</p> : null}
-          <p className="quiet">The first figure in each hour is scheduled headcount. The second is available headcount. A range means the number changes during that hour.</p>
+          <h4>Hourly coverage</h4>
           <div className="cov-hours">
             {pickedHours.map((row) => {
               const windowLabel = hourWindowLabel(row.hour);
