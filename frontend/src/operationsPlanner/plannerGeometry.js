@@ -715,6 +715,55 @@ export function visibleBreaks(entry) {
   return [{ unscheduled: true, minutes, timed: false }];
 }
 
+function rangeCovers(startValue, endValue, start, end) {
+  const open = clockMinutes(startValue);
+  let close = clockMinutes(endValue);
+  if (open == null || close == null) return false;
+  if (close <= open) close += 24 * 60;
+  return open < end && start < close;
+}
+
+/** Employees scheduled in the hour, and how many of them are on a timed break. */
+export function hourStaffing(entries, day, hourStart) {
+  const start = Number(hourStart);
+  const end = start + 60;
+  const users = new Map();
+  for (const entry of entries || []) {
+    if (Number(entry.day_of_week) !== Number(day)) continue;
+    if (!rangeCovers(entry.start_time, entry.end_time, start, end)) continue;
+    const id = Number(entry.user_id);
+    const row = users.get(id) || { onBreak: false };
+    if (visibleBreaks(entry).some((slot) => slot.start_time && rangeCovers(slot.start_time, slot.end_time, start, end))) {
+      row.onBreak = true;
+    }
+    users.set(id, row);
+  }
+  let onBreak = 0;
+  users.forEach((row) => { if (row.onBreak) onBreak += 1; });
+  return { working: users.size, onBreak, available: users.size - onBreak };
+}
+
+/** Stack timed breaks that overlap so each bar stays visible. */
+export function laneBreaks(slots) {
+  const timed = (slots || []).filter((slot) => slot?.start_time && slot?.end_time).map((slot) => {
+    const start = clockMinutes(slot.start_time);
+    let end = clockMinutes(slot.end_time);
+    if (start != null && end != null && end <= start) end += 24 * 60;
+    return { ...slot, start, end };
+  }).filter((slot) => slot.start != null && slot.end != null).sort((a, b) => a.start - b.start);
+  const laneEnds = [];
+  const placed = timed.map((slot) => {
+    let lane = laneEnds.findIndex((laneEnd) => laneEnd <= slot.start);
+    if (lane < 0) {
+      lane = laneEnds.length;
+      laneEnds.push(slot.end);
+    } else laneEnds[lane] = slot.end;
+    return { ...slot, lane };
+  });
+  const lanes = Math.max(1, ...placed.map((slot) => slot.lane + 1), 1);
+  return placed.map((slot) => ({ ...slot, lanes }));
+}
+
 /** Persist timed slots and minutes-only records. Identical untimed lengths deduct once. */
 export function breakAssignment(entry, slots) {
   const timed = (slots || []).filter((slot) => slot?.start_time && slot?.end_time);

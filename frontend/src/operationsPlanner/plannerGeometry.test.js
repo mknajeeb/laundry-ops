@@ -1,12 +1,27 @@
 import { describe, expect, it } from "vitest";
 import week from "./fixtures/veewash-2027-01-04.json";
-import { applyRoleEdits, barBox, breakAssignment, canonicalSchedule, copyBreaksOnto, copyTaskAssignments, dayScheduleSummary, displaySegments, draftOperations, incompleteNewShift, moveBreakTo, moveTaskTo, operationsWereSaved, persistedRoleSignature, placeBreak, proposeBreak, relocateShift, removeBreak, resizeBreak, resizeEdge, resizeSegment, roleColor, scheduleCardRows, scheduledRoleHours, slideBreak, splitHalves, staffingFigures, storedRoleSegments, timelineAxis, untouchedAdd, visibleBreaks, visualPieces } from "./plannerGeometry";
+import { applyRoleEdits, barBox, breakAssignment, canonicalSchedule, copyBreaksOnto, copyTaskAssignments, dayScheduleSummary, displaySegments, draftOperations, hourStaffing, incompleteNewShift, laneBreaks, moveBreakTo, moveTaskTo, operationsWereSaved, persistedRoleSignature, placeBreak, proposeBreak, relocateShift, removeBreak, resizeBreak, resizeEdge, resizeSegment, roleColor, scheduleCardRows, scheduledRoleHours, slideBreak, splitHalves, staffingFigures, storedRoleSegments, timelineAxis, untouchedAdd, visibleBreaks, visualPieces } from "./plannerGeometry";
 
 describe("planner geometry", () => {
   it("starts the axis at the earliest shift instead of clipping 02:00 to 06:00", () => {
     const axis = timelineAxis([{ start_time: "02:00", end_time: "11:30" }]);
     expect(axis.startMin).toBe(2 * 60);
     expect(barBox("02:00", "11:30", axis).left).toBe("0%");
+  });
+
+  it("counts who is working, on break, and still available in each hour", () => {
+    const entries = [
+      { user_id: 1, day_of_week: 1, start_time: "08:00", end_time: "16:00", break_slots: [{ start_time: "12:00", end_time: "12:30", timed: true }] },
+      { user_id: 2, day_of_week: 1, start_time: "08:00", end_time: "16:00", break_slots: [{ start_time: "12:15", end_time: "12:45", timed: true }] },
+      { user_id: 3, day_of_week: 1, start_time: "09:00", end_time: "13:00", break_minutes: 20, break_slots: null },
+      { user_id: 4, day_of_week: 2, start_time: "08:00", end_time: "16:00", break_slots: [{ start_time: "12:00", end_time: "12:30", timed: true }] },
+    ];
+    expect(hourStaffing(entries, 1, 11 * 60)).toEqual({ working: 3, onBreak: 0, available: 3 });
+    expect(hourStaffing(entries, 1, 12 * 60)).toEqual({ working: 3, onBreak: 2, available: 1 });
+    expect(hourStaffing(entries, 1, 15 * 60)).toEqual({ working: 2, onBreak: 0, available: 2 });
+    const lanes = laneBreaks(entries[0].break_slots.concat(entries[1].break_slots));
+    expect(lanes.map((slot) => slot.lane)).toEqual([0, 1]);
+    expect(lanes[0].lanes).toBe(2);
   });
 
   it("does not invent a clock time for break minutes", () => {

@@ -13,6 +13,7 @@ import {
   groupMembers,
   protectionReason,
   setSharedParticipants,
+  taskActionMenu,
 } from "./plannerTaskActions";
 import CopyScheduleDialog from "./CopyScheduleDialog";
 
@@ -584,23 +585,38 @@ function TaskCard({ task, tasks, employees, onOpen, onMenu, onTip, onTipEnd, onD
       </button>
       <span className="task-side">
         <span className={`status-dot is-${taskStatusLabel(task).toLowerCase().replaceAll(" ", "-")}`} title={taskStatusLabel(task)} aria-label={taskStatusLabel(task)} />
-        {readOnly ? null : <button type="button" className="task-menu" aria-haspopup="menu" aria-label={`Actions for ${taskTitle(task)}`} onClick={onMenu}>Actions</button>}
+        {readOnly ? null : locked ? (
+          <button type="button" className="task-menu is-details" onClick={onOpen}>Details</button>
+        ) : (
+          <button type="button" className="task-menu" aria-haspopup="menu" aria-label={`Actions for ${taskTitle(task)}`} onClick={onMenu}>Actions</button>
+        )}
       </span>
     </div>
   );
 }
 
 function TaskMenu({ menu, onEdit, onMove, onCopy, onDelete }) {
-  const reason = protectionReason(menu.task);
-  const shared = sharedTask(menu.task);
+  const model = taskActionMenu(menu.task);
+  const run = { view: onEdit, edit: onEdit, move: onMove, copy: onCopy, delete: onDelete };
   return (
     <div className="context-menu" role="menu" style={{ left: menu.x, top: menu.y }} onMouseDown={(event) => event.stopPropagation()}>
-      <button type="button" role="menuitem" onClick={onEdit}>Edit</button>
-      <button type="button" role="menuitem" disabled={Boolean(reason)} onClick={onMove}>Move</button>
-      <button type="button" role="menuitem" disabled={Boolean(reason) || shared} title={shared ? "A shared activity is not copied as a separate task." : reason} onClick={onCopy}>Copy</button>
-      <button type="button" role="menuitem" className="danger" disabled={Boolean(reason)} onClick={onDelete}>Delete</button>
-      {reason ? <p>{reason}</p> : null}
-      {shared && !reason ? <p>Shared activities move together. Use Edit to change who is on the group.</p> : null}
+      {model.items.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          role="menuitem"
+          className={item.id === "delete" ? "danger" : undefined}
+          disabled={!item.enabled}
+          title={item.reason || undefined}
+          onClick={() => { if (item.enabled) run[item.id]?.(); }}
+        >
+          {item.label}
+        </button>
+      ))}
+      {model.items.filter((item) => !item.enabled && item.reason).map((item) => (
+        <p key={`${item.id}-why`} className="menu-reason">{item.label} is unavailable. {item.reason}</p>
+      ))}
+      {model.note ? <p className="menu-reason">{model.note}</p> : null}
     </div>
   );
 }
@@ -804,7 +820,6 @@ function TaskDetail({ task, intent, tasks, roster, employees, entries, weekStart
       <div className="assign-scroll" onFocusCapture={revealDrawerField}>
       <TaskFacts task={task} tasks={roster || tasks} employees={employees} entries={entries} weekStart={task.display_week || weekStart} />
       {otherWeek ? <p className="quiet">This assignment is on another week. Open that week to edit it.</p> : null}
-      {locked ? <p className="quiet">{protectionReason(task)}</p> : null}
       {!locked && !otherWeek ? (
         <div className="lens-fields">
           <label>

@@ -6,12 +6,37 @@ import {
   dropTaskAssignment,
   moveSharedGroupToDay,
   setSharedParticipants,
+  taskActionMenu,
 } from "./plannerTaskActions";
 
 const shared = [
   { id: 1, user_id: 7, day_of_week: 1, role: "floor", assignment_group_id: "g1", execution_mode: "shared", status: "assigned", timing_mode: "anytime" },
   { id: 2, user_id: 8, day_of_week: 1, role: "floor", assignment_group_id: "g1", execution_mode: "shared", status: "assigned", timing_mode: "anytime" },
 ];
+
+describe("task action menu", () => {
+  function ids(task) {
+    return taskActionMenu(task).items.filter((item) => item.enabled).map((item) => item.id);
+  }
+
+  it("keeps schedule actions for assigned and overdue work that has not started", () => {
+    expect(ids({ status: "assigned" })).toEqual(["edit", "move", "copy", "delete"]);
+    expect(ids({ status: "assigned", calendar_date: "2026-10-10" })).toEqual(["edit", "move", "copy", "delete"]);
+    const shared = taskActionMenu({ status: "assigned", assignment_group_id: "g1", execution_mode: "shared" });
+    expect(shared.items.find((item) => item.id === "copy").enabled).toBe(false);
+    expect(shared.items.find((item) => item.id === "copy").reason).toMatch(/not copied/);
+    expect(shared.items.filter((item) => item.enabled).map((item) => item.id)).toEqual(["edit", "move", "delete"]);
+  });
+
+  it("offers only details once work has started, finished, or is waiting for verification", () => {
+    for (const status of ["in_progress", "completed", "pending_approval", "approved"]) {
+      const menu = taskActionMenu({ status, assignment_group_id: "g1" });
+      expect(menu.locked).toBe(true);
+      expect(menu.items.map((item) => item.id)).toEqual(["view"]);
+      expect(menu.note).toMatch(/stays on this assignment/);
+    }
+  });
+});
 
 describe("task assignment actions", () => {
   it("moves an individual assignment and refuses a shared drop onto another employee", () => {

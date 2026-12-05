@@ -39,6 +39,7 @@ import OperationsTimelinePage from "./pages/OperationsTimelinePage";
 import ShiftCapacityPlannerPage from "./pages/ShiftCapacityPlannerPage";
 import WeeklySchedulePage from "./pages/WeeklySchedulePage";
 import OperationsPlannerV2Page, { DevPlannerShell } from "./operationsPlanner/OperationsPlannerV2Page";
+import PlannerUxHarness from "./operationsPlanner/PlannerUxHarness";
 import EmployeeSelfServicePage from "./operationsPlanner/EmployeeSelfServicePage";
 import RinsePerformancePage from "./pages/RinsePerformancePage";
 import WeeklyScheduleEmployeeViewPage from "./pages/WeeklyScheduleEmployeeViewPage";
@@ -738,11 +739,12 @@ function AppShell() {
     );
   }
 
-  if (import.meta.env.DEV && (pathname === "/dev/operations-planner" || pathname === "/dev/weekly-schedule")) {
+  if (import.meta.env.DEV && (pathname === "/dev/operations-planner" || pathname === "/dev/weekly-schedule" || pathname === "/dev/planner-ux")) {
     return (
       <Routes>
         <Route path="/dev/operations-planner" element={<DevPlannerShell />} />
         <Route path="/dev/weekly-schedule" element={<WeeklySchedulePage />} />
+        <Route path="/dev/planner-ux" element={<PlannerUxHarness />} />
       </Routes>
     );
   }

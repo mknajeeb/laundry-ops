@@ -553,15 +553,18 @@
 }
 
 .ops-v2 .context-menu {
-  position: fixed; z-index: 80; min-width: 188px; padding: 4px;
+  position: fixed; z-index: 80; min-width: 248px; padding: 6px;
   background: #fff; border: 1px solid var(--line-strong); border-radius: 8px;
-  box-shadow: 0 8px 24px rgba(16,24,40,.12); display: flex; flex-direction: column;
+  box-shadow: 0 8px 24px rgba(16,24,40,.12); display: flex; flex-direction: column; gap: 2px;
 }
 .ops-v2 .context-menu button {
-  text-align: left; height: 30px; padding: 0 8px; border-radius: 6px; background: transparent;
+  text-align: left; height: 36px; padding: 0 10px; border-radius: 6px; background: transparent; font-size: 14px; font-weight: 600;
 }
-.ops-v2 .context-menu button:hover { background: var(--bg); }
+.ops-v2 .context-menu button:hover:not(:disabled) { background: var(--bg); }
+.ops-v2 .context-menu button:disabled { opacity: 1; color: #94a3b8; background: #f8fafc; }
 .ops-v2 .context-menu button.danger { color: #b42318; }
+.ops-v2 .context-menu button.danger:disabled { color: #e7b4ae; background: #f8fafc; }
+.ops-v2 .context-menu .menu-reason { margin: 2px 6px 6px; font-size: 12px; line-height: 1.35; color: #64748b; }
 .ops-v2 .roles-sheet { display: block; padding-bottom: 24px; }
 .ops-v2 .role-blocks { margin: 12px 16px 24px; }
 .ops-v2 .role-blocks summary { cursor: pointer; font-weight: 650; margin-bottom: 8px; }
@@ -584,7 +587,10 @@
 }
 
 .ops-v2 .lens-board { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px 24px; min-width: 0; }
-.ops-v2 .lens-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.ops-v2 .lens-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ops-v2 .lens-toolbar .seg { flex-wrap: wrap; }
+.ops-v2 .lens-toolbar input, .ops-v2 .lens-toolbar select { min-width: 160px; }
+.ops-v2 .lens-toolbar input[placeholder="Search employee or task"] { flex: 1 1 220px; min-width: 220px; }
 .ops-v2 .lens-toolbar .btn.primary { margin-left: auto; }
 .ops-v2 .lens-more { display: contents; }
 .ops-v2 .lens-more > summary { display: none; }
@@ -618,8 +624,8 @@
 .ops-v2 .task-card.is-shared { border-left-color: #3730a3; }
 .ops-v2 .task-card.is-locked { background: #f8fafc; color: var(--muted); }
 .ops-v2 .task-card.is-break { border-left-color: var(--amber); background: var(--amber-bg); }
-.ops-v2 .task-card strong { display: block; font-size: 12px; line-height: 1.35; overflow: visible; white-space: normal; overflow-wrap: break-word; }
-.ops-v2 .task-card .task-face span, .ops-v2 .task-meta { display: block; font-size: 12px; line-height: 1.35; color: var(--muted); overflow: visible; text-overflow: unset; white-space: normal; overflow-wrap: break-word; }
+.ops-v2 .task-card strong { display: block; font-size: 14px; line-height: 1.35; overflow: visible; white-space: normal; overflow-wrap: break-word; }
+.ops-v2 .task-card .task-face span, .ops-v2 .task-meta { display: block; font-size: 13px; line-height: 1.4; color: var(--muted); overflow: visible; text-overflow: unset; white-space: normal; overflow-wrap: break-word; }
 .ops-v2 .task-grip { grid-area: grip; align-self: center; width: 10px; height: 16px; border-radius: 3px; cursor: grab; background: repeating-linear-gradient(to bottom, #cbd5e1, #cbd5e1 2px, transparent 2px, transparent 4px); }
 .ops-v2 .task-card.is-locked .task-grip { cursor: not-allowed; opacity: .4; }
 .ops-v2 .task-face { grid-area: face; min-width: 0; background: transparent; border: 0; padding: 0; text-align: left; }
@@ -628,7 +634,8 @@
 .ops-v2 .status-dot.is-in-progress { background: #b45309; }
 .ops-v2 .status-dot.is-completed, .ops-v2 .status-dot.is-verified, .ops-v2 .status-dot.is-pending-verification { background: #64748b; }
 .ops-v2 .shared-mark { font-size: 10px; font-weight: 700; color: #3730a3; }
-.ops-v2 .task-menu { min-height: 28px; height: auto; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; font-size: 12px; line-height: 1.2; }
+.ops-v2 .task-menu { min-height: 36px; height: 36px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: #fff; font-size: 13px; font-weight: 650; line-height: 1.2; }
+.ops-v2 .task-menu.is-details { background: #f8fafc; }
 .ops-v2 .task-summary { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 0; color: var(--muted); font-size: 12px; }
 .ops-v2 .task-popover, .ops-v2 .task-facts { display: grid; gap: 2px; }
 .ops-v2 .task-popover { position: fixed; z-index: 70; width: min(280px, calc(100vw - 16px)); padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: #fff; box-shadow: 0 8px 24px rgba(16,24,40,.12); pointer-events: none; }
@@ -674,16 +681,27 @@
 .ops-v2 .overlap-chip { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 180px; padding: 8px 10px; border: 1px solid #f0e0bf; border-radius: 8px; background: var(--amber-bg); text-align: left; }
 .ops-v2 .overlap-chip span { font-size: 11px; color: #7a5410; }
 .ops-v2 .break-sheet { overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
-.ops-v2 .break-head, .ops-v2 .break-overlap-row, .ops-v2 .break-person { display: grid; grid-template-columns: 168px minmax(520px, 1fr); min-width: 720px; }
-.ops-v2 .break-head { position: sticky; top: 0; background: #f8fafc; z-index: 2; }
-.ops-v2 .break-sheet .who { position: sticky; left: 0; z-index: 1; background: #fff; padding: 8px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ops-v2 .break-head .who { background: #f8fafc; }
-.ops-v2 .break-sheet .axis, .ops-v2 .break-sheet .track { position: relative; min-height: 36px; border-bottom: 1px solid var(--line); background-image: repeating-linear-gradient(to right, transparent, transparent calc(100% / 16 - 1px), var(--line) calc(100% / 16 - 1px), var(--line) calc(100% / 16)); }
-.ops-v2 .break-sheet .axis b { position: absolute; top: 8px; font-size: 11px; color: var(--faint); font-weight: 650; }
-.ops-v2 .count-bar, .ops-v2 .break-bar { position: absolute; top: 8px; height: 28px; border-radius: 6px; }
+.ops-v2 .break-daybar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: #f8fafc; position: sticky; left: 0; }
+.ops-v2 .break-daybar .day-toggle { text-align: left; font-weight: 700; }
+.ops-v2 .break-daybar .day-toggle small { display: block; font-weight: 550; color: var(--muted); }
+.ops-v2 .timeline-key { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; font-weight: 650; }
+.ops-v2 .timeline-key i { width: 14px; height: 10px; border-radius: 3px; display: inline-block; }
+.ops-v2 .key-work { background: #e8eef6; border: 1px solid #d5deea; }
+.ops-v2 .key-break { background: #f5b942; }
+.ops-v2 .break-head, .ops-v2 .break-overlap-row, .ops-v2 .break-person { display: flex; width: max-content; min-width: 100%; }
+.ops-v2 .break-head { position: sticky; top: 0; background: #f8fafc; z-index: 4; }
+.ops-v2 .break-sheet .who { position: sticky; left: 0; z-index: 3; flex: none; width: 148px; background: #fff; padding: 8px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ops-v2 .break-head .who, .ops-v2 .break-head .axis { background: #f8fafc; }
+.ops-v2 .break-sheet .axis, .ops-v2 .break-sheet .track { position: relative; flex: none; width: var(--axis-width, 1152px); min-height: 44px; border-bottom: 1px solid var(--line); background-image: repeating-linear-gradient(to right, transparent, transparent calc(100% / var(--hours, 16) - 1px), var(--line) calc(100% / var(--hours, 16) - 1px), var(--line) calc(100% / var(--hours, 16))); }
+.ops-v2 .break-sheet .axis b { position: absolute; top: 12px; font-size: 12px; color: var(--muted); font-weight: 700; }
+.ops-v2 .shift-span { position: absolute; top: 6px; bottom: 6px; border-radius: 8px; background: #e8eef6; border: 1px solid #d5deea; }
+.ops-v2 .hour-staff-track { min-height: 36px; }
+.ops-v2 .hour-staff { position: absolute; top: 6px; height: 24px; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; color: #0e7c66; }
+.ops-v2 .count-bar, .ops-v2 .break-bar { position: absolute; top: 8px; height: 22px; border-radius: 6px; }
 .ops-v2 .count-bar { display: flex; align-items: center; justify-content: center; background: #f1f5f9; color: var(--ink); font-size: 11px; font-weight: 700; }
 .ops-v2 .count-bar.is-on, .ops-v2 .break-bar.is-on { outline: 2px solid var(--accent); }
-.ops-v2 .break-bar { background: #f5b942; color: #3f2d05; overflow: visible; }
+.ops-planner.ops-v2 .break-bar { background: #f5b942; color: #3f2d05; overflow: visible; border: 0; z-index: 1; }
+.ops-planner.ops-v2 .break-bar.is-quiet { padding: 0; min-width: 8px; }
 .ops-v2 .break-body { position: absolute; inset: 0; border-radius: 6px; z-index: 1; }
 .ops-v2 .break-edge { position: absolute; top: -6px; bottom: -6px; width: 16px; cursor: ew-resize; background: transparent; z-index: 2; }
 .ops-v2 .break-edge.start { left: -16px; }
@@ -697,7 +715,7 @@
 .ops-v2 .break-legend span, .ops-v2 .week-caption { color: var(--muted); }
 .ops-v2 .week-caption button { height: auto; padding: 2px 0; text-align: left; color: var(--ink); font-weight: 550; }
 .ops-v2 .week-caption button:hover { color: var(--accent); }
-.ops-v2 .week-timeline { display: flex; flex-direction: column; gap: 6px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: #fff; padding: 8px; }
+.ops-v2 .week-timeline { display: flex; flex-direction: column; gap: 12px; }
 .ops-v2 .week-day { display: grid; grid-template-columns: 108px minmax(0, 1fr); gap: 8px; align-items: start; }
 .ops-v2 .week-scroll { min-width: 0; overflow-x: auto; }
 .ops-v2 .week-scale, .ops-v2 .week-track { min-width: 560px; }
@@ -733,7 +751,7 @@
   .ops-v2 .plan-head, .ops-v2 .plan-row { grid-template-columns: 120px repeat(7, minmax(140px, 1fr)); }
   .ops-v2 .plan-row > strong, .ops-v2 .plan-head span:first-child { position: sticky; left: 0; background: #fff; z-index: 1; overflow: hidden; text-overflow: ellipsis; }
   .ops-v2 .week-day { grid-template-columns: 84px minmax(0, 1fr); }
-  .ops-v2 .break-head, .ops-v2 .break-overlap-row, .ops-v2 .break-person { grid-template-columns: 112px minmax(560px, 1fr); }
+  .ops-v2 .break-sheet .who { width: 112px; }
   .ops-v2 .lens-detail, .ops-v2 .lens-dialog { top: 8px; right: 8px; left: 8px; width: auto; z-index: 60; }
 }
 

@@ -6,6 +6,32 @@ export function protectionReason(task) {
   return "";
 }
 
+/** Assigned work, including overdue work that has not started, can still be scheduled. */
+export function taskActionMenu(task) {
+  const reason = protectionReason(task);
+  const shared = sharedTask(task);
+  if (reason) {
+    return {
+      locked: true,
+      items: [{ id: "view", label: "View details", enabled: true, reason: "" }],
+      note: reason,
+    };
+  }
+  const copyReason = shared
+    ? "A shared activity is not copied as a separate task."
+    : "";
+  return {
+    locked: false,
+    items: [
+      { id: "edit", label: "Edit", enabled: true, reason: "" },
+      { id: "move", label: "Move", enabled: true, reason: "" },
+      { id: "copy", label: "Copy", enabled: !shared, reason: copyReason },
+      { id: "delete", label: "Delete", enabled: true, reason: "" },
+    ],
+    note: shared ? "Shared activities move and delete together. Use Edit to change who is on the group." : "",
+  };
+}
+
 export function groupMembers(tasks, source) {
   if (!source?.assignment_group_id) return source ? [source] : [];
   return (tasks || []).filter((item) => (
