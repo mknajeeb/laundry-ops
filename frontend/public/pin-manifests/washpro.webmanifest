@@ -1,7 +1,7 @@
 {
-  "name": "Washpro PIN Menu",
-  "short_name": "PIN Menu",
-  "description": "Switch role, checklist, and inventory with your attendance PIN.",
+  "name": "Washpro Mobile Ops",
+  "short_name": "Washpro",
+  "description": "Washpro mobile operations for PIN access, attendance, and daily work.",
   "id": "/pin/washpro",
   "start_url": "/pin/washpro",
   "scope": "/",
@@ -11,10 +11,28 @@
   "theme_color": "#2d3d9c",
   "icons": [
     {
-      "src": "/neutral-app-icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "/icons/washpro-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
       "purpose": "any"
+    },
+    {
+      "src": "/icons/washpro-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/washpro-icon-192-maskable.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icons/washpro-icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

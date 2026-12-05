@@ -33,9 +33,12 @@
             );
           }
 
-          var href = "/manifest.webmanifest";
-          var appleTitle = "Laundry Ops";
-          var icon = "/icons/veewash-apple-touch-180-v2.png";
+          var washproHost = location.hostname === "brave-ground-0020c3210.8.azurestaticapps.net";
+          var href = washproHost ? "/pin-manifests/washpro.webmanifest" : "/manifest.webmanifest";
+          var appleTitle = washproHost ? "Washpro Mobile Ops" : "Laundry Ops";
+          var icon = washproHost
+            ? "/icons/washpro-apple-touch-180.png"
+            : "/icons/veewash-apple-touch-180-v2.png";
           var pinSurface = false;
 
           if (/^\/attendance\/maintenance\/veewash\/?$/i.test(path)) {
@@ -65,10 +68,16 @@
             pinSurface = true;
             if (RegExp.$1.toLowerCase() !== "veewash") icon = "";
           } else if (/^\/pin\/([^/]+)\/?$/i.test(path)) {
-            href = "/pin-manifests/" + RegExp.$1.toLowerCase() + ".webmanifest";
-            appleTitle = "VeeWash Mobile Ops";
+            var pinSlug = RegExp.$1.toLowerCase();
+            href = "/pin-manifests/" + pinSlug + ".webmanifest";
             pinSurface = true;
-            if (RegExp.$1.toLowerCase() !== "veewash") icon = "";
+            if (pinSlug === "washpro") {
+              appleTitle = "Washpro Mobile Ops";
+              icon = "/icons/washpro-apple-touch-180.png";
+            } else {
+              appleTitle = "VeeWash Mobile Ops";
+              if (pinSlug !== "veewash") icon = "";
+            }
           } else if (/^\/pin\/?$/i.test(path)) {
             href = "/pin-manifests/default.webmanifest";
             appleTitle = "VeeWash Mobile Ops";
@@ -87,9 +96,17 @@
               pinSurface = true;
               if (slug !== "veewash") icon = "";
             }
-          } else {
+          } else if (!washproHost) {
             // Main Laundry Ops home-screen / browser tab defaults to VeeWash icons.
             icon = "/icons/veewash-apple-touch-180-v2.png";
+          }
+
+          if (washproHost) {
+            appleTitle = "Washpro Mobile Ops";
+            icon = "/icons/washpro-apple-touch-180.png";
+            if (href.indexOf("veewash") !== -1 || href === "/manifest.webmanifest") {
+              href = "/pin-manifests/washpro.webmanifest";
+            }
           }
 
           // Remember last PIN path (diagnostics / future recovery only — do not auto-redirect
@@ -110,7 +127,20 @@
           if (apple) apple.setAttribute("content", appleTitle);
           document.title = appleTitle;
 
-          if (icon) {
+          if (washproHost) {
+            var favicon = document.getElementById("app-icon-svg");
+            var pngIcon = document.getElementById("app-icon-png");
+            var appleIcon = document.getElementById("app-icon-apple");
+            if (favicon) {
+              favicon.setAttribute("href", "/icons/washpro-favicon-32.png");
+              favicon.setAttribute("type", "image/png");
+            }
+            if (pngIcon) {
+              pngIcon.setAttribute("href", "/icons/washpro-icon-192.png");
+              pngIcon.setAttribute("type", "image/png");
+            }
+            if (appleIcon) appleIcon.setAttribute("href", "/icons/washpro-apple-touch-180.png");
+          } else if (icon) {
             ["app-icon-apple", "app-icon-png", "app-icon-svg"].forEach(function (id) {
               var el = document.getElementById(id);
               if (!el) return;

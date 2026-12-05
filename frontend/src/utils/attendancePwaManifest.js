@@ -12,8 +12,18 @@
  * attendance.manifest.webmanifest) so Azure SWA serves them reliably.
  */
 
+import { isWashproWebOrigin } from "../companyOrigins";
+
 const MAIN_MANIFEST = "/manifest.webmanifest";
 const MAIN_TITLE = "Laundry Ops";
+const WASHPRO_SHELL_TITLE = "Washpro Mobile Ops";
+
+function shellTitle() {
+  if (typeof window !== "undefined" && isWashproWebOrigin(window.location.origin)) {
+    return WASHPRO_SHELL_TITLE;
+  }
+  return MAIN_TITLE;
+}
 const MAIN_THEME = "#111827";
 
 const ATTENDANCE_THEME = "#2d3d9c";
@@ -155,7 +165,7 @@ export function applyAttendancePwaManifest(orgSlug, mode = "punch") {
     theme: document.querySelector('meta[name="theme-color"]')?.getAttribute("content") || MAIN_THEME,
     appleTitle:
       document.querySelector('meta[name="apple-mobile-web-app-title"]')?.getAttribute("content") ||
-      MAIN_TITLE,
+      shellTitle(),
   };
 
   setManifestHref(manifestHref);

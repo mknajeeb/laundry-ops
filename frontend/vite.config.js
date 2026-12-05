@@ -3,6 +3,17 @@ import { fileURLToPath } from 'node:url'
 import { loadEnv } from 'vite'
 import { configDefaults, defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
+import { applyWashproValidationHtml } from './src/washproSiteHtml.js'
+
+function washproValidationHtml() {
+  return {
+    name: 'washpro-validation-html',
+    transformIndexHtml(html) {
+      if (process.env.WASHPRO_VALIDATION_SITE !== 'true') return html
+      return applyWashproValidationHtml(html)
+    },
+  }
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -73,7 +84,7 @@ export default defineConfig(({ mode }) => {
   return {
     // Use repo-root `.env` (next to Flask DB vars). Only `VITE_*` keys are exposed to the client bundle.
     envDir: root,
-    plugins: [react()],
+    plugins: [react(), washproValidationHtml()],
     build: {
       chunkSizeWarningLimit: 900,
       rollupOptions: {

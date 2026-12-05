@@ -1,9 +1,20 @@
+import { isWashproWebOrigin } from "../companyOrigins";
 import { resolveOrgLogoUrl } from "./resolveOrgLogoUrl";
 
 /** Default VeeWash home-screen / favicon set (versioned; replaces legacy LO mark). */
 const DEFAULT_FAVICON = "/icons/veewash-favicon-32-v2.png";
 const DEFAULT_PNG = "/icons/veewash-icon-192-v2.png";
 const DEFAULT_APPLE = "/icons/veewash-apple-touch-180-v2.png";
+const WASHPRO_FAVICON = "/icons/washpro-favicon-32.png";
+const WASHPRO_PNG = "/icons/washpro-icon-192.png";
+const WASHPRO_APPLE = "/icons/washpro-apple-touch-180.png";
+
+export function defaultAppIcons(origin = "") {
+  if (isWashproWebOrigin(origin)) {
+    return { favicon: WASHPRO_FAVICON, png: WASHPRO_PNG, apple: WASHPRO_APPLE };
+  }
+  return { favicon: DEFAULT_FAVICON, png: DEFAULT_PNG, apple: DEFAULT_APPLE };
+}
 
 /**
  * Set tab / home-screen icons to the tenant organization logo when available.
@@ -23,16 +34,17 @@ export function applyAppIconFromOrganizationLogo(logoUrl) {
   const tenant = raw && String(raw).trim() ? String(raw).trim() : null;
 
   if (!tenant) {
+    const icons = defaultAppIcons(typeof window !== "undefined" ? window.location.origin : "");
     if (svgEl) {
-      svgEl.href = DEFAULT_FAVICON;
+      svgEl.href = icons.favicon;
       svgEl.type = "image/png";
     }
     if (pngEl) {
-      pngEl.href = DEFAULT_PNG;
+      pngEl.href = icons.png;
       pngEl.type = "image/png";
     }
     if (appleEl) {
-      appleEl.href = DEFAULT_APPLE;
+      appleEl.href = icons.apple;
     }
     return;
   }
