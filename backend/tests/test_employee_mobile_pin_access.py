@@ -476,6 +476,10 @@ class FakeCursor:
             elif "issues" in prior_issues:
                 self.access[(org, uid)]["issues"] = prior_issues["issues"]
             return
+        if "FROM tenant_entitlements" in sql_n:
+            enabled = 0 if int(params[0]) == 1 else 1
+            self._results = [{"module_key": "issues", "enabled": enabled}]
+            return
         self._result = None
 
     def fetchone(self):

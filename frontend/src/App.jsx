@@ -28,7 +28,7 @@ import TenantNavAccessBoundary from "./components/TenantNavAccessBoundary";
 import Sidebar from "./components/Sidebar";
 import PlatformSidebar from "./components/PlatformSidebar";
 import { useI18n } from "./i18n/I18nContext";
-import { washproHostEntry } from "./companyOrigins";
+import { dedicatedHostEntry } from "./companyOrigins";
 import { hasPlatformAdminRole, isPayrollManagementOnlyUser, isPlatformOnlyUser, isRinsePartnerOnlyUser, isRinseScheduleOnlyUser, tenantDefaultRoute, userMayUseKioskLock, userSatisfiesRoleGate } from "./utils/platformAccess";
 
 import ProductionPage from "./pages/ProductionPage";
@@ -445,7 +445,7 @@ function AppShell() {
   const pathname = location.pathname || "/";
   const normalizedPathname = normalizePathname(pathname);
   useEffect(() => {
-    const next = washproHostEntry(window.location);
+    const next = dedicatedHostEntry(window.location);
     if (next && window.location.pathname !== next) {
       window.location.replace(next);
     }

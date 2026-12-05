@@ -83,3 +83,23 @@ def company_absolute_url(
     if not base:
         return None
     return base + raw_path
+
+
+def same_organization(user_organization_id, requested_organization_id) -> bool:
+    """An ordinary account may act only for the organization stored on that account."""
+    try:
+        user_org = int(user_organization_id)
+        requested = int(requested_organization_id)
+    except (TypeError, ValueError):
+        return False
+    return user_org > 0 and user_org == requested
+
+
+def cross_organization_request(user_organization_id, requested_organization_id) -> bool:
+    """True when the client asked for a company other than the account's company.
+
+    A missing request does not widen access. Hostname is not consulted.
+    """
+    if requested_organization_id in (None, ""):
+        return False
+    return not same_organization(user_organization_id, requested_organization_id)

@@ -26,6 +26,7 @@ import {
 } from "../api";
 import { useI18n } from "../i18n/I18nContext";
 import TenantLogo from "../components/TenantLogo";
+import { isWashproWebOrigin } from "../companyOrigins";
 import { applyAppIconFromOrganizationLogo } from "../utils/appIcon";
 import { tenantDefaultRoute } from "../utils/platformAccess";
 function sanitizeSlug(raw) {
@@ -324,6 +325,23 @@ function LoginPage({ onLoggedIn }) {
   }
 
   const showOrgField = !slugFromRoute;
+  const washproLogin =
+    slugFromRoute === "washpro" ||
+    (slugFromRoute !== "platform" &&
+      typeof window !== "undefined" &&
+      isWashproWebOrigin(window.location.origin));
+  const companyName =
+    branding?.display_name ||
+    (washproLogin ? "Washpro" : slugFromRoute === "veewash" ? "VeeWash" : t("common.appName"));
+
+  useEffect(() => {
+    if (!washproLogin) return undefined;
+    const previous = document.title;
+    document.title = branding?.display_name || "Washpro Mobile Ops";
+    return () => {
+      document.title = previous;
+    };
+  }, [washproLogin, branding]);
 
   return (
     <Box
@@ -350,7 +368,7 @@ function LoginPage({ onLoggedIn }) {
           <Box sx={{ minHeight: 44, display: "flex", alignItems: "center", gap: 1.25 }}>
             <TenantLogo logoUrl={branding?.logo_url} size={40} />
             <Typography sx={{ fontSize: 22, fontWeight: 700, color: "text.primary" }}>
-              {branding?.display_name || t("common.appName")}
+              {companyName}
             </Typography>
           </Box>
 

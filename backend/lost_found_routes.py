@@ -96,6 +96,22 @@ def register_lost_found_routes(
         )
         if err:
             return None, conn, err
+        from backend.tenant_entitlements import entitlement_enabled
+
+        cursor = conn.cursor(dictionary=True)
+        try:
+            cursor.execute(
+                "SELECT module_key, enabled FROM tenant_entitlements WHERE organization_id = %s",
+                (int(ctx["org_id"]),),
+            )
+            rows = cursor.fetchall() or []
+        finally:
+            try:
+                cursor.close()
+            except Exception:
+                pass
+        if not entitlement_enabled(rows, "issues"):
+            return None, conn, ({"ok": False, "error": "Module is not enabled for this organization."}, 403)
         return ctx, conn, None
 
     def _close(conn) -> None:

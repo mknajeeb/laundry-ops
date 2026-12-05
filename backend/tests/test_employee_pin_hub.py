@@ -11,6 +11,22 @@ from backend.employee_pin_hub import (
 )
 
 
+def test_missing_sensitive_pin_features_stay_off_and_washpro_keeps_checkout():
+    from backend.employee_pin_hub import default_pin_feature_map
+
+    washpro = default_pin_feature_map(1)
+    veewash = default_pin_feature_map(3)
+    assert washpro["checkout"] is True
+    assert washpro["rush_checkout"] is True
+    assert washpro["issues"] is False
+    assert washpro["revenue_cost"] is False
+    assert washpro["payroll"] is False
+    assert veewash["checkout"] is False
+    assert veewash["issues"] is False
+    assert veewash["checklist"] is True
+    assert veewash["cleaning_tasks"] is True
+
+
 def _matched(roles=None, uid=10):
     return {
         "id": uid,

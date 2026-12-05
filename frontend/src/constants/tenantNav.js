@@ -30,7 +30,7 @@ export const RINSE_HUB_RESERVED = [
 /** Tenant app sidebar / mobile drawer — single source of truth. */
 export const TENANT_NAV_ITEMS = [
   { to: "/", labelKey: "nav.home", anyTenantUser: true, moduleKey: "home" },
-  { to: "/report-issue", labelKey: "lostFound.report", anyTenantUser: true, moduleKey: "home" },
+  { to: "/report-issue", labelKey: "lostFound.report", anyTenantUser: true, moduleKey: "issues" },
   {
     to: "/dashboard",
     labelKey: "nav.dashboard",
@@ -69,14 +69,14 @@ export const TENANT_NAV_ITEMS = [
     to: "/management",
     labelKey: "nav.managementHub",
     roles: ["ADMIN", "OPS", "MANAGER"],
-    moduleKey: "scoreboard",
+    moduleKey: "dashboard",
   },
   {
     to: "/management/issues?source=employee",
     labelKey: "nav.lostFound",
     matchSource: "employee",
     roles: ["ADMIN", "OPS", "MANAGER"],
-    moduleKey: "scoreboard",
+    moduleKey: "issues",
   },
   {
     to: "/performance/daily-roster",
@@ -113,7 +113,7 @@ export const TENANT_NAV_ITEMS = [
     label: "Operations Planner",
     labelKey: "nav.operationsPlanner",
     roles: ["ADMIN", "OPS"],
-    moduleKey: "scoreboard",
+    moduleKey: "dashboard",
   },
   {
     to: "/performance/settings",
@@ -163,6 +163,30 @@ export const TENANT_NAV_ITEMS = [
  * Sidebar / drawer visibility (roles + optional TA permission keys + tenant module toggles).
  * @param {(key: string) => boolean} [hasPerm] — from `useAuth()`; when omitted, only role gates apply.
  */
+/** Direct routes whose module is stricter than the sidebar parent. */
+export const ROUTE_MODULE_GATES = [
+  { prefix: "/management/rinse-wf", moduleKey: "scoreboard" },
+  { prefix: "/management/rinse-hd", moduleKey: "scoreboard" },
+  { prefix: "/management/revenue", moduleKey: "finance" },
+  { prefix: "/management/issues", moduleKey: "issues" },
+  { prefix: "/management/lost-found", moduleKey: "issues" },
+  { prefix: "/pin-issues", moduleKey: "issues" },
+  { prefix: "/report-issue", moduleKey: "issues" },
+  { prefix: "/issues", moduleKey: "issues" },
+  { prefix: "/scoreboard", moduleKey: "scoreboard" },
+  { prefix: "/production", moduleKey: "production" },
+  { prefix: "/rinse", moduleKey: "scoreboard" },
+  { prefix: "/performance/scan-chronology", moduleKey: "scoreboard" },
+  { prefix: "/performance/operations-timeline", moduleKey: "scoreboard" },
+  { prefix: "/performance/operations-planner", moduleKey: "dashboard" },
+];
+
+export function routeModuleGate(pathname) {
+  const path = String(pathname || "/").split("?")[0].replace(/\/+$/, "") || "/";
+  const gates = [...ROUTE_MODULE_GATES].sort((a, b) => b.prefix.length - a.prefix.length);
+  return gates.find((gate) => path === gate.prefix || path.startsWith(`${gate.prefix}/`)) || null;
+}
+
 export function tenantNavItemVisible(user, item, payrollNavVisible = true, hasPerm = null) {
   if (isPayrollManagementOnlyUser(user)) {
     if (item.to !== "/payroll") return false;

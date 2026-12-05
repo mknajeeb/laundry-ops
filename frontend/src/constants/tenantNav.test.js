@@ -123,3 +123,35 @@ describe("rinse schedule-only navigation", () => {
     expect(userMayUseKioskLock(rinseOnly)).toBe(false);
   });
 });
+
+describe("Washpro manager without the scoreboard", () => {
+  const washproManager = {
+    id: 20,
+    roles: ["OPS"],
+    tenant_modules: {
+      dashboard: true,
+      payroll: true,
+      scoreboard: false,
+      production: false,
+      finance: false,
+      issues: false,
+      checkout: true,
+      upload: true,
+    },
+  };
+
+  it("opens management and the operations planner", () => {
+    const visible = TENANT_NAV_ITEMS.filter((item) => tenantNavItemVisible(washproManager, item)).map(
+      (item) => item.to,
+    );
+    expect(visible).toContain("/management");
+    expect(visible).toContain("/performance/operations-planner");
+    expect(visible).toContain("/checkout");
+    expect(visible).toContain("/upload");
+    expect(visible).not.toContain("/scoreboard");
+    expect(visible).not.toContain("/rinse/scheduled-sync");
+    expect(visible).not.toContain("/production");
+    expect(visible).not.toContain("/finance/daily-revenue-cost");
+    expect(visible).not.toContain("/issues");
+  });
+});

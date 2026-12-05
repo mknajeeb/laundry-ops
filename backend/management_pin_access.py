@@ -72,6 +72,18 @@ def issues_module_allowed(cursor, organization_id: int, user_id: int, roles) -> 
     Notification assignments do not grant this module.
     """
     from backend.employee_mobile_pin_access import explicit_issues_grant
+    from backend.tenant_entitlements import entitlement_enabled
+
+    try:
+        cursor.execute(
+            "SELECT module_key, enabled FROM tenant_entitlements WHERE organization_id = %s",
+            (int(organization_id),),
+        )
+        rows = cursor.fetchall() or []
+    except Exception:
+        rows = []
+    if not entitlement_enabled(rows, "issues"):
+        return False
 
     explicit = explicit_issues_grant(cursor, int(organization_id), int(user_id))
     if explicit is not None:

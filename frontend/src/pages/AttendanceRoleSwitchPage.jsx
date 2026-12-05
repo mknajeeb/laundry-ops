@@ -23,6 +23,7 @@ import {
   getPublicOrgBranding,
   getPublicOrganizationsForAttendance,
 } from "../api";
+import { dedicatedEmployeeSlug } from "../companyOrigins";
 import {
   OpsMobileShell,
   OpsSwitchRoleFlow,
@@ -99,13 +100,17 @@ export default function AttendanceRoleSwitchPage() {
   const resumeFromBreak = searchParams.get("mode") === "resume";
   const { orgSlug: orgSlugParam } = useParams();
   const routeSlug = useMemo(() => sanitizeSlug(orgSlugParam), [orgSlugParam]);
+  const hostSlug = useMemo(
+    () => dedicatedEmployeeSlug(window.location.origin, window.location.pathname),
+    [],
+  );
 
   const roleApi = resumeFromBreak ? attendancePinBreakResume : attendancePinSwitchRole;
 
   const [selectedSlug, setSelectedSlug] = useState("");
   const [orgs, setOrgs] = useState([]);
-  const [orgsLoading, setOrgsLoading] = useState(!routeSlug);
-  const slug = routeSlug || selectedSlug;
+  const [orgsLoading, setOrgsLoading] = useState(!routeSlug && !hostSlug);
+  const slug = routeSlug || hostSlug || selectedSlug;
 
   const [pin, setPin] = useState("");
   const [pendingPin, setPendingPin] = useState("");
@@ -160,7 +165,7 @@ export default function AttendanceRoleSwitchPage() {
   }, [routeSlug, selectedSlug]);
 
   useEffect(() => {
-    if (routeSlug) return;
+    if (routeSlug || hostSlug) return;
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       const s = sanitizeSlug(saved);
@@ -170,7 +175,7 @@ export default function AttendanceRoleSwitchPage() {
     } catch {
       /* ignore */
     }
-  }, [routeSlug, navigate]);
+  }, [routeSlug, hostSlug, navigate]);
 
   useEffect(() => {
     if (routeSlug) {
@@ -183,7 +188,7 @@ export default function AttendanceRoleSwitchPage() {
   }, [routeSlug]);
 
   useEffect(() => {
-    if (routeSlug) return undefined;
+    if (routeSlug || hostSlug) return undefined;
     let cancelled = false;
     (async () => {
       setOrgsLoading(true);
@@ -506,7 +511,7 @@ export default function AttendanceRoleSwitchPage() {
             {t("mobileOps.tile.role")}
           </Typography>
 
-          {!routeSlug && (
+          {!routeSlug && !hostSlug && (
             <FormControl fullWidth size="small">
               <InputLabel id="role-org">{t("mobileOps.organization")}</InputLabel>
               <Select

@@ -5,8 +5,11 @@ import {
   WASHPRO_ONESIGNAL_APP_ID,
   WASHPRO_WEB_ORIGIN,
   companyAbsoluteUrl,
+  dedicatedEmployeeSlug,
+  dedicatedHostEntry,
   legacyWashproPinRedirectTarget,
   onesignalAppIdForOrigin,
+  veewashEmployeeEntry,
   washproHostEntry,
 } from "./companyOrigins";
 
@@ -71,9 +74,41 @@ describe("company web origins", () => {
     );
     expect(washproHostEntry({ origin: WASHPRO_WEB_ORIGIN, pathname: "/login/washpro", search: "" })).toBe("");
     expect(washproHostEntry({ origin: VEEWASH_WEB_ORIGIN, pathname: "/pin/washpro", search: "" })).toBe("");
+    vi.stubEnv("VITE_ONESIGNAL_APP_ID_WASHPRO", "");
     expect(onesignalAppIdForOrigin(VEEWASH_ONESIGNAL_APP_ID, WASHPRO_WEB_ORIGIN)).toBe("");
     vi.stubEnv("VITE_ONESIGNAL_APP_ID_WASHPRO", WASHPRO_ONESIGNAL_APP_ID);
     expect(onesignalAppIdForOrigin(VEEWASH_ONESIGNAL_APP_ID, WASHPRO_WEB_ORIGIN)).toBe(WASHPRO_ONESIGNAL_APP_ID);
     expect(onesignalAppIdForOrigin(VEEWASH_ONESIGNAL_APP_ID, VEEWASH_WEB_ORIGIN)).toBe(VEEWASH_ONESIGNAL_APP_ID);
+  });
+
+  it("binds the Washpro host to Washpro login, PIN, and attendance", () => {
+    const origin = WASHPRO_WEB_ORIGIN;
+    expect(washproHostEntry({ origin, pathname: "/", search: "" })).toBe("/pin/washpro");
+    expect(washproHostEntry({ origin, pathname: "/pin", search: "" })).toBe("/pin/washpro");
+    expect(washproHostEntry({ origin, pathname: "/login", search: "" })).toBe("/login/washpro");
+    expect(washproHostEntry({ origin, pathname: "/attendance", search: "" })).toBe("/attendance/washpro");
+    expect(washproHostEntry({ origin, pathname: "/pin/veewash", search: "" })).toBe("/pin/washpro");
+    expect(washproHostEntry({ origin, pathname: "/login/veewash", search: "" })).toBe("/login/washpro");
+    expect(washproHostEntry({ origin, pathname: "/attendance/veewash", search: "" })).toBe(
+      "/attendance/washpro",
+    );
+    expect(washproHostEntry({ origin, pathname: "/attendance/washmate", search: "" })).toBe(
+      "/attendance/washpro",
+    );
+    expect(washproHostEntry({ origin, pathname: "/login/platform", search: "" })).toBe("");
+    expect(dedicatedEmployeeSlug(origin, "/attendance")).toBe("washpro");
+  });
+
+  it("locks bare VeeWash employee routes and leaves the legacy Washpro bookmark", () => {
+    const origin = VEEWASH_WEB_ORIGIN;
+    expect(veewashEmployeeEntry({ origin, pathname: "/attendance", search: "" })).toBe("/attendance/veewash");
+    expect(veewashEmployeeEntry({ origin, pathname: "/pin", search: "" })).toBe("/pin/veewash");
+    expect(veewashEmployeeEntry({ origin, pathname: "/pin/washpro", search: "" })).toBe("");
+    expect(veewashEmployeeEntry({ origin, pathname: "/login/washpro", search: "" })).toBe("");
+    expect(veewashEmployeeEntry({ origin, pathname: "/attendance/washpro", search: "" })).toBe("");
+    expect(veewashEmployeeEntry({ origin, pathname: "/login", search: "" })).toBe("");
+    expect(dedicatedHostEntry({ origin, pathname: "/attendance", search: "" })).toBe("/attendance/veewash");
+    expect(dedicatedEmployeeSlug(origin, "/attendance")).toBe("veewash");
+    expect(dedicatedEmployeeSlug(origin, "/attendance/washpro")).toBe("");
   });
 });

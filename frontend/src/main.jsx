@@ -8,9 +8,9 @@ import ErrorBoundary from "./ErrorBoundary.jsx";
 import "./index.css";
 import { AuthProvider } from "./context/AuthContext.jsx";
 import { I18nProvider } from "./i18n/I18nContext.jsx";
-import { legacyWashproPinRedirectTarget, onesignalAppIdForOrigin, washproHostEntry } from "./companyOrigins";
+import { dedicatedHostEntry, legacyWashproPinRedirectTarget, onesignalAppIdForOrigin } from "./companyOrigins";
 
-const washproEntry = washproHostEntry(window.location);
+const washproEntry = dedicatedHostEntry(window.location);
 const washproPinMove = washproEntry || legacyWashproPinRedirectTarget();
 if (washproPinMove) {
   window.location.replace(washproPinMove);

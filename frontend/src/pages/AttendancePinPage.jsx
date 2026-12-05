@@ -30,6 +30,7 @@ import OpsMobileShell from "../opsMobile/OpsMobileShell";
 import OpsRoleFirstSelector from "../opsMobile/OpsRoleFirstSelector";
 import OpsTopBar from "../opsMobile/OpsTopBar";
 import { VEEWASH_LOGO_URL } from "../theme/veewashBrand";
+import { dedicatedEmployeeSlug } from "../companyOrigins";
 import { applyAppIconFromOrganizationLogo } from "../utils/appIcon";
 import { resolveOrgLogoUrl } from "../utils/resolveOrgLogoUrl";
 
@@ -251,12 +252,16 @@ export default function AttendancePinPage() {
   const navigate = useNavigate();
   const { orgSlug: orgSlugParam } = useParams();
   const routeSlug = useMemo(() => sanitizeSlug(orgSlugParam), [orgSlugParam]);
+  const hostSlug = useMemo(
+    () => dedicatedEmployeeSlug(window.location.origin, window.location.pathname),
+    [],
+  );
 
   const [selectedSlug, setSelectedSlug] = useState("");
   const [orgs, setOrgs] = useState([]);
-  const [orgsLoading, setOrgsLoading] = useState(!routeSlug);
+  const [orgsLoading, setOrgsLoading] = useState(!routeSlug && !hostSlug);
 
-  const slug = routeSlug || selectedSlug;
+  const slug = routeSlug || hostSlug || selectedSlug;
 
   const [pin, setPin] = useState("");
   const [pendingPin, setPendingPin] = useState("");
@@ -281,17 +286,17 @@ export default function AttendancePinPage() {
   }, [routeSlug, selectedSlug]);
 
   useEffect(() => {
-    if (routeSlug) return;
+    if (routeSlug || hostSlug) return;
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) setSelectedSlug(sanitizeSlug(saved));
     } catch {
       /* ignore */
     }
-  }, [routeSlug]);
+  }, [routeSlug, hostSlug]);
 
   useEffect(() => {
-    if (routeSlug) return undefined;
+    if (routeSlug || hostSlug) return undefined;
     let cancelled = false;
     setOrgsLoading(true);
     getPublicOrganizationsForAttendance()
@@ -647,7 +652,7 @@ export default function AttendancePinPage() {
             {t("attendance.enterPin")}
           </Typography>
 
-          {!routeSlug && (
+          {!routeSlug && !hostSlug && (
             <Box sx={{ width: "100%" }}>
               {orgsLoading ? (
                 <CircularProgress size={24} />

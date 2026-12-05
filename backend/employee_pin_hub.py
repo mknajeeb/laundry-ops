@@ -429,6 +429,32 @@ def apply_attendance_gates_to_features(
     return out
 
 
+# Missing settings must not turn these on. Washpro has no stored menu, and its
+# authorized checkout and rush PIN grants stay explicit for organization 1.
+SENSITIVE_PIN_FEATURES = frozenset(
+    {
+        "issues",
+        "payroll",
+        "ops_dashboard",
+        "scan_chronology",
+        "revenue_cost",
+        "checkout",
+        "rush_checkout",
+    }
+)
+WASHPRO_PRESERVED_PIN_FEATURES = frozenset({"checkout", "rush_checkout"})
+
+
+def default_pin_feature_map(org_id: int | None = None) -> dict[str, bool]:
+    from backend.company_origins import WASHPRO_ORG_ID
+
+    preserved = WASHPRO_PRESERVED_PIN_FEATURES if int(org_id or 0) == int(WASHPRO_ORG_ID) else frozenset()
+    return {
+        d["id"]: (d["id"] in preserved) if d["id"] in SENSITIVE_PIN_FEATURES else True
+        for d in PIN_HUB_FEATURE_DEFS
+    }
+
+
 def load_pin_menu_settings(conn, org_id: int) -> dict:
     from backend.ta_helpers import as_bool
     from backend.ta_routes import load_clock_payroll_ui
@@ -437,7 +463,7 @@ def load_pin_menu_settings(conn, org_id: int) -> dict:
     pm = ui.get("pin_menu") if isinstance(ui, dict) else None
     clock = ui.get("clock") if isinstance(ui, dict) else None
     shared = as_bool((clock or {}).get("shared_device_attendance"), False)
-    base_feats = {d["id"]: True for d in PIN_HUB_FEATURE_DEFS}
+    base_feats = default_pin_feature_map(org_id)
     if not isinstance(pm, dict):
         return {
             "enabled": True,
@@ -462,8 +488,7 @@ def _org_feature_enabled(pin_menu: dict, feature_id: str) -> bool:
         return False
     feats = pin_menu.get("features") or {}
     if feature_id not in feats:
-        # Unknown / newly added feature defaults on until admin turns it off.
-        return True
+        return feature_id not in SENSITIVE_PIN_FEATURES
     return bool(feats.get(feature_id))
 
 
@@ -492,7 +517,13 @@ def _user_may_use_feature(
         except (TypeError, ValueError):
             employee_id = 0
     del keys, roles, matched
-    if feature_id in ("issues", "ops_dashboard", "scan_chronology", "payroll"):
+    if feature_id == "issues":
+        from backend.management_pin_access import holds_pin_management_role
+
+        if isinstance(tenant_modules, dict) and tenant_modules.get("issues") is False:
+            return False
+        return holds_pin_management_role(held_roles)
+    if feature_id in ("ops_dashboard", "scan_chronology", "payroll"):
         from backend.management_pin_access import holds_pin_management_role
 
         return holds_pin_management_role(held_roles)
@@ -574,7 +605,9 @@ def resolve_hub_features(
             except Exception:
                 pass
 
-    tenant_modules = _tenant_modules_enabled(conn, org_id, ("inventory", "finance", "checkout"))
+    tenant_modules = _tenant_modules_enabled(
+        conn, org_id, ("inventory", "finance", "checkout", "issues")
+    )
     # Task Review is the supervisor grant already stored on the employee.
     supervisor_grant = bool(isinstance(emp_access, dict) and emp_access.get("cleaning_task_review"))
 
@@ -609,12 +642,16 @@ def resolve_hub_features(
                 else False
             )
         )
+        issues_closed = fid == "issues" and tenant_modules.get("issues") is False
+        if issues_closed:
+            user_ok = False
         if (
             not explicit_issues
             and not user_ok
             and supervisor_grant
             and org_on
             and emp_on
+            and not issues_closed
             and fid in ("issues", "ops_dashboard", "scan_chronology", "payroll")
         ):
             user_ok = True
@@ -637,6 +674,7 @@ def perform_pin_hub_open(
     ip_address: str,
     *,
     effective_keys_fn: Optional[Callable] = None,
+    requested_organization_id=None,
 ) -> tuple[dict, int]:
     """
     Validate org slug + attendance PIN and return hub session + allowed features.
@@ -659,6 +697,10 @@ def perform_pin_hub_open(
         return {"ok": False, "error": INVALID_PIN_MESSAGE}, 401
 
     org_id = int(org["id"])
+    from backend.company_origins import cross_organization_request
+
+    if cross_organization_request(org_id, requested_organization_id):
+        return {"ok": False, "error": "This account is not authorized for this company."}, 403
     if is_rate_limited(conn, org_id, ip_address):
         return {"ok": False, "error": "Too many attempts. Please try again later."}, 429
 
@@ -675,6 +717,10 @@ def perform_pin_hub_open(
         return {"ok": False, "error": INVALID_PIN_MESSAGE}, 401
 
     employee_id = int(matched["id"])
+    if matched.get("organization_id") not in (None, "") and cross_organization_request(
+        matched.get("organization_id"), org_id
+    ):
+        return {"ok": False, "error": "This account is not authorized for this company."}, 403
     from backend.employee_mobile_pin_access import resolve_employee_mobile_pin_access
 
     access_cursor = conn.cursor(dictionary=True)

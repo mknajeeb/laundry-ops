@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from backend.onesignal_client import scoped_external_ids, send_push_broadcast_subscribed
 from backend.tenant_entitlements import (
+    entitlement_enabled,
     module_key_for_path,
     new_company_module_map,
     resolve_tenant_modules,
@@ -40,6 +41,31 @@ def test_module_gate_covers_plant_paths_and_leaves_payroll_open():
     assert module_key_for_path("/rinse/bags/ABC") == "scoreboard"
     assert module_key_for_path("/issues") == "issues"
     assert module_key_for_path("/api/ta/payments") is None
+    assert module_key_for_path("/api/management/rinse-wf") == "scoreboard"
+    assert module_key_for_path("/api/management/rinse-hd/summary") == "scoreboard"
+    assert module_key_for_path("/api/rinse/sync/both") == "scoreboard"
+    assert module_key_for_path("/api/management/revenue") == "finance"
+    assert module_key_for_path("/api/lost-found") == "issues"
+    assert module_key_for_path("/operations-planner/v2/week") is None
+
+    washpro = [
+        {"module_key": "scoreboard", "enabled": 0},
+        {"module_key": "finance", "enabled": 0},
+        {"module_key": "issues", "enabled": 0},
+        {"module_key": "dashboard", "enabled": 1},
+        {"module_key": "checkout", "enabled": 1},
+    ]
+    veewash = [
+        {"module_key": "scoreboard", "enabled": 1},
+        {"module_key": "finance", "enabled": 1},
+        {"module_key": "issues", "enabled": 1},
+    ]
+    assert entitlement_enabled(washpro, "scoreboard") is False
+    assert entitlement_enabled(washpro, "issues") is False
+    assert entitlement_enabled(washpro, "checkout") is True
+    assert entitlement_enabled(veewash, "scoreboard") is True
+    assert entitlement_enabled([], "scoreboard") is False
+    assert entitlement_enabled([], "home") is True
 
 
 def test_external_ids_cannot_mix_organizations():

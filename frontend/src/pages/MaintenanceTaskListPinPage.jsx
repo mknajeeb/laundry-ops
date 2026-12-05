@@ -26,6 +26,7 @@ import {
   patchPublicMaintenanceTaskItem,
   submitPublicMaintenanceTaskList,
 } from "../api";
+import { dedicatedEmployeeSlug } from "../companyOrigins";
 import { useI18n } from "../i18n/I18nContext";
 import TenantLogo from "../components/TenantLogo";
 import {
@@ -109,11 +110,15 @@ export default function MaintenanceTaskListPinPage() {
   const fromHub = searchParams.get("from") === "hub";
   const { orgSlug: orgSlugParam } = useParams();
   const routeSlug = useMemo(() => sanitizeSlug(orgSlugParam), [orgSlugParam]);
+  const hostSlug = useMemo(
+    () => dedicatedEmployeeSlug(window.location.origin, window.location.pathname),
+    [],
+  );
 
   const [selectedSlug, setSelectedSlug] = useState("");
   const [orgs, setOrgs] = useState([]);
-  const [orgsLoading, setOrgsLoading] = useState(!routeSlug);
-  const slug = routeSlug || selectedSlug;
+  const [orgsLoading, setOrgsLoading] = useState(!routeSlug && !hostSlug);
+  const slug = routeSlug || hostSlug || selectedSlug;
 
   const [pin, setPin] = useState("");
   const [phase, setPhase] = useState("pin"); // pin | list | submitted | unavailable
@@ -181,7 +186,7 @@ export default function MaintenanceTaskListPinPage() {
   }, [routeSlug, selectedSlug]);
 
   useEffect(() => {
-    if (routeSlug) return;
+    if (routeSlug || hostSlug) return;
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       const s = sanitizeSlug(saved);
@@ -191,7 +196,7 @@ export default function MaintenanceTaskListPinPage() {
     } catch {
       /* ignore */
     }
-  }, [routeSlug, navigate]);
+  }, [routeSlug, hostSlug, navigate]);
 
   useEffect(() => {
     if (routeSlug) {
@@ -204,7 +209,7 @@ export default function MaintenanceTaskListPinPage() {
   }, [routeSlug]);
 
   useEffect(() => {
-    if (routeSlug) return undefined;
+    if (routeSlug || hostSlug) return undefined;
     let cancelled = false;
     (async () => {
       setOrgsLoading(true);
@@ -676,7 +681,7 @@ export default function MaintenanceTaskListPinPage() {
             {t("mobileOps.tile.checklist")}
           </Typography>
 
-          {!routeSlug ? (
+          {!routeSlug && !hostSlug ? (
             orgsLoading ? (
               <CircularProgress size={24} />
             ) : (

@@ -30,6 +30,10 @@ NEW_COMPANY_ENABLED = frozenset(
 
 PLANT_MODULE_KEYS = frozenset({"production", "scoreboard", "upload", "finance"})
 
+# These stay off until an entitlement row explicitly enables them.
+# A company with no rows must not inherit Rinse, finance, or issues.
+FAIL_CLOSED_MODULES = frozenset({"scoreboard", "production", "finance", "issues"})
+
 
 def resolve_tenant_modules(
     rows: Sequence[Mapping[str, Any]] | None,
@@ -73,11 +77,26 @@ def automatic_ingestion_allowed(
 
 
 # API prefixes that belong to a module. Checked before the handler runs.
+# Longer prefixes come first so /api/management/rinse-wf is not treated as finance.
 MODULE_PATH_GATES: tuple[tuple[str, str], ...] = (
+    ("/api/management/rinse-wf", "scoreboard"),
+    ("/api/management/rinse-hd", "scoreboard"),
+    ("/api/management/performance/wf-folder", "scoreboard"),
+    ("/api/management/performance/FOLDER", "scoreboard"),
+    ("/api/management/today", "scoreboard"),
+    ("/api/management/supplies", "scoreboard"),
+    ("/api/management/wf-ops-maintenance", "scoreboard"),
+    ("/api/rinse-dashboard", "scoreboard"),
+    ("/api/rinse/", "scoreboard"),
+    ("/api/management/revenue", "finance"),
+    ("/api/management/issues", "issues"),
+    ("/api/lost-found", "issues"),
+    ("/api/public/attendance/pin-lost-found", "issues"),
     ("/api/daily-operations", "production"),
     ("/finance/daily-revenue-cost", "finance"),
     ("/admin/rinse", "scoreboard"),
     ("/rinse/", "scoreboard"),
+    ("/scoreboard", "scoreboard"),
     ("/upload_orders", "upload"),
     ("/upload_orders_portal_csv", "upload"),
     ("/upload_orders_rinse_dual_csv", "upload"),
@@ -90,6 +109,22 @@ MODULE_PATH_GATES: tuple[tuple[str, str], ...] = (
     ("/checkout_undo", "checkout"),
     ("/checkout_history", "checkout"),
 )
+
+
+def entitlement_enabled(rows: Sequence[Mapping[str, Any]] | None, module_key: str) -> bool:
+    """Plant, finance, and issues require an explicit enabled row.
+
+    Other modules keep the historical rule: no rows means on, and a missing
+    key is off once any row exists.
+    """
+    key = str(module_key or "").strip()
+    present = list(rows or [])
+    if key in FAIL_CLOSED_MODULES:
+        for row in present:
+            if str(row.get("module_key") or "").strip() == key:
+                return bool(row.get("enabled"))
+        return False
+    return bool(resolve_tenant_modules(present, [key]).get(key))
 
 
 def module_key_for_path(path: str) -> str | None:

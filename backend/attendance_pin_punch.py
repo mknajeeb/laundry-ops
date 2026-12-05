@@ -619,6 +619,7 @@ def perform_pin_punch(
     *,
     category_id: Optional[int] = None,
     role_id: Optional[int] = None,
+    requested_organization_id=None,
 ) -> tuple[dict, int]:
     """
     Main entry. Returns (json_body, http_status).
@@ -640,6 +641,10 @@ def perform_pin_punch(
         return {"ok": False, "error": INVALID_PIN_MESSAGE}, 401
 
     org_id = int(org["id"])
+    from backend.company_origins import cross_organization_request
+
+    if cross_organization_request(org_id, requested_organization_id):
+        return {"ok": False, "error": "This account is not authorized for this company."}, 403
 
     if not shared_device_attendance_enabled(conn, org_id):
         return {"ok": False, "error": KIOSK_DISABLED_MESSAGE}, 503
@@ -654,6 +659,10 @@ def perform_pin_punch(
         return {"ok": False, "error": INVALID_PIN_MESSAGE}, 401
 
     user_id = int(matched["id"])
+    if matched.get("organization_id") not in (None, "") and cross_organization_request(
+        matched.get("organization_id"), org_id
+    ):
+        return {"ok": False, "error": "This account is not authorized for this company."}, 403
     active = _active_shift(conn, user_id)
 
     try:

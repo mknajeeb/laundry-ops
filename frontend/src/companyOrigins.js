@@ -39,6 +39,33 @@ export function isWashproWebOrigin(origin) {
   return Boolean(here) && here === expected;
 }
 
+export function isVeeWashWebOrigin(origin) {
+  const here = cleanOrigin(origin);
+  const expected = cleanOrigin(import.meta.env.VITE_VEEWASH_WEB_ORIGIN) || VEEWASH_WEB_ORIGIN;
+  return Boolean(here) && here === expected;
+}
+
+function barePath(pathname) {
+  const path = String(pathname || "/").replace(/\/+$/, "");
+  return path || "/";
+}
+
+/** Company locked to this host for employee PIN and attendance. Empty on any other host. */
+export function dedicatedEmployeeSlug(origin, pathname = "/") {
+  if (isWashproWebOrigin(origin)) return "washpro";
+  if (!isVeeWashWebOrigin(origin)) return "";
+  const path = barePath(pathname);
+  if (
+    path === "/pin" ||
+    path === "/attendance" ||
+    path === "/attendance/role" ||
+    path === "/attendance/maintenance"
+  ) {
+    return "veewash";
+  }
+  return "";
+}
+
 /** The Washpro origin initializes only its own verified app. It never falls back to VeeWash. */
 export function onesignalAppIdForOrigin(configuredId, origin = "") {
   if (!isWashproWebOrigin(origin)) return String(configuredId || "");
@@ -46,19 +73,44 @@ export function onesignalAppIdForOrigin(configuredId, origin = "") {
   return dedicated === WASHPRO_ONESIGNAL_APP_ID ? dedicated : "";
 }
 
-/** On the Washpro host, open that company's PIN app and refuse the VeeWash entry points. */
+/** On the Washpro host, open that company's own PIN, login, or attendance page. */
 export function washproHostEntry(location) {
   if (!location || !isWashproWebOrigin(location.origin)) return "";
-  const path = String(location.pathname || "/");
-  const blocked =
-    path === "/" ||
-    path === "/login" ||
-    path === "/pin" ||
-    path === "/pin/veewash" ||
-    path.startsWith("/pin/veewash/") ||
-    path === "/login/veewash" ||
-    path.startsWith("/login/veewash/");
-  return blocked ? "/pin/washpro" : "";
+  const path = barePath(location.pathname);
+  if (path === "/" || path === "/pin") return "/pin/washpro";
+  if (path === "/login") return "/login/washpro";
+  if (path === "/attendance") return "/attendance/washpro";
+  if (path === "/attendance/role") return "/attendance/role/washpro";
+  if (path === "/attendance/maintenance") return "/attendance/maintenance/washpro";
+  const pin = path.match(/^\/pin\/([^/]+)$/i);
+  if (pin && pin[1].toLowerCase() !== "washpro") return "/pin/washpro";
+  const login = path.match(/^\/login\/([^/]+)$/i);
+  if (login) {
+    const slug = login[1].toLowerCase();
+    if (slug !== "washpro" && slug !== "platform") return "/login/washpro";
+  }
+  const attendance = path.match(/^\/attendance\/([^/]+)$/i);
+  if (attendance) {
+    const slug = attendance[1].toLowerCase();
+    const reserved = new Set(["role", "maintenance", "lost-found", "cleaning-tasks", "training"]);
+    if (!reserved.has(slug) && slug !== "washpro") return "/attendance/washpro";
+  }
+  return "";
+}
+
+/** Bare employee routes on the VeeWash host use VeeWash. Explicit Washpro bookmarks stay. */
+export function veewashEmployeeEntry(location) {
+  if (!location || !isVeeWashWebOrigin(location.origin)) return "";
+  const path = barePath(location.pathname);
+  if (path === "/pin") return "/pin/veewash";
+  if (path === "/attendance") return "/attendance/veewash";
+  if (path === "/attendance/role") return "/attendance/role/veewash";
+  if (path === "/attendance/maintenance") return "/attendance/maintenance/veewash";
+  return "";
+}
+
+export function dedicatedHostEntry(location) {
+  return washproHostEntry(location) || veewashEmployeeEntry(location);
 }
 
 /** Old Washpro PIN bookmarks move only after the cutover flag is on, and only from the VeeWash origin. */

@@ -1,6 +1,7 @@
 import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { tenantNavItemForPath, tenantNavItemVisible } from "../constants/tenantNav";
+import { isTenantModuleEnabled } from "../utils/platformAccess";
+import { routeModuleGate, tenantNavItemForPath, tenantNavItemVisible } from "../constants/tenantNav";
 import { isPayrollManagementOnlyUser, isRinseScheduleOnlyUser, tenantDefaultRoute, userSatisfiesRoleGate } from "../utils/platformAccess";
 import { isPinHubAppSessionActive } from "../utils/pinHubSession";
 
@@ -52,6 +53,11 @@ export default function TenantNavAccessBoundary({ user, payrollNavVisible = true
       return <Navigate to="/rinse/performance" replace />;
     }
     return children;
+  }
+
+  const gate = routeModuleGate(p);
+  if (gate && !isTenantModuleEnabled(user, gate.moduleKey)) {
+    return <Navigate to={tenantDefaultRoute(user)} replace />;
   }
 
   const item = tenantNavItemForPath(p);

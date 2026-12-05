@@ -45,6 +45,7 @@ import {
   getPublicOrganizationsForAttendance,
   setAuthSession,
 } from "../api";
+import { dedicatedEmployeeSlug } from "../companyOrigins";
 import { useI18n } from "../i18n/I18nContext";
 import TenantLogo from "../components/TenantLogo";
 import {
@@ -164,11 +165,15 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
   const [searchParams] = useSearchParams();
   const { orgSlug: orgSlugParam } = useParams();
   const routeSlug = useMemo(() => sanitizeSlug(orgSlugParam), [orgSlugParam]);
+  const hostSlug = useMemo(
+    () => dedicatedEmployeeSlug(window.location.origin, window.location.pathname),
+    [],
+  );
 
   const [selectedSlug, setSelectedSlug] = useState("");
   const [orgs, setOrgs] = useState([]);
-  const [orgsLoading, setOrgsLoading] = useState(!routeSlug);
-  const slug = routeSlug || selectedSlug;
+  const [orgsLoading, setOrgsLoading] = useState(!routeSlug && !hostSlug);
+  const slug = routeSlug || hostSlug || selectedSlug;
 
   const [pin, setPin] = useState("");
   const [phase, setPhase] = useState("pin"); // pin | menu | break
@@ -232,7 +237,7 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
   }, [routeSlug, selectedSlug]);
 
   useEffect(() => {
-    if (routeSlug) return;
+    if (routeSlug || hostSlug) return;
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       const s = sanitizeSlug(saved);
@@ -242,7 +247,7 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
     } catch {
       /* ignore */
     }
-  }, [routeSlug, navigate]);
+  }, [routeSlug, hostSlug, navigate]);
 
   useEffect(() => {
     if (routeSlug) {
@@ -255,7 +260,7 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
   }, [routeSlug]);
 
   useEffect(() => {
-    if (routeSlug) return undefined;
+    if (routeSlug || hostSlug) return undefined;
     let cancelled = false;
     (async () => {
       setOrgsLoading(true);
@@ -930,14 +935,15 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
                   textAlign: "center",
                 }}
               >
-                {branding?.display_name
-                  ? `${branding.display_name} ${t("mobileOps.titleSuffix")}`
+                {(branding?.display_name ||
+                  (slug === "washpro" ? "Washpro" : slug === "veewash" ? "VeeWash" : ""))
+                  ? `${branding?.display_name || (slug === "washpro" ? "Washpro" : "VeeWash")} ${t("mobileOps.titleSuffix")}`
                   : t("mobileOps.titleSuffix")}
               </Typography>
             </Stack>
           )}
 
-          {!routeSlug && (
+          {!routeSlug && !hostSlug && (
             <FormControl fullWidth size="small">
               <InputLabel id="pin-hub-org">Organization</InputLabel>
               <Select

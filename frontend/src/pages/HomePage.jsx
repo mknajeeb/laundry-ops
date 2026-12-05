@@ -14,7 +14,7 @@ import { useAuth } from "../context/AuthContext";
 import { TENANT_NAV_ITEMS, tenantNavItemVisible } from "../constants/tenantNav";
 import { getTaSessionCurrent } from "../api";
 import { useI18n } from "../i18n/I18nContext";
-import { isPayrollManagementOnlyUser, isRinseScheduleOnlyUser } from "../utils/platformAccess";
+import { isPayrollManagementOnlyUser, isRinseScheduleOnlyUser, isTenantModuleEnabled } from "../utils/platformAccess";
 import TenantLogo from "../components/TenantLogo";
 
 const SECTION_CARD = {
@@ -292,7 +292,7 @@ function HomePage({ user }) {
         {visibleRinse.length > 0 ? (
           <Paper sx={SECTION_CARD}>
             <Typography sx={{ mb: 1, fontWeight: 500, fontSize: 14, letterSpacing: 0.3 }}>
-              RINSE FLOW
+              {isTenantModuleEnabled(user, "scoreboard") ? "RINSE FLOW" : "Operations"}
             </Typography>
             <Stack spacing={1}>
               {visibleRinse.map((tile) => (

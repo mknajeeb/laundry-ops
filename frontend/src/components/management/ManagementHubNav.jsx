@@ -3,28 +3,41 @@ import { Box } from "@mui/material";
 import { useI18n } from "../../i18n/I18nContext";
 import { VEEWASH_DASHBOARD } from "../../theme/veewashDashboard";
 import { SUPERVISOR_MANAGEMENT_NAV } from "../../supervisor/pilotAccess";
+import { isTenantModuleEnabled } from "../../utils/platformAccess";
+import { useAuth } from "../../context/AuthContext";
 
 /** Hub compartments. Only Rinse WF (+ transitional Today landing) are live. */
 export const HUB_DESTINATIONS = [
   { to: "/management", id: "today", label: "Today", enabled: true },
-  { to: "/management/rinse-wf", id: "rinse_wf", label: "Rinse WF", enabled: true },
-  { to: "/management/rinse-hd", id: "rinse_hd", label: "Rinse HD", enabled: true },
+  { to: "/management/rinse-wf", id: "rinse_wf", label: "Rinse WF", enabled: true, moduleKey: "scoreboard" },
+  { to: "/management/rinse-hd", id: "rinse_hd", label: "Rinse HD", enabled: true, moduleKey: "scoreboard" },
   { to: "/management/supervisor", id: "supervisor", label: "Supervisor", enabled: SUPERVISOR_MANAGEMENT_NAV },
-  { to: "/management/labor", id: "labor", label: "Labor", enabled: false },
+  { to: "/management/labor", id: "labor", label: "Labor", enabled: false, moduleKey: "payroll" },
   { to: "/management/task-library", id: "task_library", label: "Task Library", enabled: true },
   { to: "/management/tasks", id: "tasks", label: "Task Review", enabled: true },
-  { to: "/management/revenue", id: "revenue", label: "Revenue", enabled: true },
-  { to: "/management/issues", id: "issues", label: "Issues", enabled: true },
-  { to: "/management/rinse-flow", id: "rinse_flow", label: "Rinse Flow", enabled: false },
+  { to: "/management/revenue", id: "revenue", label: "Revenue", enabled: true, moduleKey: "finance" },
+  { to: "/management/issues", id: "issues", label: "Issues", enabled: true, moduleKey: "issues" },
+  { to: "/management/rinse-flow", id: "rinse_flow", label: "Rinse Flow", enabled: false, moduleKey: "scoreboard" },
   { to: "/management/analysis", id: "analysis", label: "Analysis", enabled: false },
   { to: "/management/bag-search", id: "bag_search", label: "Bag Search", enabled: false },
 ];
 
 export const MANAGEMENT_BUCKETS = ["rinse_wf", "rinse_hd", "non_rinse"];
 
+export function hubDestinationVisible(item, user) {
+  if (!item?.enabled) return false;
+  if (!item.moduleKey) return true;
+  return isTenantModuleEnabled(user, item.moduleKey);
+}
+
 export default function ManagementHubNav({ activeId = "today" }) {
   const navigate = useNavigate();
   const { t } = useI18n();
+  const { user } = useAuth();
+  const destinations = HUB_DESTINATIONS.filter((item) => {
+    if (item.moduleKey && !isTenantModuleEnabled(user, item.moduleKey)) return false;
+    return true;
+  });
   return (
     <Box
       component="nav"
@@ -48,7 +61,7 @@ export default function ManagementHubNav({ activeId = "today" }) {
           "&::-webkit-scrollbar": { display: "none" },
         }}
       >
-        {HUB_DESTINATIONS.map((item) => {
+        {destinations.map((item) => {
           const selected = item.id === activeId;
           const sx = {
             flex: "0 0 auto",

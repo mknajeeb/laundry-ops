@@ -1717,8 +1717,16 @@ def enforce_disabled_tenant_module():
         me = current_user_from_token(cursor)
         if not me:
             return None
-        modules = load_tenant_modules_map(cursor, user_org_id(me))
-        if not modules.get(module_key):
+        from backend.tenant_entitlements import entitlement_enabled
+
+        rows = []
+        if table_exists(cursor, "tenant_entitlements"):
+            cursor.execute(
+                "SELECT module_key, enabled FROM tenant_entitlements WHERE organization_id = %s",
+                (int(user_org_id(me)),),
+            )
+            rows = cursor.fetchall() or []
+        if not entitlement_enabled(rows, module_key):
             return jsonify({"error": "Module is not enabled for this organization"}), 403
         return None
     finally:
@@ -5488,6 +5496,7 @@ def public_attendance_pin_punch():
             get_request_ip(),
             category_id=data.get("category_id"),
             role_id=data.get("role_id"),
+            requested_organization_id=data.get("organization_id"),
         )
         return jsonify(body), status
     except DatabasePoolBusy:
@@ -5707,6 +5716,7 @@ def public_attendance_pin_hub():
             fetch_user_roles,
             get_request_ip(),
             effective_keys_fn=effective_washpro_permission_keys,
+            requested_organization_id=data.get("organization_id"),
         )
         if body.get("ok"):
             conn.commit()
@@ -5936,6 +5946,11 @@ def auth_login():
 
         if not password_ok:
             return jsonify({"error": "Invalid credentials"}), 401
+
+        from backend.company_origins import cross_organization_request
+
+        if cross_organization_request(user.get("organization_id"), data.get("organization_id")):
+            return jsonify({"error": "This account is not authorized for this company."}), 403
 
         token = uuid.uuid4().hex
         expires_at = datetime.utcnow() + timedelta(hours=12)

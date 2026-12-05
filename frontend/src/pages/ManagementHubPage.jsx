@@ -1,6 +1,8 @@
 import { useNavigate } from "react-router-dom";
 import { Box, Button, Typography } from "@mui/material";
-import ManagementHubNav, { HUB_DESTINATIONS } from "../components/management/ManagementHubNav";
+import ManagementHubNav, { HUB_DESTINATIONS, hubDestinationVisible } from "../components/management/ManagementHubNav";
+import { useAuth } from "../context/AuthContext";
+import { isTenantModuleEnabled } from "../utils/platformAccess";
 import { VEEWASH_DASHBOARD } from "../theme/veewashDashboard";
 
 /**
@@ -9,7 +11,8 @@ import { VEEWASH_DASHBOARD } from "../theme/veewashDashboard";
  */
 export default function ManagementHubPage() {
   const navigate = useNavigate();
-  const live = HUB_DESTINATIONS.filter((d) => d.enabled && d.id !== "today");
+  const { user } = useAuth();
+  const live = HUB_DESTINATIONS.filter((d) => hubDestinationVisible(d, user) && d.id !== "today");
 
   return (
     <Box
@@ -88,7 +91,9 @@ export default function ManagementHubPage() {
             Next compartments
           </Typography>
           <Typography sx={{ mt: 0.35, fontSize: 12, color: "#94a3b8", fontWeight: 600 }}>
-            Performance · Labor · Revenue · Rinse Flow · Analysis · Bag Search
+            {isTenantModuleEnabled(user, "scoreboard")
+              ? "Performance · Labor · Revenue · Rinse Flow · Analysis · Bag Search"
+              : "Performance · Labor · Analysis · Bag Search"}
           </Typography>
         </Box>
       </Box>
