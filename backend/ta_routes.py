@@ -1418,6 +1418,9 @@ def ta_bootstrap():
             perms = [r["perm_key"] for r in c.fetchall()]
         u = fetch_user_row(conn, uid)
         u.pop("password_hash", None)
+        from backend.app import load_tenant_modules_map
+
+        u["tenant_modules"] = load_tenant_modules_map(c, tid)
         if payroll_profiles_active(conn):
             u["clock_in_gate_exempt"] = user_clock_in_gate_exempt(conn, uid)
         else:

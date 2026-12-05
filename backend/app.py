@@ -5970,11 +5970,9 @@ def auth_login():
         }
         if has_u_org and user.get("organization_id") is not None:
             payload_user["organization_id"] = int(user["organization_id"])
-            rs = {str(r).upper() for r in roles}
-            if rs & TENANT_PORTAL_ROLES:
-                payload_user["tenant_modules"] = load_tenant_modules_map(
-                    cursor, int(user["organization_id"])
-                )
+            payload_user["tenant_modules"] = load_tenant_modules_map(
+                cursor, int(user["organization_id"])
+            )
             if user.get("organization_slug"):
                 payload_user["organization_slug"] = user["organization_slug"]
             if user.get("organization_name"):
@@ -6472,13 +6470,10 @@ def auth_me():
             "display_name": me.get("display_name") or me["username"],
             "roles": roles,
         }
-        rs = {str(r).upper() for r in roles}
-        tenant_portal = bool(rs & TENANT_PORTAL_ROLES)
         if me.get("organization_id") is not None:
             oid = int(me["organization_id"])
             out["organization_id"] = oid
-            if tenant_portal:
-                out["tenant_modules"] = load_tenant_modules_map(cursor, oid)
+            out["tenant_modules"] = load_tenant_modules_map(cursor, oid)
         if me.get("organization_slug"):
             out["organization_slug"] = me["organization_slug"]
         if me.get("organization_name"):

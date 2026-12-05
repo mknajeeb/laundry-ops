@@ -27,6 +27,18 @@ def test_missing_sensitive_pin_features_stay_off_and_washpro_keeps_checkout():
     assert veewash["cleaning_tasks"] is True
 
 
+def test_stored_pin_menu_keeps_omitted_features_and_honors_explicit_off():
+    from backend.employee_pin_hub import pin_feature_map
+
+    stored = pin_feature_map(3, {"enabled": True, "features": {"checklist": True, "inventory": True, "switch_role": True}})
+    assert stored["issues"] is True
+    assert stored["checklist"] is True
+    explicit = pin_feature_map(3, {"features": {"issues": False}})
+    assert explicit["issues"] is False
+    assert pin_feature_map(1, None)["issues"] is False
+    assert pin_feature_map(1, None)["checkout"] is True
+
+
 def _matched(roles=None, uid=10):
     return {
         "id": uid,

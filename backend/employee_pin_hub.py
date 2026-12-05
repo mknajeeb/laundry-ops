@@ -455,30 +455,49 @@ def default_pin_feature_map(org_id: int | None = None) -> dict[str, bool]:
     }
 
 
+def pin_feature_map(org_id: int | None, stored_pin_menu: dict | None) -> dict[str, bool]:
+    """A company with no PIN menu fails closed on sensitive tiles.
+
+    A stored menu was saved when an omitted key meant on. Explicit false stays off.
+    Company entitlements still close Issues, Finance, and Rinse after this map.
+    """
+    if not isinstance(stored_pin_menu, dict):
+        return default_pin_feature_map(org_id)
+    feats = {d["id"]: True for d in PIN_HUB_FEATURE_DEFS}
+    raw_feats = stored_pin_menu.get("features") if isinstance(stored_pin_menu.get("features"), dict) else {}
+    for key, value in raw_feats.items():
+        feats[str(key)] = bool(value)
+    return feats
+
+
 def load_pin_menu_settings(conn, org_id: int) -> dict:
+    import json
+
     from backend.ta_helpers import as_bool
-    from backend.ta_routes import load_clock_payroll_ui
+    from backend.ta_routes import _CLOCK_PAYROLL_UI_KEY, get_setting, load_clock_payroll_ui
 
     ui = load_clock_payroll_ui(conn, int(org_id))
-    pm = ui.get("pin_menu") if isinstance(ui, dict) else None
     clock = ui.get("clock") if isinstance(ui, dict) else None
     shared = as_bool((clock or {}).get("shared_device_attendance"), False)
-    base_feats = default_pin_feature_map(org_id)
-    if not isinstance(pm, dict):
-        return {
-            "enabled": True,
-            "allow_clock_from_hub": True,
-            "features": base_feats,
-            "shared_device_attendance": shared,
-        }
-    feats = dict(base_feats)
-    raw_feats = pm.get("features") if isinstance(pm.get("features"), dict) else {}
-    for k, v in raw_feats.items():
-        feats[str(k)] = bool(v)
+    stored_menu = None
+    raw = get_setting(conn, int(org_id), _CLOCK_PAYROLL_UI_KEY, None)
+    if raw:
+        try:
+            parsed = json.loads(raw)
+        except Exception:
+            parsed = None
+        if isinstance(parsed, dict) and isinstance(parsed.get("pin_menu"), dict):
+            stored_menu = parsed["pin_menu"]
+    if isinstance(stored_menu, dict):
+        enabled = bool(stored_menu.get("enabled", True))
+        allow_clock = bool(stored_menu.get("allow_clock_from_hub", True))
+    else:
+        enabled = True
+        allow_clock = True
     return {
-        "enabled": bool(pm.get("enabled", True)),
-        "allow_clock_from_hub": bool(pm.get("allow_clock_from_hub", True)),
-        "features": feats,
+        "enabled": enabled,
+        "allow_clock_from_hub": allow_clock,
+        "features": pin_feature_map(org_id, stored_menu),
         "shared_device_attendance": shared,
     }
 
