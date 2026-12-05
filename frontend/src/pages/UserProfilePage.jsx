@@ -1171,7 +1171,8 @@ export default function UserProfilePage({ user: sessionUser }) {
           termination_date: termDate || null,
           rehired,
           active: payrollActive,
-          role_id: roleId ? Number(roleId) : undefined,
+          // App roles are saved by updateUser above. Sending role_id here too
+          // rewrites the same rows from a second request.
           password: payrollPassword.trim() || undefined,
           rehire_parent_id: rehireParentId === "" ? null : Number(rehireParentId),
           prior_employee_id: priorEmployeeId || null,
@@ -1598,7 +1599,13 @@ export default function UserProfilePage({ user: sessionUser }) {
                     select
                     label={t("people.colRole")}
                     value={roleId}
-                    onChange={(e) => setRoleId(e.target.value)}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setRoleId(nextId);
+                      const picked = taRoleChoices.find((r) => String(r.id) === String(nextId));
+                      const code = String(picked?.code || "").trim().toUpperCase();
+                      if (code) setWpRoles([code]);
+                    }}
                     size="small"
                     required={!!hasPayroll || !!canTaAdd}
                   >

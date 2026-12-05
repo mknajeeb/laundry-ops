@@ -12,6 +12,7 @@ from typing import Optional
 
 import mysql.connector
 from flask import Blueprint, Response, current_app, g, jsonify, request, send_file
+from werkzeug.exceptions import HTTPException
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 from backend.db import get_db
@@ -82,6 +83,8 @@ from backend.ta_helpers import (
     invalidate_schema_cache,
     json_safe,
     mask_tax_id_for_api_response,
+    profile_save_failure,
+    redact_profile_audit,
     table_exists,
     table_has_column,
     verify_password,
@@ -2834,13 +2837,24 @@ def users_update(user_id):
                     "INSERT INTO user_roles (user_id, role_id) VALUES (%s,%s)",
                     (user_id, int(data["role_id"])),
                 )
-            write_audit(conn, g.ta_user["id"], "user", user_id, "update", old={"id": old["user_id"]}, new=data)
+            write_audit(
+                conn,
+                g.ta_user["id"],
+                "user",
+                user_id,
+                "update",
+                old={"id": old["user_id"]},
+                new=redact_profile_audit(data),
+            )
             try:
                 from backend.push_devices import sync_account_change
 
                 sync_account_change(c, organization_id=_tenant_id(), user_id=user_id, changed=data)
-            except Exception:
-                current_app.logger.exception("push device sync skipped")
+            except Exception as exc:
+                current_app.logger.error(
+                    "push device sync skipped error_type=%s",
+                    type(exc).__name__,
+                )
             conn.commit()
             return jsonify({"ok": True})
 
@@ -2895,15 +2909,38 @@ def users_update(user_id):
             vals.append(user_id)
             c2 = conn.cursor()
             c2.execute(f"UPDATE ta_users SET {', '.join(fields)} WHERE id=%s", vals)
-        write_audit(conn, g.ta_user["id"], "user", user_id, "update", old={"id": old["id"]}, new=data)
+        write_audit(
+            conn,
+            g.ta_user["id"],
+            "user",
+            user_id,
+            "update",
+            old={"id": old["id"]},
+            new=redact_profile_audit(data),
+        )
         try:
             from backend.push_devices import sync_account_change
 
             sync_account_change(c, organization_id=_tenant_id(), user_id=user_id, changed=data)
-        except Exception:
-            current_app.logger.exception("push device sync skipped")
+        except Exception as exc:
+            current_app.logger.error(
+                "push device sync skipped error_type=%s",
+                type(exc).__name__,
+            )
         conn.commit()
         return jsonify({"ok": True})
+    except HTTPException:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    except Exception as exc:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return profile_save_failure("payroll", exc)
     finally:
         conn.close()
 
@@ -2990,6 +3027,18 @@ def user_geofences(user_id):
         )
         conn.commit()
         return jsonify({"ok": True})
+    except HTTPException:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    except Exception as exc:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return profile_save_failure("geofences", exc)
     finally:
         conn.close()
 
@@ -3040,8 +3089,21 @@ def user_employment_cats(user_id):
                     r.get("effective_to") or None,
                 ),
             )
+        saved = json_safe(load_user_employment_assignments(conn, user_id))
         conn.commit()
-        return jsonify({"ok": True, "assignments": load_user_employment_assignments(conn, user_id)})
+        return jsonify({"ok": True, "assignments": saved})
+    except HTTPException:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    except Exception as exc:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return profile_save_failure("employment", exc)
     finally:
         conn.close()
 
@@ -3295,15 +3357,30 @@ def user_hr_profile(user_id):
                 "hr_extended_profiles",
                 user_id,
                 "update",
-                new=body,
+                new=redact_profile_audit(body),
             )
-        except Exception:
-            current_app.logger.exception("audit log failed for hr_extended_profiles update")
+        except Exception as exc:
+            current_app.logger.error(
+                "hr profile audit skipped error_type=%s",
+                type(exc).__name__,
+            )
         conn.commit()
         u2 = fetch_payroll_profile_row(conn, user_id)
         merged = get_merged_hr_profile(conn, user_id, u2 or u)
         merged["hr"] = hr_out
         return jsonify(merged)
+    except HTTPException:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    except Exception as exc:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return profile_save_failure("hr", exc)
     finally:
         conn.close()
 

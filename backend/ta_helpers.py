@@ -253,6 +253,67 @@ def invalidate_table_schema(table_name: str) -> None:
             _column_cache.pop(key, None)
 
 
+_AUDIT_REDACT_KEYS = frozenset(
+    {
+        "password",
+        "password_hash",
+        "attendance_pin",
+        "attendance_pin_hash",
+        "attendance_pin_last4",
+        "itin_ssn",
+        "ssn",
+        "bank_account",
+        "bank_routing",
+    }
+)
+
+
+def redact_profile_audit(value):
+    """Copy a profile payload for audit logs without secrets or tax identifiers."""
+    if isinstance(value, dict):
+        out = {}
+        for key, item in value.items():
+            token = str(key or "").strip().lower()
+            if token in _AUDIT_REDACT_KEYS or token.endswith("_ssn") or "password" in token:
+                out[key] = "<redacted>" if item not in (None, "") else item
+            else:
+                out[key] = redact_profile_audit(item)
+        return out
+    if isinstance(value, list):
+        return [redact_profile_audit(item) for item in value]
+    return value
+
+
+def profile_save_failure(operation: str, exc: BaseException):
+    """JSON error for a profile save. The database message stays in the log type/errno only."""
+    from flask import current_app, jsonify
+
+    errno = getattr(exc, "errno", None)
+    current_app.logger.error(
+        "profile_save_failed operation=%s error_type=%s mysql_errno=%s",
+        operation,
+        type(exc).__name__,
+        errno if isinstance(errno, int) else None,
+    )
+    messages = {
+        "login": "The login could not be saved.",
+        "payroll": "Payroll details could not be saved.",
+        "hr": "The HR profile could not be saved.",
+        "geofences": "Geofences could not be saved.",
+        "employment": "Employment categories could not be saved.",
+        "request": "The request could not be completed.",
+    }
+    return (
+        jsonify(
+            {
+                "error": messages.get(operation, "This profile could not be saved."),
+                "code": "profile_save_failed",
+            }
+        ),
+        500,
+    )
+
+
 def invalidate_schema_cache() -> None:
     """
     Call after runtime DDL (CREATE / ALTER). Negative answers for table_has_column /

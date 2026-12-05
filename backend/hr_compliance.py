@@ -245,6 +245,41 @@ def _json_dumps_db(obj: Any) -> Optional[str]:
     return json.dumps(_sanitize_for_json(obj), ensure_ascii=False, default=str)
 
 
+def _notes_for_db(value: Any) -> Any:
+    """Notes are a text column. A JSON array or object must be stored as text, not bound as a list."""
+    if isinstance(value, (list, dict)):
+        return _json_dumps_db(value)
+    return value
+
+
+def hr_extended_profile_update(scalar: dict, merged_json: dict, json_cols: tuple) -> tuple[list[str], list]:
+    """SET clause for an existing HR row.
+
+    JSON columns are appended after the scalar columns. Inserting them before
+    ``notes`` shifted plain-text notes into ``work_json`` and MySQL rejected the
+    UPDATE (error 3140) whenever notes were not already valid JSON.
+    """
+    parts = [
+        "preferred_name = %s",
+        "date_of_birth = %s",
+        "alternate_phone = %s",
+        "notes = %s",
+    ]
+    params: list[Any] = [
+        scalar.get("preferred_name"),
+        scalar.get("date_of_birth"),
+        scalar.get("alternate_phone"),
+        scalar.get("notes"),
+    ]
+    for jc in json_cols:
+        if jc not in merged_json:
+            continue
+        parts.append(f"{jc} = %s")
+        params.append(_json_dumps_db(merged_json[jc]))
+    parts.append("updated_at = NOW()")
+    return parts, params
+
+
 def _parse_loose_address(text: str) -> dict:
     """Best-effort split of payroll_profiles.address free text."""
     t = (text or "").strip()
@@ -1931,7 +1966,7 @@ def upsert_hr_extended_profile(conn, user_id: int, organization_id: int, body: d
     preferred_name = pick_scalar("preferred_name", row.get("preferred_name"))
     date_of_birth = pick_scalar("date_of_birth", row.get("date_of_birth"))
     alternate_phone = pick_scalar("alternate_phone", row.get("alternate_phone"))
-    notes = pick_scalar("notes", row.get("notes"))
+    notes = _notes_for_db(pick_scalar("notes", row.get("notes")))
 
     merged_json: dict[str, Any] = {}
     for jc in json_cols:
@@ -1957,19 +1992,16 @@ def upsert_hr_extended_profile(conn, user_id: int, organization_id: int, body: d
             merged_json[jc] = patch
 
     if existing:
-        parts = [
-            "preferred_name = %s",
-            "date_of_birth = %s",
-            "alternate_phone = %s",
-            "notes = %s",
-            "updated_at = NOW()",
-        ]
-        params: list[Any] = [preferred_name, date_of_birth, alternate_phone, notes]
-        for jc in json_cols:
-            if jc in merged_json:
-                parts.insert(-1, f"{jc} = %s")
-                v = merged_json[jc]
-                params.insert(-1, _json_dumps_db(v))
+        parts, params = hr_extended_profile_update(
+            {
+                "preferred_name": preferred_name,
+                "date_of_birth": date_of_birth,
+                "alternate_phone": alternate_phone,
+                "notes": notes,
+            },
+            merged_json,
+            json_cols,
+        )
         params.append(int(user_id))
         cur.execute(
             f"UPDATE hr_extended_profiles SET {', '.join(parts)} WHERE user_id = %s",
