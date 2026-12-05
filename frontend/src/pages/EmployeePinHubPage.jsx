@@ -208,7 +208,7 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
       ...tile,
       icon: iconForTile(tile),
     }));
-    if (hub?.token && hub?.is_system !== true) {
+    if (hub?.token && hub?.is_system !== true && hub?.features?.issues?.allowed) {
       const reportTile = {
         id: "lost_found_report",
         label: t("lostFound.report"),
@@ -609,7 +609,7 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
         return;
       }
       if (featureId === "lost_found_report") {
-        if (hub?.is_system === true) return;
+        if (hub?.is_system === true || !hub?.features?.issues?.allowed) return;
         navigate(`/attendance/lost-found/${encodeURIComponent(slug)}`);
         return;
       }
