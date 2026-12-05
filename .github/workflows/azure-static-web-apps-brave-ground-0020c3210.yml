@@ -1,0 +1,30 @@
+# Washpro frontend. Manual until management approves the origin cutover.
+# A push to main must not publish this site before the deployment token exists
+# and WASHPRO_ORIGIN_CUTOVER is an explicit later step.
+name: Azure Static Web Apps CI/CD — Washpro
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build_and_deploy_job:
+    runs-on: ubuntu-latest
+    name: Build and Deploy Washpro
+    steps:
+      - uses: actions/checkout@v3
+        with:
+          submodules: true
+          lfs: false
+      - name: Build And Deploy
+        env:
+          VITE_ONESIGNAL_APP_ID: ${{ vars.VITE_ONESIGNAL_APP_ID_WASHPRO }}
+          VITE_API_BASE: ${{ vars.VITE_API_BASE }}
+          VITE_WASHPRO_ORIGIN_CUTOVER: "false"
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN_BRAVE_GROUND_0020C3210 }}
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+          action: "upload"
+          app_location: "./frontend"
+          api_location: ""
+          output_location: "dist"

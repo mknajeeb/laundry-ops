@@ -10,6 +10,7 @@ import {
   Typography,
 } from "@mui/material";
 import { getClockPayrollUiSettings, getOrganization, putClockPayrollUiSettings } from "../api";
+import { companyAbsoluteUrl } from "../companyOrigins";
 
 export const DEFAULT_PIN_MENU = {
   enabled: true,
@@ -79,7 +80,7 @@ export default function MobilePinMenuSettingsPanel() {
 
   const pinUrl = useMemo(() => {
     if (!slug || typeof window === "undefined") return "";
-    return `${window.location.origin}/pin/${encodeURIComponent(slug)}`;
+    return companyAbsoluteUrl(slug, `/pin/${encodeURIComponent(slug)}`);
   }, [slug]);
 
   useEffect(() => {

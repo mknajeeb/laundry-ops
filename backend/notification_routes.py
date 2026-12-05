@@ -515,7 +515,7 @@ def register_notification_routes(app):
                 title,
                 body,
                 data={"type": "notification.test_self", "open_path": open_path},
-                url=public_web_url(open_path),
+                url=public_web_url(open_path, organization_id=int(oid), slug=slug),
                 idempotency_key=None,
                 organization_id=int(oid),
             )

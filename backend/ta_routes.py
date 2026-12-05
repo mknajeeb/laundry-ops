@@ -1574,10 +1574,9 @@ def maybe_clock_in_geofence_reminder(
     if not _user_wants_push_notification(conn, ta_user):
         return
 
-    base = (
-        (os.getenv("PUBLIC_APP_URL") or os.getenv("FRONTEND_URL") or "").strip().rstrip("/")
-    )
-    click_url = f"{base}/clock" if base else None
+    from backend.company_origins import company_absolute_url
+
+    click_url = company_absolute_url("/clock", organization_id=int(organization_id))
 
     eid = external_user_id(int(organization_id), uid)
     ok, err = send_push_to_external_user_ids(

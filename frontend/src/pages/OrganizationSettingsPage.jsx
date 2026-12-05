@@ -30,6 +30,7 @@ import { useStreetAutocomplete } from "../components/GooglePlacesAutocomplete";
 import { useI18n } from "../i18n/I18nContext";
 import { isValidEmail, isValidUsPhone10, normalizeUsPhoneDigits } from "../utils/validation";
 import { resolveOrgLogoUrl } from "../utils/resolveOrgLogoUrl";
+import { companyAbsoluteUrl } from "../companyOrigins";
 import MobilePinMenuSettingsPanel from "../components/MobilePinMenuSettingsPanel";
 
 function normalizeEin(s) {
@@ -78,7 +79,7 @@ function OrganizationSettingsPage() {
 
   const teamLoginUrl = useMemo(() => {
     if (!row?.slug) return "";
-    return `${window.location.origin}/login/${encodeURIComponent(String(row.slug).toLowerCase())}`;
+    return companyAbsoluteUrl(row.slug, `/login/${encodeURIComponent(String(row.slug).toLowerCase())}`);
   }, [row?.slug]);
 
   const load = useCallback(async () => {

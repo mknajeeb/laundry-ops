@@ -48,10 +48,11 @@ import PermissionMatrixHierarchy from "../components/PermissionMatrixHierarchy";
 import { NEW_COMPANY_MODULE_KEYS, TENANT_MODULES } from "../constants/tenantModules";
 import { useI18n } from "../i18n/I18nContext";
 import { resolveOrgLogoUrl } from "../utils/resolveOrgLogoUrl";
+import { companyAbsoluteUrl } from "../companyOrigins";
 
 function teamLoginHref(slug) {
   if (!slug) return "";
-  return `${window.location.origin}/login/${encodeURIComponent(String(slug).toLowerCase())}`;
+  return companyAbsoluteUrl(slug, `/login/${encodeURIComponent(String(slug).toLowerCase())}`);
 }
 
 function groupPermKey(key) {

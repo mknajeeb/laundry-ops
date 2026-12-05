@@ -1924,7 +1924,7 @@ def notify_found_item(cursor, organization_id: int, item: Mapping[str, Any]) -> 
                 "report_category": category,
             },
             channels=["push"],
-            url=public_web_url(open_path),
+            url=public_web_url(open_path, organization_id=int(organization_id), slug=slug),
             idempotency_prefix=f"lf-{int(organization_id)}-{item_id}",
             recipient_user_ids=reviewers,
         )

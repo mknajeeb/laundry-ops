@@ -211,26 +211,21 @@ def onesignal_idempotency_uuid(raw: str | None) -> str | None:
         return str(uuid.uuid5(_IDEMPOTENCY_NAMESPACE, text[:64]))
 
 
-def public_web_url(path: str | None) -> str | None:
-    """Absolute app URL for a notification tap. Relative paths stay in notification data."""
-    raw_path = str(path or "").strip()
-    if not raw_path.startswith("/") or raw_path.startswith("//"):
-        return None
-    base = (os.getenv("PUBLIC_APP_URL") or os.getenv("FRONTEND_URL") or "").strip().rstrip("/")
-    if not base:
-        raw = os.getenv("CORS_ALLOWED_ORIGINS") or os.getenv("CORS_ORIGINS") or ""
-        for part in raw.split(","):
-            candidate = part.strip().rstrip("/")
-            if (
-                candidate.startswith("https://")
-                and "localhost" not in candidate
-                and "127.0.0.1" not in candidate
-            ):
-                base = candidate
-                break
-    if not base:
-        return None
-    return base + raw_path
+def public_web_url(
+    path: str | None,
+    *,
+    organization_id: int | None = None,
+    slug: str | None = None,
+) -> str | None:
+    """Absolute app URL for a notification tap. Relative paths stay in notification data.
+
+    A known company uses the shared origin until Washpro cutover is enabled.
+    """
+    from backend.company_origins import company_absolute_url
+
+    if organization_id is not None or slug:
+        return company_absolute_url(path, organization_id=organization_id, slug=slug)
+    return company_absolute_url(path)
 
 
 def _classify_push_result(parsed: dict | None) -> tuple[bool, str | None]:
