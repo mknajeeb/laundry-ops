@@ -2,6 +2,8 @@
 
 export const VEEWASH_WEB_ORIGIN = "https://zealous-bay-0fb502610.4.azurestaticapps.net";
 export const WASHPRO_WEB_ORIGIN = "https://brave-ground-0020c3210.8.azurestaticapps.net";
+export const VEEWASH_ONESIGNAL_APP_ID = "b7b691a5-e8ba-49c0-a8f1-2ce56b9a17f9";
+export const WASHPRO_ONESIGNAL_APP_ID = "d72b4e3c-ca14-4558-ac3f-85b61bbe2e4c";
 
 function cleanOrigin(value) {
   return String(value || "").trim().replace(/\/$/, "");
@@ -29,6 +31,34 @@ export function companyAbsoluteUrl(slug, path, currentOrigin) {
   if (!origin) return "";
   const suffix = String(path || "").startsWith("/") ? String(path) : `/${path}`;
   return `${origin}${suffix}`;
+}
+
+export function isWashproWebOrigin(origin) {
+  const here = cleanOrigin(origin);
+  const expected = cleanOrigin(import.meta.env.VITE_WASHPRO_WEB_ORIGIN) || WASHPRO_WEB_ORIGIN;
+  return Boolean(here) && here === expected;
+}
+
+/** The Washpro origin initializes only its own verified app. It never falls back to VeeWash. */
+export function onesignalAppIdForOrigin(configuredId, origin = "") {
+  if (!isWashproWebOrigin(origin)) return String(configuredId || "");
+  const dedicated = String(import.meta.env.VITE_ONESIGNAL_APP_ID_WASHPRO || "");
+  return dedicated === WASHPRO_ONESIGNAL_APP_ID ? dedicated : "";
+}
+
+/** On the Washpro host, open that company's PIN app and refuse the VeeWash entry points. */
+export function washproHostEntry(location) {
+  if (!location || !isWashproWebOrigin(location.origin)) return "";
+  const path = String(location.pathname || "/");
+  const blocked =
+    path === "/" ||
+    path === "/login" ||
+    path === "/pin" ||
+    path === "/pin/veewash" ||
+    path.startsWith("/pin/veewash/") ||
+    path === "/login/veewash" ||
+    path.startsWith("/login/veewash/");
+  return blocked ? "/pin/washpro" : "";
 }
 
 /** Old Washpro PIN bookmarks move only after the cutover flag is on, and only from the VeeWash origin. */

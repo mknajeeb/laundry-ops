@@ -8,14 +8,18 @@ import ErrorBoundary from "./ErrorBoundary.jsx";
 import "./index.css";
 import { AuthProvider } from "./context/AuthContext.jsx";
 import { I18nProvider } from "./i18n/I18nContext.jsx";
-import { legacyWashproPinRedirectTarget } from "./companyOrigins";
+import { legacyWashproPinRedirectTarget, onesignalAppIdForOrigin, washproHostEntry } from "./companyOrigins";
 
-const washproPinMove = legacyWashproPinRedirectTarget();
+const washproEntry = washproHostEntry(window.location);
+const washproPinMove = washproEntry || legacyWashproPinRedirectTarget();
 if (washproPinMove) {
   window.location.replace(washproPinMove);
 }
 
-const ONESIGNAL_APP_ID = import.meta.env.VITE_ONESIGNAL_APP_ID;
+const ONESIGNAL_APP_ID = onesignalAppIdForOrigin(
+  import.meta.env.VITE_ONESIGNAL_APP_ID,
+  typeof window !== "undefined" ? window.location.origin : "",
+);
 const ONESIGNAL_DISABLED =
   import.meta.env.VITE_ONESIGNAL_DISABLED === "true" ||
   import.meta.env.VITE_ONESIGNAL_DISABLED === "1";

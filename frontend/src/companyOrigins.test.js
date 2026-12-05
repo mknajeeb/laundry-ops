@@ -1,9 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  VEEWASH_ONESIGNAL_APP_ID,
   VEEWASH_WEB_ORIGIN,
+  WASHPRO_ONESIGNAL_APP_ID,
   WASHPRO_WEB_ORIGIN,
   companyAbsoluteUrl,
   legacyWashproPinRedirectTarget,
+  onesignalAppIdForOrigin,
+  washproHostEntry,
 } from "./companyOrigins";
 
 afterEach(() => {
@@ -57,5 +61,19 @@ describe("company web origins", () => {
     ).toBe("");
     vi.stubEnv("VITE_WASHPRO_ORIGIN_CUTOVER", "");
     expect(legacyWashproPinRedirectTarget(oldPin)).toBe("");
+  });
+
+  it("opens the Washpro host on its own PIN app and does not borrow the VeeWash OneSignal app", () => {
+    const host = { origin: WASHPRO_WEB_ORIGIN, pathname: "/", search: "" };
+    expect(washproHostEntry(host)).toBe("/pin/washpro");
+    expect(washproHostEntry({ origin: WASHPRO_WEB_ORIGIN, pathname: "/pin/veewash", search: "" })).toBe(
+      "/pin/washpro",
+    );
+    expect(washproHostEntry({ origin: WASHPRO_WEB_ORIGIN, pathname: "/login/washpro", search: "" })).toBe("");
+    expect(washproHostEntry({ origin: VEEWASH_WEB_ORIGIN, pathname: "/pin/washpro", search: "" })).toBe("");
+    expect(onesignalAppIdForOrigin(VEEWASH_ONESIGNAL_APP_ID, WASHPRO_WEB_ORIGIN)).toBe("");
+    vi.stubEnv("VITE_ONESIGNAL_APP_ID_WASHPRO", WASHPRO_ONESIGNAL_APP_ID);
+    expect(onesignalAppIdForOrigin(VEEWASH_ONESIGNAL_APP_ID, WASHPRO_WEB_ORIGIN)).toBe(WASHPRO_ONESIGNAL_APP_ID);
+    expect(onesignalAppIdForOrigin(VEEWASH_ONESIGNAL_APP_ID, VEEWASH_WEB_ORIGIN)).toBe(VEEWASH_ONESIGNAL_APP_ID);
   });
 });
