@@ -176,10 +176,13 @@ export function reviewLines(before, after, employees = []) {
 
 function taskDetail(task) {
   if (!task) return "removed";
-  const clock = task.timing_mode === "specific_time" && task.start_time
-    ? ` ${String(task.start_time).slice(0, 5)}${task.end_time ? `–${String(task.end_time).slice(0, 5)}` : ""}`
-    : " · anytime";
-  return `${roleText(task.role)} · ${DAY_NAMES[task.day_of_week] || ""}${clock}`;
+  if (task.timing_mode === "specific_time" && task.start_time) {
+    const clock = ` ${String(task.start_time).slice(0, 5)}${task.end_time ? `–${String(task.end_time).slice(0, 5)}` : ""}`;
+    return `${roleText(task.role)} · ${DAY_NAMES[task.day_of_week] || ""}${clock}`;
+  }
+  const minutes = Number(task.estimated_minutes || 0);
+  const timing = minutes > 0 ? ` · ${Math.round(minutes)} min` : " · anytime";
+  return `${roleText(task.role)} · ${DAY_NAMES[task.day_of_week] || ""}${timing}`;
 }
 
 export function taskChanges(before, after) {

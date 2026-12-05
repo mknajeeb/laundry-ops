@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { affectedShiftCount, explainSaveError, incompleteShiftLines, interpretSaveResponse, patternCells } from "./plannerReview";
+import { affectedShiftCount, explainSaveError, incompleteShiftLines, interpretSaveResponse, patternCells, taskChanges } from "./plannerReview";
 
 describe("interpretSaveResponse", () => {
   it("treats a committed save as the only success", () => {
@@ -64,5 +64,21 @@ describe("interpretSaveResponse", () => {
     expect(confirm.saved).toBe(false);
     expect(confirm.confirm).toBe(true);
     expect(confirm.error).toBe("");
+  });
+});
+
+describe("taskChanges", () => {
+  it("treats a duration-only minute change as a saveable edit", () => {
+    const before = [{ id: 7, user_id: 8, day_of_week: 1, role: "floor_cleaning", timing_mode: "anytime", estimated_minutes: 20 }];
+    const after = [{ ...before[0], estimated_minutes: 25, changed: true }];
+    const changes = taskChanges(before, after);
+    expect(changes).toHaveLength(1);
+    expect(changes[0].detail).toContain("20 min");
+    expect(changes[0].detail).toContain("25 min");
+  });
+
+  it("leaves an unchanged anytime task out of the save", () => {
+    const task = { id: 8, user_id: 7, day_of_week: 5, role: "lint_cleaning", timing_mode: "anytime", estimated_minutes: null };
+    expect(taskChanges([task], [{ ...task, changed: true }])).toEqual([]);
   });
 });

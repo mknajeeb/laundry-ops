@@ -36,7 +36,7 @@ describe("task schedule clipboard", () => {
     expect(text).toContain("Monday, November 30");
     expect(text).toContain("Amna Yousaf");
     expect(text).toContain("• Dryer Lint Cleaning — 9:00–9:15 AM — Assigned");
-    expect(text).toContain("• Floor Cleaning — 20 min, Anytime — Assigned — Shared with Varun Kumar");
+    expect(text).toContain("• Floor Cleaning — 20 min — Assigned — Shared with Varun Kumar");
     expect(text).not.toContain("15:00");
     expect(text).not.toContain("Completed");
     expect(text).not.toContain("g1");

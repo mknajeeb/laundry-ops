@@ -60,7 +60,10 @@ def validate_employment_assignments(
     for r in rows or []:
         if not r.get("employment_category_id"):
             continue
-        cid = int(r["employment_category_id"])
+        try:
+            cid = int(r["employment_category_id"])
+        except (TypeError, ValueError):
+            raise ValueError("Choose a valid employment category.") from None
         start = _parse_ymd(r.get("effective_from"))
         end = _parse_ymd(r.get("effective_to"))
         kind, _code, name = _row_kind(conn, cid)

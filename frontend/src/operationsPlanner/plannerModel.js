@@ -926,7 +926,7 @@ const TASK_MINUTES = 30;
 export function taskWindow(task) {
   if (task?.timing_mode !== "specific_time" || !task?.start_time) {
     const minutes = Number(task?.estimated_minutes || task?.duration_minutes || 0);
-    const duration = Number.isFinite(minutes) && minutes > 0 ? `${Math.round(minutes)} min, anytime` : "Anytime";
+    const duration = Number.isFinite(minutes) && minutes > 0 ? `${Math.round(minutes)} min` : "Anytime";
     return { scheduled: false, label: duration };
   }
   const start = clockMinutes(task.start_time);

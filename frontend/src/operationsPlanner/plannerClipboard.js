@@ -34,7 +34,7 @@ export function taskTimingText(task) {
     return formatRange12(task.start_time, task.end_time);
   }
   const minutes = Number(task?.estimated_minutes || task?.duration_minutes || 0);
-  if (minutes > 0) return `${Math.round(minutes)} min, Anytime`;
+  if (minutes > 0) return `${Math.round(minutes)} min`;
   return "Anytime";
 }
 

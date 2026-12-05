@@ -12,6 +12,7 @@ from datetime import datetime, date, timedelta
 
 from dotenv import load_dotenv
 from flask import Flask, jsonify, request, send_from_directory, Response
+from werkzeug.exceptions import HTTPException
 from flask_cors import CORS
 import mysql.connector
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -53,7 +54,7 @@ from backend.payroll_identity import (
     fetch_payroll_profile_row,
     payroll_profiles_active,
 )
-from backend.ta_helpers import hash_password, json_safe, verify_password
+from backend.ta_helpers import hash_password, json_safe, profile_save_failure, verify_password
 from backend.business_time import business_today
 from backend.notification_routes import register_notification_routes
 from backend.rinse_export_routes import register_rinse_export_routes
@@ -7740,9 +7741,14 @@ def auth_user_detail(user_id):
 
         conn.commit()
         return jsonify({"status": "ok"})
-    except Exception as e:
+    except HTTPException:
         conn.rollback()
-        return jsonify({"error": str(e)}), 500
+        raise
+    except Exception as exc:
+        conn.rollback()
+        if request.method == "PUT":
+            return profile_save_failure("login", exc)
+        return profile_save_failure("request", exc)
     finally:
         cursor.close()
         conn.close()
