@@ -740,6 +740,7 @@
 .ops-v2 .assign-layer {
   position: fixed;
   inset: 0;
+  bottom: var(--keyboard-inset, 0px);
   z-index: 70;
   display: flex;
   justify-content: flex-end;
@@ -761,15 +762,29 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-shrink: 0;
   gap: 12px;
   padding: 20px 24px;
   border-bottom: 1px solid var(--line);
 }
 .ops-v2 .assign-drawer footer {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 8px;
   border-bottom: 0;
   border-top: 1px solid var(--line);
   background: #fff;
+  z-index: 2;
+  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
 }
+.ops-v2 .assign-drawer footer .btn {
+  flex: 0 0 auto;
+  min-height: 40px;
+  height: auto;
+  padding: 8px 14px;
+  white-space: nowrap;
+}
+.ops-v2 .assign-drawer footer .choice-row { flex: 1 1 100%; }
 .ops-v2 .assign-drawer h2 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
 .ops-v2 .assign-drawer h3 { margin: 0 0 8px; font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
 .ops-v2 .assign-drawer .eyebrow { margin: 0 0 2px; color: var(--accent); font-size: 12px; font-weight: 700; }
@@ -780,8 +795,17 @@
   display: flex;
   flex-direction: column;
   gap: 22px;
-  padding: 8px 24px 32px;
-  scroll-padding-bottom: 24px;
+  padding: 8px 24px 48px;
+  scroll-padding-top: 16px;
+  scroll-padding-bottom: 48px;
+}
+.ops-v2 .assign-scroll input,
+.ops-v2 .assign-scroll select,
+.ops-v2 .assign-scroll textarea,
+.ops-v2 .assign-scroll button,
+.ops-v2 .assign-scroll label {
+  scroll-margin-top: 12px;
+  scroll-margin-bottom: 20px;
 }
 .ops-v2 .assign-scroll section { display: grid; gap: 10px; }
 .ops-v2 .assign-scroll label { display: grid; gap: 6px; font-size: 12px; font-weight: 650; color: var(--muted); }
@@ -822,6 +846,9 @@
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--bg);
+}
+.ops-v2 .assign-scroll .picker-list {
+  max-height: min(100px, 16vh);
 }
 .ops-v2 .picker-list button { width: 100%; min-height: 40px; padding: 8px 12px; text-align: left; border-radius: 8px; background: transparent; }
 .ops-v2 .picker-list button:hover { background: #fff; }

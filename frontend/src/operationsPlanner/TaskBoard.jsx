@@ -16,6 +16,63 @@ import {
 } from "./plannerTaskActions";
 import CopyScheduleDialog from "./CopyScheduleDialog";
 
+function clearFooterOverlap(scroller) {
+  const footer = scroller.parentElement?.querySelector("footer");
+  if (!footer) return;
+  for (let pass = 0; pass < 4; pass += 1) {
+    const footerTop = footer.getBoundingClientRect().top;
+    const hit = [...scroller.querySelectorAll("button, input, select, textarea")].find((el) => {
+      const r = el.getBoundingClientRect();
+      return r.height > 8 && r.top < footerTop && r.bottom > footerTop + 1;
+    });
+    if (!hit) return;
+    const r = hit.getBoundingClientRect();
+    scroller.scrollTop += r.bottom - (footerTop - 12);
+  }
+}
+
+function revealDrawerField(event) {
+  const field = event.target;
+  if (!(field instanceof Element)) return;
+  const scroller = field.closest(".assign-scroll");
+  if (!scroller) return;
+  const target = field.closest("label, .time-pair") || field;
+  const margin = 16;
+  const fieldBox = target.getBoundingClientRect();
+  const box = scroller.getBoundingClientRect();
+  if (fieldBox.bottom > box.bottom - margin) {
+    scroller.scrollTop += fieldBox.bottom - box.bottom + margin;
+  } else if (fieldBox.top < box.top + margin) {
+    scroller.scrollTop -= box.top + margin - fieldBox.top;
+  }
+}
+
+function useDrawerKeyboard() {
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return undefined;
+    const apply = () => {
+      const inset = Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop));
+      document.querySelectorAll(".assign-layer").forEach((layer) => {
+        layer.style.setProperty("--keyboard-inset", `${inset}px`);
+      });
+      document.querySelectorAll(".assign-scroll").forEach(clearFooterOverlap);
+      const active = document.activeElement;
+      if (active instanceof Element) revealDrawerField({ target: active });
+    };
+    viewport.addEventListener("resize", apply);
+    viewport.addEventListener("scroll", apply);
+    apply();
+    return () => {
+      viewport.removeEventListener("resize", apply);
+      viewport.removeEventListener("scroll", apply);
+      document.querySelectorAll(".assign-layer").forEach((layer) => {
+        layer.style.removeProperty("--keyboard-inset");
+      });
+    };
+  }, []);
+}
+
 const SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const STATUSES = ["Assigned", "In progress", "Completed", "Pending verification", "Verified"];
 const VIEWS = [
@@ -125,10 +182,17 @@ export default function TaskBoard({
   onSaveRecurrence,
 }) {
   const [assignOpen, setAssignOpen] = useState(false);
+  const [detail, setDetail] = useState(null);
+  useDrawerKeyboard();
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      document.querySelectorAll(".assign-scroll").forEach(clearFooterOverlap);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [assignOpen, detail]);
   const [view, setView] = useState("week");
   const [allEmployees, setAllEmployees] = useState(false);
   const [filters, setFilters] = useState({ employees: [], category: "", status: "", query: "" });
-  const [detail, setDetail] = useState(null);
   const [menu, setMenu] = useState(null);
   const [tip, setTip] = useState(null);
   const [drag, setDrag] = useState(null);
@@ -737,6 +801,7 @@ function TaskDetail({ task, intent, tasks, roster, employees, entries, weekStart
         </div>
         <button type="button" className="btn" onClick={onClose}>Cancel</button>
       </header>
+      <div className="assign-scroll" onFocusCapture={revealDrawerField}>
       <TaskFacts task={task} tasks={roster || tasks} employees={employees} entries={entries} weekStart={task.display_week || weekStart} />
       {otherWeek ? <p className="quiet">This assignment is on another week. Open that week to edit it.</p> : null}
       {locked ? <p className="quiet">{protectionReason(task)}</p> : null}
@@ -794,6 +859,7 @@ function TaskDetail({ task, intent, tasks, roster, employees, entries, weekStart
           </select>
         </div>
       ) : null}
+      </div>
       <footer>
         {!locked && !otherWeek ? <button type="button" className="btn primary" disabled={Boolean(shiftNote)} onClick={() => save(false)}>Save</button> : null}
         {task.recurring && onSaveRecurrence ? (
@@ -826,6 +892,12 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
   const [repeat, setRepeat] = useState("once");
   const [effectiveEnd, setEffectiveEnd] = useState("");
   const [error, setError] = useState("");
+  useEffect(() => {
+    const field = document.querySelector(
+      '[aria-label="Assign task"] [aria-label="Estimated minutes"], [aria-label="Assign task"] [aria-label="Planned end"], [aria-label="Assign task"] [aria-label="Recurrence end"]',
+    );
+    if (field) revealDrawerField({ target: field });
+  }, [placement, repeat]);
   const choices = (catalog || []).filter((item) => (
     item.uses_time_slots === false
     && item.active !== false
@@ -897,7 +969,7 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
           </div>
           <button type="button" className="btn" onClick={onClose}>Cancel</button>
         </header>
-        <div className="assign-scroll">
+        <div className="assign-scroll" onFocusCapture={revealDrawerField}>
           {error ? <p className="note" role="alert">{error}</p> : null}
           <section>
             <h3>Task</h3>
