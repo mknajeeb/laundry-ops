@@ -25,6 +25,7 @@ import {
 } from "@mui/material";
 import { ArrowBack, Add, DeleteOutline, ExpandMore } from "@mui/icons-material";
 import { permissionRoleCodes } from "../authRoles";
+import { profileSaveFailureMessage, summarizeSettled } from "../payroll/profileSaveResult";
 import MobilePinAccessPanel from "../components/MobilePinAccessPanel";
 import {
   createTaUser,
@@ -1198,24 +1199,6 @@ export default function UserProfilePage({ user: sessionUser }) {
           }
           taPayload.attendance_pin = ap;
         }
-        const geoCat =
-          canEditPayrollRecords
-            ? [
-                putUserGeofences(uid, {
-                  geofence_ids: geofenceIds.map(Number),
-                  primary_geofence_id: null,
-                }),
-                putUserEmploymentCategories(uid, {
-                  assignments: catRows
-                    .filter((r) => r.employment_category_id)
-                    .map((r) => ({
-                      employment_category_id: Number(r.employment_category_id),
-                      effective_from: r.effective_from,
-                      effective_to: r.effective_to || null,
-                    })),
-                }),
-              ]
-            : [];
         let hrPutBody;
         try {
           hrPutBody = buildHrExtendedPutBody();
@@ -1225,13 +1208,63 @@ export default function UserProfilePage({ user: sessionUser }) {
           setError(t("profile.errSerialize"));
           return;
         }
-        const saveResults = await Promise.all([
-          userUpdatePromise,
-          updateTaUser(uid, taPayload),
-          putTaUserHrProfile(uid, hrPutBody),
-          ...geoCat,
-        ]);
-        hrSnapshotFromPut = saveResults[2]?.data ?? null;
+        const settled = await Promise.all(
+          [
+            { key: "login", label: t("profile.sectionLogin"), request: userUpdatePromise },
+            { key: "payroll", label: t("profile.sectionPayroll"), request: updateTaUser(uid, taPayload) },
+            { key: "hr", label: t("profile.sectionHr"), request: putTaUserHrProfile(uid, hrPutBody) },
+            ...(canEditPayrollRecords
+              ? [
+                  {
+                    key: "geofences",
+                    label: t("profile.sectionGeofences"),
+                    request: putUserGeofences(uid, {
+                      geofence_ids: geofenceIds.map(Number),
+                      primary_geofence_id: null,
+                    }),
+                  },
+                  {
+                    key: "employment",
+                    label: t("profile.sectionEmployment"),
+                    request: putUserEmploymentCategories(uid, {
+                      assignments: catRows
+                        .filter((r) => r.employment_category_id)
+                        .map((r) => ({
+                          employment_category_id: Number(r.employment_category_id),
+                          effective_from: r.effective_from,
+                          effective_to: r.effective_to || null,
+                        })),
+                    }),
+                  },
+                ]
+              : []),
+          ].map(async (section) => {
+            try {
+              const res = await section.request;
+              return { ...section, ok: true, data: res?.data, request: undefined };
+            } catch (err) {
+              return {
+                ...section,
+                ok: false,
+                request: undefined,
+                message: err?.response?.data?.error || err?.message || "Save failed",
+              };
+            }
+          }),
+        );
+        const summary = summarizeSettled(settled);
+        if (!summary.ok) {
+          setError(
+            profileSaveFailureMessage({
+              saved: summary.saved,
+              failed: summary.failed,
+              noneLabel: t("profile.saveNone"),
+              template: t("profile.errPartialSave"),
+            }),
+          );
+          return;
+        }
+        hrSnapshotFromPut = settled.find((section) => section.key === "hr")?.data ?? null;
       } else {
         await userUpdatePromise;
         if (!hasPayroll && canTaAdd && wantsNewProfile) {
@@ -1276,27 +1309,71 @@ export default function UserProfilePage({ user: sessionUser }) {
             const hrPutRes = await putTaUserHrProfile(uid, hrNewBody);
             hrSnapshotFromPut = hrPutRes?.data ?? null;
           } catch (hrErr) {
-            if (hrErr?.response?.status !== 503) throw hrErr;
+            setError(
+              profileSaveFailureMessage({
+                saved: [t("profile.sectionPayroll")],
+                failed: [
+                  {
+                    label: t("profile.sectionHr"),
+                    message: hrErr?.response?.data?.error || hrErr?.message || "Save failed",
+                  },
+                ],
+                noneLabel: t("profile.saveNone"),
+                template: t("profile.errPartialSave"),
+              }),
+            );
+            return;
           }
         }
       }
 
       if (canEditPayrollRecords && !hasPayroll) {
-        await Promise.all([
-          putUserGeofences(uid, {
-            geofence_ids: geofenceIds.map(Number),
-            primary_geofence_id: null,
+        const extra = await Promise.all(
+          [
+            {
+              label: t("profile.sectionGeofences"),
+              request: putUserGeofences(uid, {
+                geofence_ids: geofenceIds.map(Number),
+                primary_geofence_id: null,
+              }),
+            },
+            {
+              label: t("profile.sectionEmployment"),
+              request: putUserEmploymentCategories(uid, {
+                assignments: catRows
+                  .filter((r) => r.employment_category_id)
+                  .map((r) => ({
+                    employment_category_id: Number(r.employment_category_id),
+                    effective_from: r.effective_from,
+                    effective_to: r.effective_to || null,
+                  })),
+              }),
+            },
+          ].map(async (section) => {
+            try {
+              await section.request;
+              return { label: section.label, ok: true };
+            } catch (err) {
+              return {
+                label: section.label,
+                ok: false,
+                message: err?.response?.data?.error || err?.message || "Save failed",
+              };
+            }
           }),
-          putUserEmploymentCategories(uid, {
-            assignments: catRows
-              .filter((r) => r.employment_category_id)
-              .map((r) => ({
-                employment_category_id: Number(r.employment_category_id),
-                effective_from: r.effective_from,
-                effective_to: r.effective_to || null,
-              })),
-          }),
-        ]);
+        );
+        const extraSummary = summarizeSettled(extra);
+        if (!extraSummary.ok) {
+          setError(
+            profileSaveFailureMessage({
+              saved: extraSummary.saved,
+              failed: extraSummary.failed,
+              noneLabel: t("profile.saveNone"),
+              template: t("profile.errPartialSave"),
+            }),
+          );
+          return;
+        }
       }
 
       setAttendancePin("");
