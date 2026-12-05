@@ -1095,9 +1095,9 @@ export default function OperationsPlannerV2Page() {
             <h2>{lifecycle === "approve" ? "Approve this week?" : "Publish this week?"}</h2>
             <p>Week of {monday}. Current status {statusName}{planner.revision ? `, revision ${planner.revision}` : ""}. {scheduledCount} scheduled employees. Schedule net {labor.scheduleNet.toFixed(1)} hours. Assignment gross {labor.assignmentGross.toFixed(1)} hours includes {labor.overlapHours.toFixed(1)} hours of overlap.</p>
             <p>Confirm writes the publication status for this week. Cancel leaves it unchanged.</p>
-            <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-              <button type="button" onClick={() => setLifecycle(null)}>Cancel</button>
-              <button type="submit" className="primary">Confirm {lifecycle}</button>
+            <div className="dialog-actions">
+              <button type="button" className="btn" onClick={() => setLifecycle(null)}>Cancel</button>
+              <button type="submit" className="btn primary">Confirm {lifecycle}</button>
             </div>
           </form>
         </div>
@@ -1118,9 +1118,9 @@ export default function OperationsPlannerV2Page() {
           }}>
             <h2>Keep the unsaved schedule?</h2>
             <p>This week has edits that are not saved. Opening another week leaves those edits here until you discard them.</p>
-            <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-              <button type="button" onClick={() => setLeavePrompt("")}>Stay on this week</button>
-              <button type="submit" className="primary">Discard and switch</button>
+            <div className="dialog-actions">
+              <button type="button" className="btn" onClick={() => setLeavePrompt("")}>Stay on this week</button>
+              <button type="submit" className="btn primary">Discard and switch</button>
             </div>
           </form>
         </div>

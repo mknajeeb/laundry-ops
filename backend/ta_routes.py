@@ -2828,11 +2828,12 @@ def users_update(user_id):
                 vals.append(user_id)
                 c2 = conn.cursor()
                 c2.execute(f"UPDATE payroll_profiles SET {', '.join(fields)} WHERE user_id=%s", vals)
+            future_schedule = None
             if "termination_date" in data or "active" in data:
                 try:
                     from backend.payroll_schedule import apply_employment_end_to_schedule
 
-                    apply_employment_end_to_schedule(
+                    employment_end = apply_employment_end_to_schedule(
                         conn,
                         _tenant_id(),
                         int(user_id),
@@ -2840,9 +2841,11 @@ def users_update(user_id):
                         termination_date=data.get("termination_date"),
                         active_provided="active" in data,
                         termination_provided="termination_date" in data,
+                        release_future_assignments=False,
                     )
+                    future_schedule = employment_end.get("future_schedule")
                 except Exception:
-                    current_app.logger.exception("future schedule release after employment end failed")
+                    current_app.logger.exception("employment end preview failed")
                     conn.rollback()
                     raise
             if "role_id" in data and data["role_id"] is not None:
@@ -2859,7 +2862,7 @@ def users_update(user_id):
             except Exception:
                 current_app.logger.exception("push device sync skipped")
             conn.commit()
-            return jsonify({"ok": True})
+            return jsonify({"ok": True, "future_schedule": future_schedule})
 
         c.execute("SELECT * FROM ta_users WHERE id=%s", (user_id,))
         old = c.fetchone()
@@ -2922,6 +2925,49 @@ def users_update(user_id):
         conn.commit()
         return jsonify({"ok": True})
     finally:
+        conn.close()
+
+
+@ta_bp.route("/users/<int:user_id>/release-future-schedule", methods=["POST"])
+@require_auth
+@require_perm("users.edit")
+def users_release_future_schedule(user_id):
+    """Remove one employee's future shifts and tasks after an explicit confirmation."""
+    conn = get_db()
+    c = conn.cursor(dictionary=True)
+    try:
+        body = request.get_json(silent=True) or {}
+        if body.get("confirm") is not True:
+            return jsonify({"error": "Confirm the effective date before removing future assignments."}), 400
+        try:
+            as_of = date.fromisoformat(str(body.get("effective_date") or "")[:10])
+        except ValueError:
+            return jsonify({"error": "Confirm the effective date before removing future assignments."}), 400
+        c.execute(
+            "SELECT id FROM users WHERE id=%s AND organization_id=%s",
+            (int(user_id), _tenant_id()),
+        )
+        if not c.fetchone():
+            return jsonify({"error": "Not found"}), 404
+        from backend.payroll_schedule import release_future_assignments_for_user
+
+        result = release_future_assignments_for_user(conn, _tenant_id(), int(user_id), as_of=as_of)
+        write_audit(
+            conn,
+            g.ta_user["id"],
+            "user",
+            user_id,
+            "release_future_schedule",
+            new={"effective_date": as_of.isoformat(), "confirm": True},
+        )
+        conn.commit()
+        return jsonify({"ok": True, **result})
+    except Exception:
+        conn.rollback()
+        current_app.logger.exception("future schedule release failed")
+        raise
+    finally:
+        c.close()
         conn.close()
 
 

@@ -691,8 +691,8 @@ function Drawer({ entry, employees, tasks, dayLabel, dirty, saving, canUndo, can
         <p className={`state${dirty ? " dirty" : ""}`}><i />{dirty ? "Unsaved changes" : "No unsaved changes"}</p>
         <button type="button" className="btn danger" onClick={() => onDelete?.(entry)}>Delete shift</button>
         <button type="button" className="btn" onClick={() => onReview({ repeat: true })} disabled={!dirty || saving}>Future weeks</button>
-        <button type="button" className="btn" onClick={() => onReview()} disabled={!dirty || saving}>{saving ? "Saving…" : "Save"}</button>
-        <button type="button" className="btn primary" onClick={() => onReview({ closeAfter: true })} disabled={!dirty || saving}>{saving ? "Saving…" : "Save & Close"}</button>
+        <button type="button" className="btn" onClick={() => onReview({ closeAfter: true })} disabled={!dirty || saving}>{saving ? "Saving…" : "Save week and close"}</button>
+        <button type="button" className="btn primary" onClick={() => onReview()} disabled={!dirty || saving}>{saving ? "Saving…" : "Save week"}</button>
       </footer>
     </aside>
   );
@@ -1148,8 +1148,8 @@ export default function PlannerWorkspace({
           <button type="button" className="btn" onClick={onRedo} disabled={!canRedo}>Redo</button>
           <button type="button" className="btn" onClick={onDiscard}>Discard</button>
           <button type="button" className="btn" onClick={() => onReview({ repeat: true })} disabled={!dirty}>Future weeks</button>
-          <button type="button" className="btn primary" onClick={() => onReview()} disabled={!dirty || saving}>Save</button>
-          <button type="button" className="btn primary" onClick={() => onReview({ closeAfter: true })} disabled={!dirty || saving}>Save & Close</button>
+          <button type="button" className="btn" onClick={() => onReview({ closeAfter: true })} disabled={!dirty || saving}>Save week and close</button>
+          <button type="button" className="btn primary" onClick={() => onReview()} disabled={!dirty || saving}>Save week</button>
         </div>
       ) : null}
       <div className="workspace">

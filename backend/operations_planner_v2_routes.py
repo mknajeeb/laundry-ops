@@ -12,6 +12,7 @@ from flask import Response, current_app, jsonify, request
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 from backend.business_time import business_today
+from backend.planner_allocated_minutes_migration import allocated_minutes_ready
 from backend.db import get_db
 from backend.employee_pin_hub import verify_hub_session_token
 from backend.operations_planner_v2 import (
@@ -209,6 +210,14 @@ def register_operations_planner_v2_routes(
     require_admin_or_ops,
     user_org_id,
 ) -> None:
+    def _minutes_required(cursor):
+        if allocated_minutes_ready(cursor):
+            return None
+        return jsonify({
+            "error": "Apply the allocated-minutes migration before this Planner revision loads or saves task time.",
+            "migration": "planner_allocated_minutes.sql",
+        }), 503
+
     def _manager():
         conn = get_db()
         cursor = conn.cursor(dictionary=True)
@@ -272,6 +281,9 @@ def register_operations_planner_v2_routes(
             flags = load_flags(cursor, org)
             if not flags["manager_pilot"]:
                 return jsonify({"error": "Operations Planner pilot is off", "code": "manager_pilot_disabled", "flags": flags}), 403
+            blocked = _minutes_required(cursor)
+            if blocked:
+                return blocked
             monday = _monday_arg(request.args.get("week_start")) or current_schedule_monday(business_today())
             payload = build_week_payload(
                 conn, cursor, org, week_start=monday, user_roles=me.get("roles"), display_week=True
@@ -651,6 +663,9 @@ def register_operations_planner_v2_routes(
             flags = load_flags(cursor, org)
             if not flags["manager_pilot"]:
                 return jsonify({"error": "Operations Planner pilot is off", "code": "manager_pilot_disabled"}), 403
+            blocked = _minutes_required(cursor)
+            if blocked:
+                return blocked
             monday = _monday_arg(request.args.get("week_start")) or current_schedule_monday(business_today())
             try:
                 weeks = int(request.args.get("weeks") or 8)
@@ -677,6 +692,9 @@ def register_operations_planner_v2_routes(
             _, err_gate, code_gate = require_admin(cursor)
             if err_gate:
                 return err_gate, code_gate
+            blocked = _minutes_required(cursor)
+            if blocked:
+                return blocked
             body = request.get_json(silent=True) or {}
             monday = _monday_arg(body.get("week_start"))
             if monday is None:
@@ -724,6 +742,9 @@ def register_operations_planner_v2_routes(
             _, err_gate, code_gate = require_admin(cursor)
             if err_gate:
                 return err_gate, code_gate
+            blocked = _minutes_required(cursor)
+            if blocked:
+                return blocked
             body = request.get_json(silent=True) or {}
             org = user_org_id(me)
             from backend.task_recurrence import materialize_schedule_weeks, save_task_recurrence
@@ -759,6 +780,9 @@ def register_operations_planner_v2_routes(
             _, err_gate, code_gate = require_admin(cursor)
             if err_gate:
                 return err_gate, code_gate
+            blocked = _minutes_required(cursor)
+            if blocked:
+                return blocked
             body = request.get_json(silent=True) or {}
             action = str(body.get("action") or "")
             org = user_org_id(me)

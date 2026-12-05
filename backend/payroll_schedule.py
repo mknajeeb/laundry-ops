@@ -484,8 +484,17 @@ def list_schedule_workers_for_grid(conn, organization_id: int) -> list[dict[str,
         """,
         (oid, *employment_params),
     )
+    from backend.payroll_employer_affiliation import (
+        EMPLOYER_AFFILIATION_NONE,
+        _organization_slug,
+        employer_affiliation_from_flags,
+    )
     from backend.portal_system_users import is_portal_system_user
 
+    try:
+        slug = _organization_slug(conn, oid)
+    except Exception:
+        slug = None
     out: list[dict[str, Any]] = []
     for row in c.fetchall() or []:
         if not row or not int(row.get("user_id") or 0):
@@ -499,6 +508,8 @@ def list_schedule_workers_for_grid(conn, organization_id: int) -> list[dict[str,
                 continue
         except Exception:
             pass
+        if employer_affiliation_from_flags(row, organization_slug=slug) == EMPLOYER_AFFILIATION_NONE:
+            continue
         prof = dict(row)
         prof["worker_name"] = prof.get("display_name")
         out.append(json_safe(prof))
@@ -669,23 +680,18 @@ def user_display_names(conn, organization_id: int, user_ids: Any) -> dict[int, s
     return out
 
 
-def apply_employment_end_to_schedule(
-    conn,
-    organization_id: int,
-    user_id: int,
+def _employment_as_of(
     *,
     active: Any = None,
     termination_date: Any = None,
     active_provided: bool = False,
     termination_provided: bool = False,
-) -> dict[str, Any]:
-    """When People records an end of employment, drop future scheduling only.
+) -> tuple[date | None, bool]:
+    """Effective date and whether the worker profile should be deactivated.
 
-    Past shifts, tasks, and activity stay. This does not invent a termination
-    date that was never saved.
+    Clearing a termination date does not choose a date and does not reactivate.
     """
     from backend.business_time import business_today
-    from backend.planned_weekly_schedule import clear_future_planned_schedule_entries_for_user
 
     today = business_today()
     term: date | None = None
@@ -699,9 +705,155 @@ def apply_employment_end_to_schedule(
         as_of = term
         if term <= today:
             deactivate = True
+    return as_of, deactivate
+
+
+def preview_future_schedule_for_user(cursor, organization_id: int, user_id: int, *, as_of: date) -> dict[str, Any]:
+    """Future shifts and tasks for one employee. Shared coworkers are listed and not included as removals."""
+    from backend.planned_weekly_schedule import normalize_week_start
+
+    current_week = normalize_week_start(as_of)
+    if not current_week:
+        return {"effective_date": as_of.isoformat(), "shifts": [], "tasks": [], "shift_count": 0, "task_count": 0}
+    day_from_sunday = (as_of - current_week).days
+    oid, uid = int(organization_id), int(user_id)
+    shifts: list[dict[str, Any]] = []
+    if table_exists(cursor, "planned_weekly_schedule_entries"):
+        cursor.execute(
+            """
+            SELECT week_start, day_of_week, start_time, end_time, role
+            FROM planned_weekly_schedule_entries
+            WHERE organization_id = %s AND user_id = %s
+              AND (week_start > %s OR (week_start = %s AND day_of_week >= %s))
+            ORDER BY week_start, day_of_week, id
+            """,
+            (oid, uid, current_week, current_week, day_from_sunday),
+        )
+        for row in cursor.fetchall() or []:
+            if not isinstance(row, dict):
+                continue
+            shifts.append({
+                "week_start": str(row.get("week_start") or "")[:10],
+                "day_of_week": int(row.get("day_of_week") or 0),
+                "start_time": str(row.get("start_time") or "")[:5] or None,
+                "end_time": str(row.get("end_time") or "")[:5] or None,
+                "role": row.get("role"),
+            })
+    tasks: list[dict[str, Any]] = []
+    if table_exists(cursor, "planned_weekly_schedule_responsibilities"):
+        cursor.execute(
+            """
+            SELECT id, week_start, day_of_week, role, assignment_group_id
+            FROM planned_weekly_schedule_responsibilities
+            WHERE organization_id = %s AND user_id = %s
+              AND (week_start > %s OR (week_start = %s AND day_of_week >= %s))
+            ORDER BY week_start, day_of_week, id
+            """,
+            (oid, uid, current_week, current_week, day_from_sunday),
+        )
+        raw_tasks = [row for row in (cursor.fetchall() or []) if isinstance(row, dict)]
+        groups = sorted({
+            str(row.get("assignment_group_id") or "")
+            for row in raw_tasks
+            if str(row.get("assignment_group_id") or "")
+        })
+        partners: dict[str, list[dict[str, Any]]] = {}
+        if groups:
+            marks = ",".join(["%s"] * len(groups))
+            cursor.execute(
+                f"""
+                SELECT r.assignment_group_id, r.user_id, u.display_name
+                FROM planned_weekly_schedule_responsibilities r
+                LEFT JOIN users u ON u.id = r.user_id AND u.organization_id = r.organization_id
+                WHERE r.organization_id = %s AND r.user_id <> %s
+                  AND r.assignment_group_id IN ({marks})
+                """,
+                (oid, uid, *groups),
+            )
+            for row in cursor.fetchall() or []:
+                if not isinstance(row, dict):
+                    continue
+                key = str(row.get("assignment_group_id") or "")
+                partners.setdefault(key, []).append({
+                    "user_id": int(row.get("user_id") or 0),
+                    "display_name": str(row.get("display_name") or ""),
+                })
+        for row in raw_tasks:
+            group = str(row.get("assignment_group_id") or "") or None
+            tasks.append({
+                "id": int(row.get("id") or 0),
+                "week_start": str(row.get("week_start") or "")[:10],
+                "day_of_week": int(row.get("day_of_week") or 0),
+                "role": row.get("role"),
+                "assignment_group_id": group,
+                "kept_participants": partners.get(group or "", []),
+            })
+    return {
+        "effective_date": as_of.isoformat(),
+        "shifts": shifts,
+        "tasks": tasks,
+        "shift_count": len(shifts),
+        "task_count": len(tasks),
+    }
+
+
+def release_future_assignments_for_user(conn, organization_id: int, user_id: int, *, as_of: date) -> dict[str, Any]:
+    """Remove one employee's future shifts and tasks after an explicit confirmation.
+
+    Other people on a shared task stay. Past rows stay. Employment active flags stay as saved.
+    """
+    from backend.planned_weekly_schedule import clear_future_planned_schedule_entries_for_user
+
+    cursor = conn.cursor(dictionary=True)
+    try:
+        before = preview_future_schedule_for_user(cursor, organization_id, user_id, as_of=as_of)
+        cleared = clear_future_planned_schedule_entries_for_user(
+            cursor,
+            int(organization_id),
+            int(user_id),
+            as_of=as_of,
+        )
+        kept = []
+        for task in before["tasks"]:
+            for person in task.get("kept_participants") or []:
+                if person not in kept:
+                    kept.append(person)
+    finally:
+        cursor.close()
+    return {
+        "cleared": int(cleared or 0),
+        "effective_date": as_of.isoformat(),
+        "removed_shift_count": before["shift_count"],
+        "removed_task_count": before["task_count"],
+        "kept_participants": kept,
+    }
+
+
+def apply_employment_end_to_schedule(
+    conn,
+    organization_id: int,
+    user_id: int,
+    *,
+    active: Any = None,
+    termination_date: Any = None,
+    active_provided: bool = False,
+    termination_provided: bool = False,
+    release_future_assignments: bool = False,
+) -> dict[str, Any]:
+    """Record an employment end without deleting future work unless release is explicit.
+
+    Past shifts, tasks, and activity stay. Clearing a termination date does not
+    turn the worker profile back on and does not invent a date that was never saved.
+    """
+    as_of, deactivate = _employment_as_of(
+        active=active,
+        termination_date=termination_date,
+        active_provided=active_provided,
+        termination_provided=termination_provided,
+    )
     if as_of is None:
-        return {"cleared": 0, "deactivated": False}
-    cursor = conn.cursor()
+        return {"cleared": 0, "deactivated": False, "released": False, "future_schedule": None}
+    cursor = conn.cursor(dictionary=True)
     try:
         if deactivate and table_exists(cursor, "payroll_worker_profiles"):
             cursor.execute(
@@ -712,15 +864,25 @@ def apply_employment_end_to_schedule(
                 """,
                 (int(organization_id), int(user_id)),
             )
-        cleared = clear_future_planned_schedule_entries_for_user(
-            cursor,
-            int(organization_id),
-            int(user_id),
-            as_of=as_of,
-        )
+        future = preview_future_schedule_for_user(cursor, organization_id, user_id, as_of=as_of)
+        cleared = 0
+        if release_future_assignments:
+            from backend.planned_weekly_schedule import clear_future_planned_schedule_entries_for_user
+
+            cleared = clear_future_planned_schedule_entries_for_user(
+                cursor,
+                int(organization_id),
+                int(user_id),
+                as_of=as_of,
+            )
     finally:
         cursor.close()
-    return {"cleared": int(cleared or 0), "deactivated": deactivate}
+    return {
+        "cleared": int(cleared or 0),
+        "deactivated": deactivate,
+        "released": bool(release_future_assignments),
+        "future_schedule": future,
+    }
 
 
 def ensure_worker_profile(

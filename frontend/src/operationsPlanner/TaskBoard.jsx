@@ -23,7 +23,7 @@ const VIEWS = [
   ["overdue", "Overdue"],
   ["history", "Completed"],
   ["all", "All tasks"],
-  ["week", "Week"],
+  ["week", "This week"],
 ];
 const AXIS_START = 6 * 60;
 const AXIS_END = 22 * 60;
@@ -756,7 +756,7 @@ function TaskDetail({ task, intent, tasks, roster, employees, entries, weekStart
               <label>End <input aria-label="Task end" type="time" step="900" value={end} onChange={(event) => setEnd(event.target.value)} /></label>
             </>
           ) : placement === "duration" ? (
-            <label>Allocated minutes <input aria-label="Estimated minutes" type="number" min="1" max="720" step="5" value={minutes} onChange={(event) => setMinutes(event.target.value)} /></label>
+            <label>Allocated minutes <input aria-label="Estimated minutes" type="number" min="1" max="720" step="1" value={minutes} onChange={(event) => setMinutes(event.target.value)} /></label>
           ) : (
             <p className="quiet">Anytime work has no allocated minutes and does not reduce productive hours.</p>
           )}
@@ -962,7 +962,7 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
             {placement === "duration" ? (
               <label>
                 Allocated minutes
-                <input aria-label="Estimated minutes" type="number" min="1" max="720" step="5" value={minutes} onChange={(event) => setMinutes(event.target.value)} />
+                <input aria-label="Estimated minutes" type="number" min="1" max="720" step="1" value={minutes} onChange={(event) => setMinutes(event.target.value)} />
               </label>
             ) : null}
             {placement === "anytime" ? <p className="quiet">No allocated minutes. Productive hours stay unchanged.</p> : null}

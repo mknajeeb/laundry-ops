@@ -478,6 +478,47 @@ def list_occurrences(cursor, organization_id: int, week_start: date, task_code: 
     return [dict(row) for row in (cursor.fetchall() or []) if isinstance(row, dict)]
 
 
+def _retire_open_recurring_responsibility(cursor, organization_id: int, recurrence_key: str) -> None:
+    """Remove an open recurring placement. Completed or in-progress work stays."""
+    from backend.ta_helpers import table_exists
+
+    remarks = f"recurring:{recurrence_key}"
+    cursor.execute(
+        """
+        SELECT id FROM planned_weekly_schedule_responsibilities
+        WHERE organization_id=%s AND remarks=%s
+        """,
+        (int(organization_id), remarks),
+    )
+    ids = []
+    for row in cursor.fetchall() or []:
+        ids.append(int(row.get("id") if isinstance(row, dict) else row[0]))
+    if not ids:
+        return
+    if table_exists(cursor, "cleaning_task_activities"):
+        marks = ",".join(["%s"] * len(ids))
+        cursor.execute(
+            f"""
+            SELECT status FROM cleaning_task_activities
+            WHERE organization_id=%s AND responsibility_id IN ({marks})
+            """,
+            (int(organization_id), *ids),
+        )
+        locked = {"in_progress", "pending_approval", "completed", "approved", "rejected"}
+        for row in cursor.fetchall() or []:
+            status = str((row.get("status") if isinstance(row, dict) else row[0]) or "")
+            if status in locked:
+                return
+    marks = ",".join(["%s"] * len(ids))
+    cursor.execute(
+        f"""
+        DELETE FROM planned_weekly_schedule_responsibilities
+        WHERE organization_id=%s AND id IN ({marks})
+        """,
+        (int(organization_id), *ids),
+    )
+
+
 def generate_week(cursor, organization_id: int, week_start: date, tasks: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Insert missing slots for this week. Re-running does not add duplicates."""
     ensure_recurrence_tables(cursor)
@@ -508,6 +549,28 @@ def generate_week(cursor, organization_id: int, week_start: date, tasks: Sequenc
                     update["recurrence_key"],
                 ),
             )
+            if update["status"] == "cancelled":
+                _retire_open_recurring_responsibility(cursor, organization_id, update["recurrence_key"])
+        existing = list_occurrences(cursor, organization_id, week, code)
+        by_key = {str(row.get("recurrence_key") or ""): row for row in existing}
+        for slot in planned:
+            if slot.get("day_of_week") is None:
+                continue
+            key = occurrence_key(code, week, slot)
+            row = by_key.get(key)
+            if row and str(row.get("status") or "") == "cancelled":
+                cursor.execute(
+                    f"""
+                    UPDATE {OCCURRENCES}
+                       SET status='scheduled', day_of_week=%s, skip_reason=NULL
+                     WHERE organization_id=%s AND recurrence_key=%s AND status='cancelled'
+                    """,
+                    (slot.get("day_of_week"), int(organization_id), key),
+                )
+                _assign_defined_employees(cursor, organization_id, week, code, rule, {
+                    "day_of_week": slot.get("day_of_week"),
+                    "recurrence_key": key,
+                })
         existing = list_occurrences(cursor, organization_id, week, code)
         fresh = apply_generation(existing, planned, task_code=code, week_start=week)
         for row in fresh:

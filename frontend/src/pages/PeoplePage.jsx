@@ -46,6 +46,7 @@ import {
   updateTaUser,
   updateUser,
 } from "../api";
+import FutureScheduleReleaseDialog from "../components/worker/FutureScheduleReleaseDialog";
 import SchedulingReadinessChip from "../components/worker/SchedulingReadinessChip";
 import { useAuth } from "../context/AuthContext";
 import { useI18n } from "../i18n/I18nContext";
@@ -113,6 +114,7 @@ function PeoplePage({ user }) {
 
   const [search, setSearch] = useState("");
   const [error, setError] = useState("");
+  const [futureRelease, setFutureRelease] = useState(null);
   const [wpUsers, setWpUsers] = useState([]);
   const [wpRoles, setWpRoles] = useState([]);
   const [taUsers, setTaUsers] = useState([]);
@@ -491,7 +493,7 @@ function PeoplePage({ user }) {
 
   async function saveTaEdit() {
     try {
-      await updateTaUser(taForm.id, {
+      const saved = await updateTaUser(taForm.id, {
         first_name: taForm.first_name,
         last_name: taForm.last_name,
         email: taForm.email,
@@ -530,6 +532,10 @@ function PeoplePage({ user }) {
         });
       }
       setTaDialog(null);
+      const schedule = saved.data?.future_schedule;
+      if (schedule && ((schedule.shift_count || 0) + (schedule.task_count || 0)) > 0) {
+        setFutureRelease({ userId: taForm.id, future_schedule: schedule });
+      }
       await loadTa();
     } catch (e) {
       setError(e.response?.data?.error || "Update failed.");
@@ -546,6 +552,12 @@ function PeoplePage({ user }) {
 
   return (
     <Box sx={{ minHeight: "100%", p: { xs: 1.2, md: 2 } }}>
+      <FutureScheduleReleaseDialog
+        prompt={futureRelease}
+        onClose={() => setFutureRelease(null)}
+        onDone={() => setFutureRelease(null)}
+        onError={setError}
+      />
       <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
         <Typography variant="h5" component="h1">
           {t("people.title")}

@@ -2641,6 +2641,9 @@ export const putTaUserMobilePinAccess = (id, body) =>
 export const createTaUser = (body) =>
   axios.post(`${API_BASE}/api/ta/users`, body);
 
+export const releaseFutureSchedule = (id, body) =>
+  axios.post(`${API_BASE}/api/ta/users/${id}/release-future-schedule`, body);
+
 export const updateTaUser = (id, body) =>
   axios.put(`${API_BASE}/api/ta/users/${id}`, body);
 

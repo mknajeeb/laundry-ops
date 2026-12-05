@@ -47,6 +47,7 @@ import {
   getTaTaxFormYearSettings,
   putTaUserHrProfile,
 } from "../api";
+import FutureScheduleReleaseDialog from "../components/worker/FutureScheduleReleaseDialog";
 import EmploymentCategorySection from "../components/EmploymentCategorySection";
 import PayrollPtoSection from "../components/PayrollPtoSection";
 import WorkerSchedulingProfilePanel from "../components/worker/WorkerSchedulingProfilePanel";
@@ -442,6 +443,7 @@ export default function UserProfilePage({ user: sessionUser }) {
   const [saving, setSaving] = useState(false);
   const [removingPayroll, setRemovingPayroll] = useState(false);
   const [error, setError] = useState("");
+  const [futureRelease, setFutureRelease] = useState(null);
   const [hasPayroll, setHasPayroll] = useState(false);
   const [onboardingFreeNav, setOnboardingFreeNav] = useState(false);
   const [onboardMaxStep, setOnboardMaxStep] = useState(0);
@@ -1231,6 +1233,10 @@ export default function UserProfilePage({ user: sessionUser }) {
           ...geoCat,
         ]);
         hrSnapshotFromPut = saveResults[2]?.data ?? null;
+        const schedule = saveResults[1]?.data?.future_schedule;
+        if (schedule && ((schedule.shift_count || 0) + (schedule.task_count || 0)) > 0) {
+          setFutureRelease({ userId: uid, future_schedule: schedule });
+        }
       } else {
         await userUpdatePromise;
         if (!hasPayroll && canTaAdd && wantsNewProfile) {
@@ -1416,6 +1422,12 @@ export default function UserProfilePage({ user: sessionUser }) {
         </Typography>
       </Stack>
 
+      <FutureScheduleReleaseDialog
+        prompt={futureRelease}
+        onClose={() => setFutureRelease(null)}
+        onDone={() => setFutureRelease(null)}
+        onError={setError}
+      />
       {error ? (
         <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError("")}>
           {error}

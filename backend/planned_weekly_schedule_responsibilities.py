@@ -43,7 +43,6 @@ _GROUP_COLUMNS = (
     ("timing_mode", "VARCHAR(20) NOT NULL DEFAULT 'anytime'"),
     ("start_time", "TIME NULL DEFAULT NULL"),
     ("end_time", "TIME NULL DEFAULT NULL"),
-    ("estimated_minutes", "INT NULL DEFAULT NULL"),
     ("execution_mode", "VARCHAR(20) NOT NULL DEFAULT 'individual'"),
     ("display_order", "INT NOT NULL DEFAULT 0"),
 )
