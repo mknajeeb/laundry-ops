@@ -623,6 +623,21 @@ export default function OperationsPlannerV2Page() {
     load(week);
   }
 
+  async function saveRecurrence(body) {
+    const occurrence = Boolean(body?.occurrence);
+    const response = await api(occurrence ? "/operations-planner/v2/task-recurrence/occurrence" : "/operations-planner/v2/task-recurrence", {
+      method: "POST",
+      data: body,
+      validateStatus: () => true,
+    });
+    if (response.status >= 400) {
+      setError(response.data?.error || "The recurring assignment was not saved.");
+      return;
+    }
+    setNotice(occurrence ? "Updated the recurring assignment." : "Saved the recurring assignment. Other task definitions were left unchanged.");
+    await load(week);
+  }
+
   function tasksKept(data, payload) {
     const saved = data?.daily_responsibilities || [];
     const creates = (payload || []).filter((task) => task.draft && !task.remove);
@@ -637,6 +652,10 @@ export default function OperationsPlannerV2Page() {
         String(row.start_time || "").slice(0, 5) === String(task.start_time || "").slice(0, 5)
         && String(row.end_time || "").slice(0, 5) === String(task.end_time || "").slice(0, 5)
       ))
+      && (task.timing_mode === "specific_time"
+        ? true
+        : (row.estimated_minutes == null || row.estimated_minutes === "" ? null : Number(row.estimated_minutes))
+          === (task.estimated_minutes == null || task.estimated_minutes === "" ? null : Number(task.estimated_minutes)))
     )));
   }
 
@@ -1040,6 +1059,7 @@ export default function OperationsPlannerV2Page() {
           orgName={user?.organization_name || "VeeWash"}
           reviewTasks={reviewTasks}
           onOpenWeek={(value) => requestWeek(value)}
+          onSaveRecurrence={saveRecurrence}
           onMove={moveDraft}
           onCopyRequest={(kind, target) => {
             const chosen = target?.entry || entries.find((entry) => shiftKey(entry) === selectedKey);

@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { DEFAULT_CATEGORY_TABS } from "../components/tasks/taskDashboardLabels";
 import { scheduleRoleCatalog, scheduleRoleLabel } from "../components/weeklySchedule/weeklyScheduleRoles";
-import { TASK_TIMING, TASK_TIMING_OPTIONS } from "../components/weeklySchedule/weeklyScheduleTaskTiming";
 import { DAY_ORDER } from "./plannerModel";
 import { businessTodayYmd } from "../utils/businessTime";
 import { taskScheduleText, plannerDateLabel, taskTimingText } from "./plannerClipboard";
 import { hiddenTask, sharedTask, taskIsOverdue, taskStatusLabel } from "./plannerTaskStatus";
 import {
+  buildAssignmentDrafts,
   copyIndividual,
   deleteAssignment,
   dropTaskAssignment,
@@ -122,9 +122,10 @@ export default function TaskBoard({
   onChange,
   onMode,
   onDay,
+  onSaveRecurrence,
 }) {
   const [assignOpen, setAssignOpen] = useState(false);
-  const [view, setView] = useState("active");
+  const [view, setView] = useState("week");
   const [allEmployees, setAllEmployees] = useState(false);
   const [filters, setFilters] = useState({ employees: [], category: "", status: "", query: "" });
   const [detail, setDetail] = useState(null);
@@ -168,7 +169,7 @@ export default function TaskBoard({
   const counts = useMemo(() => {
     const rows = library.filter((task) => !hiddenTask(task));
     return {
-      active: rows.filter((task) => !due(task) && ["Assigned", "In progress"].includes(taskStatusLabel(task)) && (task.display_week || weekStart) === weekStart).length,
+      active: rows.filter((task) => !due(task) && ["Assigned", "In progress"].includes(taskStatusLabel(task))).length,
       overdue: rows.filter((task) => due(task)).length,
       completed: rows.filter((task) => ["Completed", "Pending verification", "Verified"].includes(taskStatusLabel(task))).length,
     };
@@ -179,7 +180,7 @@ export default function TaskBoard({
     const currentWeek = (task.display_week || weekStart) === weekStart;
     if (view === "week" && !currentWeek) return false;
     if (view === "week" && !days.includes(Number(task.day_of_week))) return false;
-    if (view === "active" && (!currentWeek || due(task) || !["Assigned", "In progress"].includes(taskStatusLabel(task)))) return false;
+    if (view === "active" && (due(task) || !["Assigned", "In progress"].includes(taskStatusLabel(task)))) return false;
     if (view === "overdue" && !due(task)) return false;
     if (view === "history" && !["Completed", "Pending verification", "Verified"].includes(taskStatusLabel(task))) return false;
     if (filters.employees.length && !filters.employees.includes(String(task.user_id))) return false;
@@ -305,7 +306,7 @@ export default function TaskBoard({
         <button type="button" className="btn primary" onClick={() => openAssign()}>Add task</button>
       </div>
       <p className="task-summary">
-        <span>{counts.active} active this week</span>
+        <span>{counts.active} active</span>
         <span>{counts.overdue} overdue</span>
         <span>{counts.completed} completed or verified</span>
         {weekLabel ? <span>{weekLabel}</span> : null}
@@ -386,7 +387,7 @@ export default function TaskBoard({
               })}
             </div>
           ))}
-          {!shownEmployees.length ? <p className="quiet">No employees match this view.</p> : null}
+          {!shownEmployees.length ? <p className="quiet">{visible.length ? "No employees match this view." : "No tasks are assigned this week."}</p> : null}
         </div>
       )}
       {menu ? (
@@ -410,6 +411,7 @@ export default function TaskBoard({
         />
       ) : null}
       {activeTask ? (
+        <div className="assign-layer" onMouseDown={(event) => { if (event.target === event.currentTarget) setDetail(null); }}>
         <TaskDetail
           task={activeTask}
           intent={detail.intent}
@@ -421,7 +423,9 @@ export default function TaskBoard({
           onClose={() => setDetail(null)}
           onApply={apply}
           onRemove={() => removeTask(activeTask)}
+          onSaveRecurrence={onSaveRecurrence}
         />
+        </div>
       ) : null}
       {copyText ? <CopyScheduleDialog text={copyText} onClose={() => setCopyText("")} /> : null}
       {assignOpen ? (
@@ -429,7 +433,9 @@ export default function TaskBoard({
           employees={employees}
           catalog={source}
           seed={seed}
+          weekStart={weekStart}
           onClose={() => setAssignOpen(false)}
+          onSaveRecurrence={onSaveRecurrence}
           onAdd={(additions) => {
             onChange?.([...(tasks || []), ...additions]);
             setAssignOpen(false);
@@ -631,41 +637,55 @@ function DayBoard({ employees, tasks, allTasks, day, drag, onDrag, onDrop, onOpe
 
 function PeoplePicker({ label, employees, selected, onChange }) {
   const [query, setQuery] = useState("");
-  const chosen = employees.filter((employee) => selected.includes(String(employee.user_id)));
-  const matches = query.trim()
-    ? employees.filter((employee) => !selected.includes(String(employee.user_id)) && String(employee.display_name || "").toLowerCase().includes(query.trim().toLowerCase())).slice(0, 8)
-    : [];
+  const eligible = (employees || []).filter((employee) => employee.assignable !== false);
+  const byId = new Map((employees || []).map((employee) => [String(employee.user_id), employee]));
+  const chosen = selected.map((id) => byId.get(String(id))).filter(Boolean);
+  const needle = query.trim().toLowerCase();
+  const matches = eligible.filter((employee) => (
+    !selected.includes(String(employee.user_id))
+    && (!needle || String(employee.display_name || "").toLowerCase().includes(needle))
+  ));
+  function selectShown() {
+    const ids = matches.map((employee) => String(employee.user_id));
+    onChange([...new Set([...selected, ...ids])]);
+  }
   return (
     <div className="people-picker">
-      <span>{label}</span>
-      <div className="chips">
+      <div className="picker-head">
+        <span>{label}</span>
+        <span className="picker-actions">
+          <button type="button" onClick={selectShown}>Select all</button>
+          <button type="button" onClick={() => onChange([])}>Clear all</button>
+        </span>
+      </div>
+      <div className="chips" aria-label="Selected employees">
         {chosen.map((employee) => (
           <button key={employee.user_id} type="button" onClick={() => onChange(selected.filter((id) => id !== String(employee.user_id)))}>
             {employee.display_name} <span aria-hidden="true">×</span>
           </button>
         ))}
-        {!chosen.length ? <em>None selected</em> : null}
+        {!chosen.length ? <em>Nobody selected</em> : null}
       </div>
-      <input aria-label={label} placeholder="Search employees" value={query} onChange={(event) => setQuery(event.target.value)} />
-      {matches.length ? (
-        <ul>
-          {matches.map((employee) => (
-            <li key={employee.user_id}>
-              <button type="button" onClick={() => { onChange([...selected, String(employee.user_id)]); setQuery(""); }}>{employee.display_name}</button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      <input aria-label={`Search ${label}`} placeholder="Search employees" value={query} onChange={(event) => setQuery(event.target.value)} />
+      <ul className="picker-list">
+        {matches.map((employee) => (
+          <li key={employee.user_id}>
+            <button type="button" onClick={() => onChange([...selected, String(employee.user_id)])}>{employee.display_name}</button>
+          </li>
+        ))}
+        {!matches.length ? <li className="quiet">No eligible employees match.</li> : null}
+      </ul>
     </div>
   );
 }
 
-function TaskDetail({ task, intent, tasks, roster, employees, entries, weekStart, onClose, onApply, onRemove }) {
+function TaskDetail({ task, intent, tasks, roster, employees, entries, weekStart, onClose, onApply, onRemove, onSaveRecurrence }) {
   const locked = Boolean(protectionReason(task));
   const otherWeek = Boolean(task.display_week && task.display_week !== weekStart);
   const shared = sharedTask(task);
   const people = groupMembers(roster || tasks, task);
-  const [timing, setTiming] = useState(task.timing_mode === "specific_time" ? "specific_time" : "anytime");
+  const [placement, setPlacement] = useState(task.timing_mode === "specific_time" ? "timed" : (Number(task.estimated_minutes) > 0 ? "duration" : "anytime"));
+  const timing = placement === "timed" ? "specific_time" : "anytime";
   const [start, setStart] = useState(String(task.start_time || "").slice(0, 5));
   const [end, setEnd] = useState(String(task.end_time || "").slice(0, 5));
   const [minutes, setMinutes] = useState(task.estimated_minutes || "");
@@ -693,7 +713,7 @@ function TaskDetail({ task, intent, tasks, roster, employees, entries, weekStart
           timing_mode: timing,
           start_time: timing === "specific_time" ? start : null,
           end_time: timing === "specific_time" ? end : null,
-          estimated_minutes: timing === "specific_time" ? null : (Number(minutes) || null),
+          estimated_minutes: placement === "duration" ? (Number(minutes) || null) : null,
           remarks,
           changed: !item.draft,
         }
@@ -709,7 +729,7 @@ function TaskDetail({ task, intent, tasks, roster, employees, entries, weekStart
   }
 
   return (
-    <aside className="lens-detail" aria-label="Task detail">
+    <aside className="assign-drawer" aria-label="Task detail">
       <header>
         <div>
           <h2>{taskTitle(task)}</h2>
@@ -724,18 +744,21 @@ function TaskDetail({ task, intent, tasks, roster, employees, entries, weekStart
         <div className="lens-fields">
           <label>
             Timing
-            <select aria-label="Task timing" value={timing} onChange={(event) => setTiming(event.target.value)}>
+            <select aria-label="Task timing" value={placement} onChange={(event) => setPlacement(event.target.value)}>
+              <option value="timed">Timed</option>
+              <option value="duration">Duration only</option>
               <option value="anytime">Anytime</option>
-              <option value="specific_time">Timed</option>
             </select>
           </label>
-          {timing === "specific_time" ? (
+          {placement === "timed" ? (
             <>
               <label>Start <input aria-label="Task start" type="time" step="900" value={start} onChange={(event) => setStart(event.target.value)} /></label>
               <label>End <input aria-label="Task end" type="time" step="900" value={end} onChange={(event) => setEnd(event.target.value)} /></label>
             </>
+          ) : placement === "duration" ? (
+            <label>Allocated minutes <input aria-label="Estimated minutes" type="number" min="1" max="720" step="5" value={minutes} onChange={(event) => setMinutes(event.target.value)} /></label>
           ) : (
-            <label>Estimated minutes <input aria-label="Estimated minutes" type="number" min="1" step="5" value={minutes} onChange={(event) => setMinutes(event.target.value)} /></label>
+            <p className="quiet">Anytime work has no allocated minutes and does not reduce productive hours.</p>
           )}
           <label>Note <textarea aria-label="Assignment note" rows={3} value={remarks} onChange={(event) => setRemarks(event.target.value)} /></label>
           {shiftNote ? <p className="note" role="alert">{shiftNote}</p> : null}
@@ -773,6 +796,13 @@ function TaskDetail({ task, intent, tasks, roster, employees, entries, weekStart
       ) : null}
       <footer>
         {!locked && !otherWeek ? <button type="button" className="btn primary" disabled={Boolean(shiftNote)} onClick={() => save(false)}>Save</button> : null}
+        {task.recurring && onSaveRecurrence ? (
+          <div className="choice-row">
+            <button type="button" className="btn" onClick={() => onSaveRecurrence({ occurrence: true, action: "this", task_code: task.role, recurrence_key: task.recurrence_key, day_of_week: Number(moveDay), week_start: weekStart })}>This occurrence</button>
+            <button type="button" className="btn" onClick={() => onSaveRecurrence({ occurrence: true, action: "future", task_code: task.role, week_start: weekStart, recurrence: { weekdays: [Number(task.day_of_week)], assignee_user_ids: participants.map(Number), execution_mode: shared ? "shared" : "individual", allocated_minutes: placement === "duration" ? Number(minutes) || null : null, time_window: placement === "timed" ? { start, end } : null } })}>Future occurrences</button>
+            <button type="button" className="btn" onClick={() => onSaveRecurrence({ occurrence: true, action: "end", task_code: task.role, week_start: weekStart, effective_end: task.calendar_date || weekStart })}>End series</button>
+          </div>
+        ) : null}
         {!locked && !otherWeek ? <button type="button" className="btn primary" disabled={Boolean(shiftNote)} onClick={() => save(true)}>Save & Close</button> : null}
         <button type="button" className="btn" onClick={onClose}>Cancel</button>
         {!locked && !otherWeek ? <button type="button" className="btn danger" onClick={onRemove}>Delete</button> : null}
@@ -781,92 +811,182 @@ function TaskDetail({ task, intent, tasks, roster, employees, entries, weekStart
   );
 }
 
-function AssignTask({ employees, catalog, seed, onClose, onAdd }) {
-  const [people, setPeople] = useState(seed?.userId ? [seed.userId] : []);
-  const [days, setDays] = useState(seed?.day ? [seed.day] : ["1"]);
+function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSaveRecurrence }) {
+  const eligibleSeed = (employees || []).some((employee) => String(employee.user_id) === String(seed?.userId) && employee.assignable !== false);
+  const [people, setPeople] = useState(eligibleSeed && seed?.userId ? [String(seed.userId)] : []);
+  const [days, setDays] = useState(seed?.day ? [String(seed.day)] : ["1"]);
   const [role, setRole] = useState("");
   const [category, setCategory] = useState("intra_day");
-  const [timing, setTiming] = useState(TASK_TIMING.ANYTIME);
+  const [placement, setPlacement] = useState("anytime");
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
-  const [minutes, setMinutes] = useState("20");
+  const [minutes, setMinutes] = useState("");
   const [sharing, setSharing] = useState("individual");
   const [query, setQuery] = useState("");
-  const choices = (catalog || []).filter((item) => item.uses_time_slots === false && item.active !== false && `${item.name || ""} ${item.code || ""}`.toLowerCase().includes(query.toLowerCase()));
+  const [repeat, setRepeat] = useState("once");
+  const [effectiveEnd, setEffectiveEnd] = useState("");
+  const [error, setError] = useState("");
+  const choices = (catalog || []).filter((item) => (
+    item.uses_time_slots === false
+    && item.active !== false
+    && `${item.name || ""} ${item.code || ""}`.toLowerCase().includes(query.trim().toLowerCase())
+  ));
+
+  function draftBody() {
+    return buildAssignmentDrafts({
+      people,
+      days,
+      role,
+      category,
+      placement,
+      start,
+      end,
+      minutes,
+      sharing,
+    });
+  }
 
   function submit(event) {
     event.preventDefault();
-    if (!role || !people.length || !days.length) return;
-    if (timing === TASK_TIMING.SPECIFIC && (!start || !end)) return;
-    const stamp = Date.now();
-    const sharedDays = new Map();
-    if (sharing === "shared" && people.length > 1) days.forEach((value) => sharedDays.set(value, crypto.randomUUID()));
-    const additions = [];
-    people.forEach((userId) => {
-      days.forEach((value) => {
-        const groupId = sharedDays.get(value) || null;
-        additions.push({
-          id: `draft-task-${stamp}-${userId}-${value}`,
-          draft: true,
-          user_id: Number(userId),
-          day_of_week: Number(value),
-          role,
-          category_code: category,
-          timing_mode: timing,
-          start_time: timing === TASK_TIMING.SPECIFIC ? start : null,
-          end_time: timing === TASK_TIMING.SPECIFIC ? end : null,
-          estimated_minutes: timing === TASK_TIMING.SPECIFIC ? null : Math.max(1, Number(minutes) || 0),
-          execution_mode: groupId ? "shared" : "individual",
-          assignment_group_id: groupId,
-          status: "assigned",
-        });
-      });
+    const built = draftBody();
+    if (built.error) {
+      setError(built.error);
+      return;
+    }
+    setError("");
+    if (repeat === "once") {
+      onAdd(built.tasks);
+      return;
+    }
+    if (!onSaveRecurrence) {
+      setError("Recurrence cannot be saved from this screen.");
+      return;
+    }
+    const weekdays = repeat === "daily" ? [0, 1, 2, 3, 4, 5, 6] : days.map(Number);
+    onSaveRecurrence({
+      task_code: role,
+      week_start: weekStart,
+      recurrence: {
+        mode: "recurring",
+        weekdays,
+        weekly_frequency: weekdays.length,
+        effective_start: weekStart || null,
+        effective_end: effectiveEnd || null,
+        assignee_user_ids: people.map(Number),
+        execution_mode: sharing === "shared" && people.length > 1 ? "shared" : "individual",
+        allocated_minutes: placement === "duration" ? Number(minutes) : null,
+        time_window: placement === "timed" ? { start, end } : null,
+        active: true,
+        paused: false,
+      },
     });
-    onAdd(additions);
+    onClose();
+  }
+
+  function setAllDays() {
+    setDays(DAY_ORDER.map(String));
   }
 
   return (
-    <form className="lens-dialog" role="dialog" aria-label="Assign task" onSubmit={submit}>
-      <header>
-        <h2>Add task</h2>
-        <button type="button" className="btn" onClick={onClose}>Close</button>
-      </header>
-      <select aria-label="Task category" value={category} onChange={(event) => setCategory(event.target.value)}>
-        {DEFAULT_CATEGORY_TABS.map((item) => <option key={item.code} value={item.code}>{item.name}</option>)}
-      </select>
-      <input aria-label="Find a task" placeholder="Find a task" value={query} onChange={(event) => setQuery(event.target.value)} />
-      <select aria-label="Task" value={role} onChange={(event) => setRole(event.target.value)} required>
-        <option value="">Choose a task</option>
-        {choices.map((item) => <option key={item.code} value={item.code}>{item.name || scheduleRoleLabel(item.code)}</option>)}
-      </select>
-      <PeoplePicker label="Employees" employees={employees} selected={people} onChange={setPeople} />
-      <select aria-label="Assignment kind" value={sharing} onChange={(event) => setSharing(event.target.value)}>
-        <option value="individual">Individual</option>
-        <option value="shared">Shared</option>
-      </select>
-      <div className="pick-row" role="group" aria-label="Days">
-        {DAY_ORDER.map((value) => (
-          <label key={value}>
-            <input type="checkbox" checked={days.includes(String(value))} onChange={() => setDays((current) => toggleValue(current, value))} />
-            {SHORT[value]}
-          </label>
-        ))}
-      </div>
-      <select aria-label="Task timing" value={timing} onChange={(event) => setTiming(event.target.value)}>
-        {TASK_TIMING_OPTIONS.filter((option) => option.value === TASK_TIMING.ANYTIME || option.value === TASK_TIMING.SPECIFIC).map((option) => (
-          <option key={option.value} value={option.value}>{option.value === TASK_TIMING.SPECIFIC ? "Timed" : "Duration only"}</option>
-        ))}
-      </select>
-      {timing === TASK_TIMING.SPECIFIC ? (
-        <>
-          <input aria-label="Planned start" type="time" step="900" value={start} onChange={(event) => setStart(event.target.value)} required />
-          <input aria-label="Planned end" type="time" step="900" value={end} onChange={(event) => setEnd(event.target.value)} required />
-        </>
-      ) : (
-        <input aria-label="Estimated minutes" type="number" min="1" step="5" value={minutes} onChange={(event) => setMinutes(event.target.value)} />
-      )}
-      <p className="quiet">The assignment stays in the draft until Save.</p>
-      <button type="submit" className="btn primary">Add to draft</button>
-    </form>
+    <div className="assign-layer" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <form className="assign-drawer" role="dialog" aria-label="Assign task" onSubmit={submit}>
+        <header>
+          <div>
+            <p className="eyebrow">Operations Planner</p>
+            <h2>Assign task</h2>
+          </div>
+          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+        </header>
+        <div className="assign-scroll">
+          {error ? <p className="note" role="alert">{error}</p> : null}
+          <section>
+            <h3>Task</h3>
+            <label>
+              Category
+              <select aria-label="Task category" value={category} onChange={(event) => { setCategory(event.target.value); setRole(""); }}>
+                {DEFAULT_CATEGORY_TABS.map((item) => <option key={item.code} value={item.code}>{item.name}</option>)}
+              </select>
+            </label>
+            <label>
+              Find a task
+              <input aria-label="Find a task" placeholder="Search tasks" value={query} onChange={(event) => setQuery(event.target.value)} />
+            </label>
+            <ul className="picker-list" aria-label="Task">
+              {choices.map((item) => (
+                <li key={item.code}>
+                  <button type="button" aria-pressed={role === item.code} onClick={() => setRole(item.code)}>
+                    {item.name || scheduleRoleLabel(item.code)}
+                  </button>
+                </li>
+              ))}
+              {!choices.length ? <li className="quiet">No tasks match.</li> : null}
+            </ul>
+          </section>
+          <section>
+            <h3>Employees</h3>
+            <div className="choice-row" role="group" aria-label="Assignment kind">
+              <button type="button" aria-pressed={sharing === "individual"} onClick={() => setSharing("individual")}>Individual</button>
+              <button type="button" aria-pressed={sharing === "shared"} onClick={() => setSharing("shared")}>Shared</button>
+            </div>
+            <PeoplePicker label="Employees" employees={employees} selected={people} onChange={setPeople} />
+          </section>
+          <section>
+            <div className="picker-head">
+              <h3>Days</h3>
+              <span className="picker-actions">
+                <button type="button" onClick={setAllDays}>Select all</button>
+                <button type="button" onClick={() => setDays([])}>Clear all</button>
+              </span>
+            </div>
+            <div className="day-picks" role="group" aria-label="Days">
+              {DAY_ORDER.map((value) => (
+                <button key={value} type="button" aria-pressed={days.includes(String(value))} onClick={() => setDays((current) => toggleValue(current, value))}>
+                  {SHORT[value]}
+                </button>
+              ))}
+            </div>
+          </section>
+          <section>
+            <h3>When</h3>
+            <div className="choice-row" role="group" aria-label="Task timing">
+              <button type="button" aria-pressed={placement === "timed"} onClick={() => setPlacement("timed")}>Timed</button>
+              <button type="button" aria-pressed={placement === "duration"} onClick={() => setPlacement("duration")}>Duration only</button>
+              <button type="button" aria-pressed={placement === "anytime"} onClick={() => setPlacement("anytime")}>Anytime</button>
+            </div>
+            {placement === "timed" ? (
+              <div className="time-pair">
+                <label>Start <input aria-label="Planned start" type="time" step="900" value={start} onChange={(event) => setStart(event.target.value)} /></label>
+                <label>End <input aria-label="Planned end" type="time" step="900" value={end} onChange={(event) => setEnd(event.target.value)} /></label>
+              </div>
+            ) : null}
+            {placement === "duration" ? (
+              <label>
+                Allocated minutes
+                <input aria-label="Estimated minutes" type="number" min="1" max="720" step="5" value={minutes} onChange={(event) => setMinutes(event.target.value)} />
+              </label>
+            ) : null}
+            {placement === "anytime" ? <p className="quiet">No allocated minutes. Productive hours stay unchanged.</p> : null}
+          </section>
+          <section>
+            <h3>Repeat</h3>
+            <div className="choice-row" role="group" aria-label="Repeat">
+              <button type="button" aria-pressed={repeat === "once"} onClick={() => setRepeat("once")}>One time</button>
+              <button type="button" aria-pressed={repeat === "days"} onClick={() => setRepeat("days")}>Selected days</button>
+              <button type="button" aria-pressed={repeat === "daily"} onClick={() => setRepeat("daily")}>Every day</button>
+            </div>
+            {repeat !== "once" ? (
+              <label>
+                Optional end
+                <input aria-label="Recurrence end" type="date" value={effectiveEnd} onChange={(event) => setEffectiveEnd(event.target.value)} />
+              </label>
+            ) : <p className="quiet">This assignment stays in the draft until you save the week.</p>}
+          </section>
+        </div>
+        <footer>
+          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn primary">{repeat === "once" ? "Add to draft" : "Save recurring assignment"}</button>
+        </footer>
+      </form>
+    </div>
   );
 }

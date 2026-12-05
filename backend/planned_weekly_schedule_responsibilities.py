@@ -34,7 +34,8 @@ EXECUTION_MODES = frozenset({EXECUTION_INDIVIDUAL, EXECUTION_SHARED})
 
 _COLUMNS = (
     "id, organization_id, week_start, user_id, day_of_week, role, remarks, "
-    "assignment_group_id, timing_mode, start_time, end_time, execution_mode, display_order"
+    "assignment_group_id, timing_mode, start_time, end_time, estimated_minutes, "
+    "execution_mode, display_order"
 )
 
 _GROUP_COLUMNS = (
@@ -42,6 +43,7 @@ _GROUP_COLUMNS = (
     ("timing_mode", "VARCHAR(20) NOT NULL DEFAULT 'anytime'"),
     ("start_time", "TIME NULL DEFAULT NULL"),
     ("end_time", "TIME NULL DEFAULT NULL"),
+    ("estimated_minutes", "INT NULL DEFAULT NULL"),
     ("execution_mode", "VARCHAR(20) NOT NULL DEFAULT 'individual'"),
     ("display_order", "INT NOT NULL DEFAULT 0"),
 )
@@ -50,6 +52,51 @@ CORRECTION_TABLE = "planned_weekly_schedule_assignment_corrections"
 LOCKED_ACTIVITY_STATUSES = frozenset(
     {"in_progress", "pending_approval", "approved", "rejected", "completed"}
 )
+
+
+def stored_allocated_minutes(raw: Any) -> int | None:
+    """Return a stored duration, or None when the row never had one.
+
+    Missing and zero stay None. Historical rows are not given a guessed duration.
+    """
+    if raw in (None, ""):
+        return None
+    try:
+        minutes = int(raw)
+    except (TypeError, ValueError):
+        return None
+    if minutes <= 0:
+        return None
+    return minutes
+
+
+def allocated_minutes_for_storage(item: Mapping[str, Any]) -> int | None:
+    """Minutes to persist. Timed tasks keep their clock span and store no second duration."""
+    mode = str(item.get("timing_mode") or TIMING_ANYTIME).strip().lower()
+    if mode == "specific_time":
+        return None
+    if item.get("estimated_minutes") in (None, ""):
+        return None
+    try:
+        minutes = int(item.get("estimated_minutes"))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Allocated minutes must be a whole number.") from exc
+    if minutes <= 0:
+        return None
+    if minutes > 12 * 60:
+        raise ValueError("Allocated minutes must be between 1 and 720.")
+    return minutes
+
+
+def validate_assignment_timing(item: Mapping[str, Any]) -> None:
+    mode = str(item.get("timing_mode") or TIMING_ANYTIME).strip().lower()
+    if mode == "specific_time":
+        start = str(item.get("start_time") or "").strip()
+        end = str(item.get("end_time") or "").strip()
+        if not start or not end:
+            raise ValueError("A timed task needs a start and an end.")
+        return
+    allocated_minutes_for_storage(item)
 
 
 def normalize_execution_mode(raw: Any, *, member_count: int = 1) -> str:
@@ -107,6 +154,8 @@ def ensure_responsibilities_table(cursor) -> None:
           assignment_group_id VARCHAR(36) NULL DEFAULT NULL,
           timing_mode VARCHAR(20) NOT NULL DEFAULT 'anytime',
           start_time TIME NULL DEFAULT NULL,
+          end_time TIME NULL DEFAULT NULL,
+          estimated_minutes INT NULL DEFAULT NULL,
           execution_mode VARCHAR(20) NOT NULL DEFAULT 'individual',
           display_order INT NOT NULL DEFAULT 0,
           created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -151,6 +200,7 @@ def serialize_responsibility(row: Mapping[str, Any]) -> dict[str, Any]:
         "timing_mode": mode,
         "start_time": start,
         "end_time": end,
+        "estimated_minutes": stored_allocated_minutes(row.get("estimated_minutes")),
         "timing_label": timing_display(mode, start),
         "execution_mode": execution_mode,
         "display_order": int(row.get("display_order") or 0),
@@ -1808,7 +1858,7 @@ def responsibility_copy_rows(
     valid_user_ids: set[int],
     seed_sunday_from_saturday: bool,
 ) -> list[tuple[Any, ...]]:
-    """Rows are ``(user_id, day, role, remarks, group_id, timing_mode, start_time)``.
+    """Rows are ``(user_id, day, role, remarks, group_id, timing_mode, start_time, end_time, minutes)``.
 
     Saturday copied onto an empty Sunday gets new group ids so the two days stay
     separate assignments.
@@ -1831,6 +1881,8 @@ def responsibility_copy_rows(
                 group_id,
                 item.get("timing_mode") or TIMING_ANYTIME,
                 item.get("start_time"),
+                item.get("end_time"),
+                stored_allocated_minutes(item.get("estimated_minutes")),
             )
         )
 
@@ -1868,16 +1920,30 @@ def insert_responsibility_rows(
         group_id = row[4] if len(row) > 4 else None
         timing_mode = row[5] if len(row) > 5 else TIMING_ANYTIME
         start_time = row[6] if len(row) > 6 else None
+        end_time = row[7] if len(row) > 7 else None
+        minutes = stored_allocated_minutes(row[8]) if len(row) > 8 else None
         payload.append(
-            (int(organization_id), week_start, uid, dow, role, remarks, group_id, timing_mode or TIMING_ANYTIME, start_time)
+            (
+                int(organization_id),
+                week_start,
+                uid,
+                dow,
+                role,
+                remarks,
+                group_id,
+                timing_mode or TIMING_ANYTIME,
+                start_time,
+                end_time,
+                minutes,
+            )
         )
     cursor.executemany(
         f"""
         INSERT IGNORE INTO {TABLE} (
           organization_id, week_start, user_id, day_of_week, role, remarks,
-          assignment_group_id, timing_mode, start_time
+          assignment_group_id, timing_mode, start_time, end_time, estimated_minutes
         )
-        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
         """,
         payload,
     )

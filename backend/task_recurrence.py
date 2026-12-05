@@ -63,6 +63,17 @@ def normalize_recurrence(raw: Any) -> dict[str, Any]:
         if day and reason:
             exceptions.append({"date": day, "reason": reason})
     role = " ".join(str(data.get("assignee_role") or "").split())[:40] or None
+    execution = str(data.get("execution_mode") or "individual").strip().lower()
+    if execution not in ("individual", "shared"):
+        execution = "individual"
+    allocated = None
+    if data.get("allocated_minutes") not in (None, "", 0, "0"):
+        try:
+            allocated = int(data.get("allocated_minutes"))
+        except (TypeError, ValueError):
+            allocated = None
+        if allocated is not None and not 1 <= allocated <= 12 * 60:
+            allocated = None
     return {
         "mode": mode,
         "weekly_frequency": frequency,
@@ -72,6 +83,8 @@ def normalize_recurrence(raw: Any) -> dict[str, Any]:
         "effective_end": _ymd(data.get("effective_end")),
         "assignee_user_ids": assignees,
         "assignee_role": role,
+        "execution_mode": execution,
+        "allocated_minutes": allocated,
         "paused": bool(data.get("paused")),
         "active": bool(data.get("active", True)),
         "temporary_exceptions": exceptions,
@@ -200,7 +213,8 @@ def reschedule_slot(row: Mapping[str, Any], day_of_week: int, reason: str) -> di
         raise ValueError("A completed occurrence cannot be replaced by a new requirement")
     updated = dict(row)
     updated["day_of_week"] = int(day_of_week)
-    updated["status"] = "scheduled"
+    # Adjusted slots stay put when the series is generated again.
+    updated["status"] = "adjusted"
     updated["schedule_reason"] = " ".join(str(reason or "").split())[:255]
     updated["recurrence_key"] = row.get("recurrence_key")
     return updated
@@ -427,6 +441,31 @@ def _week_date(raw: Any) -> date | None:
         return None
 
 
+def save_task_recurrence(cursor, organization_id: int, task_code: str, raw: Any) -> dict[str, Any]:
+    """Store recurrence on one existing task definition. Other definitions stay manual."""
+    rule = normalize_recurrence(raw)
+    code = str(task_code or "").strip()
+    if not code:
+        raise ValueError("A task is required.")
+    if rule["mode"] == "recurring" and not rule["weekdays"]:
+        raise ValueError("Choose the days this task repeats.")
+    cursor.execute(
+        """
+        UPDATE weekly_schedule_roles
+           SET recurrence_json = %s
+         WHERE organization_id = %s AND code = %s
+        """,
+        (json.dumps(rule), int(organization_id), code),
+    )
+    cursor.execute(
+        "SELECT code FROM weekly_schedule_roles WHERE organization_id=%s AND code=%s",
+        (int(organization_id), code),
+    )
+    if not cursor.fetchone():
+        raise ValueError("That task definition was not found. Existing tasks were left unchanged.")
+    return rule
+
+
 def list_occurrences(cursor, organization_id: int, week_start: date, task_code: str | None = None) -> list[dict[str, Any]]:
     ensure_recurrence_tables(cursor)
     sql = f"SELECT * FROM {OCCURRENCES} WHERE organization_id=%s AND week_start=%s"
@@ -500,23 +539,36 @@ def _assign_defined_employees(cursor, organization_id, week, code, rule, row) ->
     if row.get("day_of_week") is None or not rule.get("assignee_user_ids"):
         return
     from backend.planned_weekly_schedule_responsibilities import insert_responsibility_rows
+    from backend.weekly_schedule_week import schedule_monday_containing, storage_week_for_dow
 
     window = rule.get("time_window") or {}
     start = window.get("start") or None
+    end = window.get("end") or None
+    minutes = rule.get("allocated_minutes")
+    timed = bool(start and end)
+    assignees = list(rule["assignee_user_ids"])
+    execution_shared = rule.get("execution_mode") == "shared" and len(assignees) > 1
+    dow = int(row["day_of_week"])
+    calendar = week + timedelta(days=dow)
+    display = schedule_monday_containing(calendar)
+    storage = storage_week_for_dow(display, dow) if display is not None else week
+    group = row["recurrence_key"][:36] if execution_shared else None
     rows = []
-    for uid in rule["assignee_user_ids"]:
+    for uid in assignees:
         rows.append(
             (
                 uid,
-                int(row["day_of_week"]),
+                dow,
                 code,
                 f"recurring:{row['recurrence_key']}",
-                row["recurrence_key"][:36],
-                "specific_time" if start else "anytime",
-                start,
+                group,
+                "specific_time" if timed else "anytime",
+                start if timed else None,
+                end if timed else None,
+                None if timed else minutes,
             )
         )
-    insert_responsibility_rows(cursor, int(organization_id), week_start=week, rows=rows)
+    insert_responsibility_rows(cursor, int(organization_id), week_start=storage, rows=rows)
 
 
 def record_machine_cleanings(
@@ -559,18 +611,52 @@ def record_machine_cleanings(
     return codes
 
 
+def occurrence_in_display_week(row: Mapping[str, Any], monday: date) -> bool:
+    """Keep a storage-Sunday occurrence only when its calendar day is in this Monday week."""
+    from backend.weekly_schedule_week import display_week_storage, parse_schedule_date, row_in_display_week
+
+    stored = parse_schedule_date(row.get("week_start"))
+    if stored is None:
+        return False
+    day = row.get("day_of_week")
+    if day is None:
+        mon_sat, _sunday = display_week_storage(monday)
+        return stored == mon_sat
+    return row_in_display_week({"week_start": stored, "day_of_week": day}, monday)
+
+
 def materialize_schedule_weeks(cursor, organization_id: int, *anchors: Any) -> int:
-    """Create missing occurrences for the current, previous, next, and viewed weeks."""
+    """Create missing occurrences for the current, previous, next, and viewed weeks.
+
+    A display Monday also generates the Sunday that ends that week. Re-running
+    inserts nothing that already has a recurrence key.
+    """
     from backend.business_time import business_today
     from backend.task_catalog import list_task_definitions
 
     weeks: list[date] = []
     seeds: list[Any] = [business_today(), business_today() - timedelta(days=7), business_today() + timedelta(days=7)]
     seeds.extend(anchors)
+    parsed_seeds: list[date] = []
     for raw in seeds:
-        week = normalize_week_start(raw if isinstance(raw, date) else str(raw or ""))
+        if isinstance(raw, datetime):
+            parsed_seeds.append(raw.date())
+        elif isinstance(raw, date):
+            parsed_seeds.append(raw)
+        else:
+            text = str(raw or "")[:10]
+            try:
+                parsed_seeds.append(date.fromisoformat(text))
+            except ValueError:
+                continue
+    for parsed in parsed_seeds:
+        week = normalize_week_start(parsed)
         if week and week not in weeks:
             weeks.append(week)
+        if parsed.weekday() == 0:
+            ending = parsed + timedelta(days=6)
+            if ending not in weeks:
+                weeks.append(ending)
     tasks = list_task_definitions(cursor, int(organization_id))
     created = 0
     for week in weeks:
@@ -595,7 +681,7 @@ def schedule_occurrence_rows(
     for occ in occurrences:
         status = str(occ.get("status") or "")
         key = str(occ.get("recurrence_key") or "")
-        if status in ("cancelled",) or not key or key in placed:
+        if status in ("cancelled", "skipped") or not key or key in placed:
             continue
         day = occ.get("day_of_week")
         activity = None

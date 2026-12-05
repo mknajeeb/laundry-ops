@@ -135,3 +135,61 @@ export function copyIndividual(tasks, source, userIds, days) {
     }),
   };
 }
+
+export function buildAssignmentDrafts({
+  people = [],
+  days = [],
+  role = "",
+  category = "",
+  placement = "anytime",
+  start = "",
+  end = "",
+  minutes = "",
+  sharing = "individual",
+} = {}) {
+  if (!role) return { error: "Choose a task." };
+  if (!people.length) return { error: "Choose at least one employee." };
+  if (sharing === "shared" && people.length < 2) return { error: "A shared task needs at least two employees." };
+  if (!days.length) return { error: "Choose at least one day." };
+  let timing = "anytime";
+  let estimated = null;
+  let startTime = null;
+  let endTime = null;
+  if (placement === "timed") {
+    if (!start || !end) return { error: "A timed task needs a start and an end." };
+    timing = "specific_time";
+    startTime = start;
+    endTime = end;
+  } else if (placement === "duration") {
+    const value = Number(minutes);
+    if (!Number.isInteger(value) || value < 1 || value > 720) {
+      return { error: "Allocated minutes must be a whole number from 1 to 720." };
+    }
+    estimated = value;
+  }
+  const stamp = Date.now();
+  const sharedDays = new Map();
+  if (sharing === "shared") days.forEach((value) => sharedDays.set(String(value), crypto.randomUUID()));
+  const tasks = [];
+  people.forEach((userId) => {
+    days.forEach((value) => {
+      const groupId = sharedDays.get(String(value)) || null;
+      tasks.push({
+        id: `draft-task-${stamp}-${userId}-${value}`,
+        draft: true,
+        user_id: Number(userId),
+        day_of_week: Number(value),
+        role,
+        category_code: category || null,
+        timing_mode: timing,
+        start_time: startTime,
+        end_time: endTime,
+        estimated_minutes: estimated,
+        execution_mode: groupId ? "shared" : "individual",
+        assignment_group_id: groupId,
+        status: "assigned",
+      });
+    });
+  });
+  return { tasks };
+}

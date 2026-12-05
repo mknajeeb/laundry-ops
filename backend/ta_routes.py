@@ -2828,6 +2828,23 @@ def users_update(user_id):
                 vals.append(user_id)
                 c2 = conn.cursor()
                 c2.execute(f"UPDATE payroll_profiles SET {', '.join(fields)} WHERE user_id=%s", vals)
+            if "termination_date" in data or "active" in data:
+                try:
+                    from backend.payroll_schedule import apply_employment_end_to_schedule
+
+                    apply_employment_end_to_schedule(
+                        conn,
+                        _tenant_id(),
+                        int(user_id),
+                        active=data.get("active"),
+                        termination_date=data.get("termination_date"),
+                        active_provided="active" in data,
+                        termination_provided="termination_date" in data,
+                    )
+                except Exception:
+                    current_app.logger.exception("future schedule release after employment end failed")
+                    conn.rollback()
+                    raise
             if "role_id" in data and data["role_id"] is not None:
                 c.execute("DELETE FROM user_roles WHERE user_id=%s", (user_id,))
                 c.execute(

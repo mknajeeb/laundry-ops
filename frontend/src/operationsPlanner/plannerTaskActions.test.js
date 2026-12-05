@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildAssignmentDrafts,
   copyIndividual,
   deleteAssignment,
   dropTaskAssignment,
@@ -63,5 +64,18 @@ describe("task assignment actions", () => {
     expect(copied.tasks[1].assignment_group_id).toBeNull();
     const refused = copyIndividual(shared, shared[0], [9], [2]);
     expect(refused.refused).toMatch(/shared activity/);
+  });
+
+  it("builds timed, duration, and anytime drafts without inventing minutes", () => {
+    const timed = buildAssignmentDrafts({ people: ["7"], days: ["1"], role: "mop", placement: "timed", start: "10:00", end: "10:30" });
+    expect(timed.tasks[0].timing_mode).toBe("specific_time");
+    expect(timed.tasks[0].estimated_minutes).toBeNull();
+    const duration = buildAssignmentDrafts({ people: ["7", "8"], days: ["1", "2"], role: "mop", placement: "duration", minutes: 20, sharing: "shared" });
+    expect(duration.tasks).toHaveLength(4);
+    expect(duration.tasks.every((task) => task.estimated_minutes === 20 && task.execution_mode === "shared")).toBe(true);
+    expect(new Set(duration.tasks.map((task) => task.assignment_group_id)).size).toBe(2);
+    const anytime = buildAssignmentDrafts({ people: ["7"], days: ["3"], role: "mop", placement: "anytime" });
+    expect(anytime.tasks[0].estimated_minutes).toBeNull();
+    expect(buildAssignmentDrafts({ people: ["7"], days: ["1"], role: "mop", placement: "duration", minutes: "" }).error).toMatch(/Allocated minutes/);
   });
 });

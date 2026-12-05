@@ -1132,6 +1132,9 @@ def add_assignments(cursor, organization_id: int, week_start: date, additions: A
         mode = str(item.get("timing_mode") or "anytime")
         start = item.get("start_time") if mode == "specific_time" else None
         end = item.get("end_time") if mode == "specific_time" else None
+        from backend.planned_weekly_schedule_responsibilities import allocated_minutes_for_storage
+
+        minutes = allocated_minutes_for_storage(item)
         execution = "shared" if item.get("shared") or item.get("execution_mode") == "shared" else "individual"
         storage = storage_week_for_dow(week_start, int(item["day_of_week"]))
         from backend.planned_weekly_schedule_responsibilities import ensure_responsibilities_table
@@ -1141,9 +1144,9 @@ def add_assignments(cursor, organization_id: int, week_start: date, additions: A
             f"""
             INSERT INTO {RESPONSIBILITIES} (
               organization_id, week_start, user_id, day_of_week, role, remarks,
-              assignment_group_id, timing_mode, start_time, end_time, execution_mode
+              assignment_group_id, timing_mode, start_time, end_time, estimated_minutes, execution_mode
             )
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
             """,
             (
                 int(organization_id),
@@ -1151,11 +1154,12 @@ def add_assignments(cursor, organization_id: int, week_start: date, additions: A
                 int(item["user_id"]),
                 int(item["day_of_week"]),
                 str(item.get("role") or "")[:40],
-                None,
+                item.get("remarks") if str(item.get("remarks") or "").startswith("recurring:") else None,
                 group,
                 mode,
                 start,
                 end,
+                minutes,
                 execution,
             ),
         )
@@ -1229,8 +1233,12 @@ def update_unlocked_assignment(cursor, organization_id: int, week_monday: date, 
     mode = str(item.get("timing_mode") or "anytime")
     start = item.get("start_time") if mode == "specific_time" else None
     end = item.get("end_time") if mode == "specific_time" else None
-    from backend.planned_weekly_schedule_responsibilities import ensure_responsibilities_table
+    from backend.planned_weekly_schedule_responsibilities import (
+        allocated_minutes_for_storage,
+        ensure_responsibilities_table,
+    )
 
+    minutes = allocated_minutes_for_storage(item)
     ensure_responsibilities_table(cursor)
     cursor.execute(
         f"SELECT id FROM {RESPONSIBILITIES} WHERE organization_id=%s AND id=%s",
@@ -1241,7 +1249,8 @@ def update_unlocked_assignment(cursor, organization_id: int, week_monday: date, 
     cursor.execute(
         f"""
         UPDATE {RESPONSIBILITIES}
-           SET user_id=%s, day_of_week=%s, week_start=%s, role=%s, timing_mode=%s, start_time=%s, end_time=%s
+           SET user_id=%s, day_of_week=%s, week_start=%s, role=%s, timing_mode=%s,
+               start_time=%s, end_time=%s, estimated_minutes=%s
          WHERE organization_id=%s AND id=%s
         """,
         (
@@ -1252,6 +1261,7 @@ def update_unlocked_assignment(cursor, organization_id: int, week_monday: date, 
             mode,
             start,
             end,
+            minutes,
             int(organization_id),
             responsibility_id,
         ),

@@ -740,6 +740,7 @@ export default function PlannerWorkspace({
   orgName,
   reviewTasks,
   onOpenWeek,
+  onSaveRecurrence,
   saveError,
   saveConflict,
   onReload,
@@ -1351,6 +1352,7 @@ export default function PlannerWorkspace({
               catalog={catalog}
               reviewTasks={reviewTasks}
               onOpenWeek={onOpenWeek}
+              onSaveRecurrence={onSaveRecurrence}
               onMode={onMode}
               onDay={onDay}
               onChange={(next) => onCommit({ tasks: next }, "Updated the task draft. Not saved.")}

@@ -685,6 +685,15 @@ def register_operations_planner_v2_routes(
             outside = _assignment_outside_company(conn, org, body)
             if outside:
                 return jsonify({"error": outside}), 400
+            from backend.planned_weekly_schedule_responsibilities import validate_assignment_timing
+
+            try:
+                for key in ("tasks", "updates"):
+                    for item in body.get(key) or []:
+                        if isinstance(item, dict):
+                            validate_assignment_timing(item)
+            except ValueError as exc:
+                return jsonify({"error": str(exc)}), 400
             removed = []
             updated = []
             for item in body.get("updates") or []:
@@ -698,6 +707,105 @@ def register_operations_planner_v2_routes(
             result = add_assignments(cursor, org, monday, body.get("tasks") or [])
             conn.commit()
             return jsonify({"ok": True, "removed": removed, "updated": updated, **result})
+        except Exception as exc:
+            conn.rollback()
+            return _error_response(exc, rolled_back=True)
+        finally:
+            cursor.close()
+            conn.close()
+
+    @app.route("/operations-planner/v2/task-recurrence", methods=["POST"])
+    def operations_planner_v2_task_recurrence():
+        """Save recurrence for one existing task. Does not convert any other task."""
+        conn, cursor, me, denied = _manager()
+        if denied:
+            return denied
+        try:
+            _, err_gate, code_gate = require_admin(cursor)
+            if err_gate:
+                return err_gate, code_gate
+            body = request.get_json(silent=True) or {}
+            org = user_org_id(me)
+            from backend.task_recurrence import materialize_schedule_weeks, save_task_recurrence
+
+            rule = save_task_recurrence(
+                cursor,
+                org,
+                str(body.get("task_code") or body.get("role") or ""),
+                body.get("recurrence") or {},
+            )
+            monday = _monday_arg(body.get("week_start"))
+            if monday is not None and rule.get("mode") == "recurring":
+                materialize_schedule_weeks(cursor, org, monday)
+            conn.commit()
+            return jsonify({"ok": True, "recurrence": rule})
+        except ValueError as exc:
+            conn.rollback()
+            return jsonify({"error": str(exc)}), 400
+        except Exception as exc:
+            conn.rollback()
+            return _error_response(exc, rolled_back=True)
+        finally:
+            cursor.close()
+            conn.close()
+
+    @app.route("/operations-planner/v2/task-recurrence/occurrence", methods=["POST"])
+    def operations_planner_v2_task_recurrence_occurrence():
+        """Change one occurrence, later occurrences, or the end of a series."""
+        conn, cursor, me, denied = _manager()
+        if denied:
+            return denied
+        try:
+            _, err_gate, code_gate = require_admin(cursor)
+            if err_gate:
+                return err_gate, code_gate
+            body = request.get_json(silent=True) or {}
+            action = str(body.get("action") or "")
+            org = user_org_id(me)
+            code = str(body.get("task_code") or "")
+            if action not in ("this", "future", "end") or not code:
+                return jsonify({"error": "Choose this occurrence, future occurrences, or an end date."}), 400
+            from backend.task_recurrence import materialize_schedule_weeks, save_task_recurrence
+
+            if action == "this":
+                key = str(body.get("recurrence_key") or "")
+                day = body.get("day_of_week")
+                if not key or day is None:
+                    return jsonify({"error": "This occurrence needs its key and day."}), 400
+                cursor.execute(
+                    """
+                    UPDATE task_schedule_occurrences
+                       SET day_of_week=%s, status='adjusted', schedule_reason=%s
+                     WHERE organization_id=%s AND recurrence_key=%s
+                       AND status IN ('due', 'scheduled', 'adjusted')
+                    """,
+                    (int(day), "Changed this occurrence only", org, key),
+                )
+            else:
+                cursor.execute(
+                    "SELECT recurrence_json FROM weekly_schedule_roles WHERE organization_id=%s AND code=%s",
+                    (org, code),
+                )
+                found = cursor.fetchone() or {}
+                current = found.get("recurrence_json") if isinstance(found, dict) else None
+                import json as _json
+
+                stored = current if isinstance(current, dict) else _json.loads(current or "{}")
+                if action == "end":
+                    stored["effective_end"] = body.get("effective_end")
+                    stored["mode"] = "recurring"
+                else:
+                    stored.update(body.get("recurrence") or {})
+                    stored["mode"] = "recurring"
+                save_task_recurrence(cursor, org, code, stored)
+            monday = _monday_arg(body.get("week_start"))
+            if monday is not None:
+                materialize_schedule_weeks(cursor, org, monday)
+            conn.commit()
+            return jsonify({"ok": True})
+        except ValueError as exc:
+            conn.rollback()
+            return jsonify({"error": str(exc)}), 400
         except Exception as exc:
             conn.rollback()
             return _error_response(exc, rolled_back=True)

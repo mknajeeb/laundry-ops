@@ -505,3 +505,46 @@ def test_shared_completion_does_not_complete_the_other_person():
     by_user = {int(row["user_id"]): row for row in rows}
     assert by_user[7]["activity_status"] == "completed"
     assert not by_user[8].get("activity_status")
+
+
+def test_allocated_minutes_survive_reload_and_ineligible_people_are_refused():
+    prepare()
+    week = "2027-09-07"
+    conn = connect()
+    cursor = conn.cursor()
+    from backend.planned_weekly_schedule_responsibilities import ensure_responsibilities_table
+
+    ensure_responsibilities_table(cursor)
+    cursor.execute(
+        "DELETE FROM planned_weekly_schedule_responsibilities WHERE organization_id=%s AND week_start IN ('2027-09-06','2027-09-13')",
+        (ORG,),
+    )
+    conn.commit()
+    cursor.close()
+    conn.close()
+    client = build_app().test_client()
+    status, added = _tasks(client, {"week_start": week, "tasks": [
+        {"user_id": 7, "day_of_week": 1, "role": "floor_cleaning", "timing_mode": "anytime", "estimated_minutes": 25, "execution_mode": "individual"},
+        {"user_id": 8, "day_of_week": 1, "role": "floor_cleaning", "timing_mode": "anytime", "execution_mode": "individual"},
+        {"user_id": 9, "day_of_week": 2, "role": "floor_cleaning", "timing_mode": "specific_time", "start_time": "10:00", "end_time": "10:20", "estimated_minutes": 20, "execution_mode": "individual"},
+        {"user_id": 7, "day_of_week": 3, "role": "lint_cleaning", "timing_mode": "anytime", "estimated_minutes": 15, "execution_mode": "shared", "assignment_group_id": "shared-minutes"},
+        {"user_id": 8, "day_of_week": 3, "role": "lint_cleaning", "timing_mode": "anytime", "estimated_minutes": 15, "execution_mode": "shared", "assignment_group_id": "shared-minutes"},
+    ]})
+    assert status == 200, added
+    loaded = client.get(f"/operations-planner/v2/week?week_start={week}")
+    assert loaded.status_code == 200
+    rows = loaded.get_json()["daily_responsibilities"]
+    duration = next(row for row in rows if row["user_id"] == 7 and row["role"] == "floor_cleaning")
+    anytime = next(row for row in rows if row["user_id"] == 8 and row["role"] == "floor_cleaning")
+    timed = next(row for row in rows if row["user_id"] == 9)
+    shared = [row for row in rows if row["role"] == "lint_cleaning"]
+    assert duration["estimated_minutes"] == 25
+    assert anytime["estimated_minutes"] is None
+    assert timed["estimated_minutes"] is None
+    assert timed["start_time"].startswith("10:00") and timed["end_time"].startswith("10:20")
+    assert {row["estimated_minutes"] for row in shared} == {15}
+    refused = client.post("/operations-planner/v2/task-assignments", json={
+        "week_start": week,
+        "tasks": [{"user_id": 99999, "day_of_week": 1, "role": "floor_cleaning", "timing_mode": "anytime"}],
+    })
+    assert refused.status_code == 400

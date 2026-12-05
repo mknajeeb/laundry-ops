@@ -2505,8 +2505,9 @@ def build_week_payload(
         workers_by_uid,
         organization_slug=org_slug,
     )
-    # Affiliation=none must not participate in the week grid, even if stale rows remain.
-    entries = [e for e in raw_entries if int(e.get("user_id") or 0) in schedulable_uids]
+    # Stored shifts stay visible, including people who can no longer be scheduled.
+    # New writes still go through worker_exists_in_schedule_grid.
+    entries = list(raw_entries)
     excluded_user_ids = [
         uid
         for uid in list_excluded_user_ids(cursor, organization_id, week_start=exclusion_week)
@@ -2548,6 +2549,7 @@ def build_week_payload(
                 "can_work_both": bool(worker.get("can_work_both", True)),
                 "employer_affiliation": aff,
                 "business_entity": aff,
+                "assignable": True,
                 "total_hours": stats["total_hours"],
                 **hour_parts,
                 "scheduled_days": stats["scheduled_days"],
@@ -2599,7 +2601,7 @@ def build_week_payload(
         organization_id,
         filter_responsibilities_for_view(
             loaded_responsibilities,
-            allowed_user_ids=schedulable_uids,
+            allowed_user_ids=None,
         ),
     )
     from backend.task_activity_item_responsibility import attach_checklist_responsibilities
@@ -2613,12 +2615,40 @@ def build_week_payload(
         occurrence_rows = []
         for storage in storage_weeks:
             occurrence_rows.extend(list_occurrences(cursor, organization_id, storage))
+        if display_monday is not None:
+            from backend.task_recurrence import occurrence_in_display_week
+
+            occurrence_rows = [row for row in occurrence_rows if occurrence_in_display_week(row, display_monday)]
         for row in responsibilities:
             if str(row.get("remarks") or "").startswith("recurring:"):
                 row["recurring"] = True
         responsibilities = list(responsibilities) + schedule_occurrence_rows(occurrence_rows, responsibilities)
     except Exception:
         pass
+    known_workers = {int(row.get("user_id") or 0) for row in employee_rows}
+    history_ids = [
+        int(item.get("user_id") or 0)
+        for item in list(entries) + list(responsibilities)
+        if int(item.get("user_id") or 0) > 0 and int(item.get("user_id") or 0) not in known_workers
+    ]
+    if history_ids:
+        from backend.payroll_schedule import user_display_names
+
+        for uid, label in user_display_names(conn, organization_id, history_ids).items():
+            if uid in known_workers:
+                continue
+            known_workers.add(uid)
+            employee_rows.append(
+                {
+                    "user_id": uid,
+                    "display_name": label or f"User {uid}",
+                    "assignable": False,
+                    "total_hours": 0.0,
+                    "scheduled_days": 0,
+                    "estimated_cost": 0.0,
+                }
+            )
+        employee_rows.sort(key=lambda row: (row.get("display_name") or "").casefold())
     template_payload = (
         display_schedule_template_payload(cursor, organization_id, shown_week)
         if display_monday is not None

@@ -430,35 +430,59 @@ def _schedule_grid_display_name_expr(cursor) -> str:
     return f"COALESCE({', '.join(name_parts)})"
 
 
+def _open_employment_clause(cursor) -> tuple[str, list[Any]]:
+    """A missing worker profile is not a grant. Termination is read, not invented."""
+    from backend.business_time import business_today
+
+    clauses = ["pwp.active = 1"]
+    params: list[Any] = []
+    if table_has_column(cursor, "users", "active"):
+        clauses.append("COALESCE(u.active, 1) = 1")
+    if table_exists(cursor, "payroll_profiles") and table_has_column(cursor, "payroll_profiles", "active"):
+        clauses.append("(pp.user_id IS NULL OR COALESCE(pp.active, 1) = 1)")
+    if table_exists(cursor, "payroll_profiles") and table_has_column(cursor, "payroll_profiles", "termination_date"):
+        clauses.append("(pp.termination_date IS NULL OR pp.termination_date > %s)")
+        params.append(business_today())
+    return " AND ".join(clauses), params
+
+
+def _blank_flags_are_not_permission(worker: dict[str, Any]) -> dict[str, Any]:
+    """NULL stream flags mean 'not set', not 'can work every stream'."""
+    for key in ("can_work_rinse", "can_work_drop_off", "can_work_both"):
+        if worker.get(key) is None:
+            worker[key] = 0
+    return worker
+
+
 def list_schedule_workers_for_grid(conn, organization_id: int) -> list[dict[str, Any]]:
-    """Lightweight active workers for weekly schedule — single query, no backfill."""
+    """Active operational workers. A missing profile does not make someone assignable."""
     from backend.business_entity import ensure_business_entity_column
 
     c = _cursor(conn)
     ensure_business_entity_column(c)
     oid = int(organization_id)
-    user_filter = _users_list_filter(c)
     display_expr = _schedule_grid_display_name_expr(c)
+    employment_sql, employment_params = _open_employment_clause(c)
     c.execute(
         f"""
         SELECT DISTINCT
                u.id AS user_id,
                pwp.id AS worker_profile_id,
                pwp.default_hourly_rate,
-               COALESCE(pwp.active, 1) AS active,
-               COALESCE(pwp.can_work_rinse, 1) AS can_work_rinse,
-               COALESCE(pwp.can_work_drop_off, 1) AS can_work_drop_off,
-               COALESCE(pwp.can_work_both, 1) AS can_work_both,
+               pwp.active AS active,
+               pwp.can_work_rinse AS can_work_rinse,
+               pwp.can_work_drop_off AS can_work_drop_off,
+               pwp.can_work_both AS can_work_both,
                pwp.business_entity,
                {display_expr} AS display_name
         FROM users u
-        LEFT JOIN payroll_profiles pp ON pp.user_id = u.id
-        LEFT JOIN payroll_worker_profiles pwp
+        INNER JOIN payroll_worker_profiles pwp
                ON pwp.organization_id = u.organization_id AND pwp.user_id = u.id
-        WHERE u.organization_id = %s AND {user_filter}
+        LEFT JOIN payroll_profiles pp ON pp.user_id = u.id
+        WHERE u.organization_id = %s AND {employment_sql}
         ORDER BY display_name ASC, u.id ASC
         """,
-        (oid,),
+        (oid, *employment_params),
     )
     from backend.portal_system_users import is_portal_system_user
 
@@ -469,6 +493,7 @@ def list_schedule_workers_for_grid(conn, organization_id: int) -> list[dict[str,
         if not int(row.get("active") or 0):
             continue
         uid = int(row["user_id"])
+        row = _blank_flags_are_not_permission(dict(row))
         try:
             if is_portal_system_user(conn, uid):
                 continue
@@ -568,25 +593,134 @@ def schedule_workers_by_ids(conn, organization_id: int, user_ids: Any) -> dict[i
 
 
 def worker_exists_in_schedule_grid(conn, organization_id: int, user_id: int) -> bool:
-    """Fast membership check for weekly schedule mutations."""
+    """True only for an active operational worker who can receive a new assignment."""
+    from backend.portal_system_users import is_portal_system_user
+
     c = _cursor(conn)
     oid = int(organization_id)
     uid = int(user_id)
-    user_filter = _users_list_filter(c)
+    employment_sql, employment_params = _open_employment_clause(c)
     c.execute(
         f"""
-        SELECT 1
+        SELECT pwp.business_entity,
+               pwp.can_work_rinse,
+               pwp.can_work_drop_off,
+               pwp.can_work_both
         FROM users u
-        LEFT JOIN payroll_profiles pp ON pp.user_id = u.id
-        LEFT JOIN payroll_worker_profiles pwp
+        INNER JOIN payroll_worker_profiles pwp
                ON pwp.organization_id = u.organization_id AND pwp.user_id = u.id
-        WHERE u.organization_id = %s AND u.id = %s AND {user_filter}
-          AND COALESCE(pwp.active, 1) = 1
+        LEFT JOIN payroll_profiles pp ON pp.user_id = u.id
+        WHERE u.organization_id = %s AND u.id = %s AND {employment_sql}
         LIMIT 1
         """,
-        (oid, uid),
+        (oid, uid, *employment_params),
     )
-    return bool(c.fetchone())
+    row = c.fetchone()
+    if not row:
+        return False
+    try:
+        if is_portal_system_user(conn, uid):
+            return False
+    except Exception:
+        pass
+    worker = _blank_flags_are_not_permission(dict(row))
+    from backend.payroll_employer_affiliation import (
+        EMPLOYER_AFFILIATION_NONE,
+        _organization_slug,
+        employer_affiliation_from_flags,
+    )
+
+    try:
+        slug = _organization_slug(conn, oid)
+    except Exception:
+        slug = None
+    return employer_affiliation_from_flags(worker, organization_slug=slug) != EMPLOYER_AFFILIATION_NONE
+
+
+def user_display_names(conn, organization_id: int, user_ids: Any) -> dict[int, str]:
+    """Names for people who already have schedule or task history, including inactive people."""
+    ids: list[int] = []
+    for raw in user_ids or []:
+        try:
+            uid = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if uid > 0 and uid not in ids:
+            ids.append(uid)
+    if not ids:
+        return {}
+    c = _cursor(conn)
+    placeholders = ",".join(["%s"] * len(ids))
+    c.execute(
+        f"""
+        SELECT id AS user_id, display_name
+        FROM users
+        WHERE organization_id = %s AND id IN ({placeholders})
+        """,
+        (int(organization_id), *ids),
+    )
+    out: dict[int, str] = {}
+    for row in c.fetchall() or []:
+        if not isinstance(row, dict):
+            continue
+        uid = int(row.get("user_id") or 0)
+        if uid:
+            out[uid] = str(row.get("display_name") or "")
+    return out
+
+
+def apply_employment_end_to_schedule(
+    conn,
+    organization_id: int,
+    user_id: int,
+    *,
+    active: Any = None,
+    termination_date: Any = None,
+    active_provided: bool = False,
+    termination_provided: bool = False,
+) -> dict[str, Any]:
+    """When People records an end of employment, drop future scheduling only.
+
+    Past shifts, tasks, and activity stay. This does not invent a termination
+    date that was never saved.
+    """
+    from backend.business_time import business_today
+    from backend.planned_weekly_schedule import clear_future_planned_schedule_entries_for_user
+
+    today = business_today()
+    term: date | None = None
+    if termination_provided and termination_date not in (None, ""):
+        term = date.fromisoformat(str(termination_date)[:10])
+    deactivate = bool(active_provided and active in (0, False, "0", "false"))
+    as_of: date | None = None
+    if deactivate:
+        as_of = today
+    if term is not None:
+        as_of = term
+        if term <= today:
+            deactivate = True
+    if as_of is None:
+        return {"cleared": 0, "deactivated": False}
+    cursor = conn.cursor()
+    try:
+        if deactivate and table_exists(cursor, "payroll_worker_profiles"):
+            cursor.execute(
+                """
+                UPDATE payroll_worker_profiles
+                   SET active = 0
+                 WHERE organization_id = %s AND user_id = %s
+                """,
+                (int(organization_id), int(user_id)),
+            )
+        cleared = clear_future_planned_schedule_entries_for_user(
+            cursor,
+            int(organization_id),
+            int(user_id),
+            as_of=as_of,
+        )
+    finally:
+        cursor.close()
+    return {"cleared": int(cleared or 0), "deactivated": deactivate}
 
 
 def ensure_worker_profile(
