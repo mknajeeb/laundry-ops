@@ -17,8 +17,9 @@ jobs:
           lfs: false
       - name: Build And Deploy
         env:
-          VITE_ONESIGNAL_APP_ID: ${{ vars.VITE_ONESIGNAL_APP_ID_WASHPRO }}
-          VITE_API_BASE: ${{ vars.VITE_API_BASE }}
+          VITE_ONESIGNAL_APP_ID: d72b4e3c-ca14-4558-ac3f-85b61bbe2e4c
+          VITE_ONESIGNAL_APP_ID_WASHPRO: d72b4e3c-ca14-4558-ac3f-85b61bbe2e4c
+          VITE_API_BASE: https://laundryops-api-dscucxa8c6dbghd9.centralus-01.azurewebsites.net
           VITE_WASHPRO_ORIGIN_CUTOVER: "false"
         uses: Azure/static-web-apps-deploy@v1
         with:
