@@ -39,10 +39,14 @@
 .ops-planner.ops-v2 select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .ops-planner.ops-v2 header.top {
-  height: auto; min-height: 52px; flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 10px 12px;
+  height: auto; min-height: 52px; flex: none; display: flex; align-items: stretch; flex-wrap: wrap; gap: 0;
   padding: 10px 16px 0; border-bottom: 1px solid var(--line); background: #fff; color: var(--ink);
   position: relative; z-index: 40; overflow: visible; justify-content: flex-start;
 }
+.ops-v2 .planner-bar, .ops-v2 .planner-tools {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px 12px; width: 100%; min-width: 0;
+}
+.ops-v2 .planner-tools { padding: 8px 0 10px; }
 .ops-v2 .brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .ops-v2 .mark {
   width: 22px; height: 22px; border-radius: 6px; background: var(--accent); color: #fff;

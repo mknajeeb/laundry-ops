@@ -822,6 +822,20 @@ def register_operations_planner_v2_routes(
                     materialize_schedule_weeks(cursor, org, monday)
                 conn.commit()
                 return jsonify({"ok": True, **plan})
+            if action in ("update_future", "update_series"):
+                from backend.task_recurrence import apply_task_timing, plan_task_timing
+
+                scope = "future" if action == "update_future" else "series"
+                plan = plan_task_timing(cursor, org, {**body, "scope": scope, "task_code": code})
+                if not plan.get("ok"):
+                    conn.rollback()
+                    return jsonify(plan), 400
+                if body.get("preview"):
+                    conn.rollback()
+                    return jsonify(plan)
+                apply_task_timing(cursor, org, plan)
+                conn.commit()
+                return jsonify({"ok": True, **{key: plan[key] for key in plan if key != "timing"}})
             if action not in ("this", "future", "end") or not code:
                 return jsonify({"error": "Choose this occurrence, future occurrences, or an end date."}), 400
             from backend.task_recurrence import materialize_schedule_weeks, save_task_recurrence

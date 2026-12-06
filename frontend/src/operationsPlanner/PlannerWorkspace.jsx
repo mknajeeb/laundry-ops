@@ -1137,7 +1137,6 @@ export default function PlannerWorkspace({
     <div className="stage">
       {lens === "schedule" || lens === "timeline" ? (
         <div className="shift-actions">
-          <button type="button" className="btn" onClick={() => setBreakOpen(true)}>Assign Breaks & Tasks</button>
           {selected ? <button type="button" className="btn" onClick={() => onAdd(addTarget, day)}>Add shift for {personName(employees, selected.user_id)}</button> : null}
           {boardNote ? <p className="ops-warn" role="status">{boardNote}</p> : null}
         </div>

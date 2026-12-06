@@ -234,13 +234,17 @@ export default function TaskBoard({
   }
 
   const counts = useMemo(() => {
-    const rows = library.filter((task) => !hiddenTask(task));
+    const rows = library.filter((task) => {
+      if (hiddenTask(task)) return false;
+      if (view === "week" && (task.display_week || weekStart) !== weekStart) return false;
+      return true;
+    });
     return {
       active: rows.filter((task) => !due(task) && ["Assigned", "In progress"].includes(taskStatusLabel(task))).length,
       overdue: rows.filter((task) => due(task)).length,
       completed: rows.filter((task) => ["Completed", "Pending verification", "Verified"].includes(taskStatusLabel(task))).length,
     };
-  }, [library, weekStart, today, minutesNow]);
+  }, [library, view, weekStart, today, minutesNow]);
 
   const visible = library.filter((task) => {
     if (hiddenTask(task)) return false;
@@ -784,6 +788,7 @@ function TaskDetail({ task, intent, tasks, roster, employees, entries, weekStart
   const [moveDay, setMoveDay] = useState(String(task.day_of_week));
   const [participants, setParticipants] = useState(people.map((item) => String(item.user_id)));
   const [removalOpen, setRemovalOpen] = useState(false);
+  const [editScope, setEditScope] = useState("this");
   const draftTask = {
     ...task,
     timing_mode: timing,
@@ -792,8 +797,26 @@ function TaskDetail({ task, intent, tasks, roster, employees, entries, weekStart
   };
   const shiftNote = outsideShift(draftTask, entries);
 
-  function save(close) {
+  async function save(close) {
     if (locked || otherWeek || shiftNote) return;
+    if (task.recurring && editScope !== "this") {
+      const anchor = task.calendar_date || weekDate(weekStart, task.day_of_week);
+      const result = await onSaveRecurrence?.({
+        occurrence: true,
+        action: editScope === "series" ? "update_series" : "update_future",
+        task_code: task.role,
+        calendar_date: anchor,
+        week_start: weekStart,
+        user_ids: [Number(task.user_id)],
+        placement,
+        start,
+        end,
+        minutes,
+      });
+      if (!result || result.ok === false || result.error) return;
+      if (close) onClose();
+      return;
+    }
     const ids = shared ? new Set(people.map((item) => item.id)) : new Set([task.id]);
     let next = tasks.map((item) => (
       ids.has(item.id)
@@ -868,6 +891,21 @@ function TaskDetail({ task, intent, tasks, roster, employees, entries, weekStart
               </label>
             ))}
           </div>
+        </div>
+      ) : null}
+      {task.recurring && !locked && !otherWeek && intent !== "move" && intent !== "copy" ? (
+        <div role="group" aria-label="Edit scope">
+          <h3>Which dates</h3>
+          {[
+            ["this", "This occurrence only. The repeating rule stays the same."],
+            ["future", "This and future open assignments for this employee. Completed work stays."],
+            ["series", "The whole series clock. Open assignments move. Completed work and moved dates stay."],
+          ].map(([value, copy]) => (
+            <label key={value} className="scope-choice">
+              <input type="radio" name="edit-scope" checked={editScope === value} onChange={() => setEditScope(value)} />
+              <span>{copy}</span>
+            </label>
+          ))}
         </div>
       ) : null}
       {!locked && !otherWeek && intent === "move" ? (

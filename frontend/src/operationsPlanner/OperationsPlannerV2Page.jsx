@@ -995,6 +995,7 @@ export default function OperationsPlannerV2Page() {
   return (
     <div className={`ops-planner ops-v2 ${full ? "fullscreen" : ""}`}>
       <header className="top">
+        <div className="planner-bar">
         <div className="brand">
           <span className="mark" aria-hidden="true">
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2 6.5 4.5 9 10 3" stroke="white" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
@@ -1009,28 +1010,7 @@ export default function OperationsPlannerV2Page() {
           <button type="button" disabled={snapshot} onClick={() => requestWeek(easternMonday())}>Today</button>
         </div>
         <span className={`status-pill ${statusName}`}>{statusName}{planner.revision ? ` · rev ${planner.revision}` : ""}{planner.published_revision ? ` · published ${planner.published_revision}` : ""}</span>
-        <div className="seg" role="group" aria-label="Day or week">
-          <button type="button" aria-pressed={mode === "day"} onClick={() => {
-            const chosen = entries.find((entry) => shiftKey(entry) === selectedKey);
-            if (chosen) setDay(Number(chosen.day_of_week));
-            setMode("day");
-          }}>Day</button>
-          <button type="button" aria-pressed={mode === "week"} onClick={() => setMode("week")}>Week</button>
-        </div>
-        {mode === "day" ? (
-          <div className="days" role="group" aria-label="Day">
-            {DAY_ORDER.map((value) => {
-              const offset = value === 0 ? 6 : value - 1;
-              const date = Number(String(shiftIso(monday, offset)).slice(8, 10));
-              return (
-                <button key={value} type="button" aria-pressed={day === value} onClick={() => setDay(value)}>
-                  {DAY_NAMES[value].slice(0, 3)} {Number.isFinite(date) ? date : ""}
-                </button>
-              );
-            })}
-          </div>
-        ) : null}
-        {primary ? <button type="button" className="btn primary" onClick={primary.run}>{primary.label}</button> : null}
+        <div className="spacer" />
         <button type="button" className="btn primary" disabled={!draftBundle || saving || snapshot} onClick={() => reviewDraft()}>{saving ? "Saving…" : "Save draft"}</button>
         <details className="menu">
           <summary>Review</summary>
@@ -1058,17 +1038,8 @@ export default function OperationsPlannerV2Page() {
             <button type="button" onClick={() => download(`schedule-${week || "week"}.csv`, scheduleCsv(exportRows), "text/csv")}>CSV</button>
           </div>
         </details>
-        <details className="menu">
-          <summary>More</summary>
-          <div className="menu-panel" onClick={(event) => { if (event.target.closest("button")) event.currentTarget.closest("details")?.removeAttribute("open"); }}>
-            <button type="button" onClick={() => setCopyJob({ kind: "week", target: shiftIso(monday, 7), toDay: day, userId: employees[0]?.user_id, toUser: employees[0]?.user_id })}>Copy this week into a draft</button>
-            <button type="button" onClick={() => setPinOpen(true)}>Schedule access</button>
-            <button type="button" onClick={toggleFull}>{full ? "Exit full screen" : "Full screen"}</button>
-            <label>Week starting <input aria-label="Week starting" type="date" value={monday} disabled={snapshot} onChange={(event) => requestWeek(event.target.value)} /></label>
-            {flags && !flags.manager_pilot ? <button type="button" onClick={() => saveFlags({ manager_pilot: true }).catch((err) => setError(err.response?.data?.error || err.message))}>Enable manager pilot</button> : null}
-          </div>
-        </details>
-        <nav className="tabs" aria-label="Schedule">
+        </div>
+        <nav className="tabs" aria-label="Planner sections">
           {LENSES.map(([id, label]) => (
             <button key={id} type="button" aria-pressed={lens === id} onClick={() => {
               if (id === "coverage" || id === "tasks" || id === "timeline") {
@@ -1079,6 +1050,40 @@ export default function OperationsPlannerV2Page() {
             }}>{label}</button>
           ))}
         </nav>
+        <div className="planner-tools">
+        <div className="seg" role="group" aria-label="Day or week">
+          <button type="button" aria-pressed={mode === "day"} onClick={() => {
+            const chosen = entries.find((entry) => shiftKey(entry) === selectedKey);
+            if (chosen) setDay(Number(chosen.day_of_week));
+            setMode("day");
+          }}>Day</button>
+          <button type="button" aria-pressed={mode === "week"} onClick={() => setMode("week")}>Week</button>
+        </div>
+        {mode === "day" ? (
+          <div className="days" role="group" aria-label="Day">
+            {DAY_ORDER.map((value) => {
+              const offset = value === 0 ? 6 : value - 1;
+              const date = Number(String(shiftIso(monday, offset)).slice(8, 10));
+              return (
+                <button key={value} type="button" aria-pressed={day === value} onClick={() => setDay(value)}>
+                  {DAY_NAMES[value].slice(0, 3)} {Number.isFinite(date) ? date : ""}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+        {primary ? <button type="button" className="btn primary" onClick={primary.run}>{primary.label}</button> : null}
+        <details className="menu">
+          <summary>More</summary>
+          <div className="menu-panel" onClick={(event) => { if (event.target.closest("button")) event.currentTarget.closest("details")?.removeAttribute("open"); }}>
+            <button type="button" onClick={() => setCopyJob({ kind: "week", target: shiftIso(monday, 7), toDay: day, userId: employees[0]?.user_id, toUser: employees[0]?.user_id })}>Copy this week into a draft</button>
+            <button type="button" onClick={() => setPinOpen(true)}>Schedule access</button>
+            <button type="button" onClick={toggleFull}>{full ? "Exit full screen" : "Full screen"}</button>
+            <label>Week starting <input aria-label="Week starting" type="date" value={monday} disabled={snapshot} onChange={(event) => requestWeek(event.target.value)} /></label>
+            {flags && !flags.manager_pilot ? <button type="button" onClick={() => saveFlags({ manager_pilot: true }).catch((err) => setError(err.response?.data?.error || err.message))}>Enable manager pilot</button> : null}
+          </div>
+        </details>
+        </div>
       </header>
       {payload && lens === "schedule" ? (
         <details className="warnings">

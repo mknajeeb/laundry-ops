@@ -5,6 +5,7 @@ from datetime import date
 from backend.facility_machines import codes_missing_from_register
 from backend.task_recurrence import (
     apply_generation,
+    timing_change,
     cancelled_slot_may_return,
     classify_removal_rows,
     exclusion_covers,
@@ -192,6 +193,20 @@ def test_removal_keeps_other_employees_and_completed_work():
     assert 4 in future["untouched_ids"]
     one = classify_removal_rows(rows, user_ids=[34], scope="this", anchor=date(2026, 12, 7), recurrence_key="mop:1")
     assert one["remove_ids"] == [1]
+
+
+def test_series_timing_keeps_weekdays_out_of_the_clock_change():
+    timed = timing_change({"placement": "timed", "start": "09:00", "end": "10:30"})
+    assert timed["time_window"] == {"start": "09:00", "end": "10:30"}
+    assert timed["allocated_minutes"] is None
+    assert timing_change({"placement": "duration", "minutes": 20})["estimated_minutes"] == 20
+    assert timing_change({"placement": "anytime"})["start_time"] is None
+    try:
+        timing_change({"placement": "timed", "start": "10:00", "end": "09:00"})
+    except ValueError as exc:
+        assert "later end" in str(exc)
+    else:
+        raise AssertionError("a backwards clock should be refused")
 
 
 def test_repeated_reports_stay_separate():

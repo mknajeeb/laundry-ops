@@ -68,7 +68,7 @@ export function employeeWeekModel({
       dow,
       name: DAY_NAMES[dow],
       date: weekDate(weekStart, dow),
-      off: shifts.length === 0,
+      off: shifts.length === 0 && dayTasks.length === 0,
       shifts: shifts.map((shift) => ({
         start: clock(shift.start_time),
         end: clock(shift.end_time),

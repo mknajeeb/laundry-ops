@@ -1014,3 +1014,154 @@ def apply_task_removal(cursor, organization_id: int, plan: Mapping[str, Any]) ->
             ("Removed this occurrence", "Removed this occurrence", int(organization_id), key),
         )
     return {"ok": True, "removed": removed}
+
+
+def timing_change(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """Clock fields for one series edit. Weekdays and assignees are not part of this change."""
+    placement = str(raw.get("placement") or "anytime")
+    if placement == "timed":
+        start = str(raw.get("start") or "")[:5]
+        end = str(raw.get("end") or "")[:5]
+        if len(start) != 5 or len(end) != 5 or end <= start:
+            raise ValueError("A timed change needs a start and a later end.")
+        return {
+            "timing_mode": "specific_time",
+            "start_time": start,
+            "end_time": end,
+            "estimated_minutes": None,
+            "time_window": {"start": start, "end": end},
+            "allocated_minutes": None,
+        }
+    if placement == "duration":
+        try:
+            minutes = int(raw.get("minutes") or 0)
+        except (TypeError, ValueError):
+            minutes = 0
+        if not 1 <= minutes <= 12 * 60:
+            raise ValueError("Duration needs allocated minutes.")
+        return {
+            "timing_mode": "anytime",
+            "start_time": None,
+            "end_time": None,
+            "estimated_minutes": minutes,
+            "time_window": None,
+            "allocated_minutes": minutes,
+        }
+    return {
+        "timing_mode": "anytime",
+        "start_time": None,
+        "end_time": None,
+        "estimated_minutes": None,
+        "time_window": None,
+        "allocated_minutes": None,
+    }
+
+
+def _load_task_rows(cursor, organization_id: int, code: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    cursor.execute(
+        """
+        SELECT id, user_id, week_start, day_of_week, role, remarks
+        FROM planned_weekly_schedule_responsibilities
+        WHERE organization_id=%s AND role=%s
+        """,
+        (int(organization_id), code),
+    )
+    from backend.operations_planner_v2_store import _activity_status
+
+    loaded = []
+    for row in cursor.fetchall() or []:
+        if not isinstance(row, dict):
+            continue
+        item = dict(row)
+        item["calendar"] = _calendar_from_storage(item.get("week_start"), item.get("day_of_week"))
+        item["activity_status"] = _activity_status(cursor, int(organization_id), int(item["id"]))
+        loaded.append(item)
+    cursor.execute(
+        "SELECT recurrence_json FROM weekly_schedule_roles WHERE organization_id=%s AND code=%s",
+        (int(organization_id), code),
+    )
+    found = cursor.fetchone() or {}
+    current = found.get("recurrence_json") if isinstance(found, dict) else None
+    stored = current if isinstance(current, dict) else json.loads(current or "{}")
+    return loaded, normalize_recurrence(stored)
+
+
+def plan_task_timing(cursor, organization_id: int, body: Mapping[str, Any]) -> dict[str, Any]:
+    """Describe a timing change. This does not write."""
+    scope = str(body.get("scope") or "")
+    code = str(body.get("task_code") or "").strip()
+    if scope not in ("future", "series") or not code:
+        return {"ok": False, "error": "Choose future occurrences or the whole series."}
+    try:
+        timing = timing_change(body)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    user_ids = []
+    for item in body.get("user_ids") or []:
+        try:
+            uid = int(item)
+        except (TypeError, ValueError):
+            continue
+        if uid > 0 and uid not in user_ids:
+            user_ids.append(uid)
+    if not user_ids:
+        return {"ok": False, "error": "Choose the employee this change applies to."}
+    try:
+        anchor = date.fromisoformat(str(body.get("calendar_date") or "")[:10])
+    except ValueError:
+        return {"ok": False, "error": "This change needs the assignment date."}
+    loaded, rule = _load_task_rows(cursor, int(organization_id), code)
+    assignees = [int(item) for item in rule.get("assignee_user_ids") or []]
+    targets = assignees if scope == "series" and assignees else user_ids
+    choice = classify_removal_rows(loaded, user_ids=targets, scope=scope, anchor=anchor)
+    others = [uid for uid in assignees if uid not in set(user_ids)]
+    definition_changes = scope == "series" or not others
+    return {
+        "ok": True,
+        "scope": scope,
+        "task_code": code,
+        "user_ids": user_ids,
+        "target_user_ids": targets,
+        "anchor": anchor.isoformat(),
+        "change_ids": choice["remove_ids"],
+        "protected_ids": choice["protected_ids"],
+        "change_count": len(choice["remove_ids"]),
+        "protected_count": len(choice["protected_ids"]),
+        "other_assignees": others,
+        "definition_changes": definition_changes,
+        "timing": timing,
+        "exceptions_preserved": True,
+    }
+
+
+def apply_task_timing(cursor, organization_id: int, plan: Mapping[str, Any]) -> dict[str, Any]:
+    """Update the series clock and open rows. Completed rows and moved dates stay."""
+    if not plan.get("ok"):
+        raise ValueError(plan.get("error") or "This timing change cannot be saved.")
+    code = str(plan.get("task_code") or "")
+    timing = plan.get("timing") or {}
+    _, rule = _load_task_rows(cursor, int(organization_id), code)
+    if plan.get("definition_changes"):
+        rule["time_window"] = timing.get("time_window")
+        rule["allocated_minutes"] = timing.get("allocated_minutes")
+        rule["mode"] = "recurring"
+        save_task_recurrence(cursor, int(organization_id), code, rule)
+    changed = []
+    for row_id in plan.get("change_ids") or []:
+        cursor.execute(
+            """
+            UPDATE planned_weekly_schedule_responsibilities
+               SET timing_mode=%s, start_time=%s, end_time=%s, estimated_minutes=%s
+             WHERE organization_id=%s AND id=%s
+            """,
+            (
+                timing.get("timing_mode") or "anytime",
+                timing.get("start_time"),
+                timing.get("end_time"),
+                timing.get("estimated_minutes"),
+                int(organization_id),
+                int(row_id),
+            ),
+        )
+        changed.append(int(row_id))
+    return {"ok": True, "changed": changed, "definition_changes": bool(plan.get("definition_changes"))}
