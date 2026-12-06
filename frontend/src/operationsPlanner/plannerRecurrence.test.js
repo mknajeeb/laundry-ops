@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { datesForRule, describeRecurrence, recurrencePayload } from "./plannerRecurrence";
+import { visibleTaskTitle } from "./plannerTaskStatus";
 import { employeeWeekModel, employeeWeekPdf, employeeWeekSvg } from "./plannerScheduleDocument";
 
 describe("recurrence preview matches generation", () => {
@@ -79,5 +80,21 @@ describe("employee schedule", () => {
     expect(svg).not.toContain("$");
     expect(pdf.startsWith("%PDF-1.4")).toBe(true);
     expect(pdf).toContain("Angelica");
+  });
+
+  it("uses the written description when a custom task has no catalog name", () => {
+    const task = { role: "custom_walk_once", remarks: "Supply check", task_name: "", day_of_week: 3 };
+    expect(visibleTaskTitle(task, "custom_walk_once")).toBe("Supply check");
+    expect(visibleTaskTitle({ role: "custom_walk_lobby", task_name: "Lobby reset", remarks: "recurring:custom_walk_lobby:slot" }, "Lobby reset")).toBe("Lobby reset");
+    const model = employeeWeekModel({
+      employeeName: "Amina Cole",
+      orgName: "Washpro Test",
+      weekStart: "2026-12-07",
+      status: "published",
+      tasks: [task],
+    });
+    expect(model.days.find((day) => day.tasks.length).tasks[0].name).toBe("Supply check");
+    expect(employeeWeekSvg(model)).not.toContain("custom_walk_once");
+    expect(employeeWeekSvg(model)).not.toContain("Custom Walk Once");
   });
 });

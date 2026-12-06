@@ -5,7 +5,7 @@ import { DAY_ORDER } from "./plannerModel";
 import { businessTodayYmd } from "../utils/businessTime";
 import { taskScheduleText, plannerDateLabel, taskTimingText } from "./plannerClipboard";
 import { formatWeekdayDate, recurrencePayload, recurrencePreview, weekDate } from "./plannerRecurrence";
-import { hiddenTask, sharedTask, taskIsOverdue, taskStatusLabel } from "./plannerTaskStatus";
+import { hiddenTask, sharedTask, taskIsOverdue, taskStatusLabel, visibleTaskTitle } from "./plannerTaskStatus";
 import {
   buildAssignmentDrafts,
   copyIndividual,
@@ -130,13 +130,7 @@ function outsideShift(task, entries) {
 }
 
 function taskTitle(task) {
-  const named = String(task?.task_name || "").trim();
-  if (named && named !== task?.role) return named;
-  const labeled = scheduleRoleLabel(task?.role);
-  if (labeled && labeled !== task?.role) return labeled;
-  const words = String(task?.role || "").replace(/^agroup_/, "").replace(/[_-]+/g, " ").trim();
-  if (!words) return "Task";
-  return words.replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
+  return visibleTaskTitle(task, scheduleRoleLabel(task?.role));
 }
 
 function categoryName(code) {
@@ -661,7 +655,7 @@ function TaskFacts({ task, tasks, employees, entries, weekStart, className, styl
       {shared ? <p>Participants · {people.map((item) => `${personName(employees, item.user_id)} (${taskStatusLabel(item)})`).join(", ")}</p> : null}
       {task.category_code ? <p>Category · {categoryName(task.category_code) || task.category_code}</p> : null}
       {task.recurring ? <p>Repeats on this series.</p> : null}
-      {visibleAssignmentNote(task.remarks) ? <p>Note · {visibleAssignmentNote(task.remarks)}</p> : null}
+      {visibleAssignmentNote(task.remarks) && visibleAssignmentNote(task.remarks) !== taskTitle(task) ? <p>Note · {visibleAssignmentNote(task.remarks)}</p> : null}
       {steps.length ? <p>Checklist · {steps.map((item) => item.task_name || item.task_code).filter(Boolean).join(", ")}</p> : null}
       {!shifts.length && task.timing_mode === "specific_time" ? <p>This timed task is outside a scheduled shift.</p> : null}
       {protectionReason(task) ? <p>{protectionReason(task)}</p> : null}

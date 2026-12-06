@@ -2,6 +2,7 @@
 
 import { scheduleRoleLabel } from "../components/weeklySchedule/weeklyScheduleRoles";
 import { DAY_NAMES, DAY_ORDER, shiftHours } from "./plannerModel";
+import { visibleTaskTitle } from "./plannerTaskStatus";
 import { addIsoDays, formatLongDate, weekDate } from "./plannerRecurrence";
 
 function escapeXml(value) {
@@ -29,13 +30,7 @@ function clock(value) {
 }
 
 function taskName(task) {
-  const named = String(task.task_name || "").trim();
-  if (named) return named;
-  const remarks = String(task.remarks || "").trim();
-  if (remarks && !remarks.startsWith("recurring:")) return remarks;
-  const label = scheduleRoleLabel(task.role);
-  if (label && !String(label).startsWith("custom_") && !String(label).startsWith("recurring:")) return label;
-  return "Task";
+  return visibleTaskTitle(task, scheduleRoleLabel(task?.role));
 }
 
 function statusCaption(status) {

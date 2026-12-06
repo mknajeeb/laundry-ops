@@ -42,6 +42,7 @@ import {
   visualPieces,
 } from "./plannerGeometry";
 import { scheduleRoleCatalog, scheduleRoleLabel, scheduleRoleMark } from "../components/weeklySchedule/weeklyScheduleRoles";
+import { visibleTaskTitle } from "./plannerTaskStatus";
 import { CoverageBoard } from "./PlannerBoards";
 import TaskBoard from "./TaskBoard";
 import BreakBoard from "./BreakBoard";
@@ -56,6 +57,10 @@ function personName(employees, userId) {
 function initials(name) {
   const parts = String(name || "").trim().split(/\s+/);
   return ((parts[0]?.[0] || "") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase();
+}
+
+function taskLabel(task) {
+  return visibleTaskTitle(task, scheduleRoleLabel(task?.role));
 }
 
 function nice(role) {
@@ -648,12 +653,12 @@ function Drawer({ entry, employees, tasks, dayLabel, dirty, saving, canUndo, can
               const edit = (patch) => onTasks?.((tasks || []).map((item) => (item === task || (task.id && item.id === task.id) ? { ...item, ...patch, changed: !item.draft } : item)));
               return (
                 <li key={task.id || task.role} className="role-row task-row">
-                  <b className="task-name" title={nice(task.role)}>{nice(task.role)}</b>
+                  <b className="task-name" title={taskLabel(task)}>{taskLabel(task)}</b>
                   <label><input type="checkbox" checked={anytime} disabled={locked} onChange={(event) => edit(event.target.checked ? { timing_mode: "anytime", start_time: null, end_time: null } : { timing_mode: "specific_time" })} /> Anytime</label>
                   {anytime ? null : (
                     <>
-                      <input aria-label={`${nice(task.role)} planned start`} type="time" step="900" disabled={locked} value={hm(task.start_time)} onChange={(event) => edit({ timing_mode: "specific_time", start_time: event.target.value })} />
-                      <input aria-label={`${nice(task.role)} planned end`} type="time" step="900" disabled={locked} value={hm(task.end_time)} onChange={(event) => edit({ timing_mode: "specific_time", end_time: event.target.value })} />
+                      <input aria-label={`${taskLabel(task)} planned start`} type="time" step="900" disabled={locked} value={hm(task.start_time)} onChange={(event) => edit({ timing_mode: "specific_time", start_time: event.target.value })} />
+                      <input aria-label={`${taskLabel(task)} planned end`} type="time" step="900" disabled={locked} value={hm(task.end_time)} onChange={(event) => edit({ timing_mode: "specific_time", end_time: event.target.value })} />
                     </>
                   )}
                   {locked || sharedActivity(task) ? null : <button type="button" className="btn" onClick={() => onCopyTask?.(task)}>Copy</button>}
@@ -1070,9 +1075,9 @@ export default function PlannerWorkspace({
                       draggable
                       tabIndex={0}
                       role="button"
-                      aria-label={`${nice(task.role)} at ${hm(task.start_time)}. Arrow keys move the start by 15 minutes.`}
+                      aria-label={`${taskLabel(task)} at ${hm(task.start_time)}. Arrow keys move the start by 15 minutes.`}
                       style={{ left: `${leftOf(start, axis)}%`, width: `${widthOf(start, end, axis)}%`, top: 4, height: 16 }}
-                      title={`${nice(task.role)} ${hm(task.start_time)}`}
+                      title={`${taskLabel(task)} ${hm(task.start_time)}`}
                       onDragStart={(event) => {
                         event.stopPropagation();
                         event.dataTransfer.setData("text/plain", `task|${task.id}`);
@@ -1277,7 +1282,7 @@ export default function PlannerWorkspace({
                                 ) : null}
                                 {showTasks ? dayTasks.map((task) => {
                                   const scheduled = task.timing_mode === "specific_time" && task.start_time;
-                                  const taskName = nice(task.role);
+                                  const taskName = taskLabel(task);
                                   return (
                                     <span key={task.id || task.role} className={`card-line is-task${scheduled ? "" : " is-unsplit"}`}>
                                       <i />
@@ -1308,7 +1313,7 @@ export default function PlannerWorkspace({
                               {dayTasks.map((task) => (
                                 <span key={task.id || task.role} className="card-line is-task">
                                   <i />
-                                  <span className="card-name">{nice(task.role)}</span>
+                                  <span className="card-name">{taskLabel(task)}</span>
                                   <span className="card-time">{task.timing_mode === "specific_time" && task.start_time ? hm(task.start_time) : "Anytime"}</span>
                                 </span>
                               ))}
@@ -1463,7 +1468,7 @@ export default function PlannerWorkspace({
             setTaskCopy(null);
           }}>
             <h2>Copy task</h2>
-            <p>{nice(taskCopy.role)} stays {taskCopy.timing_mode === "specific_time" && taskCopy.start_time ? "at its planned time" : "Anytime"}. This copies an individual assignment only.</p>
+            <p>{taskLabel(taskCopy)} stays {taskCopy.timing_mode === "specific_time" && taskCopy.start_time ? "at its planned time" : "Anytime"}. This copies an individual assignment only.</p>
             <div className="pick-row" role="group" aria-label="Employees for the task copy">
               {employees.map((employee) => (
                 <label key={employee.user_id}>
@@ -1638,7 +1643,7 @@ export default function PlannerWorkspace({
             {visibleBreaks(tip.entry).map((slot, index) => (
               <li key={`break-${index}`}>{slot.start_time ? `Timed break ${hm(slot.start_time)}–${hm(slot.end_time)}` : `Untimed break ${slot.minutes}m`}</li>
             ))}
-            {(tip.tasks || []).map((task) => <li key={task.id || task.role}>{nice(task.role)}{task.assignment_group_id ? " · shared activity" : ""}</li>)}
+            {(tip.tasks || []).map((task) => <li key={task.id || task.role}>{taskLabel(task)}{task.assignment_group_id ? " · shared activity" : ""}</li>)}
           </ul>
           {tip.entry.start_time ? (
             <span>

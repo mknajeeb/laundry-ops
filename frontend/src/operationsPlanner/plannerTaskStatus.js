@@ -40,6 +40,21 @@ export function taskStatusLabel(task) {
   return LABELS[taskStatusCode(task)] || "Assigned";
 }
 
+/** Catalog name, otherwise the written description. Codes and series keys stay hidden. */
+export function visibleTaskTitle(task, catalogLabel = "") {
+  const role = String(task?.role || "").trim();
+  for (const candidate of [task?.task_name, catalogLabel]) {
+    const text = String(candidate || "").trim();
+    if (!text || text === role || text.startsWith("recurring:") || text.startsWith("custom_")) continue;
+    return text;
+  }
+  const remarks = String(task?.remarks || "").trim();
+  if (remarks && !remarks.startsWith("recurring:")) return remarks;
+  if (!role || role.startsWith("custom_") || role.startsWith("recurring:")) return "Task";
+  const words = role.replace(/^agroup_/, "").replace(/[_-]+/g, " ").trim();
+  return words.replace(/\b[a-z]/g, (letter) => letter.toUpperCase()) || "Task";
+}
+
 export function lockedTask(task) {
   return LOCKED.has(taskStatusCode(task));
 }
