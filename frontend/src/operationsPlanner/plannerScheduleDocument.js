@@ -28,6 +28,20 @@ function clock(value) {
   return minute === "00" ? `${display} ${suffix}` : `${display}:${minute} ${suffix}`;
 }
 
+function taskName(task) {
+  const named = String(task.task_name || "").trim();
+  if (named) return named;
+  const remarks = String(task.remarks || "").trim();
+  if (remarks && !remarks.startsWith("recurring:")) return remarks;
+  const label = scheduleRoleLabel(task.role);
+  if (label && !String(label).startsWith("custom_") && !String(label).startsWith("recurring:")) return label;
+  return "Task";
+}
+
+function statusCaption(status) {
+  return status === "Unpublished changes" ? status : `${status} schedule`;
+}
+
 function roleText(entry) {
   const assigned = (entry.role_assignments || []).map((item) => item.role || item).filter(Boolean);
   const roles = assigned.length ? assigned : String(entry.role || "").split(",");
@@ -76,7 +90,7 @@ export function employeeWeekModel({
         breaks: includeBreaks ? breakText(shift) : "",
       })),
       tasks: dayTasks.map((task) => ({
-        name: task.task_name || scheduleRoleLabel(task.role) || task.role || "Task",
+        name: taskName(task),
         when: task.timing_mode === "specific_time" && task.start_time
           ? `${clock(task.start_time)}–${clock(task.end_time)}`
           : (Number(task.estimated_minutes) > 0 ? `${task.estimated_minutes} min` : "Anytime"),
@@ -92,7 +106,7 @@ export function employeeWeekModel({
     weekStart,
     weekEnd,
     weekLabel: weekStart ? `${formatLongDate(weekStart)} – ${formatLongDate(weekEnd)}` : "",
-    status: status === "published" ? "Published" : (status === "approved" ? "Approved" : "Draft"),
+    status: status === "published" ? "Published" : (status === "approved" ? "Approved" : (status === "unpublished" ? "Unpublished changes" : "Draft")),
     days,
     gross: days.reduce((sum, day) => sum + day.gross, 0),
     net: days.reduce((sum, day) => sum + day.net, 0),
@@ -146,7 +160,7 @@ export function employeeWeekSvg(model) {
   <text x="36" y="40" font-family="Georgia, serif" font-size="26" fill="#ffffff">${escapeXml(model.orgName || "Schedule")}</text>
   <text x="36" y="68" font-family="Georgia, serif" font-size="16" fill="#d5dde6">${escapeXml(model.employeeName)}</text>
   <text x="1164" y="40" text-anchor="end" font-family="Georgia, serif" font-size="14" fill="#ffffff">${escapeXml(model.weekLabel)}</text>
-  <text x="1164" y="64" text-anchor="end" font-family="Georgia, serif" font-size="13" fill="#d5dde6">${escapeXml(model.status)} schedule</text>
+  <text x="1164" y="64" text-anchor="end" font-family="Georgia, serif" font-size="13" fill="#d5dde6">${escapeXml(statusCaption(model.status))}</text>
   ${columns}
   <text x="36" y="802" font-family="Georgia, serif" font-size="14" fill="#122033">Week ${escapeXml(hoursText(model.net))} net hours · ${escapeXml(hoursText(model.gross))} gross hours</text>
 </svg>`;
@@ -196,7 +210,7 @@ export function employeeWeekHtml(model) {
     </style></head><body>
     <header class="banner">
       <div><h1>${escapeXml(model.orgName || "Schedule")}</h1><p>${escapeXml(model.employeeName)}</p></div>
-      <div class="meta"><p>${escapeXml(model.weekLabel)}</p><p>${escapeXml(model.status)} schedule</p></div>
+      <div class="meta"><p>${escapeXml(model.weekLabel)}</p><p>${escapeXml(statusCaption(model.status))}</p></div>
     </header>
     <section class="grid">${dayCards(model)}</section>
     <p class="totals">Week ${escapeXml(hoursText(model.net))} net hours · ${escapeXml(hoursText(model.gross))} gross hours</p>

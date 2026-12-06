@@ -18,6 +18,17 @@ import {
 } from "./plannerTaskActions";
 import CopyScheduleDialog from "./CopyScheduleDialog";
 
+function visibleAssignmentNote(remarks) {
+  const text = String(remarks || "");
+  return text.startsWith("recurring:") ? "" : text;
+}
+
+function recurringRemarks(original, edited) {
+  const stored = String(original || "");
+  if (stored.startsWith("recurring:")) return stored;
+  return edited;
+}
+
 function clearFooterOverlap(scroller) {
   const footer = scroller.parentElement?.querySelector("footer");
   if (!footer) return;
@@ -649,7 +660,8 @@ function TaskFacts({ task, tasks, employees, entries, weekStart, className, styl
       <p>{shared ? "Shared" : "Individual"} · {taskStatusLabel(task)}</p>
       {shared ? <p>Participants · {people.map((item) => `${personName(employees, item.user_id)} (${taskStatusLabel(item)})`).join(", ")}</p> : null}
       {task.category_code ? <p>Category · {categoryName(task.category_code) || task.category_code}</p> : null}
-      {task.remarks ? <p>Note · {task.remarks}</p> : null}
+      {task.recurring ? <p>Repeats on this series.</p> : null}
+      {visibleAssignmentNote(task.remarks) ? <p>Note · {visibleAssignmentNote(task.remarks)}</p> : null}
       {steps.length ? <p>Checklist · {steps.map((item) => item.task_name || item.task_code).filter(Boolean).join(", ")}</p> : null}
       {!shifts.length && task.timing_mode === "specific_time" ? <p>This timed task is outside a scheduled shift.</p> : null}
       {protectionReason(task) ? <p>{protectionReason(task)}</p> : null}
@@ -781,7 +793,7 @@ function TaskDetail({ task, intent, tasks, roster, employees, entries, weekStart
   const [start, setStart] = useState(String(task.start_time || "").slice(0, 5));
   const [end, setEnd] = useState(String(task.end_time || "").slice(0, 5));
   const [minutes, setMinutes] = useState(task.estimated_minutes || "");
-  const [remarks, setRemarks] = useState(task.remarks || "");
+  const [remarks, setRemarks] = useState(visibleAssignmentNote(task.remarks));
   const [copyPeople, setCopyPeople] = useState([]);
   const [copyDays, setCopyDays] = useState([]);
   const [moveUser, setMoveUser] = useState(String(task.user_id));
@@ -826,7 +838,7 @@ function TaskDetail({ task, intent, tasks, roster, employees, entries, weekStart
           start_time: timing === "specific_time" ? start : null,
           end_time: timing === "specific_time" ? end : null,
           estimated_minutes: placement === "duration" ? (Number(minutes) || null) : null,
-          remarks,
+          remarks: recurringRemarks(task.remarks, remarks),
           changed: !item.draft,
         }
         : item
@@ -872,7 +884,9 @@ function TaskDetail({ task, intent, tasks, roster, employees, entries, weekStart
           ) : (
             <p className="quiet">Anytime work has no allocated minutes and does not reduce productive hours.</p>
           )}
-          <label>Note <textarea aria-label="Assignment note" rows={3} value={remarks} onChange={(event) => setRemarks(event.target.value)} /></label>
+          {String(task.remarks || "").startsWith("recurring:") ? <p className="quiet">Repeats on this series.</p> : (
+            <label>Note <textarea aria-label="Assignment note" rows={3} value={remarks} onChange={(event) => setRemarks(event.target.value)} /></label>
+          )}
           {shiftNote ? <p className="note" role="alert">{shiftNote}</p> : null}
         </div>
       ) : null}

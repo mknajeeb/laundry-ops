@@ -25,6 +25,7 @@ from backend.operations_planner_v2 import (
     span_minutes,
     publish_weeks,
     role_visible_to_rinse,
+    unpublished_schedule_changes,
     shift_hours,
     target_weeks,
     verify_step_up_factors,
@@ -418,6 +419,38 @@ def test_timed_break_reduces_available_coverage_not_scheduled_staff():
     assert hours["net"] == 7.5
 
 
+def test_published_week_keeps_its_snapshot_until_the_new_revision_is_published():
+    snapshot = {
+        "entries": [],
+        "daily_responsibilities": [
+            {"user_id": 7, "day_of_week": 1, "role": "fold", "start_time": "09:00", "end_time": "09:20"},
+        ],
+    }
+    live = {
+        "entries": [],
+        "daily_responsibilities": [
+            {"user_id": 7, "day_of_week": 1, "role": "fold", "start_time": "09:00", "end_time": "09:20"},
+            {"user_id": 7, "day_of_week": 3, "role": "fold", "start_time": "09:00", "end_time": "09:20"},
+        ],
+    }
+    assert unpublished_schedule_changes(snapshot, live) is True
+    assert unpublished_schedule_changes(snapshot, snapshot) is False
+    state = empty_state()
+    state["weeks"][ANCHOR.isoformat()] = {
+        "status": "published",
+        "revision": 2,
+        "published_revision": 1,
+        "published_snapshot": snapshot,
+    }
+    approved = approve_weeks(state, [ANCHOR])
+    week = approved["state"]["weeks"][ANCHOR.isoformat()]
+    assert approved["ok"] is True
+    assert week["status"] == "approved"
+    assert week["revision"] == 2
+    assert week["published_snapshot"]["daily_responsibilities"] == snapshot["daily_responsibilities"]
+    assert employee_visible_snapshot(approved["state"], ANCHOR)["daily_responsibilities"] == snapshot["daily_responsibilities"]
+
+
 def test_untimed_break_stays_available():
     shift = _shift(break_slots=[{"start_time": "12:00", "end_time": "12:30", "timed": False}])
     noon = hour_coverage([(8, shift)], hour=12)
@@ -521,6 +554,7 @@ def test_employee_schedule_view_drops_coworkers():
         {"custom_pin_lobby": "Lobby reset"},
     )
     assert named["responsibilities"][0]["task_name"] == "Lobby reset"
+    assert named["responsibilities"][0]["remarks"] == ""
     assert named["responsibilities"][1]["task_name"] == "One-time supply check"
     assert view["responsibilities"][0]["user_ids"] == [7]
     assert view["responsibilities"][0]["members"] == [{"user_id": 7}]

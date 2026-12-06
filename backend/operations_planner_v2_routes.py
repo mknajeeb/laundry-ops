@@ -6,6 +6,7 @@ Employee routes trust only a PIN hub token, then filter to that employee.
 
 from __future__ import annotations
 
+import json
 from datetime import date, timedelta
 
 from flask import Response, current_app, jsonify, request
@@ -27,6 +28,7 @@ from backend.operations_planner_v2 import (
     publish_weeks,
     recurring_cells,
     shift_set_confirmation,
+    unpublished_schedule_changes,
     role_visible_to_rinse,
     verify_personal_paystub_code,
     verify_step_up_factors,
@@ -288,6 +290,25 @@ def register_operations_planner_v2_routes(
             payload = build_week_payload(
                 conn, cursor, org, week_start=monday, user_roles=me.get("roles"), display_week=True
             )
+            created_slots = int(payload.pop("_materialized_slots", 0) or 0)
+            if created_slots:
+                try:
+                    from backend.operations_planner_v2_store import AUDIT
+
+                    cursor.execute(
+                        f"INSERT INTO {AUDIT} (organization_id, actor_id, detail_json) VALUES (%s,%s,%s)",
+                        (
+                            org,
+                            _actor_id(me),
+                            json.dumps({
+                                "action": "materialize_week",
+                                "week": monday.isoformat(),
+                                "slots": created_slots,
+                            }),
+                        ),
+                    )
+                except Exception:
+                    pass
             conn.commit()
             state = load_state(cursor, org)
             status = state["weeks"].get(monday.isoformat()) or {
@@ -314,6 +335,7 @@ def register_operations_planner_v2_routes(
                 "status": status.get("status") or "draft",
                 "revision": status.get("revision") or 1,
                 "published_revision": status.get("published_revision"),
+                "unpublished_changes": unpublished_schedule_changes(status.get("published_snapshot"), payload),
                 "schedule_token": schedule_fingerprint(cursor, org, monday),
                 "recurring_cells": recurring_cells(state, monday),
                 "flags": flags,

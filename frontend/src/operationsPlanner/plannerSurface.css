@@ -75,6 +75,8 @@
 }
 .ops-v2 .status-pill.approved { background: #e7f6ee; color: #067647; }
 .ops-v2 .status-pill.published { background: var(--accent-soft); color: var(--accent); }
+.ops-v2 .status-pill.unpublished { background: #fff6e8; color: #9a6700; text-transform: none; }
+.ops-v2 .ops-warn .btn { margin-left: 12px; }
 .ops-v2 .seg { display: flex; padding: 2px; background: var(--bg); border-radius: 8px; border: 1px solid var(--line); }
 .ops-v2 .seg button, .ops-v2 .days button, .ops-v2 .tabs button { color: var(--muted); min-height: 36px; }
 .ops-v2 .seg button { padding: 0 12px; font-weight: 550; }

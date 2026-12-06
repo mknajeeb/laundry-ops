@@ -2573,10 +2573,11 @@ def build_week_payload(
         # A task save briefly stored rows on the display Monday. Those rows are
         # the same calendar day; the week reader has to see them.
         responsibility_weeks = (*storage_weeks, display_monday)
+    created_slots = 0
     try:
         from backend.task_recurrence import materialize_schedule_weeks
 
-        materialize_schedule_weeks(cursor, organization_id, display_monday or week_start)
+        created_slots += int(materialize_schedule_weeks(cursor, organization_id, display_monday or week_start) or 0)
     except Exception:
         pass
     loaded_responsibilities: list[dict[str, Any]] = []
@@ -2617,7 +2618,7 @@ def build_week_payload(
     try:
         from backend.task_recurrence import list_occurrences, materialize_schedule_weeks, schedule_occurrence_rows
 
-        materialize_schedule_weeks(cursor, organization_id, shown_week)
+        created_slots += int(materialize_schedule_weeks(cursor, organization_id, shown_week) or 0)
         occurrence_rows = []
         for storage in storage_weeks:
             occurrence_rows.extend(list_occurrences(cursor, organization_id, storage))
@@ -2674,10 +2675,14 @@ def build_week_payload(
         "display": view,
         "entity_scope": entity_scope_payload(organization_id, org_slug, user_roles),
         "schedule_template": template_payload,
+        "_materialized_slots": created_slots,
     }
     if view.get("lock_employer_tab"):
-        return apply_rinse_viewer_scope(
+        scoped = apply_rinse_viewer_scope(
             payload,
             hidden_roles=view.get("hidden_schedule_roles") or [],
         )
+        if isinstance(scoped, dict):
+            scoped["_materialized_slots"] = created_slots
+        return scoped
     return payload

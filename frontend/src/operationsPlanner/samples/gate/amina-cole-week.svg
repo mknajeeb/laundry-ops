@@ -11,21 +11,21 @@
       <rect x="36" y="118" width="152" height="660" rx="12" fill="#ffffff" stroke="#d0d5dd"/>
       <text x="112" y="146" text-anchor="middle" font-size="14" font-weight="700" fill="#122033">Monday</text>
       <text x="112" y="164" text-anchor="middle" font-size="12" fill="#667085">12/07</text>
-      <g clip-path="url(#day-clip-0)"><text x="46" y="196" font-size="14" font-weight="700" fill="#122033">8 AM – 4 PM</text><text x="46" y="218" font-size="13" fill="#175cd3">Wash, Fold</text><text x="46" y="238" font-size="12" fill="#b54708">Break 12 PM–12:30 PM</text><text x="46" y="266" font-size="12" fill="#344054">Lobby reset</text><text x="46" y="282" font-size="11" fill="#667085">9 AM–9:20 AM</text><text x="46" y="302" font-size="12" fill="#344054">Floor Cleaning</text><text x="46" y="318" font-size="11" fill="#667085">25 min</text></g>
+      <g clip-path="url(#day-clip-0)"><text x="46" y="196" font-size="14" font-weight="700" fill="#122033">8 AM – 4 PM</text><text x="46" y="218" font-size="13" fill="#175cd3">Wash, Fold</text><text x="46" y="238" font-size="12" fill="#b54708">Break 12 PM–12:30 PM</text><text x="46" y="266" font-size="12" fill="#344054">Lobby reset</text><text x="46" y="282" font-size="11" fill="#667085">9 AM–9:20 AM</text></g>
       <text x="46" y="760" font-size="12" fill="#344054">7.5 net / 8 gross</text>
     </g><g>
       <clipPath id="day-clip-1"><rect x="206" y="172" width="140" height="560"/></clipPath>
-      <rect x="200" y="118" width="152" height="660" rx="12" fill="#ffffff" stroke="#d0d5dd"/>
+      <rect x="200" y="118" width="152" height="660" rx="12" fill="#f8fafc" stroke="#d0d5dd"/>
       <text x="276" y="146" text-anchor="middle" font-size="14" font-weight="700" fill="#122033">Tuesday</text>
       <text x="276" y="164" text-anchor="middle" font-size="12" fill="#667085">12/08</text>
-      <g clip-path="url(#day-clip-1)"><text x="210" y="196" font-size="12" fill="#344054">Floor Cleaning</text><text x="210" y="212" font-size="11" fill="#667085">45 min</text></g>
+      <g clip-path="url(#day-clip-1)"><text x="274" y="196" text-anchor="middle" font-size="15" fill="#667085">Day off</text></g>
       <text x="210" y="760" font-size="12" fill="#344054">0 net / 0 gross</text>
     </g><g>
       <clipPath id="day-clip-2"><rect x="370" y="172" width="140" height="560"/></clipPath>
       <rect x="364" y="118" width="152" height="660" rx="12" fill="#ffffff" stroke="#d0d5dd"/>
       <text x="440" y="146" text-anchor="middle" font-size="14" font-weight="700" fill="#122033">Wednesday</text>
       <text x="440" y="164" text-anchor="middle" font-size="12" fill="#667085">12/09</text>
-      <g clip-path="url(#day-clip-2)"><text x="374" y="196" font-size="12" fill="#344054">One-time supply check</text><text x="374" y="212" font-size="11" fill="#667085">3 PM–3:30 PM</text></g>
+      <g clip-path="url(#day-clip-2)"><text x="374" y="196" font-size="12" fill="#344054">Lobby reset</text><text x="374" y="212" font-size="11" fill="#667085">9 AM–9:20 AM</text><text x="374" y="232" font-size="12" fill="#344054">Supply check</text><text x="374" y="248" font-size="11" fill="#667085">3 PM–3:30 PM</text></g>
       <text x="374" y="760" font-size="12" fill="#344054">0 net / 0 gross</text>
     </g><g>
       <clipPath id="day-clip-3"><rect x="534" y="172" width="140" height="560"/></clipPath>

@@ -1116,7 +1116,54 @@ def attach_task_names(schedule: Mapping[str, Any] | None, names: Mapping[str, st
             label = remarks
         if label:
             task["task_name"] = label
+        if str(task.get("remarks") or "").startswith("recurring:"):
+            task["remarks"] = ""
     return schedule
+
+
+def _schedule_clock(value: Any) -> str:
+    return str(value or "")[:5]
+
+
+def _task_signature(row: Mapping[str, Any]) -> tuple[Any, ...]:
+    return (
+        int(row.get("user_id") or 0),
+        int(row.get("day_of_week") if row.get("day_of_week") is not None else -1),
+        str(row.get("role") or ""),
+        _schedule_clock(row.get("start_time")),
+        _schedule_clock(row.get("end_time")),
+    )
+
+
+def _shift_signature(row: Mapping[str, Any]) -> tuple[Any, ...]:
+    breaks = tuple(sorted(
+        (_schedule_clock(slot.get("start_time")), _schedule_clock(slot.get("end_time")))
+        for slot in (row.get("break_slots") or [])
+        if isinstance(slot, Mapping)
+    ))
+    return (
+        int(row.get("user_id") or 0),
+        int(row.get("day_of_week") if row.get("day_of_week") is not None else -1),
+        _schedule_clock(row.get("start_time")),
+        _schedule_clock(row.get("end_time")),
+        str(row.get("role") or ""),
+        breaks,
+    )
+
+
+def unpublished_schedule_changes(snapshot: Mapping[str, Any] | None, payload: Mapping[str, Any] | None) -> bool:
+    """True when the working week is not the snapshot employees already have."""
+    if not isinstance(snapshot, Mapping) or not isinstance(payload, Mapping):
+        return False
+    snap_tasks = snapshot.get("daily_responsibilities") or snapshot.get("responsibilities") or []
+    live_tasks = payload.get("daily_responsibilities") or payload.get("responsibilities") or []
+    task_differs = {_task_signature(row) for row in snap_tasks if isinstance(row, Mapping)} != {
+        _task_signature(row) for row in live_tasks if isinstance(row, Mapping)
+    }
+    shift_differs = {_shift_signature(row) for row in (snapshot.get("entries") or []) if isinstance(row, Mapping)} != {
+        _shift_signature(row) for row in (payload.get("entries") or []) if isinstance(row, Mapping)
+    }
+    return task_differs or shift_differs
 
 
 def employee_visible_snapshot(state: Mapping[str, Any], monday: date) -> dict[str, Any] | None:
@@ -1556,7 +1603,7 @@ def approve_weeks(state: Mapping[str, Any], weeks: Sequence[Any]) -> dict[str, A
         if status["status"] == "approved":
             changed.append(_iso(monday))
             continue
-        if status["status"] != "draft":
+        if status["status"] not in ("draft", "published"):
             return {"ok": False, "error": f"{_iso(monday)} must be a draft before approval"}
         draft["weeks"][_iso(monday)] = {**status, "status": "approved"}
         changed.append(_iso(monday))

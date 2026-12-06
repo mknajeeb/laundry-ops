@@ -147,6 +147,14 @@ def test_employment_end_keeps_future_work_until_that_employee_is_confirmed():
         )
         before = cursor.fetchone()
         cursor.execute(
+            "DELETE FROM planned_weekly_schedule_entries WHERE organization_id=%s AND user_id=%s",
+            (ORG, 7),
+        )
+        cursor.execute(
+            "DELETE FROM planned_weekly_schedule_responsibilities WHERE organization_id=%s AND user_id=%s",
+            (ORG, 7),
+        )
+        cursor.execute(
             """
             INSERT INTO planned_weekly_schedule_entries (
               organization_id, week_start, user_id, day_of_week, role, start_time, end_time, break_minutes

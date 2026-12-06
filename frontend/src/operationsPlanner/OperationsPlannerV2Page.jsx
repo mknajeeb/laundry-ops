@@ -934,6 +934,8 @@ export default function OperationsPlannerV2Page() {
   const unsplitCount = entries.filter((entry) => !asList(entry.role_assignments).length).length;
   const coverageLabel = loadedRequirements.length ? "Set" : "Not set";
   const statusName = snapshot ? "snapshot" : (planner.status || "draft");
+  const unpublishedChanges = Boolean(planner.unpublished_changes);
+  const displayStatus = unpublishedChanges ? "unpublished" : statusName;
   const monday = week || planner.week_monday || "";
   commandRef.current = {
     undoDraft,
@@ -972,7 +974,7 @@ export default function OperationsPlannerV2Page() {
       employeeName: employee?.display_name || "Employee",
       orgName: user?.organization_name || "VeeWash",
       weekStart: monday,
-      status: statusName,
+      status: displayStatus,
       entries: entries.filter((entry) => Number(entry.user_id) === Number(employee?.user_id)),
       tasks: responsibilities.filter((task) => Number(task.user_id) === Number(employee?.user_id) && !task.remove),
       includeTasks: shareTasks,
@@ -1009,14 +1011,14 @@ export default function OperationsPlannerV2Page() {
           <button type="button" aria-label="Next week" disabled={snapshot} onClick={() => requestWeek(shiftIso(monday, 7))}>›</button>
           <button type="button" disabled={snapshot} onClick={() => requestWeek(easternMonday())}>Today</button>
         </div>
-        <span className={`status-pill ${statusName}`}>{statusName}{planner.revision ? ` · rev ${planner.revision}` : ""}{planner.published_revision ? ` · published ${planner.published_revision}` : ""}</span>
+        <span className={`status-pill ${unpublishedChanges ? "unpublished" : statusName}`}>{unpublishedChanges ? "Unpublished changes" : statusName}{!unpublishedChanges && planner.revision ? ` · rev ${planner.revision}` : ""}{planner.published_revision ? ` · published ${planner.published_revision}` : ""}</span>
         <div className="spacer" />
         <button type="button" className="btn primary" disabled={!draftBundle || saving || snapshot} onClick={() => reviewDraft()}>{saving ? "Saving…" : "Save draft"}</button>
         <details className="menu">
           <summary>Review</summary>
           <div className="menu-panel" onClick={(event) => { if (event.target.closest("button")) event.currentTarget.closest("details")?.removeAttribute("open"); }}>
             <p className="menu-note">Save draft writes this week. Approve marks a saved draft ready. Publish is what employees can see.</p>
-            <button type="button" disabled={snapshot || statusName === "published"} onClick={() => setLifecycle("approve")}>Approve week</button>
+            <button type="button" disabled={snapshot || (statusName === "published" && !unpublishedChanges)} onClick={() => setLifecycle("approve")}>Approve week</button>
             <button type="button" disabled={snapshot || statusName !== "approved"} onClick={() => setLifecycle("publish")}>Publish week</button>
           </div>
         </details>
@@ -1028,7 +1030,7 @@ export default function OperationsPlannerV2Page() {
             <button type="button" onClick={() => openPrint(teamScheduleHtml({
               orgName: user?.organization_name || "VeeWash",
               weekStart: monday,
-              status: statusName,
+              status: displayStatus,
               employees,
               entries,
               tasks: responsibilities,
@@ -1085,6 +1087,12 @@ export default function OperationsPlannerV2Page() {
         </details>
         </div>
       </header>
+      {unpublishedChanges ? (
+        <p className="ops-note ops-warn" role="status">
+          This working schedule has assignments that are not in the last published revision. Employees will not see them until you publish a new revision.
+          <button type="button" className="btn primary" onClick={() => setLifecycle(statusName === "approved" ? "publish" : "approve")}>Review</button>
+        </p>
+      ) : null}
       {payload && lens === "schedule" ? (
         <details className="warnings">
           <summary>{(breakTotals.unscheduledCount || unsplitCount || labor.overlapHours > 0) ? "Warnings" : "Schedule checks"}</summary>
