@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import axios from "axios";
 import { getWashproApiBase } from "../api";
 import { loadPinHubSession } from "../utils/pinHubSession";
-import { printDocumentHtml, scheduleCardSvg } from "./scheduleExport";
+import { employeeWeekHtml, employeeWeekModel } from "./plannerScheduleDocument";
 import "./operationsPlanner.css";
 
 function client() {
@@ -81,57 +81,7 @@ export default function EmployeeSelfServicePage({ section }) {
         {error ? <p className="ops-warn">{error}</p> : null}
         {data && data.visible === false ? <p>This section is not available on your PIN.</p> : null}
         {section === "schedule" && schedule ? (
-          <section className="ops-board">
-            {(schedule.entries || []).map((entry) => (
-              <div key={entry.id || entry.start_time} className="lane">
-                <strong>{entry.start_time}–{entry.end_time}</strong>
-                <span>{entry.role}</span>
-              </div>
-            ))}
-            <button
-              type="button"
-              onClick={() => {
-                const html = printDocumentHtml({
-                  title: "My schedule",
-                  subtitle: schedule.week_start || "",
-                  sections: [{
-                    heading: "Shifts",
-                    rows: (schedule.entries || []).map((entry) => ({
-                      employee: "Me",
-                      when: `${entry.start_time}–${entry.end_time}`,
-                      detail: entry.role,
-                    })),
-                  }],
-                });
-                const popup = window.open("", "_blank");
-                if (!popup) return;
-                popup.document.write(html);
-                popup.document.close();
-                popup.print();
-              }}
-            >
-              Print
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const svg = scheduleCardSvg({
-                  title: "My schedule",
-                  subtitle: schedule.week_start || "",
-                  rows: (schedule.entries || []).map((entry) => ({ when: `${entry.start_time}–${entry.end_time}`, role: entry.role })),
-                });
-                const blob = new Blob([svg], { type: "image/svg+xml" });
-                const url = URL.createObjectURL(blob);
-                const link = document.createElement("a");
-                link.href = url;
-                link.download = "my-schedule.svg";
-                link.click();
-                URL.revokeObjectURL(url);
-              }}
-            >
-              Save image
-            </button>
-          </section>
+          <PublishedWeek schedule={schedule} employeeName={session?.employee_name || "My schedule"} />
         ) : null}
         {section === "hours" && data?.visible ? (
           <section className="ops-board">
@@ -161,5 +111,52 @@ export default function EmployeeSelfServicePage({ section }) {
         ) : null}
       </div>
     </div>
+  );
+}
+
+function PublishedWeek({ schedule, employeeName }) {
+  const model = employeeWeekModel({
+    employeeName,
+    orgName: "Published schedule",
+    weekStart: schedule.week_start,
+    status: "published",
+    entries: schedule.entries || [],
+    tasks: schedule.responsibilities || [],
+    includeBreaks: true,
+    includeTasks: true,
+  });
+  return (
+    <section className="ops-board" aria-label="Published week">
+      <p>{model.weekLabel} · Published</p>
+      <p>{model.net} net hours · {model.gross} gross hours</p>
+      {model.days.map((day) => (
+        <article key={day.dow}>
+          <h2>{day.name}</h2>
+          {day.off ? <p>Day off</p> : day.shifts.map((shift) => (
+            <p key={`${shift.start}-${shift.end}`}>
+              {shift.start}–{shift.end}
+              {shift.role ? ` · ${shift.role}` : ""}
+              {shift.breaks ? ` · Break ${shift.breaks}` : ""}
+            </p>
+          ))}
+          {day.tasks.map((task) => (
+            <p key={`${task.name}-${task.when}`}>{task.name} · {task.when}</p>
+          ))}
+          <p>{day.net} net · {day.gross} gross</p>
+        </article>
+      ))}
+      <button
+        type="button"
+        onClick={() => {
+          const popup = window.open("", "_blank");
+          if (!popup) return;
+          popup.document.write(employeeWeekHtml(model));
+          popup.document.close();
+          popup.print();
+        }}
+      >
+        Print
+      </button>
+    </section>
   );
 }

@@ -732,6 +732,19 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
         navigate(destination || managementRoutes[featureId], { replace: true });
         return;
       }
+      if (featureId === "my_schedule" || featureId === "my_hours" || featureId === "my_paystubs") {
+        const feature = hub?.features?.[featureId];
+        if (tile?.disabled || feature?.disabled || feature?.allowed === false) {
+          return;
+        }
+        const destination = {
+          my_schedule: "/pin/me/schedule",
+          my_hours: "/pin/me/hours",
+          my_paystubs: "/pin/me/paystubs",
+        }[featureId];
+        navigate(destination);
+        return;
+      }
       if (featureId === "team_status") {
         if (tile?.disabled || hub?.features?.team_status?.disabled) {
           return;

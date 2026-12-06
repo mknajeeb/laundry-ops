@@ -89,6 +89,45 @@ def test_hub_hides_inventory_and_revenue_when_employee_off():
     assert "hang_dry" not in feats
 
 
+def test_my_schedule_follows_the_planner_employee_grant():
+    with patch(
+        "backend.employee_pin_hub.load_pin_menu_settings", return_value=_pin_menu()
+    ), patch(
+        "backend.employee_pin_hub.is_category_role_tracking_enabled", return_value=False
+    ), patch(
+        "backend.employee_pin_hub._tenant_module_enabled", return_value=True
+    ), patch(
+        "backend.employee_pin_hub._permission_keys", return_value=set()
+    ), patch(
+        "backend.operations_planner_v2_store.employee_pin_feature_allowed", return_value=True
+    ):
+        allowed = resolve_hub_features(
+            MagicMock(),
+            org_id=1,
+            matched={"id": 7, "_roles": []},
+            employee_module_access={},
+        )
+    assert allowed["my_schedule"]["allowed"] is True
+    with patch(
+        "backend.employee_pin_hub.load_pin_menu_settings", return_value=_pin_menu()
+    ), patch(
+        "backend.employee_pin_hub.is_category_role_tracking_enabled", return_value=False
+    ), patch(
+        "backend.employee_pin_hub._tenant_module_enabled", return_value=True
+    ), patch(
+        "backend.employee_pin_hub._permission_keys", return_value=set()
+    ), patch(
+        "backend.operations_planner_v2_store.employee_pin_feature_allowed", return_value=False
+    ):
+        denied = resolve_hub_features(
+            MagicMock(),
+            org_id=1,
+            matched={"id": 8, "_roles": []},
+            employee_module_access={},
+        )
+    assert denied["my_schedule"]["allowed"] is False
+
+
 def test_hub_shows_inventory_and_revenue_when_employee_on():
     emp = {
         "clock": False,

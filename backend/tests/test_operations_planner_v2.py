@@ -502,14 +502,28 @@ def test_employee_schedule_view_drops_coworkers():
         {
             "week_start": "2026-11-09",
             "entries": [{"user_id": 7, "role": "fold", "estimated_cost": 80}, {"user_id": 8, "role": "wash"}],
-            "daily_responsibilities": [{"user_id": 8, "role": "task"}],
+            "daily_responsibilities": [
+                {"user_id": 8, "role": "task"},
+                {"user_id": 7, "role": "shared", "assignment_group_id": "g", "user_ids": [7, 8], "members": [{"user_id": 7}, {"user_id": 8}]},
+                {"user_id": 8, "role": "shared", "assignment_group_id": "g", "user_ids": [7, 8], "members": [{"user_id": 7}, {"user_id": 8}]},
+            ],
         },
         7,
     )
     assert view is not None
     assert [row["user_id"] for row in view["entries"]] == [7]
     assert "estimated_cost" not in view["entries"][0]
-    assert view["responsibilities"] == []
+    assert [row["role"] for row in view["responsibilities"]] == ["shared"]
+    from backend.operations_planner_v2 import attach_task_names
+
+    named = attach_task_names(
+        {"responsibilities": [{"role": "custom_pin_lobby", "remarks": "recurring:custom_pin_lobby"}, {"role": "custom_pin_once", "remarks": "One-time supply check"}]},
+        {"custom_pin_lobby": "Lobby reset"},
+    )
+    assert named["responsibilities"][0]["task_name"] == "Lobby reset"
+    assert named["responsibilities"][1]["task_name"] == "One-time supply check"
+    assert view["responsibilities"][0]["user_ids"] == [7]
+    assert view["responsibilities"][0]["members"] == [{"user_id": 7}]
     missing = plan_change(empty_state(), {"action": "upsert", "today": TODAY, "anchor": ANCHOR})
     assert missing["ok"] is False
     created = _apply(empty_state())

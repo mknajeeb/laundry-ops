@@ -1057,20 +1057,40 @@ def employee_schedule_view(snapshot: Mapping[str, Any] | None, user_id: int) -> 
     if not isinstance(snapshot, Mapping):
         return None
     uid = int(user_id)
-
-    def own(rows: Any) -> list[dict[str, Any]]:
-        kept = []
-        for row in rows or []:
-            if isinstance(row, Mapping) and int(row.get("user_id") or 0) == uid:
-                kept.append(deepcopy(dict(row)))
-        return kept
-
     hidden = {"estimated_cost", "pay_rate", "hourly_rate", "salary", "ssn", "bank_account", "routing_number"}
+
+    def assigned(row: Mapping[str, Any]) -> bool:
+        if int(row.get("user_id") or 0) == uid:
+            return True
+        for member in row.get("members") or []:
+            if isinstance(member, Mapping) and int(member.get("user_id") or 0) == uid:
+                return True
+        return uid in {int(item) for item in row.get("user_ids") or [] if str(item).isdigit() or isinstance(item, int)}
+
+    def without_coworkers(row: Mapping[str, Any]) -> dict[str, Any]:
+        cleaned = {key: value for key, value in row.items() if key not in hidden}
+        if "members" in cleaned:
+            cleaned["members"] = [
+                member for member in cleaned.get("members") or []
+                if isinstance(member, Mapping) and int(member.get("user_id") or 0) == uid
+            ]
+        if "user_ids" in cleaned:
+            cleaned["user_ids"] = [uid]
+        cleaned["user_id"] = uid
+        return cleaned
 
     def own_schedule(rows: Any) -> list[dict[str, Any]]:
         kept = []
-        for row in own(rows):
-            kept.append({key: value for key, value in row.items() if key not in hidden})
+        seen_groups: set[str] = set()
+        for row in rows or []:
+            if not isinstance(row, Mapping) or not assigned(row):
+                continue
+            group = str(row.get("assignment_group_id") or "")
+            if group and group in seen_groups:
+                continue
+            if group:
+                seen_groups.add(group)
+            kept.append(without_coworkers(row))
         return kept
 
     return {
@@ -1080,6 +1100,23 @@ def employee_schedule_view(snapshot: Mapping[str, Any] | None, user_id: int) -> 
             snapshot.get("responsibilities") or snapshot.get("daily_responsibilities")
         ),
     }
+
+
+def attach_task_names(schedule: Mapping[str, Any] | None, names: Mapping[str, str]) -> dict[str, Any] | None:
+    """Use the task catalog name on an employee schedule. Codes stay out of the page."""
+    if not isinstance(schedule, dict):
+        return None
+    for task in schedule.get("responsibilities") or []:
+        if not isinstance(task, dict):
+            continue
+        code = str(task.get("role") or "")
+        label = str(names.get(code) or "").strip()
+        remarks = str(task.get("remarks") or "")
+        if not label and remarks and not remarks.startswith("recurring:"):
+            label = remarks
+        if label:
+            task["task_name"] = label
+    return schedule
 
 
 def employee_visible_snapshot(state: Mapping[str, Any], monday: date) -> dict[str, Any] | None:

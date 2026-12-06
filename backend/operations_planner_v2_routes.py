@@ -922,6 +922,19 @@ def register_operations_planner_v2_routes(
             state = load_state(cursor, org)
             raw = employee_visible_snapshot(state, monday)
             filtered = employee_schedule_view(raw, employee_id) if raw else None
+            if filtered:
+                from backend.operations_planner_v2 import attach_task_names
+
+                cursor.execute(
+                    "SELECT code, name FROM weekly_schedule_roles WHERE organization_id=%s",
+                    (org,),
+                )
+                names = {
+                    str(row["code"]): str(row["name"] or "")
+                    for row in cursor.fetchall() or []
+                    if isinstance(row, dict)
+                }
+                attach_task_names(filtered, names)
             decision = employee_module_visible(
                 pilot_enabled=flags["employee_pilot"],
                 employee_enabled=access["schedule_enabled"],

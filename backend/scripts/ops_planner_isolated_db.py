@@ -191,6 +191,46 @@ def build_app():
         user_org_id=lambda me: int(me["organization_id"]),
     )
 
+    @app.post("/api/public/attendance/pin-hub")
+    def isolated_pin_hub():
+        from flask import jsonify, request
+
+        from backend.employee_pin_hub import perform_pin_hub_open
+
+        conn = get_db()
+        try:
+            body = request.get_json(silent=True) or {}
+            slug = (body.get("organization_slug") or body.get("organization") or "").strip().lower()
+            payload, status = perform_pin_hub_open(
+                conn,
+                slug,
+                body.get("pin"),
+                lambda _cursor, _user_id: [],
+                request.remote_addr or "127.0.0.1",
+            )
+            if payload.get("ok"):
+                conn.commit()
+            else:
+                conn.commit()
+            return jsonify(payload), status
+        except Exception as exc:
+            conn.rollback()
+            return jsonify({"ok": False, "error": f"{type(exc).__name__}: {exc}"}), 500
+        finally:
+            conn.close()
+
+    @app.get("/api/public/organizations/for-attendance")
+    def isolated_attendance_orgs():
+        from flask import jsonify
+
+        conn = get_db()
+        try:
+            cursor = conn.cursor(dictionary=True)
+            cursor.execute("SELECT id, slug, name AS display_name FROM organizations WHERE active=1")
+            return jsonify({"organizations": cursor.fetchall()})
+        finally:
+            conn.close()
+
     @app.get("/health")
     def health():
         return {"ok": True, "database": DATABASE, "host": HOST, "port": PORT}

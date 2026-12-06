@@ -485,7 +485,12 @@ def _user_may_use_feature(
     Manager/admin app permissions remain separate on manager routes.
     """
     held_roles = set(roles)
-    # matched stays deleted so self-service tiles keep failing closed.
+    employee_id = 0
+    if isinstance(matched, dict):
+        try:
+            employee_id = int(matched.get("id") or 0)
+        except (TypeError, ValueError):
+            employee_id = 0
     del keys, roles, matched
     if feature_id in ("issues", "ops_dashboard", "scan_chronology", "payroll"):
         from backend.management_pin_access import holds_pin_management_role
@@ -523,8 +528,10 @@ def _user_may_use_feature(
     if feature_id in ("my_schedule", "my_hours", "my_paystubs"):
         from backend.operations_planner_v2_store import employee_pin_feature_allowed
 
+        if employee_id <= 0:
+            return False
         try:
-            return employee_pin_feature_allowed(conn, org_id, int(matched["id"]), feature_id)
+            return employee_pin_feature_allowed(conn, org_id, employee_id, feature_id)
         except Exception:
             return False
 
