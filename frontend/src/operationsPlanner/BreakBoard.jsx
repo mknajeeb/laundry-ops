@@ -237,6 +237,17 @@ export default function BreakBoard({
   );
 }
 
+function availabilityText(staff) {
+  const count = staff.low === staff.high ? String(staff.low) : `${staff.low}–${staff.high}`;
+  const detail = (staff.slices || []).map((slice) => (
+    `${formatRange12(slice.start, slice.end)}: ${slice.available} available, ${slice.onBreak} on break`
+  )).join(". ");
+  const meaning = staff.low === staff.high
+    ? `${staff.low} available at the same time`
+    : `Fewest available at once: ${staff.low}. Most in this hour: ${staff.high}`;
+  return { count, title: detail ? `${meaning}. ${detail}.` : meaning };
+}
+
 function DayTimeline({ employees, entries, allEntries, day, axis, hours, focus, onEdit, onCopy, onChange, onMove, onRemove }) {
   return (
     <div className="break-sheet" aria-label="Breaks for the day" style={{ "--hours": hours.length, "--axis-width": `${Math.max(hours.length, 8) * 72}px` }}>
@@ -252,20 +263,23 @@ function DayTimeline({ employees, entries, allEntries, day, axis, hours, focus, 
         })}</div>
       </div>
       <div className="break-overlap-row">
-        <div className="who">Available</div>
+        <div className="who" title="Fewest people available at the same time">At once</div>
         <div className="track hour-staff-track">
           {hours.map((minute) => {
             const staff = hourStaffing(entries, day, minute);
+            const shown = availabilityText(staff);
             const box = barBox(minutesToClock(minute), minutesToClock(minute + 60), axis);
             return (
-              <span
+              <button
                 key={minute}
+                type="button"
                 className="hour-staff"
                 style={{ left: box.left, width: box.width }}
-                title={`${staff.onBreak} on break · ${staff.available} available`}
+                title={shown.title}
+                aria-label={shown.title}
               >
-                {staff.working ? staff.available : ""}
-              </span>
+                {staff.working ? shown.count : ""}
+              </button>
             );
           })}
         </div>
@@ -546,20 +560,23 @@ function VisualDay({ day, employees, entries, weekStart, onOpenDay }) {
         })}</div>
       </div>
       <div className="break-overlap-row">
-        <div className="who">Available</div>
+        <div className="who" title="Fewest people available at the same time">At once</div>
         <div className="track hour-staff-track">
           {hours.map((minute) => {
             const staff = hourStaffing(entries, day, minute);
+            const shown = availabilityText(staff);
             const box = barBox(minutesToClock(minute), minutesToClock(minute + 60), axis);
             return (
-              <span
+              <button
                 key={minute}
+                type="button"
                 className="hour-staff"
                 style={{ left: box.left, width: box.width }}
-                title={`${staff.onBreak} on break · ${staff.available} available`}
+                title={shown.title}
+                aria-label={shown.title}
               >
-                {staff.working ? staff.available : ""}
-              </span>
+                {staff.working ? shown.count : ""}
+              </button>
             );
           })}
         </div>
@@ -583,14 +600,22 @@ function VisualDay({ day, employees, entries, weekStart, onOpenDay }) {
               {bars.map(({ entry, slot }) => {
                 const label = formatRange12(slot.start_time, slot.end_time);
                 const staff = hourStaffing(entries, day, Math.floor(slot.start / 60) * 60);
+                const during = (staff.slices || []).find((slice) => {
+                  const open = clockMinutes(slice.start);
+                  const close = clockMinutes(slice.end);
+                  return open != null && close != null && open <= slot.start && slot.start < close;
+                });
+                const duringText = during
+                  ? `${formatRange12(during.start, during.end)}: ${during.available} available, ${during.onBreak} on break`
+                  : `${staff.low} available at once`;
                 return (
                   <button
                     key={`${shiftKey(entry)}-${slot.start_time}-${slot.lane}`}
                     type="button"
                     className="break-bar is-quiet"
                     style={{ ...barBox(slot.start_time, slot.end_time, axis), top: 8 + slot.lane * 30 }}
-                    aria-label={`${employee.display_name} on break ${label}. ${staff.onBreak} on break, ${staff.available} available.`}
-                    title={`${employee.display_name} · ${label} · ${staff.available} available`}
+                    aria-label={`${employee.display_name} on break ${label}. ${duringText}.`}
+                    title={`${employee.display_name} · ${label} · ${duringText}`}
                     onClick={() => onOpenDay(day)}
                   />
                 );

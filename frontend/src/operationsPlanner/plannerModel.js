@@ -451,6 +451,72 @@ function coverageTimelines(entries, day = null) {
   return timelines;
 }
 
+/**
+ * Fewest people available at the same moment during one clock hour.
+ * A shift that starts or ends inside the hour, and a timed break that covers
+ * only part of it, change the count. Untimed breaks stay off the clock.
+ * One employee counts once, including when several roles share the hour.
+ */
+export function hourAvailability(entries, day, hourStart) {
+  const start = Number(hourStart);
+  const end = start + 60;
+  const timelines = coverageTimelines(entries, day);
+  const points = new Set([start, end]);
+  const scheduled = new Set();
+  for (const timeline of timelines) {
+    for (const piece of timeline.pieces) {
+      if (piece.end <= start || piece.start >= end) continue;
+      scheduled.add(timeline.userId);
+      points.add(Math.max(piece.start, start));
+      points.add(Math.min(piece.end, end));
+    }
+  }
+  const cuts = [...points].filter((point) => point >= start && point <= end).sort((a, b) => a - b);
+  const slices = [];
+  for (let index = 0; index < cuts.length - 1; index += 1) {
+    const open = cuts[index];
+    const close = cuts[index + 1];
+    if (close <= open) continue;
+    const availableIds = [];
+    const onBreakIds = [];
+    for (const timeline of timelines) {
+      const piece = timeline.pieces.find((item) => item.start <= open && item.end >= close);
+      if (!piece) continue;
+      if (piece.onBreak) onBreakIds.push(timeline.userId);
+      else availableIds.push(timeline.userId);
+    }
+    if (!availableIds.length && !onBreakIds.length) continue;
+    const last = slices[slices.length - 1];
+    if (last && last.endMin === open && last.available === availableIds.length && last.onBreak === onBreakIds.length) {
+      last.endMin = close;
+      last.end = wallClock(close);
+    } else {
+      slices.push({
+        start: wallClock(open),
+        end: wallClock(close),
+        endMin: close,
+        available: availableIds.length,
+        onBreak: onBreakIds.length,
+      });
+    }
+  }
+  const published = slices.map(({ endMin, ...slice }) => slice);
+  const low = published.length ? Math.min(...published.map((slice) => slice.available)) : 0;
+  const high = published.length ? Math.max(...published.map((slice) => slice.available)) : 0;
+  const tight = published.filter((slice) => slice.available === low).sort((a, b) => b.onBreak - a.onBreak)[0];
+  const fullHour = published.length === 1 && published[0].start === wallClock(start) && published[0].end === wallClock(end);
+  return {
+    scheduled: scheduled.size,
+    working: scheduled.size,
+    available: low,
+    low,
+    high,
+    onBreak: tight ? tight.onBreak : 0,
+    slices: published,
+    changes: Boolean(published.length) && (low !== high || !fullHour),
+  };
+}
+
 function taskIntervalsForUser(tasks, userId, day) {
   return mergeIntervals((tasks || [])
     .filter((task) => !task?.remove && Number(task.user_id) === Number(userId) && (day == null || Number(task.day_of_week) === Number(day)))

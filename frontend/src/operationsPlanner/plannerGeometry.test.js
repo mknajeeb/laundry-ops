@@ -9,18 +9,40 @@ describe("planner geometry", () => {
     expect(barBox("02:00", "11:30", axis).left).toBe("0%");
   });
 
-  it("counts who is working, on break, and still available in each hour", () => {
+  it("counts the fewest people available at once during each hour", () => {
     const entries = [
-      { user_id: 1, day_of_week: 1, start_time: "08:00", end_time: "16:00", break_slots: [{ start_time: "12:00", end_time: "12:30", timed: true }] },
-      { user_id: 2, day_of_week: 1, start_time: "08:00", end_time: "16:00", break_slots: [{ start_time: "12:15", end_time: "12:45", timed: true }] },
+      { user_id: 1, day_of_week: 1, start_time: "08:00", end_time: "16:00", break_slots: [{ start_time: "12:00", end_time: "12:30", timed: true }, { start_time: "15:10", end_time: "15:25", timed: true }] },
+      { user_id: 2, day_of_week: 1, start_time: "08:00", end_time: "16:00", role: "fold", role_assignments: [{ role: "fold", start_time: "08:00", end_time: "12:00" }, { role: "wash", start_time: "12:00", end_time: "16:00" }], break_slots: [{ start_time: "12:15", end_time: "12:45", timed: true }] },
       { user_id: 3, day_of_week: 1, start_time: "09:00", end_time: "13:00", break_minutes: 20, break_slots: null },
       { user_id: 4, day_of_week: 2, start_time: "08:00", end_time: "16:00", break_slots: [{ start_time: "12:00", end_time: "12:30", timed: true }] },
+      { user_id: 5, day_of_week: 1, start_time: "08:30", end_time: "16:00", break_slots: [] },
     ];
-    expect(hourStaffing(entries, 1, 11 * 60)).toEqual({ working: 3, onBreak: 0, available: 3 });
-    expect(hourStaffing(entries, 1, 12 * 60)).toEqual({ working: 3, onBreak: 2, available: 1 });
-    expect(hourStaffing(entries, 1, 15 * 60)).toEqual({ working: 2, onBreak: 0, available: 2 });
+    const midMorning = hourStaffing(entries, 1, 11 * 60);
+    expect(midMorning).toMatchObject({ working: 4, onBreak: 0, available: 4, low: 4, high: 4, changes: false });
+    const noon = hourStaffing(entries, 1, 12 * 60);
+    expect(noon.available).toBe(2);
+    expect(noon.low).toBe(2);
+    expect(noon.high).toBe(4);
+    expect(noon.onBreak).toBe(2);
+    expect(noon.slices.map((slice) => [slice.start, slice.available])).toEqual([
+      ["12:00", 3],
+      ["12:15", 2],
+      ["12:30", 3],
+      ["12:45", 4],
+    ]);
+    const staggered = hourStaffing([
+      { user_id: 1, day_of_week: 1, start_time: "08:00", end_time: "16:00", break_slots: [{ start_time: "10:00", end_time: "10:15", timed: true }] },
+      { user_id: 2, day_of_week: 1, start_time: "08:00", end_time: "16:00", break_slots: [{ start_time: "10:30", end_time: "10:45", timed: true }] },
+    ], 1, 10 * 60);
+    expect(staggered.low).toBe(1);
+    expect(staggered.high).toBe(2);
+    const opening = hourStaffing(entries, 1, 8 * 60);
+    expect(opening.low).toBe(2);
+    expect(opening.high).toBe(3);
+    expect(opening.slices[0]).toMatchObject({ start: "08:00", end: "08:30", available: 2 });
+    expect(hourStaffing(entries, 1, 15 * 60).low).toBe(2);
     const lanes = laneBreaks(entries[0].break_slots.concat(entries[1].break_slots));
-    expect(lanes.map((slot) => slot.lane)).toEqual([0, 1]);
+    expect(lanes.map((slot) => slot.lane)).toEqual([0, 1, 0]);
     expect(lanes[0].lanes).toBe(2);
   });
 
