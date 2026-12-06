@@ -1065,10 +1065,18 @@ def employee_schedule_view(snapshot: Mapping[str, Any] | None, user_id: int) -> 
                 kept.append(deepcopy(dict(row)))
         return kept
 
+    hidden = {"estimated_cost", "pay_rate", "hourly_rate", "salary", "ssn", "bank_account", "routing_number"}
+
+    def own_schedule(rows: Any) -> list[dict[str, Any]]:
+        kept = []
+        for row in own(rows):
+            kept.append({key: value for key, value in row.items() if key not in hidden})
+        return kept
+
     return {
         "week_start": snapshot.get("week_start"),
-        "entries": own(snapshot.get("entries")),
-        "responsibilities": own(
+        "entries": own_schedule(snapshot.get("entries")),
+        "responsibilities": own_schedule(
             snapshot.get("responsibilities") or snapshot.get("daily_responsibilities")
         ),
     }

@@ -4,6 +4,7 @@ import { scheduleRoleCatalog, scheduleRoleLabel } from "../components/weeklySche
 import { DAY_ORDER } from "./plannerModel";
 import { businessTodayYmd } from "../utils/businessTime";
 import { taskScheduleText, plannerDateLabel, taskTimingText } from "./plannerClipboard";
+import { formatWeekdayDate, recurrencePayload, recurrencePreview, weekDate } from "./plannerRecurrence";
 import { hiddenTask, sharedTask, taskIsOverdue, taskStatusLabel } from "./plannerTaskStatus";
 import {
   buildAssignmentDrafts,
@@ -181,6 +182,7 @@ export default function TaskBoard({
   onMode,
   onDay,
   onSaveRecurrence,
+  assignRequest = 0,
 }) {
   const [assignOpen, setAssignOpen] = useState(false);
   const [detail, setDetail] = useState(null);
@@ -265,6 +267,13 @@ export default function TaskBoard({
     if (filters.query && !mine.length && !String(employee.display_name || "").toLowerCase().includes(filters.query.toLowerCase())) return false;
     return true;
   });
+
+  useEffect(() => {
+    if (!assignRequest) return;
+    setSeed({ userId: "", day: String(day) });
+    setAssignOpen(true);
+    setDetail(null);
+  }, [assignRequest]);
 
   function openAssign(employeeId, dayOfWeek) {
     setSeed({
@@ -368,7 +377,6 @@ export default function TaskBoard({
           </label>
         ) : null}
         <button type="button" className="btn" onClick={copySchedule}>{copied ? "Copied" : "Copy schedule"}</button>
-        <button type="button" className="btn primary" onClick={() => openAssign()}>Add task</button>
       </div>
       <p className="task-summary">
         <span>{counts.active} active</span>
@@ -775,6 +783,7 @@ function TaskDetail({ task, intent, tasks, roster, employees, entries, weekStart
   const [moveUser, setMoveUser] = useState(String(task.user_id));
   const [moveDay, setMoveDay] = useState(String(task.day_of_week));
   const [participants, setParticipants] = useState(people.map((item) => String(item.user_id)));
+  const [removalOpen, setRemovalOpen] = useState(false);
   const draftTask = {
     ...task,
     timing_mode: timing,
@@ -815,7 +824,7 @@ function TaskDetail({ task, intent, tasks, roster, employees, entries, weekStart
           <h2>{taskTitle(task)}</h2>
           <p>{personName(employees, task.user_id, task.employee_name)} · {task.calendar_date || plannerDateLabel(weekStart, task.day_of_week)} · {taskStatusLabel(task)}</p>
         </div>
-        <button type="button" className="btn" onClick={onClose}>Cancel</button>
+        <button type="button" className="btn" onClick={onClose}>{locked ? "Close" : "Cancel"}</button>
       </header>
       <div className="assign-scroll" onFocusCapture={revealDrawerField}>
       <TaskFacts task={task} tasks={roster || tasks} employees={employees} entries={entries} weekStart={task.display_week || weekStart} />
@@ -876,19 +885,129 @@ function TaskDetail({ task, intent, tasks, roster, employees, entries, weekStart
       ) : null}
       </div>
       <footer>
-        {!locked && !otherWeek ? <button type="button" className="btn primary" disabled={Boolean(shiftNote)} onClick={() => save(false)}>Save</button> : null}
-        {task.recurring && onSaveRecurrence ? (
-          <div className="choice-row">
-            <button type="button" className="btn" onClick={() => onSaveRecurrence({ occurrence: true, action: "this", task_code: task.role, recurrence_key: task.recurrence_key, day_of_week: Number(moveDay), week_start: weekStart })}>This occurrence</button>
-            <button type="button" className="btn" onClick={() => onSaveRecurrence({ occurrence: true, action: "future", task_code: task.role, week_start: weekStart, recurrence: { weekdays: [Number(task.day_of_week)], assignee_user_ids: participants.map(Number), execution_mode: shared ? "shared" : "individual", allocated_minutes: placement === "duration" ? Number(minutes) || null : null, time_window: placement === "timed" ? { start, end } : null } })}>Future occurrences</button>
-            <button type="button" className="btn" onClick={() => onSaveRecurrence({ occurrence: true, action: "end", task_code: task.role, week_start: weekStart, effective_end: task.calendar_date || weekStart })}>End series</button>
+        {locked || otherWeek ? <button type="button" className="btn" onClick={onClose}>Close</button> : (
+          <>
+            <button type="button" className="btn primary" disabled={Boolean(shiftNote)} onClick={() => save(true)}>Save</button>
+            <button type="button" className="btn" onClick={onClose}>Cancel</button>
+            <button type="button" className="btn danger" onClick={() => setRemovalOpen(true)}>Delete</button>
+          </>
+        )}
+      </footer>
+      {removalOpen ? (
+        <RemovalDialog
+          task={task}
+          tasks={roster || tasks}
+          employees={employees}
+          weekStart={weekStart}
+          onClose={() => setRemovalOpen(false)}
+          onRemoveDraft={() => { onRemove(); setRemovalOpen(false); }}
+          onSaveRecurrence={onSaveRecurrence}
+        />
+      ) : null}
+    </aside>
+  );
+}
+
+function RemovalDialog({ task, tasks, employees, weekStart, onClose, onRemoveDraft, onSaveRecurrence }) {
+  const [scope, setScope] = useState(task.recurring ? "remove_occurrence" : "draft");
+  const [preview, setPreview] = useState(null);
+  const [error, setError] = useState("");
+  const name = personName(employees, task.user_id, task.employee_name);
+  const anchor = task.calendar_date || weekDate(weekStart, task.day_of_week);
+  const mine = (tasks || []).filter((item) => (
+    item.role === task.role
+    && Number(item.user_id) === Number(task.user_id)
+    && String(item.remarks || "").startsWith("recurring:")
+  ));
+  const future = mine.filter((item) => (item.calendar_date || "") >= anchor && !protectionReason(item));
+  const protectedCount = mine.filter((item) => protectionReason(item)).length;
+  const others = new Set((tasks || []).filter((item) => item.role === task.role && Number(item.user_id) !== Number(task.user_id)).map((item) => item.user_id)).size;
+
+  async function loadPreview(next) {
+    setScope(next);
+    setError("");
+    if (next === "draft" || !onSaveRecurrence) {
+      setPreview(null);
+      return;
+    }
+    const result = await onSaveRecurrence({
+      occurrence: true,
+      preview: true,
+      action: next,
+      task_code: task.role,
+      recurrence_key: task.recurrence_key || String(task.remarks || "").replace(/^recurring:/, ""),
+      calendar_date: anchor,
+      week_start: weekStart,
+      user_ids: [Number(task.user_id)],
+    });
+    if (result?.ok === false || result?.error) {
+      setError(result?.error || "This scope could not be checked.");
+      setPreview(null);
+      return;
+    }
+    setPreview(result);
+  }
+
+  useEffect(() => {
+    if (task.recurring) loadPreview("remove_occurrence");
+  }, []);
+
+  const localCopy = {
+    draft: `Delete this one-time assignment for ${name} on ${formatWeekdayDate(anchor) || anchor}. It stays in the draft until you save the week.`,
+    remove_occurrence: `This removes ${name}'s assignment on ${formatWeekdayDate(anchor) || anchor} only. Later dates stay. Completed work stays in history.`,
+    remove_future: `This removes ${future.length} open assignment${future.length === 1 ? "" : "s"} for ${name} on or after ${formatWeekdayDate(anchor) || anchor}. ${protectedCount} completed or in-progress record${protectedCount === 1 ? "" : "s"} stay. ${others ? "Other employees on this task stay assigned." : "No other employee is on this task."}`,
+    remove_series: `This stops the repeating task for ${name}. ${protectedCount} completed or in-progress record${protectedCount === 1 ? "" : "s"} stay in history. ${others ? "Other employees keep their own assignments." : "No other employee is on this task."} Future dates are not generated again.`,
+  };
+  const serverNote = preview
+    ? ` ${preview.remove_count} open assignment${preview.remove_count === 1 ? "" : "s"} can be removed. ${preview.protected_count} protected record${preview.protected_count === 1 ? "" : "s"} stay.`
+    : "";
+
+  return (
+    <div className="ops-dialog-back">
+      <form className="ops-dialog" onSubmit={async (event) => {
+        event.preventDefault();
+        if (scope === "draft") {
+          onRemoveDraft();
+          return;
+        }
+        const result = await onSaveRecurrence({
+          occurrence: true,
+          action: scope,
+          task_code: task.role,
+          recurrence_key: task.recurrence_key || String(task.remarks || "").replace(/^recurring:/, ""),
+          calendar_date: anchor,
+          week_start: weekStart,
+          user_ids: [Number(task.user_id)],
+        });
+        if (result?.ok === false || result?.error) {
+          setError(result?.error || "The assignment was not removed.");
+          return;
+        }
+        onClose();
+      }}>
+        <h2>{task.recurring ? "Remove a repeating assignment" : "Delete this assignment?"}</h2>
+        {task.recurring ? (
+          <div role="group" aria-label="Removal scope">
+            {[
+              ["remove_occurrence", "This occurrence only"],
+              ["remove_future", "This and future occurrences"],
+              ["remove_series", "Entire series"],
+            ].map(([value, label]) => (
+              <label key={value} className="scope-choice">
+                <input type="radio" name="removal-scope" checked={scope === value} onChange={() => loadPreview(value)} />
+                <span>{label}</span>
+              </label>
+            ))}
           </div>
         ) : null}
-        {!locked && !otherWeek ? <button type="button" className="btn primary" disabled={Boolean(shiftNote)} onClick={() => save(true)}>Save & Close</button> : null}
-        <button type="button" className="btn" onClick={onClose}>Cancel</button>
-        {!locked && !otherWeek ? <button type="button" className="btn danger" onClick={onRemove}>Delete</button> : null}
-      </footer>
-    </aside>
+        <p>{localCopy[scope]}{serverNote}</p>
+        {error ? <p className="ops-warn">{error}</p> : null}
+        <div className="dialog-actions">
+          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn danger">Remove</button>
+        </div>
+      </form>
+    </div>
   );
 }
 
@@ -904,25 +1023,28 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
   const [minutes, setMinutes] = useState("");
   const [sharing, setSharing] = useState("individual");
   const [query, setQuery] = useState("");
-  const [repeat, setRepeat] = useState("once");
-  const [effectiveEnd, setEffectiveEnd] = useState("");
+  const [frequency, setFrequency] = useState("once");
+  const [startDate, setStartDate] = useState(weekDate(weekStart, seed?.day || 1));
+  const [endDate, setEndDate] = useState("");
+  const [noEnd, setNoEnd] = useState(true);
   const [error, setError] = useState("");
   useEffect(() => {
     const field = document.querySelector(
-      '[aria-label="Assign task"] [aria-label="Estimated minutes"], [aria-label="Assign task"] [aria-label="Planned end"], [aria-label="Assign task"] [aria-label="Recurrence end"]',
+      '[aria-label="Assign task"] [aria-label="Estimated minutes"], [aria-label="Assign task"] [aria-label="Planned end"], [aria-label="Assign task"] [aria-label="Series end"]',
     );
     if (field) revealDrawerField({ target: field });
-  }, [placement, repeat]);
+  }, [placement, frequency, noEnd]);
   const choices = (catalog || []).filter((item) => (
     item.uses_time_slots === false
     && item.active !== false
     && `${item.name || ""} ${item.code || ""}`.toLowerCase().includes(query.trim().toLowerCase())
   ));
 
-  function draftBody() {
-    return buildAssignmentDrafts({
+  function submit(event) {
+    event.preventDefault();
+    const built = buildAssignmentDrafts({
       people,
-      days,
+      days: frequency === "daily" ? ["1"] : days,
       role,
       category,
       placement,
@@ -931,17 +1053,12 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
       minutes,
       sharing,
     });
-  }
-
-  function submit(event) {
-    event.preventDefault();
-    const built = draftBody();
     if (built.error) {
       setError(built.error);
       return;
     }
     setError("");
-    if (repeat === "once") {
+    if (frequency === "once") {
       onAdd(built.tasks);
       return;
     }
@@ -949,26 +1066,40 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
       setError("Recurrence cannot be saved from this screen.");
       return;
     }
-    const weekdays = repeat === "daily" ? [0, 1, 2, 3, 4, 5, 6] : days.map(Number);
-    onSaveRecurrence({
-      task_code: role,
-      week_start: weekStart,
-      recurrence: {
-        mode: "recurring",
-        weekdays,
-        weekly_frequency: weekdays.length,
-        effective_start: weekStart || null,
-        effective_end: effectiveEnd || null,
-        assignee_user_ids: people.map(Number),
-        execution_mode: sharing === "shared" && people.length > 1 ? "shared" : "individual",
-        allocated_minutes: placement === "duration" ? Number(minutes) : null,
-        time_window: placement === "timed" ? { start, end } : null,
-        active: true,
-        paused: false,
-      },
-    });
+    if (!startDate) {
+      setError("Choose the date this repetition starts.");
+      return;
+    }
+    const weekdays = frequency === "daily" ? [0, 1, 2, 3, 4, 5, 6] : days.map(Number);
+    if (!weekdays.length) {
+      setError("Choose at least one weekday.");
+      return;
+    }
+    onSaveRecurrence(recurrencePayload({
+      taskCode: role,
+      weekStart,
+      weekdays,
+      start: startDate,
+      end: noEnd ? "" : endDate,
+      people,
+      sharing,
+      placement,
+      minutes,
+      startTime: start,
+      endTime: end,
+    }));
     onClose();
   }
+
+  const preview = recurrencePreview({
+    frequency,
+    weekdays: frequency === "daily" ? [0, 1, 2, 3, 4, 5, 6] : days.map(Number),
+    start: frequency === "once" ? "" : startDate,
+    end: frequency === "once" || noEnd ? "" : endDate,
+    today: businessTodayYmd(),
+    anchor: weekStart,
+    dates: frequency === "once" ? days.map((value) => weekDate(weekStart, Number(value))).filter(Boolean) : [],
+  });
 
   function setAllDays() {
     setDays(DAY_ORDER.map(String));
@@ -1018,22 +1149,6 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
             <PeoplePicker label="Employees" employees={employees} selected={people} onChange={setPeople} />
           </section>
           <section>
-            <div className="picker-head">
-              <h3>Days</h3>
-              <span className="picker-actions">
-                <button type="button" onClick={setAllDays}>Select all</button>
-                <button type="button" onClick={() => setDays([])}>Clear all</button>
-              </span>
-            </div>
-            <div className="day-picks" role="group" aria-label="Days">
-              {DAY_ORDER.map((value) => (
-                <button key={value} type="button" aria-pressed={days.includes(String(value))} onClick={() => setDays((current) => toggleValue(current, value))}>
-                  {SHORT[value]}
-                </button>
-              ))}
-            </div>
-          </section>
-          <section>
             <h3>When</h3>
             <div className="choice-row" role="group" aria-label="Task timing">
               <button type="button" aria-pressed={placement === "timed"} onClick={() => setPlacement("timed")}>Timed</button>
@@ -1055,23 +1170,70 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
             {placement === "anytime" ? <p className="quiet">No allocated minutes. Productive hours stay unchanged.</p> : null}
           </section>
           <section>
-            <h3>Repeat</h3>
+            <h3>Repeat and dates</h3>
             <div className="choice-row" role="group" aria-label="Repeat">
-              <button type="button" aria-pressed={repeat === "once"} onClick={() => setRepeat("once")}>One time</button>
-              <button type="button" aria-pressed={repeat === "days"} onClick={() => setRepeat("days")}>Selected days</button>
-              <button type="button" aria-pressed={repeat === "daily"} onClick={() => setRepeat("daily")}>Every day</button>
+              <button type="button" aria-pressed={frequency === "once"} onClick={() => setFrequency("once")}>One time</button>
+              <button type="button" aria-pressed={frequency === "daily"} onClick={() => setFrequency("daily")}>Every day</button>
+              <button type="button" aria-pressed={frequency === "weekly"} onClick={() => setFrequency("weekly")}>Every week</button>
             </div>
-            {repeat !== "once" ? (
-              <label>
-                Optional end
-                <input aria-label="Recurrence end" type="date" value={effectiveEnd} onChange={(event) => setEffectiveEnd(event.target.value)} />
-              </label>
-            ) : <p className="quiet">This assignment stays in the draft until you save the week.</p>}
+            {frequency === "once" ? (
+              <>
+                <p className="quiet">Choose the dates in this week. This does not create a repeating series.</p>
+                <div className="day-picks" role="group" aria-label="Assignment dates">
+                  {DAY_ORDER.map((value) => (
+                    <button key={value} type="button" aria-pressed={days.includes(String(value))} onClick={() => setDays((current) => toggleValue(current, value))}>
+                      {SHORT[value]} {weekDate(weekStart, value).slice(8)}
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : null}
+            {frequency === "weekly" ? (
+              <>
+                <div className="picker-head">
+                  <span>Weekdays</span>
+                  <span className="picker-actions">
+                    <button type="button" onClick={setAllDays}>Select all</button>
+                    <button type="button" onClick={() => setDays([])}>Clear all</button>
+                  </span>
+                </div>
+                <div className="day-picks" role="group" aria-label="Weekdays">
+                  {DAY_ORDER.map((value) => (
+                    <button key={value} type="button" aria-pressed={days.includes(String(value))} onClick={() => setDays((current) => toggleValue(current, value))}>
+                      {SHORT[value]}
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : null}
+            {frequency !== "once" ? (
+              <>
+                <label>
+                  Starts
+                  <input aria-label="Series start" type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} />
+                </label>
+                <label className="check">
+                  <input type="checkbox" checked={noEnd} onChange={(event) => setNoEnd(event.target.checked)} /> No end date
+                </label>
+                {noEnd ? null : (
+                  <label>
+                    Ends
+                    <input aria-label="Series end" type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} />
+                  </label>
+                )}
+              </>
+            ) : null}
+          </section>
+          <section aria-label="Assignment preview">
+            <h3>Preview</h3>
+            <p>{preview.sentence}</p>
+            <p className="quiet">{preview.detail}</p>
+            {preview.dates.length ? <p className="quiet">{preview.dates.slice(0, 8).map(formatWeekdayDate).join("; ")}{preview.dates.length > 8 ? ` and ${preview.dates.length - 8} more` : ""}</p> : null}
           </section>
         </div>
         <footer>
           <button type="button" className="btn" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn primary">{repeat === "once" ? "Add to draft" : "Save recurring assignment"}</button>
+          <button type="submit" className="btn primary">{frequency === "once" ? "Add to draft" : "Save recurring assignment"}</button>
         </footer>
       </form>
     </div>

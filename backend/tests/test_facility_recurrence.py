@@ -5,7 +5,10 @@ from datetime import date
 from backend.facility_machines import codes_missing_from_register
 from backend.task_recurrence import (
     apply_generation,
+    cancelled_slot_may_return,
+    classify_removal_rows,
     exclusion_covers,
+    materialized_assignment_dates,
     machine_codes_from_completion,
     machine_week_targets,
     normalize_recurrence,
@@ -151,6 +154,44 @@ def test_exclusion_is_prospective_and_register_does_not_rewrite_codes():
     ) is True
     added = codes_missing_from_register({"W1"}, {"washers": {"W1": 30, "W2": 20}, "dryers": {}})
     assert [row["machine_code"] for row in added] == ["W2"]
+
+
+def test_manager_removal_does_not_return_and_weekday_drop_can():
+    assert cancelled_slot_may_return({"status": "cancelled", "skip_reason": "No longer required"}) is True
+    assert cancelled_slot_may_return({"status": "cancelled", "skip_reason": "Removed from series"}) is False
+    assert cancelled_slot_may_return({"status": "skipped", "skip_reason": "Removed this occurrence"}) is False
+
+
+def test_materialized_dates_match_the_weeks_generation_writes():
+    dates = materialized_assignment_dates(
+        {
+            "mode": "recurring",
+            "weekdays": [1, 3, 5],
+            "weekly_frequency": 3,
+            "effective_start": "2026-12-07",
+            "effective_end": "2026-12-31",
+            "active": True,
+        },
+        date(2026, 12, 6),
+        date(2026, 12, 7),
+    )
+    assert dates == ["2026-12-07", "2026-12-09", "2026-12-11", "2026-12-14", "2026-12-16", "2026-12-18"]
+
+
+def test_removal_keeps_other_employees_and_completed_work():
+    rows = [
+        {"id": 1, "user_id": 34, "calendar": date(2026, 12, 7), "remarks": "recurring:mop:1", "activity_status": "assigned"},
+        {"id": 2, "user_id": 34, "calendar": date(2026, 12, 9), "remarks": "recurring:mop:2", "activity_status": "completed"},
+        {"id": 3, "user_id": 63, "calendar": date(2026, 12, 7), "remarks": "recurring:mop:1", "activity_status": ""},
+        {"id": 4, "user_id": 34, "calendar": date(2026, 12, 4), "remarks": "", "activity_status": ""},
+    ]
+    future = classify_removal_rows(rows, user_ids=[34], scope="future", anchor=date(2026, 12, 7), recurrence_key="mop:1")
+    assert future["remove_ids"] == [1]
+    assert future["protected_ids"] == [2]
+    assert 3 in future["untouched_ids"]
+    assert 4 in future["untouched_ids"]
+    one = classify_removal_rows(rows, user_ids=[34], scope="this", anchor=date(2026, 12, 7), recurrence_key="mop:1")
+    assert one["remove_ids"] == [1]
 
 
 def test_repeated_reports_stay_separate():

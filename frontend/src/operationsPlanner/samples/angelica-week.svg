@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="820" viewBox="0 0 1200 820">
+  <rect width="1200" height="820" fill="#f4f7fb"/>
+  <rect width="1200" height="96" fill="#0f2744"/>
+  <text x="36" y="40" font-family="Georgia, serif" font-size="26" fill="#ffffff">VeeWash</text>
+  <text x="36" y="68" font-family="Georgia, serif" font-size="16" fill="#d5dde6">Angelica</text>
+  <text x="1164" y="40" text-anchor="end" font-family="Georgia, serif" font-size="14" fill="#ffffff">December 7, 2026 – December 13, 2026</text>
+  <text x="1164" y="64" text-anchor="end" font-family="Georgia, serif" font-size="13" fill="#d5dde6">Published schedule</text>
+  <rect x="36" y="118" width="152" height="660" rx="12" fill="#ffffff" stroke="#d0d5dd"/>
+      <text x="112" y="146" text-anchor="middle" font-size="14" font-weight="700" fill="#122033">Monday</text>
+      <text x="112" y="164" text-anchor="middle" font-size="12" fill="#667085">12/07</text>
+      <text x="46" y="196" font-size="14" font-weight="700" fill="#122033">9 AM – 5 PM</text><text x="46" y="218" font-size="13" fill="#175cd3">Fold</text><text x="46" y="238" font-size="12" fill="#b54708">Break 12 PM–12:30 PM, 3 PM–3:15 PM</text><text x="46" y="266" font-size="12" fill="#344054">Lint cleaning</text><text x="46" y="282" font-size="11" fill="#667085">Anytime</text><text x="46" y="760" font-size="12" fill="#344054">7.25 net / 8 gross</text><rect x="200" y="118" width="152" height="660" rx="12" fill="#f8fafc" stroke="#d0d5dd"/>
+      <text x="276" y="146" text-anchor="middle" font-size="14" font-weight="700" fill="#122033">Tuesday</text>
+      <text x="276" y="164" text-anchor="middle" font-size="12" fill="#667085">12/08</text>
+      <text x="274" y="196" text-anchor="middle" font-size="15" fill="#667085">Day off</text><text x="210" y="760" font-size="12" fill="#344054">0 net / 0 gross</text><rect x="364" y="118" width="152" height="660" rx="12" fill="#ffffff" stroke="#d0d5dd"/>
+      <text x="440" y="146" text-anchor="middle" font-size="14" font-weight="700" fill="#122033">Wednesday</text>
+      <text x="440" y="164" text-anchor="middle" font-size="12" fill="#667085">12/09</text>
+      <text x="374" y="196" font-size="14" font-weight="700" fill="#122033">8 AM – 2 PM</text><text x="374" y="218" font-size="13" fill="#175cd3">press</text><text x="374" y="238" font-size="12" fill="#b54708">Break 11 AM–11:15 AM</text><text x="374" y="760" font-size="12" fill="#344054">5.75 net / 6 gross</text><rect x="528" y="118" width="152" height="660" rx="12" fill="#f8fafc" stroke="#d0d5dd"/>
+      <text x="604" y="146" text-anchor="middle" font-size="14" font-weight="700" fill="#122033">Thursday</text>
+      <text x="604" y="164" text-anchor="middle" font-size="12" fill="#667085">12/10</text>
+      <text x="602" y="196" text-anchor="middle" font-size="15" fill="#667085">Day off</text><text x="538" y="760" font-size="12" fill="#344054">0 net / 0 gross</text><rect x="692" y="118" width="152" height="660" rx="12" fill="#f8fafc" stroke="#d0d5dd"/>
+      <text x="768" y="146" text-anchor="middle" font-size="14" font-weight="700" fill="#122033">Friday</text>
+      <text x="768" y="164" text-anchor="middle" font-size="12" fill="#667085">12/11</text>
+      <text x="766" y="196" text-anchor="middle" font-size="15" fill="#667085">Day off</text><text x="702" y="760" font-size="12" fill="#344054">0 net / 0 gross</text><rect x="856" y="118" width="152" height="660" rx="12" fill="#f8fafc" stroke="#d0d5dd"/>
+      <text x="932" y="146" text-anchor="middle" font-size="14" font-weight="700" fill="#122033">Saturday</text>
+      <text x="932" y="164" text-anchor="middle" font-size="12" fill="#667085">12/12</text>
+      <text x="930" y="196" text-anchor="middle" font-size="15" fill="#667085">Day off</text><text x="866" y="760" font-size="12" fill="#344054">0 net / 0 gross</text><rect x="1020" y="118" width="152" height="660" rx="12" fill="#f8fafc" stroke="#d0d5dd"/>
+      <text x="1096" y="146" text-anchor="middle" font-size="14" font-weight="700" fill="#122033">Sunday</text>
+      <text x="1096" y="164" text-anchor="middle" font-size="12" fill="#667085">12/13</text>
+      <text x="1094" y="196" text-anchor="middle" font-size="15" fill="#667085">Day off</text><text x="1030" y="760" font-size="12" fill="#344054">0 net / 0 gross</text>
+  <text x="36" y="802" font-family="Georgia, serif" font-size="14" fill="#122033">Week 13 net hours · 14 gross hours</text>
+</svg>

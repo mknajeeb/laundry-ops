@@ -691,8 +691,8 @@ function Drawer({ entry, employees, tasks, dayLabel, dirty, saving, canUndo, can
         <p className={`state${dirty ? " dirty" : ""}`}><i />{dirty ? "Unsaved changes" : "No unsaved changes"}</p>
         <button type="button" className="btn danger" onClick={() => onDelete?.(entry)}>Delete shift</button>
         <button type="button" className="btn" onClick={() => onReview({ repeat: true })} disabled={!dirty || saving}>Future weeks</button>
-        <button type="button" className="btn" onClick={() => onReview({ closeAfter: true })} disabled={!dirty || saving}>{saving ? "Saving…" : "Save week and close"}</button>
-        <button type="button" className="btn primary" onClick={() => onReview()} disabled={!dirty || saving}>{saving ? "Saving…" : "Save week"}</button>
+        <button type="button" className="btn" onClick={() => onReview({ closeAfter: true })} disabled={!dirty || saving}>{saving ? "Saving…" : "Save draft and close"}</button>
+        <button type="button" className="btn primary" onClick={() => onReview()} disabled={!dirty || saving}>{saving ? "Saving…" : "Save draft"}</button>
       </footer>
     </aside>
   );
@@ -741,6 +741,7 @@ export default function PlannerWorkspace({
   reviewTasks,
   onOpenWeek,
   onSaveRecurrence,
+  assignRequest = 0,
   saveError,
   saveConflict,
   onReload,
@@ -1148,8 +1149,6 @@ export default function PlannerWorkspace({
           <button type="button" className="btn" onClick={onRedo} disabled={!canRedo}>Redo</button>
           <button type="button" className="btn" onClick={onDiscard}>Discard</button>
           <button type="button" className="btn" onClick={() => onReview({ repeat: true })} disabled={!dirty}>Future weeks</button>
-          <button type="button" className="btn" onClick={() => onReview({ closeAfter: true })} disabled={!dirty || saving}>Save week and close</button>
-          <button type="button" className="btn primary" onClick={() => onReview()} disabled={!dirty || saving}>Save week</button>
         </div>
       ) : null}
       <div className="workspace">
@@ -1353,6 +1352,7 @@ export default function PlannerWorkspace({
               reviewTasks={reviewTasks}
               onOpenWeek={onOpenWeek}
               onSaveRecurrence={onSaveRecurrence}
+              assignRequest={assignRequest}
               onMode={onMode}
               onDay={onDay}
               onChange={(next) => onCommit({ tasks: next }, "Updated the task draft. Not saved.")}
@@ -1370,7 +1370,10 @@ export default function PlannerWorkspace({
               onMode={onMode}
               onDay={onDay}
               onCommit={onCommit}
-              onEdit={onEdit}
+              onEdit={(entry) => {
+                onSelect(shiftKey(entry));
+                onEdit(entry);
+              }}
               onCopy={(entry) => {
                 setBreakCopy(entry);
                 setCopyPeople([String(entry.user_id)]);

@@ -1,0 +1,279 @@
+/** Visual employee and team schedules. Hours come from the planner's shiftHours helper. */
+
+import { scheduleRoleLabel } from "../components/weeklySchedule/weeklyScheduleRoles";
+import { DAY_NAMES, DAY_ORDER, shiftHours } from "./plannerModel";
+import { addIsoDays, formatLongDate, weekDate } from "./plannerRecurrence";
+
+function escapeXml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function hoursText(value) {
+  const number = Math.round(Number(value || 0) * 100) / 100;
+  if (!number) return "0";
+  return Number.isInteger(number) ? String(number) : number.toFixed(2).replace(/0$/, "").replace(/\.$/, "");
+}
+
+function clock(value) {
+  const text = String(value || "").slice(0, 5);
+  if (!/^\d{2}:\d{2}$/.test(text)) return "";
+  const hour = Number(text.slice(0, 2));
+  const minute = text.slice(3);
+  const suffix = hour >= 12 ? "PM" : "AM";
+  const display = hour % 12 || 12;
+  return minute === "00" ? `${display} ${suffix}` : `${display}:${minute} ${suffix}`;
+}
+
+function roleText(entry) {
+  const assigned = (entry.role_assignments || []).map((item) => item.role || item).filter(Boolean);
+  const roles = assigned.length ? assigned : [entry.role].filter(Boolean);
+  return roles.map((role) => scheduleRoleLabel(role) || role).join(", ");
+}
+
+function breakText(entry) {
+  const slots = Array.isArray(entry.break_slots) ? entry.break_slots : [];
+  const timed = slots.filter((slot) => slot.start_time && slot.end_time).map((slot) => `${clock(slot.start_time)}–${clock(slot.end_time)}`);
+  if (timed.length) return timed.join(", ");
+  const minutes = Number(entry.break_minutes) || 0;
+  return minutes > 0 ? `${minutes} min break` : "";
+}
+
+export function employeeWeekModel({
+  employeeName = "",
+  orgName = "",
+  weekStart = "",
+  status = "draft",
+  entries = [],
+  tasks = [],
+  includeTasks = true,
+  includeBreaks = true,
+} = {}) {
+  const days = DAY_ORDER.map((dow) => {
+    const shifts = (entries || []).filter((entry) => Number(entry.day_of_week) === dow);
+    const dayTasks = includeTasks
+      ? (tasks || []).filter((task) => Number(task.day_of_week) === dow && !task.remove)
+      : [];
+    let gross = 0;
+    let net = 0;
+    shifts.forEach((shift) => {
+      const hours = shiftHours(shift);
+      gross += hours.gross;
+      net += hours.net;
+    });
+    return {
+      dow,
+      name: DAY_NAMES[dow],
+      date: weekDate(weekStart, dow),
+      off: shifts.length === 0,
+      shifts: shifts.map((shift) => ({
+        start: clock(shift.start_time),
+        end: clock(shift.end_time),
+        role: roleText(shift),
+        breaks: includeBreaks ? breakText(shift) : "",
+      })),
+      tasks: dayTasks.map((task) => ({
+        name: task.task_name || scheduleRoleLabel(task.role) || task.role || "Task",
+        when: task.timing_mode === "specific_time" && task.start_time
+          ? `${clock(task.start_time)}–${clock(task.end_time)}`
+          : (Number(task.estimated_minutes) > 0 ? `${task.estimated_minutes} min` : "Anytime"),
+      })),
+      gross,
+      net,
+    };
+  });
+  const weekEnd = addIsoDays(weekStart, 6);
+  return {
+    employeeName,
+    orgName,
+    weekStart,
+    weekEnd,
+    weekLabel: weekStart ? `${formatLongDate(weekStart)} – ${formatLongDate(weekEnd)}` : "",
+    status: status === "published" ? "Published" : (status === "approved" ? "Approved" : "Draft"),
+    days,
+    gross: days.reduce((sum, day) => sum + day.gross, 0),
+    net: days.reduce((sum, day) => sum + day.net, 0),
+  };
+}
+
+export function employeeWeekSvg(model) {
+  const width = 1200;
+  const height = 820;
+  const columns = model.days.map((day, index) => {
+    const x = 36 + index * 164;
+    const lines = [];
+    let y = 196;
+    if (day.off) {
+      lines.push(`<text x="${x + 74}" y="${y}" text-anchor="middle" font-size="15" fill="#667085">Day off</text>`);
+    }
+    day.shifts.forEach((shift) => {
+      lines.push(`<text x="${x + 10}" y="${y}" font-size="14" font-weight="700" fill="#122033">${escapeXml(`${shift.start} – ${shift.end}`)}</text>`);
+      y += 22;
+      if (shift.role) {
+        lines.push(`<text x="${x + 10}" y="${y}" font-size="13" fill="#175cd3">${escapeXml(shift.role)}</text>`);
+        y += 20;
+      }
+      if (shift.breaks) {
+        lines.push(`<text x="${x + 10}" y="${y}" font-size="12" fill="#b54708">Break ${escapeXml(shift.breaks)}</text>`);
+        y += 20;
+      }
+      y += 8;
+    });
+    day.tasks.forEach((task) => {
+      lines.push(`<text x="${x + 10}" y="${y}" font-size="12" fill="#344054">${escapeXml(task.name)}</text>`);
+      y += 16;
+      lines.push(`<text x="${x + 10}" y="${y}" font-size="11" fill="#667085">${escapeXml(task.when)}</text>`);
+      y += 20;
+    });
+    lines.push(`<text x="${x + 10}" y="760" font-size="12" fill="#344054">${escapeXml(`${hoursText(day.net)} net / ${hoursText(day.gross)} gross`)}</text>`);
+    const dateLabel = day.date ? day.date.slice(5).replace("-", "/") : "";
+    return `<rect x="${x}" y="118" width="152" height="660" rx="12" fill="${day.off ? "#f8fafc" : "#ffffff"}" stroke="#d0d5dd"/>
+      <text x="${x + 76}" y="146" text-anchor="middle" font-size="14" font-weight="700" fill="#122033">${escapeXml(day.name)}</text>
+      <text x="${x + 76}" y="164" text-anchor="middle" font-size="12" fill="#667085">${escapeXml(dateLabel)}</text>
+      ${lines.join("")}`;
+  }).join("");
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+  <rect width="${width}" height="${height}" fill="#f4f7fb"/>
+  <rect width="${width}" height="96" fill="#0f2744"/>
+  <text x="36" y="40" font-family="Georgia, serif" font-size="26" fill="#ffffff">${escapeXml(model.orgName || "Schedule")}</text>
+  <text x="36" y="68" font-family="Georgia, serif" font-size="16" fill="#d5dde6">${escapeXml(model.employeeName)}</text>
+  <text x="1164" y="40" text-anchor="end" font-family="Georgia, serif" font-size="14" fill="#ffffff">${escapeXml(model.weekLabel)}</text>
+  <text x="1164" y="64" text-anchor="end" font-family="Georgia, serif" font-size="13" fill="#d5dde6">${escapeXml(model.status)} schedule</text>
+  ${columns}
+  <text x="36" y="802" font-family="Georgia, serif" font-size="14" fill="#122033">Week ${escapeXml(hoursText(model.net))} net hours · ${escapeXml(hoursText(model.gross))} gross hours</text>
+</svg>`;
+}
+
+function dayCards(model) {
+  return model.days.map((day) => {
+    const body = day.off
+      ? `<p class="off">Day off</p>`
+      : day.shifts.map((shift) => `
+          <p class="when">${escapeXml(shift.start)} – ${escapeXml(shift.end)}</p>
+          ${shift.role ? `<p class="role">${escapeXml(shift.role)}</p>` : ""}
+          ${shift.breaks ? `<p class="break">Break ${escapeXml(shift.breaks)}</p>` : ""}
+        `).join("")
+        + day.tasks.map((task) => `<p class="task">${escapeXml(task.name)} <span>${escapeXml(task.when)}</span></p>`).join("");
+    const dateLabel = day.date ? formatLongDate(day.date).replace(/, \d{4}$/, "") : "";
+    return `<article class="${day.off ? "off-day" : ""}">
+      <header><strong>${escapeXml(day.name)}</strong><span>${escapeXml(dateLabel)}</span></header>
+      ${body}
+      <footer>${escapeXml(hoursText(day.net))} net · ${escapeXml(hoursText(day.gross))} gross</footer>
+    </article>`;
+  }).join("");
+}
+
+export function employeeWeekHtml(model) {
+  return `<!DOCTYPE html><html><head><title>${escapeXml(model.employeeName)} schedule</title>
+    <style>
+      @page { size: letter; margin: 0.45in; }
+      body { font-family: Georgia, "Times New Roman", serif; color: #122033; margin: 0; background: #fff; }
+      header.banner { background: #0f2744; color: #fff; padding: 22px 28px; display: flex; justify-content: space-between; gap: 16px; }
+      header.banner h1 { margin: 0; font-size: 26px; font-weight: 500; }
+      header.banner p { margin: 6px 0 0; color: #d5dde6; }
+      header.banner .meta { text-align: right; }
+      .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; padding: 16px; }
+      article { border: 1px solid #d0d5dd; border-radius: 10px; min-height: 280px; padding: 10px; display: flex; flex-direction: column; break-inside: avoid; }
+      article.off-day { background: #f8fafc; }
+      article header strong { display: block; }
+      article header span, .off, .break, .task span, footer { color: #667085; font-size: 12px; }
+      .when { margin: 10px 0 0; font-weight: 700; }
+      .role { margin: 2px 0 0; color: #175cd3; }
+      .break { margin: 2px 0 0; color: #b54708; }
+      .task { margin: 8px 0 0; font-size: 13px; }
+      article footer { margin-top: auto; padding-top: 8px; }
+      .totals { padding: 0 16px 16px; }
+      @media print { .grid { padding: 8px 0; } }
+    </style></head><body>
+    <header class="banner">
+      <div><h1>${escapeXml(model.orgName || "Schedule")}</h1><p>${escapeXml(model.employeeName)}</p></div>
+      <div class="meta"><p>${escapeXml(model.weekLabel)}</p><p>${escapeXml(model.status)} schedule</p></div>
+    </header>
+    <section class="grid">${dayCards(model)}</section>
+    <p class="totals">Week ${escapeXml(hoursText(model.net))} net hours · ${escapeXml(hoursText(model.gross))} gross hours</p>
+    </body></html>`;
+}
+
+export function teamScheduleHtml({ orgName, weekStart, status, employees, entries, tasks, includeTasks = false, includeBreaks = true }) {
+  const sections = (employees || []).map((employee) => employeeWeekModel({
+    employeeName: employee.display_name,
+    orgName,
+    weekStart,
+    status,
+    entries: (entries || []).filter((entry) => Number(entry.user_id) === Number(employee.user_id)),
+    tasks: (tasks || []).filter((task) => Number(task.user_id) === Number(employee.user_id)),
+    includeTasks,
+    includeBreaks,
+  })).filter((model) => model.days.some((day) => !day.off || includeTasks));
+  const body = sections.map((model) => `<section class="person">${employeeWeekHtml(model).split("<body>")[1].split("</body>")[0]}</section>`).join("");
+  return `<!DOCTYPE html><html><head><title>${escapeXml(orgName)} week schedule</title>
+    <style>
+      @page { size: letter; margin: 0.4in; }
+      body { font-family: Georgia, serif; color: #122033; }
+      .person { break-after: page; }
+      .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; }
+      article { border: 1px solid #d0d5dd; border-radius: 8px; padding: 8px; min-height: 160px; }
+      header.banner { background: #0f2744; color: white; padding: 16px 20px; display: flex; justify-content: space-between; }
+    </style></head><body>${body}</body></html>`;
+}
+
+function pdfEscape(value) {
+  return String(value ?? "").replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+}
+
+/** Letter-size schedule card with one column per day. */
+export function employeeWeekPdf(model) {
+  const pageWidth = 792;
+  const pageHeight = 612;
+  const commands = [
+    "0.06 0.15 0.27 rg",
+    "0 540 792 72 re f",
+    "BT /F1 18 Tf 1 1 1 rg 28 582 Td",
+    `(${pdfEscape(model.orgName || "Schedule")}) Tj`,
+    "0 -16 Td /F1 11 Tf",
+    `(${pdfEscape(model.employeeName)}) Tj ET`,
+    "BT /F1 10 Tf 1 1 1 rg 560 582 Td",
+    `(${pdfEscape(model.weekLabel)}) Tj`,
+    "0 -14 Td",
+    `(${pdfEscape(model.status)} schedule) Tj ET`,
+  ];
+  model.days.forEach((day, index) => {
+    const x = 24 + index * 108;
+    commands.push("0.82 0.84 0.87 RG", `${x} 48 100 470 re S`);
+    commands.push(`BT /F1 10 Tf 0.07 0.13 0.2 rg ${x + 8} 500 Td (${pdfEscape(day.name.slice(0, 3))}) Tj ET`);
+    let y = 482;
+    const bits = day.off ? ["Day off"] : day.shifts.flatMap((shift) => [(`${shift.start}-${shift.end}`).trim(), shift.role, shift.breaks ? `Break ${shift.breaks}` : ""].filter(Boolean));
+    day.tasks.forEach((task) => bits.push(task.name, task.when));
+    bits.slice(0, 16).forEach((line) => {
+      commands.push(`BT /F1 8 Tf 0.07 0.13 0.2 rg ${x + 6} ${y} Td (${pdfEscape(String(line).slice(0, 22))}) Tj ET`);
+      y -= 14;
+    });
+    commands.push(`BT /F1 8 Tf 0.2 0.25 0.33 rg ${x + 6} 60 Td (${pdfEscape(`${hoursText(day.net)} net`)}) Tj ET`);
+  });
+  commands.push(`BT /F1 11 Tf 0.07 0.13 0.2 rg 24 28 Td (${pdfEscape(`Week ${hoursText(model.net)} net hours, ${hoursText(model.gross)} gross hours`)}) Tj ET`);
+  const stream = commands.join("\n");
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidth} ${pageHeight}] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>`,
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  let body = "%PDF-1.4\n";
+  const offsets = [0];
+  objects.forEach((object, index) => {
+    offsets.push(body.length);
+    body += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  });
+  const xref = body.length;
+  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  offsets.slice(1).forEach((offset) => {
+    body += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  });
+  body += `trailer << /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+  return body;
+}

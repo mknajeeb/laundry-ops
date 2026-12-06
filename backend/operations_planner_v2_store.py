@@ -752,6 +752,30 @@ def stop_legacy_template(cursor, organization_id: int, actor_id: int | None) -> 
     )
 
 
+def list_access(cursor, organization_id: int) -> list[dict[str, Any]]:
+    """Every saved PIN schedule flag for this company. Missing rows stay off."""
+    require_schema(cursor)
+    cursor.execute(
+        f"""
+        SELECT user_id, schedule_enabled, hours_enabled, paystub_enabled
+        FROM {ACCESS} WHERE organization_id=%s
+        ORDER BY user_id
+        """,
+        (int(organization_id),),
+    )
+    rows = []
+    for row in cursor.fetchall() or []:
+        if not isinstance(row, dict):
+            continue
+        rows.append({
+            "user_id": int(row.get("user_id") or 0),
+            "schedule_enabled": bool(row.get("schedule_enabled")),
+            "hours_enabled": bool(row.get("hours_enabled")),
+            "paystub_enabled": bool(row.get("paystub_enabled")),
+        })
+    return rows
+
+
 def load_access(cursor, organization_id: int, user_id: int) -> dict[str, bool]:
     require_schema(cursor)
     cursor.execute(

@@ -501,13 +501,14 @@ def test_employee_schedule_view_drops_coworkers():
     view = employee_schedule_view(
         {
             "week_start": "2026-11-09",
-            "entries": [{"user_id": 7, "role": "fold"}, {"user_id": 8, "role": "wash"}],
+            "entries": [{"user_id": 7, "role": "fold", "estimated_cost": 80}, {"user_id": 8, "role": "wash"}],
             "daily_responsibilities": [{"user_id": 8, "role": "task"}],
         },
         7,
     )
     assert view is not None
     assert [row["user_id"] for row in view["entries"]] == [7]
+    assert "estimated_cost" not in view["entries"][0]
     assert view["responsibilities"] == []
     missing = plan_change(empty_state(), {"action": "upsert", "today": TODAY, "anchor": ANCHOR})
     assert missing["ok"] is False
@@ -966,7 +967,8 @@ def test_repeat_task_save_moves_the_monday_row_and_keeps_the_planned_end(monkeyp
     assert updates[0][2] == date(2026, 11, 22)
     assert updates[0][5] == "20:08"
     assert updates[0][6] == "21:00"
-    assert updates[0][8] == 286
+    assert updates[0][8] == 3
+    assert updates[0][9] == 286
 
 
 def test_identical_stored_shift_is_recognized_without_a_rewrite():

@@ -21,7 +21,8 @@ import {
   shiftHours,
   taskRollup,
 } from "./plannerModel";
-import { printDocumentHtml, scheduleCardSvg, scheduleCsv, schedulePdf } from "./scheduleExport";
+import { scheduleCsv } from "./scheduleExport";
+import { employeeWeekHtml, employeeWeekModel, employeeWeekPdf, employeeWeekSvg, teamScheduleHtml } from "./plannerScheduleDocument";
 import PlannerWorkspace from "./PlannerWorkspace";
 import { asList, draftOperations, operationsWereSaved, relocateShift, shiftKey, splitHalves, storedRoleSegments, untouchedAdd } from "./plannerGeometry";
 import { copyDay, copyEmployeeDay, copyEmployeeWeek, copyWeekShifts, copiedShift } from "./plannerCopy";
@@ -153,6 +154,12 @@ export default function OperationsPlannerV2Page() {
   const [clipboard, setClipboard] = useState(null);
   const [lifecycle, setLifecycle] = useState(null);
   const [copyJob, setCopyJob] = useState(null);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareEmployee, setShareEmployee] = useState("");
+  const [shareTasks, setShareTasks] = useState(true);
+  const [shareBreaks, setShareBreaks] = useState(true);
+  const [assignNonce, setAssignNonce] = useState(0);
+  const [shiftRemoval, setShiftRemoval] = useState(null);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [conflict, setConflict] = useState("");
@@ -202,6 +209,7 @@ export default function OperationsPlannerV2Page() {
 
   useEffect(() => {
     if (lens !== "tasks") return undefined;
+    if (import.meta.env.DEV && new URLSearchParams(window.location.search).get("preview")) return undefined;
     const monday = week || payload?.planner?.week_monday;
     if (!monday) return undefined;
     let cancelled = false;
@@ -227,6 +235,25 @@ export default function OperationsPlannerV2Page() {
       setError(data?.error || err.message);
     });
   }, [load, week]);
+
+  useEffect(() => {
+    function closeMenus(event) {
+      if (event.target.closest?.(".menu")) {
+        document.querySelectorAll(".ops-v2 .menu[open]").forEach((menu) => {
+          if (!menu.contains(event.target)) menu.removeAttribute("open");
+        });
+        if (event.target.closest(".menu button")) {
+          window.setTimeout(() => {
+            document.querySelectorAll(".ops-v2 .menu[open]").forEach((menu) => menu.removeAttribute("open"));
+          }, 0);
+        }
+        return;
+      }
+      document.querySelectorAll(".ops-v2 .menu[open]").forEach((menu) => menu.removeAttribute("open"));
+    }
+    document.addEventListener("mousedown", closeMenus);
+    return () => document.removeEventListener("mousedown", closeMenus);
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -612,6 +639,7 @@ export default function OperationsPlannerV2Page() {
     applyDraft(entries.filter((item) => shiftKey(item) !== shiftKey(entry)), "Removed the shift from the draft. Not saved.");
     setSelectedKey("");
     setEditorOpen(false);
+    setShiftRemoval(null);
   }
 
   function reloadWeek() {
@@ -632,10 +660,12 @@ export default function OperationsPlannerV2Page() {
     });
     if (response.status >= 400) {
       setError(response.data?.error || "The recurring assignment was not saved.");
-      return;
+      return response.data;
     }
-    setNotice(occurrence ? "Updated the recurring assignment." : "Saved the recurring assignment. Other task definitions were left unchanged.");
+    if (body?.preview) return response.data;
+    setNotice(occurrence ? "Updated the recurring assignment. Completed work was left in history." : "Saved the recurring assignment. Other task definitions were left unchanged.");
     await load(week);
+    return response.data;
   }
 
   function tasksKept(data, payload) {
@@ -916,8 +946,51 @@ export default function OperationsPlannerV2Page() {
     clipboard,
     employees,
     day,
-    blocked: Boolean(pending || copyJob || lifecycle || leavePrompt || pinOpen || snapshot),
+    blocked: Boolean(pending || copyJob || lifecycle || leavePrompt || pinOpen || shareOpen || shiftRemoval || snapshot),
   };
+
+  const selectedEntry = entries.find((entry) => shiftKey(entry) === selectedKey);
+  const primary = lens === "tasks"
+    ? { label: "Assign task", run: () => setAssignNonce((value) => value + 1) }
+    : lens === "breaks"
+      ? {
+        label: "Add break",
+        run: () => {
+          if (!selectedEntry) {
+            setNotice("Select a shift, then add the break on that shift.");
+            return;
+          }
+          openEditor(selectedEntry);
+        },
+      }
+      : lens === "coverage"
+        ? null
+        : { label: "Add shift", run: () => addShift(employees[0]?.user_id, mode === "day" ? day : 1) };
+
+  function scheduleFor(employee) {
+    return employeeWeekModel({
+      employeeName: employee?.display_name || "Employee",
+      orgName: user?.organization_name || "VeeWash",
+      weekStart: monday,
+      status: statusName,
+      entries: entries.filter((entry) => Number(entry.user_id) === Number(employee?.user_id)),
+      tasks: responsibilities.filter((task) => Number(task.user_id) === Number(employee?.user_id) && !task.remove),
+      includeTasks: shareTasks,
+      includeBreaks: shareBreaks,
+    });
+  }
+
+  function openPrint(html) {
+    const popup = window.open("", "_blank");
+    if (!popup) {
+      setNotice("Allow pop-ups to print the schedule.");
+      return;
+    }
+    popup.document.write(html);
+    popup.document.close();
+    popup.focus();
+    popup.print();
+  }
 
   return (
     <div className={`ops-planner ops-v2 ${full ? "fullscreen" : ""}`}>
@@ -957,29 +1030,42 @@ export default function OperationsPlannerV2Page() {
             })}
           </div>
         ) : null}
-        <button type="button" className="btn primary" onClick={() => addShift(employees[0]?.user_id, mode === "day" ? day : 1)}>Add shift</button>
-        <button type="button" className="btn" onClick={toggleFull}>{full ? "Exit full screen" : "Full screen"}</button>
-        <div className="spacer" />
+        {primary ? <button type="button" className="btn primary" onClick={primary.run}>{primary.label}</button> : null}
+        <button type="button" className="btn primary" disabled={!draftBundle || saving || snapshot} onClick={() => reviewDraft()}>{saving ? "Saving…" : "Save draft"}</button>
         <details className="menu">
-          <summary>Actions</summary>
-          <div className="menu-panel">
-            {flags && !flags.manager_pilot ? <button type="button" onClick={() => saveFlags({ manager_pilot: true }).catch((err) => setError(err.response?.data?.error || err.message))}>Enable manager pilot</button> : null}
-            <button type="button" disabled={snapshot} onClick={() => setLifecycle("approve")}>Approve week…</button>
-            <button type="button" disabled={snapshot} onClick={() => setLifecycle("publish")}>Publish week…</button>
-            <button type="button" onClick={() => copyCard(scheduleCardSvg({ title: `Schedule · ${period}`, subtitle: planner.status || "draft", rows: exportRows }))}>Copy image</button>
+          <summary>Review</summary>
+          <div className="menu-panel" onClick={(event) => { if (event.target.closest("button")) event.currentTarget.closest("details")?.removeAttribute("open"); }}>
+            <p className="menu-note">Save draft writes this week. Approve marks a saved draft ready. Publish is what employees can see.</p>
+            <button type="button" disabled={snapshot || statusName === "published"} onClick={() => setLifecycle("approve")}>Approve week</button>
+            <button type="button" disabled={snapshot || statusName !== "approved"} onClick={() => setLifecycle("publish")}>Publish week</button>
+          </div>
+        </details>
+        <details className="menu">
+          <summary>Share</summary>
+          <div className="menu-panel" onClick={(event) => { if (event.target.closest("button")) event.currentTarget.closest("details")?.removeAttribute("open"); }}>
+            <p className="menu-note">Employee schedule is a visual week. Print week is the whole team. CSV is the data export.</p>
+            <button type="button" onClick={() => { setShareEmployee(String(selectedEntry?.user_id || employees[0]?.user_id || "")); setShareOpen(true); }}>Employee schedule</button>
+            <button type="button" onClick={() => openPrint(teamScheduleHtml({
+              orgName: user?.organization_name || "VeeWash",
+              weekStart: monday,
+              status: statusName,
+              employees,
+              entries,
+              tasks: responsibilities,
+              includeTasks: false,
+              includeBreaks: true,
+            }))}>Print week</button>
             <button type="button" onClick={() => download(`schedule-${week || "week"}.csv`, scheduleCsv(exportRows), "text/csv")}>CSV</button>
-            <button type="button" onClick={() => download(`schedule-${week || "week"}.pdf`, schedulePdf({ title: `Schedule · ${period}`, subtitle: planner.status || "draft", rows: exportRows }), "application/pdf")}>PDF</button>
-            <button type="button" onClick={() => {
-              const html = printDocumentHtml({ title: `${lens} · ${period}`, subtitle: week, sections: [{ heading: lens, rows: exportRows }] });
-              const popup = window.open("", "_blank");
-              if (!popup) return;
-              popup.document.write(html);
-              popup.document.close();
-              popup.focus();
-              popup.print();
-            }}>Print</button>
+          </div>
+        </details>
+        <details className="menu">
+          <summary>More</summary>
+          <div className="menu-panel" onClick={(event) => { if (event.target.closest("button")) event.currentTarget.closest("details")?.removeAttribute("open"); }}>
+            <button type="button" onClick={() => setCopyJob({ kind: "week", target: shiftIso(monday, 7), toDay: day, userId: employees[0]?.user_id, toUser: employees[0]?.user_id })}>Copy this week into a draft</button>
+            <button type="button" onClick={() => setPinOpen(true)}>Schedule access</button>
+            <button type="button" onClick={toggleFull}>{full ? "Exit full screen" : "Full screen"}</button>
             <label>Week starting <input aria-label="Week starting" type="date" value={monday} disabled={snapshot} onChange={(event) => requestWeek(event.target.value)} /></label>
-            <button type="button" onClick={() => setPinOpen(true)}>Employee PIN access</button>
+            {flags && !flags.manager_pilot ? <button type="button" onClick={() => saveFlags({ manager_pilot: true }).catch((err) => setError(err.response?.data?.error || err.message))}>Enable manager pilot</button> : null}
           </div>
         </details>
         <nav className="tabs" aria-label="Schedule">
@@ -1051,7 +1137,8 @@ export default function OperationsPlannerV2Page() {
           canPaste={Boolean(clipboard)}
           onDuplicate={duplicateShift}
           onSplit={splitShift}
-          onRemove={removeShift}
+          onRemove={(entry) => setShiftRemoval(entry)}
+          assignRequest={assignNonce}
           onOpenDay={(value) => { setLens("schedule"); setDay(Number(value)); }}
           onMode={setMode}
           onDay={setDay}
@@ -1093,8 +1180,10 @@ export default function OperationsPlannerV2Page() {
             });
           }}>
             <h2>{lifecycle === "approve" ? "Approve this week?" : "Publish this week?"}</h2>
-            <p>Week of {monday}. Current status {statusName}{planner.revision ? `, revision ${planner.revision}` : ""}. {scheduledCount} scheduled employees. Schedule net {labor.scheduleNet.toFixed(1)} hours. Assignment gross {labor.assignmentGross.toFixed(1)} hours includes {labor.overlapHours.toFixed(1)} hours of overlap.</p>
-            <p>Confirm writes the publication status for this week. Cancel leaves it unchanged.</p>
+            <p>{lifecycle === "approve"
+              ? "Approval marks this saved draft ready to publish. Employees still see the last published week."
+              : "Publishing stores this approved week as the schedule employees can open. A later draft does not replace it until you publish again."}</p>
+            <p>Week of {monday}. Current status {statusName}{planner.revision ? `, revision ${planner.revision}` : ""}. {scheduledCount} scheduled employees. Schedule net {labor.scheduleNet.toFixed(1)} hours.</p>
             <div className="dialog-actions">
               <button type="button" className="btn" onClick={() => setLifecycle(null)}>Cancel</button>
               <button type="submit" className="btn primary">Confirm {lifecycle}</button>
@@ -1125,10 +1214,41 @@ export default function OperationsPlannerV2Page() {
           </form>
         </div>
       ) : null}
+      {shiftRemoval ? (
+        <div className="ops-dialog-back">
+          <form className="ops-dialog" onSubmit={(event) => { event.preventDefault(); removeShift(shiftRemoval); }}>
+            <h2>Remove this shift from the draft?</h2>
+            <p>{names(employees, shiftRemoval.user_id)} · {DAY_NAMES[shiftRemoval.day_of_week]} {String(shiftRemoval.start_time || "").slice(0, 5)}–{String(shiftRemoval.end_time || "").slice(0, 5)}. Nothing is written until you save. Saving then asks whether the change is this week only, this week and future weeks, or selected weeks. Completed task history is not deleted.</p>
+            <div className="dialog-actions">
+              <button type="button" className="btn" onClick={() => setShiftRemoval(null)}>Cancel</button>
+              <button type="submit" className="btn danger">Remove from draft</button>
+            </div>
+          </form>
+        </div>
+      ) : null}
+      {shareOpen ? (
+        <ShareSchedule
+          employees={employees}
+          employeeId={shareEmployee}
+          onEmployee={setShareEmployee}
+          includeTasks={shareTasks}
+          includeBreaks={shareBreaks}
+          onTasks={setShareTasks}
+          onBreaks={setShareBreaks}
+          model={scheduleFor(employees.find((employee) => String(employee.user_id) === String(shareEmployee)) || employees[0])}
+          onClose={() => setShareOpen(false)}
+          onPrint={(model) => openPrint(employeeWeekHtml(model))}
+          onPdf={(model) => download(`schedule-${model.employeeName}.pdf`, employeeWeekPdf(model), "application/pdf")}
+          onImage={async (model) => {
+            const result = await copyCard(employeeWeekSvg(model));
+            setNotice(result === "copied" ? "Copied the schedule image." : "Downloaded the schedule image.");
+          }}
+        />
+      ) : null}
       {pinOpen && !snapshot ? (
         <div className="ops-dialog-back">
           <div className="ops-dialog pin-box">
-            <h2>Employee PIN access</h2>
+            <h2>Schedule access</h2>
             <AccessEditor employees={employees} onSaved={() => load(week)} onError={setError} />
             {planner.legacy_template ? <p className="ops-warn">The old repeating template is still on. A recurring save will ask to stop it.</p> : null}
             <button type="button" className="btn" onClick={() => setPinOpen(false)}>Close</button>
@@ -1169,7 +1289,8 @@ export default function OperationsPlannerV2Page() {
       {pending ? (
         <div className="ops-dialog-back">
           <form className="ops-dialog" onSubmit={(event) => { event.preventDefault(); if (!snapshot) send("/operations-planner/v2/apply"); }}>
-            <h2>{pending.command.action === "apply_shift_set" ? "Save which weeks?" : "Save changes"}</h2>
+            <h2>{pending.command.action === "apply_shift_set" ? "Save which weeks?" : "Save this draft?"}</h2>
+            <p>Saving writes the draft. It does not approve or publish the week. Employees keep seeing the last published schedule.</p>
             {pending.command.action === "apply_shift_set" ? null : (
               <p>
                 {pending.command.action === "save_staffing_requirements"
@@ -1265,56 +1386,86 @@ export default function OperationsPlannerV2Page() {
   );
 }
 
+function ShareSchedule({ employees, employeeId, onEmployee, includeTasks, includeBreaks, onTasks, onBreaks, model, onClose, onPrint, onPdf, onImage }) {
+  if (!model) return null;
+  const svg = employeeWeekSvg(model);
+  return (
+    <div className="ops-dialog-back">
+      <div className="ops-dialog share-dialog">
+        <h2>Employee schedule</h2>
+        <p>{model.status} week of {model.weekLabel}. Pay, rates, and personal records are not included.</p>
+        <label>Employee
+          <select aria-label="Schedule employee" value={String(employeeId || "")} onChange={(event) => onEmployee(event.target.value)}>
+            {employees.map((employee) => <option key={employee.user_id} value={employee.user_id}>{employee.display_name}</option>)}
+          </select>
+        </label>
+        <label className="check"><input type="checkbox" checked={includeBreaks} onChange={(event) => onBreaks(event.target.checked)} /> Show timed breaks</label>
+        <label className="check"><input type="checkbox" checked={includeTasks} onChange={(event) => onTasks(event.target.checked)} /> Show assigned tasks</label>
+        <div className="schedule-preview" dangerouslySetInnerHTML={{ __html: svg.replace(/^<\?xml[^>]*>/, "") }} />
+        <div className="dialog-actions">
+          <button type="button" className="btn" onClick={onClose}>Close</button>
+          <button type="button" className="btn" onClick={() => onPrint(model)}>Print</button>
+          <button type="button" className="btn" onClick={() => onPdf(model)}>PDF</button>
+          <button type="button" className="btn primary" onClick={() => onImage(model)}>Copy image</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function AccessEditor({ employees, onSaved, onError }) {
-  const [userId, setUserId] = useState(employees[0] ? String(employees[0].user_id) : "");
-  const [access, setAccess] = useState(null);
+  const [rows, setRows] = useState([]);
+  const [query, setQuery] = useState("");
   useEffect(() => {
-    if (!userId) return undefined;
     let cancel = false;
-    api(`/operations-planner/v2/employees/${userId}/access`)
+    api("/operations-planner/v2/employee-access")
       .then((response) => {
-        if (!cancel) setAccess(response.data.access);
+        if (!cancel) setRows(response.data.access || []);
       })
       .catch(() => {
-        if (!cancel) setAccess(null);
+        if (!cancel) setRows([]);
       });
     return () => {
       cancel = true;
     };
-  }, [userId]);
+  }, []);
+  const byId = new Map(rows.map((row) => [Number(row.user_id), row]));
+  const shown = employees.filter((employee) => String(employee.display_name || "").toLowerCase().includes(query.trim().toLowerCase()));
+
+  function save(employee, patch) {
+    const current = byId.get(Number(employee.user_id)) || { schedule_enabled: false, hours_enabled: false };
+    const next = { ...current, ...patch };
+    api(`/operations-planner/v2/employees/${employee.user_id}/access`, {
+      method: "PUT",
+      data: {
+        schedule_enabled: Boolean(next.schedule_enabled),
+        hours_enabled: Boolean(next.hours_enabled),
+      },
+    }).then((response) => {
+      setRows((list) => {
+        const without = list.filter((row) => Number(row.user_id) !== Number(employee.user_id));
+        return [...without, { user_id: Number(employee.user_id), ...response.data.access }];
+      });
+      onSaved();
+    }).catch((err) => onError(err.response?.data?.error || err.message));
+  }
 
   return (
-    <div>
-      <p>Employee PIN access</p>
-      <select value={userId} onChange={(event) => setUserId(event.target.value)}>
-        {employees.map((employee) => (
-          <option key={employee.user_id} value={employee.user_id}>{employee.display_name}</option>
-        ))}
-      </select>
-      <p>Paystubs stay off. A PIN and date of birth are not enough on a shared device.</p>
-      {access ? (
-        <form onSubmit={(event) => {
-          event.preventDefault();
-          api(`/operations-planner/v2/employees/${userId}/access`, {
-            method: "PUT",
-            data: {
-              schedule_enabled: event.target.elements.schedule.checked,
-              hours_enabled: event.target.elements.hours.checked,
-            },
-          }).then((response) => {
-            setAccess(response.data.access);
-            onSaved();
-          }).catch((err) => onError(err.response?.data?.error || err.message));
-        }}>
-          <label style={{ display: "block", fontSize: 13 }}>
-            <input name="schedule" type="checkbox" defaultChecked={Boolean(access.schedule_enabled)} /> Schedule. A published week is what an employee can see, and only after access is saved. Drafts stay hidden.
-          </label>
-          <label style={{ display: "block", fontSize: 13 }}>
-            <input name="hours" type="checkbox" defaultChecked={Boolean(access.hours_enabled)} /> Hours. Paystub access is not changed here.
-          </label>
-          <button type="submit" className="btn">Save access</button>
-        </form>
-      ) : null}
+    <div className="access-list">
+      <p>PIN schedule access uses the existing company access record. It does not change clock-in, and it does not show pay. An employee sees only their own published week. Drafts stay hidden. Completing assigned work still uses the existing task permissions.</p>
+      <input aria-label="Find employee access" placeholder="Search employees" value={query} onChange={(event) => setQuery(event.target.value)} />
+      <ul>
+        {shown.map((employee) => {
+          const access = byId.get(Number(employee.user_id)) || {};
+          return (
+            <li key={employee.user_id}>
+              <strong>{employee.display_name}</strong>
+              <label><input type="checkbox" checked={Boolean(access.schedule_enabled)} onChange={(event) => save(employee, { schedule_enabled: event.target.checked })} /> Schedule</label>
+              <label><input type="checkbox" checked={Boolean(access.hours_enabled)} onChange={(event) => save(employee, { hours_enabled: event.target.checked })} /> Hours</label>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }

@@ -1,0 +1,155 @@
+/** Recurrence preview. Weekdays use Sunday = 0, the same index the schedule stores. */
+
+const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+export function addIsoDays(iso, days) {
+  const [year, month, day] = String(iso || "").split("-").map(Number);
+  if (!year || !month || !day) return "";
+  const date = new Date(Date.UTC(year, month - 1, day + days));
+  return date.toISOString().slice(0, 10);
+}
+
+export function scheduleDow(iso) {
+  const [year, month, day] = String(iso || "").split("-").map(Number);
+  if (!year) return null;
+  return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+}
+
+export function weekDate(monday, dayOfWeek) {
+  const offset = Number(dayOfWeek) === 0 ? 6 : Number(dayOfWeek) - 1;
+  return addIsoDays(monday, offset);
+}
+
+export function generationWeekStarts(today, anchor) {
+  const seeds = [today, addIsoDays(today, -7), addIsoDays(today, 7)];
+  if (anchor) seeds.push(anchor);
+  const weeks = [];
+  seeds.forEach((seed) => {
+    if (!seed) return;
+    const sunday = addIsoDays(seed, -scheduleDow(seed));
+    if (!weeks.includes(sunday)) weeks.push(sunday);
+    if (scheduleDow(seed) === 1) {
+      const ending = addIsoDays(seed, 6);
+      if (!weeks.includes(ending)) weeks.push(ending);
+    }
+  });
+  return weeks;
+}
+
+export function datesForRule({ weekdays = [], start = "", end = "", today = "", anchor = "" } = {}) {
+  const days = [...new Set(weekdays.map(Number))].filter((day) => day >= 0 && day <= 6);
+  if (!start || !days.length || !today) return [];
+  const found = [];
+  generationWeekStarts(today, anchor || start).forEach((week) => {
+    days.forEach((dow) => {
+      const day = addIsoDays(week, dow);
+      if (day < start) return;
+      if (end && day > end) return;
+      if (!found.includes(day)) found.push(day);
+    });
+  });
+  found.sort();
+  return found;
+}
+
+export function formatLongDate(iso) {
+  const [year, month, day] = String(iso || "").split("-").map(Number);
+  if (!year) return "";
+  return new Intl.DateTimeFormat("en-US", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(year, month - 1, day)));
+}
+
+export function formatWeekdayDate(iso) {
+  const [year, month, day] = String(iso || "").split("-").map(Number);
+  if (!year) return "";
+  return new Intl.DateTimeFormat("en-US", {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(year, month - 1, day)));
+}
+
+function weekdayList(weekdays) {
+  const names = [...new Set(weekdays.map(Number))].filter((day) => day >= 0 && day <= 6).sort((a, b) => {
+    const order = [1, 2, 3, 4, 5, 6, 0];
+    return order.indexOf(a) - order.indexOf(b);
+  }).map((day) => WEEKDAY_NAMES[day]);
+  if (names.length <= 1) return names[0] || "";
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
+}
+
+export function describeRecurrence({ frequency = "once", weekdays = [], start = "", end = "", dates = [] } = {}) {
+  if (frequency === "once") {
+    const labels = dates.map(formatWeekdayDate).filter(Boolean);
+    if (!labels.length) return "Choose the assignment date.";
+    if (labels.length === 1) return `One time on ${labels[0]}.`;
+    return `One time on ${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}.`;
+  }
+  if (!start) return "Choose the date this repetition starts.";
+  const range = end
+    ? `from ${formatLongDate(start)} through ${formatLongDate(end)}`
+    : `from ${formatLongDate(start)}, with no end date`;
+  if (frequency === "daily" || weekdays.length === 7) return `Every day ${range}.`;
+  const days = weekdayList(weekdays);
+  if (!days) return "Choose at least one weekday.";
+  return `Every ${days} ${range}.`;
+}
+
+export function recurrencePreview({
+  frequency = "once",
+  weekdays = [],
+  start = "",
+  end = "",
+  today = "",
+  anchor = "",
+  dates = [],
+} = {}) {
+  const created = frequency === "once"
+    ? [...dates].filter(Boolean).sort()
+    : datesForRule({ weekdays, start, end, today, anchor });
+  const sentence = describeRecurrence({ frequency, weekdays, start, end, dates: created });
+  const detail = frequency === "once"
+    ? (created.length ? `${created.length} draft ${created.length === 1 ? "assignment stays" : "assignments stay"} on this week until you save it.` : "")
+    : (created.length
+      ? `${created.length} ${created.length === 1 ? "assignment is" : "assignments are"} created for the weeks the planner generates now. Later weeks use this same rule when opened. Completed work is not replaced.`
+      : "No date in the weeks generated now matches this rule. The repeating rule is still saved, and later weeks use it when opened.");
+  return { sentence, detail, dates: created };
+}
+
+export function recurrencePayload({
+  taskCode,
+  weekStart,
+  weekdays,
+  start,
+  end,
+  people,
+  sharing,
+  placement,
+  minutes,
+  startTime,
+  endTime,
+}) {
+  return {
+    task_code: taskCode,
+    week_start: weekStart,
+    recurrence: {
+      mode: "recurring",
+      weekdays: weekdays.map(Number),
+      weekly_frequency: weekdays.length,
+      effective_start: start || null,
+      effective_end: end || null,
+      assignee_user_ids: people.map(Number),
+      execution_mode: sharing === "shared" && people.length > 1 ? "shared" : "individual",
+      allocated_minutes: placement === "duration" ? Number(minutes) : null,
+      time_window: placement === "timed" ? { start: startTime, end: endTime } : null,
+      active: true,
+      paused: false,
+    },
+  };
+}

@@ -1,0 +1,64 @@
+<!DOCTYPE html><html><head><title>Angelica schedule</title>
+    <style>
+      @page { size: letter; margin: 0.45in; }
+      body { font-family: Georgia, "Times New Roman", serif; color: #122033; margin: 0; background: #fff; }
+      header.banner { background: #0f2744; color: #fff; padding: 22px 28px; display: flex; justify-content: space-between; gap: 16px; }
+      header.banner h1 { margin: 0; font-size: 26px; font-weight: 500; }
+      header.banner p { margin: 6px 0 0; color: #d5dde6; }
+      header.banner .meta { text-align: right; }
+      .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; padding: 16px; }
+      article { border: 1px solid #d0d5dd; border-radius: 10px; min-height: 280px; padding: 10px; display: flex; flex-direction: column; break-inside: avoid; }
+      article.off-day { background: #f8fafc; }
+      article header strong { display: block; }
+      article header span, .off, .break, .task span, footer { color: #667085; font-size: 12px; }
+      .when { margin: 10px 0 0; font-weight: 700; }
+      .role { margin: 2px 0 0; color: #175cd3; }
+      .break { margin: 2px 0 0; color: #b54708; }
+      .task { margin: 8px 0 0; font-size: 13px; }
+      article footer { margin-top: auto; padding-top: 8px; }
+      .totals { padding: 0 16px 16px; }
+      @media print { .grid { padding: 8px 0; } }
+    </style></head><body>
+    <header class="banner">
+      <div><h1>VeeWash</h1><p>Angelica</p></div>
+      <div class="meta"><p>December 7, 2026 – December 13, 2026</p><p>Published schedule</p></div>
+    </header>
+    <section class="grid"><article class="">
+      <header><strong>Monday</strong><span>December 7</span></header>
+      
+          <p class="when">9 AM – 5 PM</p>
+          <p class="role">Fold</p>
+          <p class="break">Break 12 PM–12:30 PM, 3 PM–3:15 PM</p>
+        <p class="task">Lint cleaning <span>Anytime</span></p>
+      <footer>7.25 net · 8 gross</footer>
+    </article><article class="off-day">
+      <header><strong>Tuesday</strong><span>December 8</span></header>
+      <p class="off">Day off</p>
+      <footer>0 net · 0 gross</footer>
+    </article><article class="">
+      <header><strong>Wednesday</strong><span>December 9</span></header>
+      
+          <p class="when">8 AM – 2 PM</p>
+          <p class="role">press</p>
+          <p class="break">Break 11 AM–11:15 AM</p>
+        
+      <footer>5.75 net · 6 gross</footer>
+    </article><article class="off-day">
+      <header><strong>Thursday</strong><span>December 10</span></header>
+      <p class="off">Day off</p>
+      <footer>0 net · 0 gross</footer>
+    </article><article class="off-day">
+      <header><strong>Friday</strong><span>December 11</span></header>
+      <p class="off">Day off</p>
+      <footer>0 net · 0 gross</footer>
+    </article><article class="off-day">
+      <header><strong>Saturday</strong><span>December 12</span></header>
+      <p class="off">Day off</p>
+      <footer>0 net · 0 gross</footer>
+    </article><article class="off-day">
+      <header><strong>Sunday</strong><span>December 13</span></header>
+      <p class="off">Day off</p>
+      <footer>0 net · 0 gross</footer>
+    </article></section>
+    <p class="totals">Week 13 net hours · 14 gross hours</p>
+    </body></html>

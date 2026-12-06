@@ -604,6 +604,24 @@ def register_operations_planner_v2_routes(
     def operations_planner_v2_publish():
         return _lifecycle("publish")
 
+    @app.route("/operations-planner/v2/employee-access", methods=["GET"])
+    def operations_planner_v2_employee_access_list():
+        conn, cursor, me, denied = _manager()
+        if denied:
+            return denied
+        try:
+            _, err_gate, code_gate = require_admin(cursor)
+            if err_gate:
+                return err_gate, code_gate
+            from backend.operations_planner_v2_store import list_access
+
+            return jsonify({"access": list_access(cursor, user_org_id(me))})
+        except Exception as exc:
+            return _error_response(exc)
+        finally:
+            cursor.close()
+            conn.close()
+
     @app.route("/operations-planner/v2/employees/<int:user_id>/access", methods=["GET", "PUT"])
     def operations_planner_v2_access(user_id: int):
         conn, cursor, me, denied = _manager()
@@ -787,6 +805,23 @@ def register_operations_planner_v2_routes(
             action = str(body.get("action") or "")
             org = user_org_id(me)
             code = str(body.get("task_code") or "")
+            if action in ("remove_occurrence", "remove_future", "remove_series"):
+                from backend.task_recurrence import apply_task_removal, materialize_schedule_weeks, plan_task_removal
+
+                scope = {"remove_occurrence": "this", "remove_future": "future", "remove_series": "series"}[action]
+                plan = plan_task_removal(cursor, org, {**body, "scope": scope, "task_code": code})
+                if not plan.get("ok"):
+                    conn.rollback()
+                    return jsonify(plan), 400
+                if body.get("preview"):
+                    conn.rollback()
+                    return jsonify(plan)
+                apply_task_removal(cursor, org, plan)
+                monday = _monday_arg(body.get("week_start"))
+                if monday is not None:
+                    materialize_schedule_weeks(cursor, org, monday)
+                conn.commit()
+                return jsonify({"ok": True, **plan})
             if action not in ("this", "future", "end") or not code:
                 return jsonify({"error": "Choose this occurrence, future occurrences, or an end date."}), 400
             from backend.task_recurrence import materialize_schedule_weeks, save_task_recurrence
