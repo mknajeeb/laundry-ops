@@ -1,10 +1,11 @@
 """Recurrence, machine targets, and register sync. No production rows."""
 
-from datetime import date
+from datetime import date, timedelta
 
 from backend.facility_machines import codes_missing_from_register
 from backend.task_recurrence import (
     apply_generation,
+    assignee_clock,
     timing_change,
     cancelled_slot_may_return,
     classify_removal_rows,
@@ -193,6 +194,46 @@ def test_removal_keeps_other_employees_and_completed_work():
     assert 4 in future["untouched_ids"]
     one = classify_removal_rows(rows, user_ids=[34], scope="this", anchor=date(2026, 12, 7), recurrence_key="mop:1")
     assert one["remove_ids"] == [1]
+
+
+def test_personal_future_clock_does_not_move_the_other_employee():
+    rule = normalize_recurrence({
+        "mode": "recurring",
+        "weekdays": [1],
+        "time_window": {"start": "09:00", "end": "10:00"},
+        "assignee_user_ids": [10, 20],
+        "assignee_overrides": [{
+            "user_id": 10,
+            "effective_start": "2026-12-14",
+            "time_window": {"start": "14:00", "end": "15:00"},
+        }],
+        "active": True,
+    })
+    before = date(2026, 12, 7)
+    after = date(2026, 12, 14)
+    assert assignee_clock(rule, 10, before)["start_time"] == "09:00"
+    assert assignee_clock(rule, 10, after)["start_time"] == "14:00"
+    assert assignee_clock(rule, 20, after)["start_time"] == "09:00"
+    assert assignee_clock(rule, 20, after)["personal"] is False
+    restored = normalize_recurrence(rule)
+    assert restored["assignee_overrides"][0]["time_window"]["start"] == "14:00"
+    assert restored["time_window"]["start"] == "09:00"
+
+
+def test_sunday_monday_and_daylight_saving_week_keep_their_weekdays():
+    spring = date(2026, 3, 8)  # Sunday, US daylight-saving start
+    slots = plan_slots(
+        {"mode": "recurring", "weekdays": [0, 1], "active": True, "effective_start": "2026-03-08"},
+        spring,
+    )
+    assert [slot["day_of_week"] for slot in slots] == [0, 1]
+    assert (spring + timedelta(days=0)).isoformat() == "2026-03-08"
+    assert (spring + timedelta(days=1)).isoformat() == "2026-03-09"
+    monday_week = date(2026, 12, 7)
+    assert plan_slots(
+        {"mode": "recurring", "weekdays": [0], "active": True},
+        monday_week + timedelta(days=6),
+    )[0]["day_of_week"] == 0
 
 
 def test_series_timing_keeps_weekdays_out_of_the_clock_change():

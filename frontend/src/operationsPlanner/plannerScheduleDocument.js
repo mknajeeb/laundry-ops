@@ -30,8 +30,8 @@ function clock(value) {
 
 function roleText(entry) {
   const assigned = (entry.role_assignments || []).map((item) => item.role || item).filter(Boolean);
-  const roles = assigned.length ? assigned : [entry.role].filter(Boolean);
-  return roles.map((role) => scheduleRoleLabel(role) || role).join(", ");
+  const roles = assigned.length ? assigned : String(entry.role || "").split(",");
+  return roles.map((role) => scheduleRoleLabel(String(role).trim()) || String(role).trim()).filter(Boolean).join(", ");
 }
 
 function breakText(entry) {
@@ -130,10 +130,14 @@ export function employeeWeekSvg(model) {
     });
     lines.push(`<text x="${x + 10}" y="760" font-size="12" fill="#344054">${escapeXml(`${hoursText(day.net)} net / ${hoursText(day.gross)} gross`)}</text>`);
     const dateLabel = day.date ? day.date.slice(5).replace("-", "/") : "";
-    return `<rect x="${x}" y="118" width="152" height="660" rx="12" fill="${day.off ? "#f8fafc" : "#ffffff"}" stroke="#d0d5dd"/>
+    return `<g>
+      <clipPath id="day-clip-${index}"><rect x="${x + 6}" y="172" width="140" height="560"/></clipPath>
+      <rect x="${x}" y="118" width="152" height="660" rx="12" fill="${day.off ? "#f8fafc" : "#ffffff"}" stroke="#d0d5dd"/>
       <text x="${x + 76}" y="146" text-anchor="middle" font-size="14" font-weight="700" fill="#122033">${escapeXml(day.name)}</text>
       <text x="${x + 76}" y="164" text-anchor="middle" font-size="12" fill="#667085">${escapeXml(dateLabel)}</text>
-      ${lines.join("")}`;
+      <g clip-path="url(#day-clip-${index})">${lines.filter((line) => !line.includes('y="760"')).join("")}</g>
+      ${lines.filter((line) => line.includes('y="760"')).join("")}
+    </g>`;
   }).join("");
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
@@ -181,6 +185,7 @@ export function employeeWeekHtml(model) {
       article.off-day { background: #f8fafc; }
       article header strong { display: block; }
       article header span, .off, .break, .task span, footer { color: #667085; font-size: 12px; }
+      .when, .break, .task span { white-space: nowrap; }
       .when { margin: 10px 0 0; font-weight: 700; }
       .role { margin: 2px 0 0; color: #175cd3; }
       .break { margin: 2px 0 0; color: #b54708; }
@@ -208,21 +213,36 @@ export function teamScheduleHtml({ orgName, weekStart, status, employees, entrie
     tasks: (tasks || []).filter((task) => Number(task.user_id) === Number(employee.user_id)),
     includeTasks,
     includeBreaks,
-  })).filter((model) => model.days.some((day) => !day.off || includeTasks));
+  })).filter((model) => model.days.some((day) => day.shifts.length || day.tasks.length));
   const body = sections.map((model) => `<section class="person">${employeeWeekHtml(model).split("<body>")[1].split("</body>")[0]}</section>`).join("");
   return `<!DOCTYPE html><html><head><title>${escapeXml(orgName)} week schedule</title>
     <style>
       @page { size: letter; margin: 0.4in; }
       body { font-family: Georgia, serif; color: #122033; }
-      .person { break-after: page; }
-      .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; }
-      article { border: 1px solid #d0d5dd; border-radius: 8px; padding: 8px; min-height: 160px; }
+      .person { break-after: page; margin: 0 0 24px; }
+      .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; padding: 12px 0; }
+      article { border: 1px solid #d0d5dd; border-radius: 8px; padding: 8px; min-height: 180px; display: flex; flex-direction: column; }
+      article.off-day { background: #f8fafc; }
       header.banner { background: #0f2744; color: white; padding: 16px 20px; display: flex; justify-content: space-between; }
+      header.banner h1 { margin: 0; font-size: 22px; font-weight: 500; }
+      header.banner p { margin: 4px 0 0; }
+      article header strong, article header span { display: block; }
+      .when { margin: 8px 0 0; font-weight: 700; }
+      .role { margin: 2px 0 0; color: #175cd3; }
+      .break { margin: 2px 0 0; color: #b54708; font-size: 12px; }
+      .task { margin: 8px 0 0; font-size: 13px; }
+      .off, article footer, .totals { color: #667085; font-size: 12px; }
+      article footer { margin-top: auto; }
     </style></head><body>${body}</body></html>`;
 }
 
 function pdfEscape(value) {
-  return String(value ?? "").replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+  return String(value ?? "")
+    .replace(/[–—]/g, "-")
+    .replace(/[^\x20-\x7E]/g, "")
+    .replace(/\\/g, "\\\\")
+    .replace(/\(/g, "\\(")
+    .replace(/\)/g, "\\)");
 }
 
 /** Letter-size schedule card with one column per day. */
@@ -232,27 +252,45 @@ export function employeeWeekPdf(model) {
   const commands = [
     "0.06 0.15 0.27 rg",
     "0 540 792 72 re f",
-    "BT /F1 18 Tf 1 1 1 rg 28 582 Td",
+    "BT /F1 16 Tf 1 1 1 rg 28 584 Td",
     `(${pdfEscape(model.orgName || "Schedule")}) Tj`,
     "0 -16 Td /F1 11 Tf",
-    `(${pdfEscape(model.employeeName)}) Tj ET`,
-    "BT /F1 10 Tf 1 1 1 rg 560 582 Td",
-    `(${pdfEscape(model.weekLabel)}) Tj`,
-    "0 -14 Td",
+    `(${pdfEscape(model.employeeName)}) Tj`,
+    "0 -14 Td /F1 9 Tf",
+    `(${pdfEscape(model.weekLabel)}) Tj ET`,
+    "BT /F1 10 Tf 1 1 1 rg 620 572 Td",
     `(${pdfEscape(model.status)} schedule) Tj ET`,
   ];
   model.days.forEach((day, index) => {
     const x = 24 + index * 108;
-    commands.push("0.82 0.84 0.87 RG", `${x} 48 100 470 re S`);
+    commands.push("0.82 0.84 0.87 RG", `${x} 32 100 486 re S`);
     commands.push(`BT /F1 10 Tf 0.07 0.13 0.2 rg ${x + 8} 500 Td (${pdfEscape(day.name.slice(0, 3))}) Tj ET`);
     let y = 482;
     const bits = day.off ? ["Day off"] : day.shifts.flatMap((shift) => [(`${shift.start}-${shift.end}`).trim(), shift.role, shift.breaks ? `Break ${shift.breaks}` : ""].filter(Boolean));
     day.tasks.forEach((task) => bits.push(task.name, task.when));
-    bits.slice(0, 16).forEach((line) => {
-      commands.push(`BT /F1 8 Tf 0.07 0.13 0.2 rg ${x + 6} ${y} Td (${pdfEscape(String(line).slice(0, 22))}) Tj ET`);
-      y -= 14;
+    const wrapped = bits.flatMap((line) => {
+      const words = String(line || "").split(/\s+/).filter(Boolean);
+      const rows = [];
+      let current = "";
+      words.forEach((word) => {
+        const piece = word.length > 16 ? word.slice(0, 16) : word;
+        const next = current ? `${current} ${piece}` : piece;
+        if (next.length > 20 && current) {
+          rows.push(current);
+          current = piece;
+        } else {
+          current = next;
+        }
+      });
+      if (current) rows.push(current);
+      return rows;
     });
-    commands.push(`BT /F1 8 Tf 0.2 0.25 0.33 rg ${x + 6} 60 Td (${pdfEscape(`${hoursText(day.net)} net`)}) Tj ET`);
+    wrapped.slice(0, 28).forEach((line) => {
+      if (y < 78) return;
+      commands.push(`BT /F1 8 Tf 0.07 0.13 0.2 rg ${x + 6} ${y} Td (${pdfEscape(line)}) Tj ET`);
+      y -= 12;
+    });
+    commands.push(`BT /F1 7 Tf 0.2 0.25 0.33 rg ${x + 6} 52 Td (${pdfEscape(`${hoursText(day.net)} net / ${hoursText(day.gross)} gross`)}) Tj ET`);
   });
   commands.push(`BT /F1 11 Tf 0.07 0.13 0.2 rg 24 28 Td (${pdfEscape(`Week ${hoursText(model.net)} net hours, ${hoursText(model.gross)} gross hours`)}) Tj ET`);
   const stream = commands.join("\n");

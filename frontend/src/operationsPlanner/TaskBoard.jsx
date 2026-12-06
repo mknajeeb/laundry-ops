@@ -897,9 +897,9 @@ function TaskDetail({ task, intent, tasks, roster, employees, entries, weekStart
         <div role="group" aria-label="Edit scope">
           <h3>Which dates</h3>
           {[
-            ["this", "This occurrence only. The repeating rule stays the same."],
-            ["future", "This and future open assignments for this employee. Completed work stays."],
-            ["series", "The whole series clock. Open assignments move. Completed work and moved dates stay."],
+            ["this", "This date only. Later dates, and every other employee, stay on the series time."],
+            ["future", "This employee from this date forward, including weeks opened later. Other employees keep the series time. Completed work stays."],
+            ["series", "Every employee on this series, including weeks opened later. A personal future time is replaced. Completed work stays."],
           ].map(([value, copy]) => (
             <label key={value} className="scope-choice">
               <input type="radio" name="edit-scope" checked={editScope === value} onChange={() => setEditScope(value)} />
@@ -1253,6 +1253,7 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
                 <label className="check">
                   <input type="checkbox" checked={noEnd} onChange={(event) => setNoEnd(event.target.checked)} /> No end date
                 </label>
+                {noEnd ? <p className="quiet">No end date means the rule continues until you stop it. Saving writes the current, previous, next, and opened weeks. Opening a later week writes that week. It does not create an endless list of rows today.</p> : null}
                 {noEnd ? null : (
                   <label>
                     Ends

@@ -283,13 +283,8 @@
 }
 .ops-segment em { font-style: normal; font-size: 9px; color: white; pointer-events: none; }
 .ops-dev-shell { display: flex; min-height: 100vh; }
-.ops-dev-nav {
-  width: 180px;
-  flex: 0 0 180px;
-  background: var(--navy);
-  color: white;
-  padding: 16px;
-}
+.ops-dev-nav { display: none; }
+.ops-planner { flex: 1; min-width: 0; }
 .ops-preview { font-weight: 600; }
 .ops-hour-card {
   min-width: 116px;

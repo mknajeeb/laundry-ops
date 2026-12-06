@@ -19,7 +19,14 @@ from backend.planner_allocated_minutes_migration import (
 )
 from backend.scripts.ops_planner_isolated_db import connect
 from backend.task_catalog import upsert_task_definition
-from backend.task_recurrence import generate_week, occurrence_in_display_week
+from backend.task_recurrence import (
+    apply_task_removal,
+    apply_task_timing,
+    generate_week,
+    occurrence_in_display_week,
+    plan_task_removal,
+    plan_task_timing,
+)
 
 ORG = 1
 PROBE = "custom_planner_probe"
@@ -360,5 +367,171 @@ def test_recurrence_generation_does_not_duplicate_or_rewrite_completed_work():
         )
         cursor.execute("DELETE FROM weekly_schedule_roles WHERE organization_id=%s AND code=%s", (ORG, PROBE))
         conn.commit()
+        cursor.close()
+        conn.close()
+
+
+def _hhmm(value):
+    if value is None:
+        return None
+    if hasattr(value, "strftime"):
+        return value.strftime("%H:%M")
+    if hasattr(value, "total_seconds"):
+        total = int(value.total_seconds())
+        return f"{total // 3600:02d}:{(total % 3600) // 60:02d}"
+    return str(value)[:5]
+
+
+def _clocks(cursor, code):
+    cursor.execute(
+        """
+        SELECT week_start, user_id, start_time
+        FROM planned_weekly_schedule_responsibilities
+        WHERE organization_id=%s AND role=%s
+        ORDER BY week_start, user_id
+        """,
+        (ORG, code),
+    )
+    return [(str(row["week_start"]), int(row["user_id"]), _hhmm(row["start_time"])) for row in cursor.fetchall()]
+
+
+def _reload(cursor, code):
+    cursor.execute(
+        "SELECT recurrence_json FROM weekly_schedule_roles WHERE organization_id=%s AND code=%s",
+        (ORG, code),
+    )
+    raw = cursor.fetchone()["recurrence_json"]
+    import json
+    stored = raw if isinstance(raw, dict) else json.loads(raw or "{}")
+    return {"code": code, "recurrence": stored}
+
+
+def test_one_employee_future_clock_survives_weeks_opened_later():
+    """A personal future time must be what later generation writes. The other employee stays on the series clock."""
+    code = "custom_gate_shared"
+    conn = connect()
+    cursor = conn.cursor(dictionary=True)
+    first = date(2028, 5, 7)
+    second = date(2028, 5, 14)
+    third = date(2028, 5, 21)
+    try:
+        upsert_task_definition(cursor, ORG, code, {
+            "name": "Shared gate",
+            "category_code": "intra_day",
+            "recurrence": _rule(
+                weekdays=[1],
+                assignee_user_ids=[7, 8],
+                execution_mode="shared",
+                allocated_minutes=None,
+                time_window={"start": "09:00", "end": "10:00"},
+                effective_start="2028-05-02",
+            ),
+        })
+        task = _reload(cursor, code)
+        generate_week(cursor, ORG, first, [task])
+        generate_week(cursor, ORG, second, [task])
+        plan = plan_task_timing(cursor, ORG, {
+            "scope": "future",
+            "task_code": code,
+            "user_ids": [7],
+            "calendar_date": "2028-05-15",
+            "placement": "timed",
+            "start": "14:00",
+            "end": "15:00",
+        })
+        assert plan["ok"] is True
+        assert plan["personal_override"] is True
+        assert plan["definition_changes"] is False
+        apply_task_timing(cursor, ORG, plan)
+        saved = _reload(cursor, code)
+        assert saved["recurrence"]["time_window"]["start"] == "09:00"
+        assert saved["recurrence"]["assignee_overrides"][0]["user_id"] == 7
+        assert _clocks(cursor, code) == [
+            ("2028-05-07", 7, "09:00"),
+            ("2028-05-07", 8, "09:00"),
+            ("2028-05-14", 7, "14:00"),
+            ("2028-05-14", 8, "09:00"),
+        ]
+        generate_week(cursor, ORG, third, [saved])
+        assert ("2028-05-21", 7, "14:00") in _clocks(cursor, code)
+        assert ("2028-05-21", 8, "09:00") in _clocks(cursor, code)
+
+        series = plan_task_timing(cursor, ORG, {
+            "scope": "series",
+            "task_code": code,
+            "user_ids": [7],
+            "calendar_date": "2028-05-15",
+            "placement": "timed",
+            "start": "11:00",
+            "end": "12:00",
+        })
+        apply_task_timing(cursor, ORG, series)
+        cleared = _reload(cursor, code)
+        assert cleared["recurrence"]["time_window"]["start"] == "11:00"
+        assert cleared["recurrence"]["assignee_overrides"] == []
+        later = date(2028, 5, 28)
+        generate_week(cursor, ORG, later, [cleared])
+        clocks = _clocks(cursor, code)
+        assert ("2028-05-28", 7, "11:00") in clocks
+        assert ("2028-05-28", 8, "11:00") in clocks
+    finally:
+        conn.rollback()
+        cursor.close()
+        conn.close()
+
+
+def test_removed_employee_and_deleted_series_do_not_return():
+    code = "custom_gate_remove"
+    conn = connect()
+    cursor = conn.cursor(dictionary=True)
+    first = date(2028, 6, 4)
+    second = date(2028, 6, 11)
+    third = date(2028, 6, 18)
+    try:
+        upsert_task_definition(cursor, ORG, code, {
+            "name": "Removal gate",
+            "category_code": "intra_day",
+            "recurrence": _rule(
+                weekdays=[1],
+                assignee_user_ids=[7, 8],
+                execution_mode="shared",
+                time_window={"start": "09:00", "end": "10:00"},
+                effective_start="2028-06-05",
+            ),
+        })
+        task = _reload(cursor, code)
+        generate_week(cursor, ORG, first, [task])
+        removal = plan_task_removal(cursor, ORG, {
+            "scope": "future",
+            "task_code": code,
+            "user_ids": [7],
+            "calendar_date": "2028-06-08",
+        })
+        assert removal["ok"] is True
+        apply_task_removal(cursor, ORG, removal)
+        saved = _reload(cursor, code)
+        assert saved["recurrence"]["assignee_user_ids"] == [8]
+        assert saved["recurrence"]["assignee_overrides"] == []
+        generate_week(cursor, ORG, second, [saved])
+        people = {(week, user) for week, user, _start in _clocks(cursor, code)}
+        assert ("2028-06-04", 7) in people
+        assert ("2028-06-11", 7) not in people
+        assert ("2028-06-11", 8) in people
+        end = plan_task_removal(cursor, ORG, {
+            "scope": "series",
+            "task_code": code,
+            "user_ids": [8],
+            "calendar_date": "2028-06-08",
+        })
+        apply_task_removal(cursor, ORG, end)
+        stopped = _reload(cursor, code)
+        assert stopped["recurrence"]["active"] is False
+        before = len(_clocks(cursor, code))
+        assert generate_week(cursor, ORG, third, [stopped]) == []
+        assert len(_clocks(cursor, code)) == before
+        generate_week(cursor, ORG, third, [stopped])
+        assert len(_clocks(cursor, code)) == before
+    finally:
+        conn.rollback()
         cursor.close()
         conn.close()

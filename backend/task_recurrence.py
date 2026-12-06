@@ -88,6 +88,70 @@ def normalize_recurrence(raw: Any) -> dict[str, Any]:
         "paused": bool(data.get("paused")),
         "active": bool(data.get("active", True)),
         "temporary_exceptions": exceptions,
+        "assignee_overrides": _assignee_overrides(data),
+    }
+
+
+def _assignee_overrides(data: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Per-employee clocks. A future edit for one person must not rewrite the shared series."""
+    cleaned: list[dict[str, Any]] = []
+    for item in data.get("assignee_overrides") or []:
+        if not isinstance(item, Mapping):
+            continue
+        try:
+            uid = int(item.get("user_id"))
+        except (TypeError, ValueError):
+            continue
+        if uid <= 0:
+            continue
+        window = item.get("time_window") if isinstance(item.get("time_window"), Mapping) else None
+        if window:
+            start = str(window.get("start") or "").strip()[:5]
+            end = str(window.get("end") or "").strip()[:5]
+            window = {"start": start, "end": end} if start or end else None
+        allocated = None
+        if item.get("allocated_minutes") not in (None, "", 0, "0"):
+            try:
+                allocated = int(item.get("allocated_minutes"))
+            except (TypeError, ValueError):
+                allocated = None
+            if allocated is not None and not 1 <= allocated <= 12 * 60:
+                allocated = None
+        cleaned.append({
+            "user_id": uid,
+            "effective_start": _ymd(item.get("effective_start")),
+            "time_window": window,
+            "allocated_minutes": allocated,
+        })
+    return cleaned
+
+
+def assignee_clock(rule: Mapping[str, Any], user_id: int, calendar: date) -> dict[str, Any]:
+    """Clock for one person on one date. A personal override applies from its start date forward."""
+    chosen = None
+    chosen_start = None
+    for item in rule.get("assignee_overrides") or []:
+        if int(item.get("user_id") or 0) != int(user_id):
+            continue
+        start = item.get("effective_start")
+        if start and calendar < date.fromisoformat(start):
+            continue
+        marker = start or ""
+        if chosen is None or marker >= (chosen_start or ""):
+            chosen = item
+            chosen_start = marker
+    source = chosen if chosen is not None else rule
+    window = source.get("time_window") or {}
+    start = str(window.get("start") or "")[:5] or None
+    end = str(window.get("end") or "")[:5] or None
+    minutes = source.get("allocated_minutes")
+    timed = bool(start and end)
+    return {
+        "timing_mode": "specific_time" if timed else "anytime",
+        "start_time": start if timed else None,
+        "end_time": end if timed else None,
+        "estimated_minutes": None if timed else minutes,
+        "personal": chosen is not None,
     }
 
 
@@ -693,11 +757,6 @@ def _assign_defined_employees(cursor, organization_id, week, code, rule, row) ->
     from backend.planned_weekly_schedule_responsibilities import insert_responsibility_rows
     from backend.weekly_schedule_week import schedule_monday_containing, storage_week_for_dow
 
-    window = rule.get("time_window") or {}
-    start = window.get("start") or None
-    end = window.get("end") or None
-    minutes = rule.get("allocated_minutes")
-    timed = bool(start and end)
     assignees = list(rule["assignee_user_ids"])
     execution_shared = rule.get("execution_mode") == "shared" and len(assignees) > 1
     dow = int(row["day_of_week"])
@@ -707,6 +766,7 @@ def _assign_defined_employees(cursor, organization_id, week, code, rule, row) ->
     group = row["recurrence_key"][:36] if execution_shared else None
     rows = []
     for uid in assignees:
+        clock = assignee_clock(rule, uid, calendar)
         rows.append(
             (
                 uid,
@@ -714,10 +774,10 @@ def _assign_defined_employees(cursor, organization_id, week, code, rule, row) ->
                 code,
                 f"recurring:{row['recurrence_key']}",
                 group,
-                "specific_time" if timed else "anytime",
-                start if timed else None,
-                end if timed else None,
-                None if timed else minutes,
+                clock["timing_mode"],
+                clock["start_time"],
+                clock["end_time"],
+                clock["estimated_minutes"],
             )
         )
     insert_responsibility_rows(cursor, int(organization_id), week_start=storage, rows=rows)
@@ -965,6 +1025,10 @@ def apply_task_removal(cursor, organization_id: int, plan: Mapping[str, Any]) ->
         rule = normalize_recurrence(stored)
         wanted = set(user_ids)
         rule["assignee_user_ids"] = [uid for uid in rule.get("assignee_user_ids") or [] if uid not in wanted]
+        rule["assignee_overrides"] = [
+            item for item in rule.get("assignee_overrides") or []
+            if int(item.get("user_id") or 0) not in wanted
+        ]
         if len(rule["assignee_user_ids"]) < 2:
             rule["execution_mode"] = "individual"
         if not rule["assignee_user_ids"]:
@@ -1116,6 +1180,7 @@ def plan_task_timing(cursor, organization_id: int, body: Mapping[str, Any]) -> d
     choice = classify_removal_rows(loaded, user_ids=targets, scope=scope, anchor=anchor)
     others = [uid for uid in assignees if uid not in set(user_ids)]
     definition_changes = scope == "series" or not others
+    personal = scope == "future" and bool(others)
     return {
         "ok": True,
         "scope": scope,
@@ -1129,9 +1194,25 @@ def plan_task_timing(cursor, organization_id: int, body: Mapping[str, Any]) -> d
         "protected_count": len(choice["protected_ids"]),
         "other_assignees": others,
         "definition_changes": definition_changes,
+        "personal_override": personal,
         "timing": timing,
         "exceptions_preserved": True,
     }
+
+
+def _upsert_override(rule: dict[str, Any], user_id: int, effective_start: str, timing: Mapping[str, Any]) -> None:
+    kept = []
+    for item in rule.get("assignee_overrides") or []:
+        if int(item.get("user_id") or 0) == int(user_id) and (item.get("effective_start") or None) == (effective_start or None):
+            continue
+        kept.append(item)
+    kept.append({
+        "user_id": int(user_id),
+        "effective_start": effective_start or None,
+        "time_window": timing.get("time_window"),
+        "allocated_minutes": timing.get("allocated_minutes"),
+    })
+    rule["assignee_overrides"] = kept
 
 
 def apply_task_timing(cursor, organization_id: int, plan: Mapping[str, Any]) -> dict[str, Any]:
@@ -1141,11 +1222,22 @@ def apply_task_timing(cursor, organization_id: int, plan: Mapping[str, Any]) -> 
     code = str(plan.get("task_code") or "")
     timing = plan.get("timing") or {}
     _, rule = _load_task_rows(cursor, int(organization_id), code)
-    if plan.get("definition_changes"):
+    rule["mode"] = "recurring"
+    if plan.get("personal_override"):
+        for uid in plan.get("user_ids") or []:
+            _upsert_override(rule, int(uid), str(plan.get("anchor") or ""), timing)
+    elif plan.get("definition_changes"):
         rule["time_window"] = timing.get("time_window")
         rule["allocated_minutes"] = timing.get("allocated_minutes")
-        rule["mode"] = "recurring"
-        save_task_recurrence(cursor, int(organization_id), code, rule)
+        if str(plan.get("scope") or "") == "series":
+            rule["assignee_overrides"] = []
+        else:
+            wanted = {int(uid) for uid in plan.get("user_ids") or []}
+            rule["assignee_overrides"] = [
+                item for item in rule.get("assignee_overrides") or []
+                if int(item.get("user_id") or 0) not in wanted
+            ]
+    save_task_recurrence(cursor, int(organization_id), code, rule)
     changed = []
     for row_id in plan.get("change_ids") or []:
         cursor.execute(

@@ -117,8 +117,8 @@ export function recurrencePreview({
   const detail = frequency === "once"
     ? (created.length ? `${created.length} draft ${created.length === 1 ? "assignment stays" : "assignments stay"} on this week until you save it.` : "")
     : (created.length
-      ? `${created.length} ${created.length === 1 ? "assignment is" : "assignments are"} created for the weeks the planner generates now. Later weeks use this same rule when opened. Completed work is not replaced.`
-      : "No date in the weeks generated now matches this rule. The repeating rule is still saved, and later weeks use it when opened.");
+      ? `${created.length} ${created.length === 1 ? "assignment is" : "assignments are"} written now, for the current, previous, next, and opened weeks. ${end ? "Nothing is created after the end date." : "No end date means the rule continues until you stop it; a later week is written when you open it."} Completed work is not replaced.`
+      : `No date in the weeks written now matches this rule. ${end ? "The rule still ends on the date you chose." : "No end date means it continues until you stop it."} Opening a later week writes the matching dates.`);
   return { sentence, detail, dates: created };
 }
 

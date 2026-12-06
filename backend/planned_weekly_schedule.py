@@ -2573,6 +2573,12 @@ def build_week_payload(
         # A task save briefly stored rows on the display Monday. Those rows are
         # the same calendar day; the week reader has to see them.
         responsibility_weeks = (*storage_weeks, display_monday)
+    try:
+        from backend.task_recurrence import materialize_schedule_weeks
+
+        materialize_schedule_weeks(cursor, organization_id, display_monday or week_start)
+    except Exception:
+        pass
     loaded_responsibilities: list[dict[str, Any]] = []
     seen_responsibility_ids: set[int] = set()
     for storage in responsibility_weeks:

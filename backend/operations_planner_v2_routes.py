@@ -288,6 +288,7 @@ def register_operations_planner_v2_routes(
             payload = build_week_payload(
                 conn, cursor, org, week_start=monday, user_roles=me.get("roles"), display_week=True
             )
+            conn.commit()
             state = load_state(cursor, org)
             status = state["weeks"].get(monday.isoformat()) or {
                 "status": "draft",
