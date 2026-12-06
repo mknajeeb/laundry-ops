@@ -33,8 +33,10 @@ function taskName(task) {
   return visibleTaskTitle(task, scheduleRoleLabel(task?.role));
 }
 
-function statusCaption(status) {
-  return status === "Unpublished changes" ? status : `${status} schedule`;
+function statusCaption(model) {
+  if (model.status === "Unpublished changes") return model.status;
+  if (model.status === "Published" && model.publishedRevision) return `Published revision ${model.publishedRevision}`;
+  return `${model.status} schedule`;
 }
 
 function roleText(entry) {
@@ -56,6 +58,7 @@ export function employeeWeekModel({
   orgName = "",
   weekStart = "",
   status = "draft",
+  publishedRevision = null,
   entries = [],
   tasks = [],
   includeTasks = true,
@@ -102,6 +105,7 @@ export function employeeWeekModel({
     weekEnd,
     weekLabel: weekStart ? `${formatLongDate(weekStart)} – ${formatLongDate(weekEnd)}` : "",
     status: status === "published" ? "Published" : (status === "approved" ? "Approved" : (status === "unpublished" ? "Unpublished changes" : "Draft")),
+    publishedRevision: status === "published" ? (Number(publishedRevision) || null) : null,
     days,
     gross: days.reduce((sum, day) => sum + day.gross, 0),
     net: days.reduce((sum, day) => sum + day.net, 0),
@@ -155,7 +159,7 @@ export function employeeWeekSvg(model) {
   <text x="36" y="40" font-family="Georgia, serif" font-size="26" fill="#ffffff">${escapeXml(model.orgName || "Schedule")}</text>
   <text x="36" y="68" font-family="Georgia, serif" font-size="16" fill="#d5dde6">${escapeXml(model.employeeName)}</text>
   <text x="1164" y="40" text-anchor="end" font-family="Georgia, serif" font-size="14" fill="#ffffff">${escapeXml(model.weekLabel)}</text>
-  <text x="1164" y="64" text-anchor="end" font-family="Georgia, serif" font-size="13" fill="#d5dde6">${escapeXml(statusCaption(model.status))}</text>
+  <text x="1164" y="64" text-anchor="end" font-family="Georgia, serif" font-size="13" fill="#d5dde6">${escapeXml(statusCaption(model))}</text>
   ${columns}
   <text x="36" y="802" font-family="Georgia, serif" font-size="14" fill="#122033">Week ${escapeXml(hoursText(model.net))} net hours · ${escapeXml(hoursText(model.gross))} gross hours</text>
 </svg>`;
@@ -205,19 +209,20 @@ export function employeeWeekHtml(model) {
     </style></head><body>
     <header class="banner">
       <div><h1>${escapeXml(model.orgName || "Schedule")}</h1><p>${escapeXml(model.employeeName)}</p></div>
-      <div class="meta"><p>${escapeXml(model.weekLabel)}</p><p>${escapeXml(statusCaption(model.status))}</p></div>
+      <div class="meta"><p>${escapeXml(model.weekLabel)}</p><p>${escapeXml(statusCaption(model))}</p></div>
     </header>
     <section class="grid">${dayCards(model)}</section>
     <p class="totals">Week ${escapeXml(hoursText(model.net))} net hours · ${escapeXml(hoursText(model.gross))} gross hours</p>
     </body></html>`;
 }
 
-export function teamScheduleHtml({ orgName, weekStart, status, employees, entries, tasks, includeTasks = false, includeBreaks = true }) {
+export function teamScheduleHtml({ orgName, weekStart, status, publishedRevision = null, employees, entries, tasks, includeTasks = false, includeBreaks = true }) {
   const sections = (employees || []).map((employee) => employeeWeekModel({
     employeeName: employee.display_name,
     orgName,
     weekStart,
     status,
+    publishedRevision,
     entries: (entries || []).filter((entry) => Number(entry.user_id) === Number(employee.user_id)),
     tasks: (tasks || []).filter((task) => Number(task.user_id) === Number(employee.user_id)),
     includeTasks,

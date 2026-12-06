@@ -1166,6 +1166,24 @@ def unpublished_schedule_changes(snapshot: Mapping[str, Any] | None, payload: Ma
     return task_differs or shift_differs
 
 
+def next_published_revision(status: Mapping[str, Any], snapshot: Mapping[str, Any]) -> int:
+    """Identity of the schedule employees can see.
+
+    The working revision moves when a shift is saved on an approved or published
+    week. A task or recurrence change does not. Publishing a different snapshot
+    still needs its own publication number. Publishing the same snapshot keeps
+    the number employees already have.
+    """
+    working = int(status.get("revision") or 1)
+    previous = status.get("published_snapshot")
+    current = status.get("published_revision")
+    if not isinstance(previous, Mapping):
+        return working
+    if not unpublished_schedule_changes(previous, snapshot):
+        return int(current if current is not None else working)
+    return max(int(current if current is not None else 0) + 1, working)
+
+
 def employee_visible_snapshot(state: Mapping[str, Any], monday: date) -> dict[str, Any] | None:
     """Employees see the latest published snapshot, including while a newer draft exists."""
     status = _week_status(state, monday)
@@ -1617,6 +1635,7 @@ def publish_weeks(
 ) -> dict[str, Any]:
     draft = deepcopy(dict(state))
     changed: list[str] = []
+    publications: list[dict[str, Any]] = []
     for raw in weeks:
         monday = _monday(raw)
         if monday is None:
@@ -1628,14 +1647,20 @@ def publish_weeks(
         snapshot = snapshots.get(key)
         if not isinstance(snapshot, Mapping):
             return {"ok": False, "error": f"{key} has no schedule snapshot to publish"}
+        published_revision = next_published_revision(status, snapshot)
         draft["weeks"][key] = {
             **status,
             "status": "published",
             "published_snapshot": deepcopy(dict(snapshot)),
-            "published_revision": status["revision"],
+            "published_revision": published_revision,
         }
         changed.append(key)
-    return {"ok": True, "state": draft, "weeks": changed}
+        publications.append({
+            "week": key,
+            "published_revision": published_revision,
+            "changed": published_revision != status.get("published_revision"),
+        })
+    return {"ok": True, "state": draft, "weeks": changed, "publications": publications}
 
 
 def patterns_overlap(state: Mapping[str, Any]) -> bool:

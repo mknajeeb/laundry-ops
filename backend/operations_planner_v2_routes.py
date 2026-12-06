@@ -607,7 +607,10 @@ def register_operations_planner_v2_routes(
                     result = publish_weeks(state, weeks, snapshots)
                 if not result.get("ok"):
                     return jsonify(result), 409
-                save_state(cursor, org, result["state"], {"action": kind, "weeks": result.get("weeks")}, _actor_id(me))
+                audit = {"action": kind, "weeks": result.get("weeks")}
+                if kind == "publish":
+                    audit["publications"] = result.get("publications") or []
+                save_state(cursor, org, result["state"], audit, _actor_id(me))
                 conn.commit()
             finally:
                 release_lock(cursor, org)
@@ -944,6 +947,9 @@ def register_operations_planner_v2_routes(
             state = load_state(cursor, org)
             raw = employee_visible_snapshot(state, monday)
             filtered = employee_schedule_view(raw, employee_id) if raw else None
+            published_revision = (state.get("weeks") or {}).get(monday.isoformat(), {}).get("published_revision")
+            if isinstance(filtered, dict):
+                filtered["published_revision"] = published_revision
             if filtered:
                 from backend.operations_planner_v2 import attach_task_names
 
@@ -973,6 +979,7 @@ def register_operations_planner_v2_routes(
                         "visible": decision["visible"],
                         "reason": decision["reason"],
                         "week_start": monday.isoformat(),
+                        "published_revision": published_revision if decision["visible"] else None,
                         "schedule": decision.get("schedule") if decision["visible"] else None,
                         "published_weeks": sorted(published) if decision["visible"] else [],
                     }

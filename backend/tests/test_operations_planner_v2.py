@@ -451,6 +451,52 @@ def test_published_week_keeps_its_snapshot_until_the_new_revision_is_published()
     assert employee_visible_snapshot(approved["state"], ANCHOR)["daily_responsibilities"] == snapshot["daily_responsibilities"]
 
 
+def test_a_changed_employee_schedule_gets_a_new_published_revision():
+    monday = {"entries": [], "daily_responsibilities": [
+        {"user_id": 7, "day_of_week": 1, "role": "custom_door", "start_time": "10:00", "end_time": "10:15"},
+    ]}
+    approved = approve_weeks(empty_state(), [ANCHOR])
+    first = publish_weeks(approved["state"], [ANCHOR], {ANCHOR.isoformat(): monday})
+    week = first["state"]["weeks"][ANCHOR.isoformat()]
+    assert week["published_revision"] == 1
+    assert first["publications"][0]["changed"] is True
+
+    same = publish_weeks(approve_weeks(first["state"], [ANCHOR])["state"], [ANCHOR], {ANCHOR.isoformat(): monday})
+    assert same["state"]["weeks"][ANCHOR.isoformat()]["published_revision"] == 1
+    assert same["publications"][0]["changed"] is False
+
+    friday = {"entries": [], "daily_responsibilities": monday["daily_responsibilities"] + [
+        {"user_id": 7, "day_of_week": 5, "role": "custom_door", "start_time": "10:00", "end_time": "10:15"},
+    ]}
+    revised = publish_weeks(approve_weeks(same["state"], [ANCHOR])["state"], [ANCHOR], {ANCHOR.isoformat(): friday})
+    assert revised["state"]["weeks"][ANCHOR.isoformat()]["revision"] == 1
+    assert revised["state"]["weeks"][ANCHOR.isoformat()]["published_revision"] == 2
+    later_break = {"entries": [{"user_id": 7, "day_of_week": 1, "start_time": "08:00", "end_time": "16:00", "role": "fold", "break_slots": [{"start_time": "12:00", "end_time": "12:30"}]}], "daily_responsibilities": friday["daily_responsibilities"]}
+    with_break = publish_weeks(approve_weeks(revised["state"], [ANCHOR])["state"], [ANCHOR], {ANCHOR.isoformat(): later_break})
+    assert with_break["state"]["weeks"][ANCHOR.isoformat()]["published_revision"] == 3
+    personal = {"entries": later_break["entries"], "daily_responsibilities": [
+        {"user_id": 7, "day_of_week": 1, "role": "custom_door", "start_time": "14:00", "end_time": "14:15"},
+        {"user_id": 8, "day_of_week": 1, "role": "custom_door", "start_time": "10:00", "end_time": "10:15"},
+    ]}
+    personal_publish = publish_weeks(approve_weeks(with_break["state"], [ANCHOR])["state"], [ANCHOR], {ANCHOR.isoformat(): personal})
+    assert personal_publish["state"]["weeks"][ANCHOR.isoformat()]["revision"] == 1
+    assert personal_publish["state"]["weeks"][ANCHOR.isoformat()]["published_revision"] == 4
+
+
+def test_shift_edit_publishes_the_working_revision_when_it_is_newer():
+    created = _apply(empty_state(), horizon_weeks=1, scope="this_week")
+    approved = approve_weeks(created["state"], [ANCHOR])
+    snapshot = {"entries": [{"user_id": 7, "day_of_week": 1, "start_time": "08:00", "end_time": "16:00", "role": "fold", "break_slots": []}], "daily_responsibilities": []}
+    published = publish_weeks(approved["state"], [ANCHOR], {ANCHOR.isoformat(): snapshot})
+    edited = _apply(published["state"], scope="this_week", horizon_weeks=1, shift=_shift(start_time="09:00", end_time="15:00"), include_published=True)
+    assert edited["state"]["weeks"][ANCHOR.isoformat()]["revision"] == 2
+    assert edited["state"]["weeks"][ANCHOR.isoformat()]["published_revision"] == 1
+    changed = {"entries": [{"user_id": 7, "day_of_week": 1, "start_time": "09:00", "end_time": "15:00", "role": "fold", "break_slots": []}], "daily_responsibilities": []}
+    republished = publish_weeks(approve_weeks(edited["state"], [ANCHOR])["state"], [ANCHOR], {ANCHOR.isoformat(): changed})
+    assert republished["state"]["weeks"][ANCHOR.isoformat()]["published_revision"] == 2
+    assert employee_visible_snapshot(edited["state"], ANCHOR)["entries"][0]["start_time"] == "08:00"
+
+
 def test_untimed_break_stays_available():
     shift = _shift(break_slots=[{"start_time": "12:00", "end_time": "12:30", "timed": False}])
     noon = hour_coverage([(8, shift)], hour=12)

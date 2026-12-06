@@ -120,6 +120,7 @@ function PublishedWeek({ schedule, employeeName }) {
     orgName: "Published schedule",
     weekStart: schedule.week_start,
     status: "published",
+    publishedRevision: schedule.published_revision,
     entries: schedule.entries || [],
     tasks: schedule.responsibilities || [],
     includeBreaks: true,
@@ -127,7 +128,7 @@ function PublishedWeek({ schedule, employeeName }) {
   });
   return (
     <section className="ops-board" aria-label="Published week">
-      <p>{model.weekLabel} · Published</p>
+      <p>{model.weekLabel} · {model.publishedRevision ? `Published revision ${model.publishedRevision}` : "Published"}</p>
       <p>{model.net} net hours · {model.gross} gross hours</p>
       {model.days.map((day) => (
         <article key={day.dow}>
