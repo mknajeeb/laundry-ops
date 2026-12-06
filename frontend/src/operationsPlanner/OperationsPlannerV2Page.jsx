@@ -579,7 +579,10 @@ export default function OperationsPlannerV2Page() {
     const id = `draft-${Date.now()}`;
     const chosen = Number(userId) || employees[0]?.user_id;
     const chosenDay = Number.isFinite(Number(dayOfWeek)) ? Number(dayOfWeek) : day;
-    if (!chosen) return;
+    if (!chosen) {
+      setError("Choose an employee before adding a shift.");
+      return;
+    }
     const kept = entries.filter((entry) => !untouchedAdd(entry));
     applyDraft([...kept, {
       id,
@@ -698,7 +701,14 @@ export default function OperationsPlannerV2Page() {
       setError("This snapshot does not write. Cancel restores the loaded week.");
       return;
     }
-    if (!command || (command.incomplete || []).length) return;
+    if (!command) {
+      setError("There is no save ready. Change the week, then save again.");
+      return;
+    }
+    if ((command.incomplete || []).length) {
+      setError("A new shift still needs a start and an end. It stays in the draft and is not saved.");
+      return;
+    }
     if (savingRef.current) return;
     savingRef.current = true;
     setSaving(true);
