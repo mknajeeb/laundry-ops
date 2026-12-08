@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { taskCalendarDate, taskIsOverdue } from "./plannerTaskStatus";
+import { taskCalendarDate, taskInPlannerDateScope, taskIsOverdue } from "./plannerTaskStatus";
 
 describe("task due dates", () => {
   it("keeps a Sunday on the display week that ends that day", () => {
@@ -26,5 +26,34 @@ describe("task due dates", () => {
   it("keeps completed work out of the overdue list", () => {
     const task = { timing_mode: "anytime", activity_status: "completed", calendar_date: "2026-11-01" };
     expect(taskIsOverdue(task, { today: "2026-12-03" })).toBe(false);
+  });
+});
+
+describe("planner date scope", () => {
+  const monday = { day_of_week: 1, display_week: "2026-12-07", calendar_date: "2026-12-07" };
+  const tuesday = { day_of_week: 2, display_week: "2026-12-07", calendar_date: "2026-12-08" };
+  const openedMonday = { day_of_week: 1 };
+  const january = { day_of_week: 0, display_week: "2026-12-28", calendar_date: "2027-01-03" };
+
+  it("limits a Monday day view to that Monday", () => {
+    const scope = { mode: "day", day: 1, weekStart: "2026-12-07" };
+    expect(taskInPlannerDateScope(monday, scope)).toBe(true);
+    expect(taskInPlannerDateScope(openedMonday, scope)).toBe(true);
+    expect(taskInPlannerDateScope(tuesday, scope)).toBe(false);
+    expect(taskInPlannerDateScope(january, scope)).toBe(false);
+  });
+
+  it("limits week view to the opened week", () => {
+    const scope = { mode: "week", day: 1, weekStart: "2026-12-07" };
+    expect(taskInPlannerDateScope(monday, scope)).toBe(true);
+    expect(taskInPlannerDateScope(tuesday, scope)).toBe(true);
+    expect(taskInPlannerDateScope(openedMonday, scope)).toBe(true);
+    expect(taskInPlannerDateScope(january, scope)).toBe(false);
+  });
+
+  it("includes other weeks only for the all-dates overview", () => {
+    const scope = { mode: "day", day: 1, weekStart: "2026-12-07", allDates: true };
+    expect(taskInPlannerDateScope(tuesday, scope)).toBe(true);
+    expect(taskInPlannerDateScope(january, scope)).toBe(true);
   });
 });

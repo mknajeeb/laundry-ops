@@ -793,17 +793,26 @@ def register_operations_planner_v2_routes(
             org = user_org_id(me)
             from backend.task_recurrence import materialize_schedule_weeks, save_task_recurrence
 
+            code = str(body.get("task_code") or body.get("role") or "")
             rule = save_task_recurrence(
                 cursor,
                 org,
-                str(body.get("task_code") or body.get("role") or ""),
+                code,
                 body.get("recurrence") or {},
             )
             monday = _monday_arg(body.get("week_start"))
+            created = 0
             if monday is not None and rule.get("mode") == "recurring":
-                materialize_schedule_weeks(cursor, org, monday)
+                from backend.task_recurrence import missing_opened_week_assignees
+
+                created = materialize_schedule_weeks(cursor, org, monday)
+                missing = missing_opened_week_assignees(cursor, org, code, monday, rule)
+                if missing:
+                    raise ValueError(
+                        "The recurring assignment was not written onto this week. Nothing was kept."
+                    )
             conn.commit()
-            return jsonify({"ok": True, "recurrence": rule})
+            return jsonify({"ok": True, "recurrence": rule, "created_slots": created})
         except ValueError as exc:
             conn.rollback()
             return jsonify({"error": str(exc)}), 400

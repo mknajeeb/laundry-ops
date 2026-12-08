@@ -79,6 +79,22 @@ export function taskCalendarDate(displayWeek, dayOfWeek) {
   return date.toISOString().slice(0, 10);
 }
 
+/**
+ * Date scope for the task list.
+ * Day mode is the selected day of the opened week.
+ * Week mode is that week.
+ * Tasks loaded with the opened week have no display_week of their own.
+ * All dates is the only scope that includes other weeks.
+ */
+export function taskInPlannerDateScope(task, { mode = "week", day = 1, weekStart = "", allDates = false } = {}) {
+  if (allDates) return true;
+  const storedWeek = task?.display_week;
+  const onOpenedWeek = !storedWeek || storedWeek === weekStart;
+  if (!onOpenedWeek) return false;
+  if (mode === "day") return Number(task?.day_of_week) === Number(day);
+  return true;
+}
+
 export function clockMinutes(value) {
   const match = String(value || "").match(/^(\d{1,2}):(\d{2})/);
   if (!match) return null;

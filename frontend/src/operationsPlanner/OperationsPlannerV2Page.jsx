@@ -666,8 +666,15 @@ export default function OperationsPlannerV2Page() {
       return response.data;
     }
     if (body?.preview) return response.data;
-    setNotice(occurrence ? "Updated the recurring assignment. Completed work was left in history." : "Saved the recurring assignment. Other task definitions were left unchanged.");
-    await load(week);
+    const savedNotice = occurrence
+      ? "Updated the recurring assignment. Completed work was left in history."
+      : "Saved the recurring assignment. Other task definitions were left unchanged.";
+    setNotice(savedNotice);
+    try {
+      await load(week);
+    } catch {
+      setNotice(`${savedNotice} Reload the page if this week does not show it yet.`);
+    }
     return response.data;
   }
 
@@ -947,6 +954,8 @@ export default function OperationsPlannerV2Page() {
   const unpublishedChanges = Boolean(planner.unpublished_changes);
   const displayStatus = unpublishedChanges ? "unpublished" : statusName;
   const monday = week || planner.week_monday || "";
+  const loadedMonday = planner.week_monday || "";
+  const weekPending = Boolean(week && loadedMonday && week !== loadedMonday);
   commandRef.current = {
     undoDraft,
     redoDraft,
@@ -1130,7 +1139,7 @@ export default function OperationsPlannerV2Page() {
         </p>
       ) : null}
       {notice ? <p className="ops-note">{notice}</p> : null}
-      {payload ? (
+      {weekPending ? <p className="ops-note">Loading the schedule…</p> : payload ? (
         <PlannerWorkspace
           lens={lens}
           mode={mode}

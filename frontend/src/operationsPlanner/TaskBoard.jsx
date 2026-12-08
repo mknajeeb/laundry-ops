@@ -5,7 +5,7 @@ import { DAY_ORDER } from "./plannerModel";
 import { businessTodayYmd } from "../utils/businessTime";
 import { taskScheduleText, plannerDateLabel, taskTimingText } from "./plannerClipboard";
 import { formatWeekdayDate, recurrencePayload, recurrencePreview, weekDate } from "./plannerRecurrence";
-import { hiddenTask, sharedTask, taskIsOverdue, taskStatusLabel, visibleTaskTitle } from "./plannerTaskStatus";
+import { hiddenTask, sharedTask, taskInPlannerDateScope, taskIsOverdue, taskStatusLabel, visibleTaskTitle } from "./plannerTaskStatus";
 import {
   buildAssignmentDrafts,
   copyIndividual,
@@ -94,6 +94,7 @@ const VIEWS = [
   ["history", "Completed"],
   ["all", "All tasks"],
   ["week", "This week"],
+  ["dates", "All dates"],
 ];
 const AXIS_START = 6 * 60;
 const AXIS_END = 22 * 60;
@@ -238,24 +239,24 @@ export default function TaskBoard({
     return taskIsOverdue(task, { ...dueContext, displayWeek: task.display_week || weekStart });
   }
 
+  const allDates = view === "dates";
+  const dateScope = { mode, day, weekStart, allDates };
+  const scopeLabel = allDates
+    ? "All dates"
+    : (mode === "day" ? plannerDateLabel(weekStart, day) : (weekLabel || "This week"));
+
   const counts = useMemo(() => {
-    const rows = library.filter((task) => {
-      if (hiddenTask(task)) return false;
-      if (view === "week" && (task.display_week || weekStart) !== weekStart) return false;
-      return true;
-    });
+    const rows = library.filter((task) => !hiddenTask(task) && taskInPlannerDateScope(task, dateScope));
     return {
       active: rows.filter((task) => !due(task) && ["Assigned", "In progress"].includes(taskStatusLabel(task))).length,
       overdue: rows.filter((task) => due(task)).length,
       completed: rows.filter((task) => ["Completed", "Pending verification", "Verified"].includes(taskStatusLabel(task))).length,
     };
-  }, [library, view, weekStart, today, minutesNow]);
+  }, [library, mode, day, weekStart, allDates, today, minutesNow]);
 
   const visible = library.filter((task) => {
     if (hiddenTask(task)) return false;
-    const currentWeek = (task.display_week || weekStart) === weekStart;
-    if (view === "week" && !currentWeek) return false;
-    if (view === "week" && !days.includes(Number(task.day_of_week))) return false;
+    if (!taskInPlannerDateScope(task, dateScope)) return false;
     if (view === "active" && (due(task) || !["Assigned", "In progress"].includes(taskStatusLabel(task)))) return false;
     if (view === "overdue" && !due(task)) return false;
     if (view === "history" && !["Completed", "Pending verification", "Verified"].includes(taskStatusLabel(task))) return false;
@@ -391,8 +392,11 @@ export default function TaskBoard({
         <span>{counts.active} active</span>
         <span>{counts.overdue} overdue</span>
         <span>{counts.completed} completed or verified</span>
-        {weekLabel ? <span>{weekLabel}</span> : null}
+        <span>{scopeLabel}</span>
       </p>
+      {allDates ? (
+        <p className="lens-note" role="status">All dates lists every saved assignment. It is not limited to {mode === "day" ? plannerDateLabel(weekStart, day) : (weekLabel || "this week")}.</p>
+      ) : null}
       {note ? <p className="lens-note" role="status">{note}</p> : null}
       {view !== "week" ? (
         <TaskLedger
@@ -400,6 +404,7 @@ export default function TaskBoard({
           allTasks={library}
           employees={employees}
           weekStart={weekStart}
+          emptyLabel={allDates ? "Nothing in All dates." : `Nothing on ${scopeLabel}.`}
           onOpen={(task) => { setDetail(task); setTip(null); }}
           onMenu={openMenu}
           onTip={showTip}
@@ -528,8 +533,8 @@ export default function TaskBoard({
   );
 }
 
-function TaskLedger({ tasks, allTasks, employees, weekStart, onOpen, onMenu, onTip, onTipEnd, onOpenWeek }) {
-  if (!tasks.length) return <p className="quiet">Nothing in this view.</p>;
+function TaskLedger({ tasks, allTasks, employees, weekStart, emptyLabel = "Nothing in this view.", onOpen, onMenu, onTip, onTipEnd, onOpenWeek }) {
+  if (!tasks.length) return <p className="quiet">{emptyLabel}</p>;
   return (
     <ul className="task-ledger">
       {tasks.map((task) => {
@@ -1086,7 +1091,7 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
     && `${item.name || ""} ${item.code || ""}`.toLowerCase().includes(query.trim().toLowerCase())
   ));
 
-  function submit(event) {
+  async function submit(event) {
     event.preventDefault();
     const built = buildAssignmentDrafts({
       people,
@@ -1121,19 +1126,29 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
       setError("Choose at least one weekday.");
       return;
     }
-    onSaveRecurrence(recurrencePayload({
-      taskCode: role,
-      weekStart,
-      weekdays,
-      start: startDate,
-      end: noEnd ? "" : endDate,
-      people,
-      sharing,
-      placement,
-      minutes,
-      startTime: start,
-      endTime: end,
-    }));
+    let result;
+    try {
+      result = await onSaveRecurrence(recurrencePayload({
+        taskCode: role,
+        weekStart,
+        weekdays,
+        start: startDate,
+        end: noEnd ? "" : endDate,
+        people,
+        sharing,
+        placement,
+        minutes,
+        startTime: start,
+        endTime: end,
+      }));
+    } catch (err) {
+      setError(err?.message || "The recurring assignment was not saved.");
+      return;
+    }
+    if (!result || result.ok === false || result.error) {
+      setError(result?.error || "The recurring assignment was not saved.");
+      return;
+    }
     onClose();
   }
 

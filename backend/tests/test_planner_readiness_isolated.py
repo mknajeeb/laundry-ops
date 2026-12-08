@@ -18,11 +18,13 @@ from backend.planner_allocated_minutes_migration import (
     rollback_allocated_minutes_migration,
 )
 from backend.scripts.ops_planner_isolated_db import connect
-from backend.task_catalog import upsert_task_definition
+from backend.task_catalog import list_task_definitions, upsert_task_definition
 from backend.task_recurrence import (
     apply_task_removal,
     apply_task_timing,
     generate_week,
+    materialize_schedule_weeks,
+    missing_opened_week_assignees,
     occurrence_in_display_week,
     plan_task_removal,
     plan_task_timing,
@@ -539,6 +541,75 @@ def test_removed_employee_and_deleted_series_do_not_return():
         assert len(_clocks(cursor, code)) == before
         generate_week(cursor, ORG, third, [stopped])
         assert len(_clocks(cursor, code)) == before
+    finally:
+        conn.rollback()
+        cursor.close()
+        conn.close()
+
+
+def test_activity_group_recurrence_appears_on_the_opened_monday():
+    """Washer and Floor Cleaning is an agroup_ role. Saving it must place both people."""
+    code = "agroup_probe_washer_floor"
+    monday = date(2028, 4, 3)
+    conn = connect()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        upsert_task_definition(cursor, ORG, code, {
+            "name": "Washer and Floor Cleaning",
+            "category_code": "intra_day",
+            "recurrence": _rule(
+                weekdays=[1],
+                assignee_user_ids=[7, 8],
+                execution_mode="individual",
+                time_window={"start": "09:30", "end": "10:00"},
+                effective_start="2028-04-03",
+                allocated_minutes=None,
+            ),
+        })
+        listed = {item["code"] for item in list_task_definitions(cursor, ORG)}
+        assert code not in listed
+        materialize_schedule_weeks(cursor, ORG, monday)
+        cursor.execute(
+            """
+            SELECT user_id, start_time, end_time
+            FROM planned_weekly_schedule_responsibilities
+            WHERE organization_id=%s AND role=%s AND week_start=%s AND day_of_week=1
+            ORDER BY user_id
+            """,
+            (ORG, code, date(2028, 4, 2)),
+        )
+        rows = cursor.fetchall()
+
+        def _hhmm(value):
+            if hasattr(value, "hour"):
+                return f"{value.hour:02d}:{value.minute:02d}"
+            total = int(getattr(value, "total_seconds", lambda: 0)())
+            return f"{total // 3600:02d}:{(total % 3600) // 60:02d}"
+
+        clocks = [
+            (row["user_id"], _hhmm(row["start_time"]), _hhmm(row["end_time"]))
+            for row in rows
+        ]
+        assert clocks == [
+            (7, "09:30", "10:00"),
+            (8, "09:30", "10:00"),
+        ]
+        assert missing_opened_week_assignees(cursor, ORG, code, monday, _rule(
+            weekdays=[1],
+            assignee_user_ids=[7, 8],
+            time_window={"start": "09:30", "end": "10:00"},
+            effective_start="2028-04-03",
+        )) == []
+        before = len(rows)
+        materialize_schedule_weeks(cursor, ORG, monday)
+        cursor.execute(
+            """
+            SELECT COUNT(*) AS n FROM planned_weekly_schedule_responsibilities
+            WHERE organization_id=%s AND role=%s AND week_start=%s AND day_of_week=1
+            """,
+            (ORG, code, date(2028, 4, 2)),
+        )
+        assert int(cursor.fetchone()["n"]) == before
     finally:
         conn.rollback()
         cursor.close()

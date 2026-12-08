@@ -837,6 +837,103 @@ def occurrence_in_display_week(row: Mapping[str, Any], monday: date) -> bool:
     return row_in_display_week({"week_start": stored, "day_of_week": day}, monday)
 
 
+def generation_task_definitions(cursor, organization_id: int) -> list[dict[str, Any]]:
+    """Tasks whose recurrence can write a week, including activity-group roles.
+
+    The normal task list omits ``agroup_`` roles. Those roles are real assignments
+    on the planner, so a saved recurrence has to generate their occurrences too.
+    """
+    from backend.task_catalog import (
+        clear_task_read_cache,
+        list_categories,
+        list_task_definitions,
+        task_definition_from_role,
+    )
+
+    clear_task_read_cache(cursor)
+    oid = int(organization_id)
+    tasks = list(list_task_definitions(cursor, oid))
+    known = {str(item.get("code") or "") for item in tasks}
+    cursor.execute(
+        """
+        SELECT code, task_category_code, completion_type, timer_enabled, verification_required,
+               verification_method, verification_timing, verifier_config_json, input_schema_json,
+               checklist_id, active, name, display_order, uses_time_slots, verification_inherits,
+               recurrence_json
+        FROM weekly_schedule_roles
+        WHERE organization_id=%s AND LEFT(code, 7)='agroup_'
+        """,
+        (oid,),
+    )
+    categories = {item["code"]: item for item in list_categories(cursor, oid)}
+    for row in cursor.fetchall() or []:
+        if not isinstance(row, dict):
+            continue
+        code = str(row.get("code") or "")
+        if not code or code in known:
+            continue
+        tasks.append(task_definition_from_role(row, categories_by_code=categories))
+        known.add(code)
+    return tasks
+
+
+def opened_week_assignment_dates(rule: Mapping[str, Any], monday: date) -> list[tuple[date, int]]:
+    """Selected weekdays of the opened Monday week that this rule should place."""
+    from backend.weekly_schedule_week import storage_week_for_dow
+
+    normalized = normalize_recurrence(rule)
+    if normalized["mode"] != "recurring" or not normalized["active"] or normalized["paused"]:
+        return []
+    week_end = monday + timedelta(days=6)
+    found: list[tuple[date, int]] = []
+    for dow in normalized["weekdays"]:
+        storage = storage_week_for_dow(monday, int(dow))
+        day = storage + timedelta(days=int(dow))
+        if day < monday or day > week_end:
+            continue
+        if normalized["effective_start"] and day < date.fromisoformat(normalized["effective_start"]):
+            continue
+        if normalized["effective_end"] and day > date.fromisoformat(normalized["effective_end"]):
+            continue
+        found.append((day, int(dow)))
+    return found
+
+
+def missing_opened_week_assignees(
+    cursor,
+    organization_id: int,
+    task_code: str,
+    monday: date,
+    rule: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    """Assignees who still have no row on a date this opened week should show."""
+    from backend.weekly_schedule_week import storage_week_for_dow
+
+    normalized = normalize_recurrence(rule)
+    missing: list[dict[str, Any]] = []
+    for day, dow in opened_week_assignment_dates(normalized, monday):
+        storage = storage_week_for_dow(monday, dow)
+        cursor.execute(
+            """
+            SELECT user_id
+            FROM planned_weekly_schedule_responsibilities
+            WHERE organization_id=%s AND week_start=%s AND day_of_week=%s AND role=%s
+            """,
+            (int(organization_id), storage, dow, task_code),
+        )
+        present = set()
+        for row in cursor.fetchall() or []:
+            value = row.get("user_id") if isinstance(row, dict) else row[0]
+            try:
+                present.add(int(value))
+            except (TypeError, ValueError):
+                continue
+        for uid in normalized["assignee_user_ids"]:
+            if uid not in present:
+                missing.append({"date": day.isoformat(), "user_id": uid, "day_of_week": dow})
+    return missing
+
+
 def materialize_schedule_weeks(cursor, organization_id: int, *anchors: Any) -> int:
     """Create missing occurrences for the current, previous, next, and viewed weeks.
 
@@ -844,7 +941,6 @@ def materialize_schedule_weeks(cursor, organization_id: int, *anchors: Any) -> i
     inserts nothing that already has a recurrence key.
     """
     from backend.business_time import business_today
-    from backend.task_catalog import list_task_definitions
 
     weeks: list[date] = []
     seeds: list[Any] = [business_today(), business_today() - timedelta(days=7), business_today() + timedelta(days=7)]
@@ -869,7 +965,7 @@ def materialize_schedule_weeks(cursor, organization_id: int, *anchors: Any) -> i
             ending = parsed + timedelta(days=6)
             if ending not in weeks:
                 weeks.append(ending)
-    tasks = list_task_definitions(cursor, int(organization_id))
+    tasks = generation_task_definitions(cursor, int(organization_id))
     created = 0
     for week in weeks:
         created += len(generate_week(cursor, int(organization_id), week, tasks))
