@@ -266,6 +266,7 @@ def dispatch_notification_event(
                         data=push_data,
                         url=url,
                         idempotency_key=idem,
+                        organization_id=int(organization_id),
                     )
             else:
                 from backend.onesignal_client import list_push_subscription_ids
@@ -299,6 +300,7 @@ def dispatch_notification_event(
                         data=push_data,
                         url=url,
                         idempotency_key=idem,
+                        organization_id=int(organization_id),
                     )
                 elif plan["mode"] == "hold":
                     ok, err = False, "revocation_hold"

@@ -407,7 +407,7 @@ def test_security_revoke_disables_provider_and_rollback_does_not_enable(monkeypa
     calls = []
     monkeypatch.setattr(
         "backend.onesignal_client.disable_subscription",
-        lambda subscription_id: calls.append(subscription_id) or "disabled",
+        lambda subscription_id, organization_id=None: calls.append((subscription_id, organization_id)) or "disabled",
     )
     store = MemoryDeviceStore()
     _register(store, user_id=33, subscription_id=IOS, platform="ios")
@@ -419,7 +419,7 @@ def test_security_revoke_disables_provider_and_rollback_does_not_enable(monkeypa
         now=NOW,
         actor_user_id=15,
     )
-    assert calls == [IOS]
+    assert calls == [(IOS, 3)]
     assert store.active_subscription_ids(3, 33) == []
     calls.clear()
     _register(store, user_id=28, subscription_id=ANDROID, platform="android", installation_id=None)
@@ -809,6 +809,47 @@ def test_recheck_confirms_existing_rows_without_duplicates_or_reassignment():
     assert store.rows[IOS]["provider_sync"] == "confirmed"
     assert store.rows[IOS]["user_id"] == 28
     assert len(store.rows) == 2
+
+
+def test_unconfirmed_switch_keeps_the_previous_washpro_employee():
+    store = MemoryDeviceStore()
+    _register(store, user_id=4, subscription_id=IOS, platform="ios", organization_id=1)
+    refused = _register(
+        store,
+        user_id=9,
+        subscription_id=IOS,
+        platform="ios",
+        organization_id=1,
+        provider="unavailable",
+    )
+    assert refused["linked"] is False
+    assert refused["status"] == "failed"
+    assert store.rows[IOS]["user_id"] == 4
+    assert store.rows[IOS]["external_id"] == external_user_id(1, 4)
+    assert store.rows[IOS]["status"] == "active"
+    missing = _register(
+        store,
+        user_id=9,
+        subscription_id=IOS,
+        platform="ios",
+        organization_id=1,
+        provider="missing",
+    )
+    assert missing["linked"] is False
+    assert store.rows[IOS]["user_id"] == 4
+    moved = _register(
+        store,
+        user_id=9,
+        subscription_id=IOS,
+        platform="ios",
+        organization_id=1,
+        provider="confirmed",
+    )
+    assert moved["linked"] is True
+    assert store.rows[IOS]["user_id"] == 9
+    assert store.rows[IOS]["external_id"] == external_user_id(1, 9)
+    assert store.active_subscription_ids(1, 4) == []
+    assert store.active_subscription_ids(1, 9) == [IOS]
 
 
 def test_refresh_verifies_the_same_phone_and_does_not_take_another_account():

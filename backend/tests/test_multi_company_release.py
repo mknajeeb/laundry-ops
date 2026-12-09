@@ -83,3 +83,37 @@ def test_segment_broadcast_is_refused_without_a_provider_call():
     ok, err = send_push_broadcast_subscribed("Hello", "Everyone")
     assert ok is False
     assert "disabled" in (err or "")
+
+
+def test_washpro_push_stays_on_the_shared_app_until_dispatch_is_enabled(monkeypatch):
+    from backend.onesignal_client import push_credentials, send_push_to_external_user_ids
+
+    monkeypatch.setenv("ONESIGNAL_APP_ID", "veewash-app")
+    monkeypatch.setenv("ONESIGNAL_REST_API_KEY", "veewash-key")
+    monkeypatch.delenv("ONESIGNAL_WASHPRO_DISPATCH", raising=False)
+    monkeypatch.setenv("ONESIGNAL_APP_ID_WASHPRO", "washpro-app")
+    monkeypatch.setenv("ONESIGNAL_REST_API_KEY_WASHPRO", "washpro-key")
+    assert push_credentials(1) == ("veewash-app", "veewash-key")
+    assert push_credentials(3) == ("veewash-app", "veewash-key")
+
+    captured = {}
+
+    def fake_post(payload, **kwargs):
+        captured["app_id"] = payload["app_id"]
+        captured["key"] = kwargs.get("rest_key")
+        return True, None, "note"
+
+    monkeypatch.setattr("backend.onesignal_client._post_notification", fake_post)
+    monkeypatch.setenv("ONESIGNAL_WASHPRO_DISPATCH", "true")
+    assert push_credentials(1) == ("washpro-app", "washpro-key")
+    assert push_credentials(3) == ("veewash-app", "veewash-key")
+    ok, err = send_push_to_external_user_ids(["lo-1-4"], "Title", "Body", organization_id=1)
+    assert ok is True and err is None
+    assert captured == {"app_id": "washpro-app", "key": "washpro-key"}
+    ok, err = send_push_to_external_user_ids(["lo-3-12"], "Title", "Body", organization_id=3)
+    assert ok is True
+    assert captured["app_id"] == "veewash-app"
+    refused, refuse_err = send_push_to_external_user_ids(["lo-1-4"], "Title", "Body", organization_id=3)
+    assert refused is False and refuse_err
+    monkeypatch.delenv("ONESIGNAL_REST_API_KEY_WASHPRO", raising=False)
+    assert push_credentials(1) == ("veewash-app", "veewash-key")

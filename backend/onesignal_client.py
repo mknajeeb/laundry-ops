@@ -8,6 +8,9 @@ Env (repo root .env or Azure App Settings):
 
 Optional:
   ONESIGNAL_BROADCAST_SEGMENT — default "Subscribed Users"
+  ONESIGNAL_APP_ID_WASHPRO / ONESIGNAL_REST_API_KEY_WASHPRO
+      — Washpro app. Unused until ONESIGNAL_WASHPRO_DISPATCH=true.
+        The generic app id and key stay the production sender.
 """
 
 from __future__ import annotations
@@ -66,7 +69,40 @@ def _rest_key() -> str | None:
     return (os.getenv("ONESIGNAL_REST_API_KEY") or "").strip() or None
 
 
-def disable_subscription(subscription_id: str) -> str:
+def washpro_push_dispatch_enabled() -> bool:
+    """Company-specific Washpro delivery stays off until management turns this on."""
+    return (os.getenv("ONESIGNAL_WASHPRO_DISPATCH") or "").strip().lower() in {"1", "true", "yes"}
+
+
+def push_credentials(organization_id: int | None = None) -> tuple[str | None, str | None]:
+    """App id and REST key for one company.
+
+    VeeWash and every company use the generic credentials. Washpro uses its own
+    app only when dispatch is explicitly enabled and both Washpro values are set.
+    A missing Washpro value keeps the generic sender.
+    """
+    generic = (_app_id(), _rest_key())
+    try:
+        org = int(organization_id) if organization_id not in (None, "") else None
+    except (TypeError, ValueError):
+        org = None
+    if org != 1 or not washpro_push_dispatch_enabled():
+        return generic
+    app_id = (os.getenv("ONESIGNAL_APP_ID_WASHPRO") or "").strip()
+    key = (os.getenv("ONESIGNAL_REST_API_KEY_WASHPRO") or "").strip()
+    if not app_id or not key:
+        return generic
+    return app_id, key
+
+
+def _organization_from_external_id(external_id: str) -> int | None:
+    match = _EXTERNAL_ID.match(str(external_id or "").strip())
+    if not match:
+        return None
+    return int(match.group(1))
+
+
+def disable_subscription(subscription_id: str, organization_id: int | None = None) -> str:
     """Disable one subscription. Returns disabled, missing, or unavailable.
 
     The subscription row is not deleted. Tests never call the provider.
@@ -74,8 +110,7 @@ def disable_subscription(subscription_id: str) -> str:
     """
     if os.getenv("PYTEST_CURRENT_TEST"):
         return "unavailable"
-    app_id = _app_id()
-    key = _rest_key()
+    app_id, key = push_credentials(organization_id)
     text = str(subscription_id or "").strip()
     if not app_id or not key or not text:
         return "unavailable"
@@ -111,9 +146,8 @@ def _fetch_external_user(external_id: str) -> tuple[str, list]:
     """
     if os.getenv("PYTEST_CURRENT_TEST"):
         return "unavailable", []
-    app_id = _app_id()
-    key = _rest_key()
     text = str(external_id or "").strip()
+    app_id, key = push_credentials(_organization_from_external_id(text))
     if not app_id or not key or not text:
         return "unavailable", []
     url = f"https://api.onesignal.com/apps/{app_id}/users/by/external_id/{text}"
@@ -270,10 +304,6 @@ def send_push_to_external_user_ids(
     Send a web push to specific External User IDs (every device currently linked to that user).
     Returns (ok, error_message). ok is false when OneSignal reports no subscribed device.
     """
-    app_id = _app_id()
-    key = _rest_key()
-    if not app_id or not key:
-        return False, "ONESIGNAL_APP_ID or ONESIGNAL_REST_API_KEY not configured"
     if not external_ids:
         return False, "no external_ids"
 
@@ -283,6 +313,10 @@ def send_push_to_external_user_ids(
     ids, scope_err = scoped_external_ids(ids, organization_id)
     if scope_err:
         return False, scope_err
+    org = organization_id if organization_id not in (None, "") else _organization_from_external_id(ids[0])
+    app_id, key = push_credentials(org)
+    if not app_id or not key:
+        return False, "ONESIGNAL_APP_ID or ONESIGNAL_REST_API_KEY not configured"
     payload: dict = {
         "app_id": app_id,
         "target_channel": "push",
@@ -298,7 +332,7 @@ def send_push_to_external_user_ids(
     if idem:
         payload["idempotency_key"] = idem
 
-    ok, err, _note_id = _post_notification(payload, idempotency_key=idem)
+    ok, err, _note_id = _post_notification(payload, idempotency_key=idem, rest_key=key)
     if ok:
         return ok, err
     # A rejected create (not an accepted notification with zero devices) can be retried
@@ -320,6 +354,7 @@ def send_push_to_external_user_ids(
             legacy,
             endpoint=ONESIGNAL_NOTIFY_URL_V1,
             idempotency_key=idem,
+            rest_key=key,
         )
         return ok, err
     return ok, err
@@ -333,10 +368,10 @@ def send_push_to_subscription_ids(
     data: dict | None = None,
     url: str | None = None,
     idempotency_key: str | None = None,
+    organization_id: int | None = None,
 ) -> tuple[bool, str | None, str | None]:
     """Send to explicit OneSignal subscriptions. The id is provider acceptance, not device receipt."""
-    app_id = _app_id()
-    key = _rest_key()
+    app_id, key = push_credentials(organization_id)
     if not app_id or not key:
         return False, "ONESIGNAL_APP_ID or ONESIGNAL_REST_API_KEY not configured", None
     ids = []
@@ -360,7 +395,7 @@ def send_push_to_subscription_ids(
     idem = onesignal_idempotency_uuid(idempotency_key)
     if idem:
         payload["idempotency_key"] = idem
-    return _post_notification(payload, idempotency_key=idem)
+    return _post_notification(payload, idempotency_key=idem, rest_key=key)
 
 
 def send_push_broadcast_subscribed(title: str, body: str, *, data: dict | None = None) -> tuple[bool, str | None]:
@@ -374,8 +409,9 @@ def _post_notification(
     *,
     endpoint: str | None = None,
     idempotency_key: str | None = None,
+    rest_key: str | None = None,
 ) -> tuple[bool, str | None]:
-    key = _rest_key()
+    key = rest_key or _rest_key()
     assert key
     raw = json.dumps(payload).encode("utf-8")
     headers = {

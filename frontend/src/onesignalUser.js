@@ -30,6 +30,19 @@ export function nextPushIdentityAction(currentExternalId, nextExternalId) {
   return "login";
 }
 
+/** The installation belongs to the new employee only when the SDK reports that exact id. */
+export function pushIdentityAccepted(observedExternalId, expectedExternalId) {
+  const expected = String(expectedExternalId || "");
+  const observed = String(observedExternalId || "");
+  return Boolean(expected) && observed === expected;
+}
+
+/** A failed switch must drop a leftover id so the previous employee is not left on this phone. */
+export function failedSwitchNeedsLogout(observedExternalId, expectedExternalId) {
+  const observed = String(observedExternalId || "");
+  return Boolean(observed) && !pushIdentityAccepted(observed, expectedExternalId);
+}
+
 export function buildOneSignalExternalUserId(user) {
   if (!user || user.id == null || user.id === undefined) return null;
   const org = Number(user.organization_id ?? 1);
@@ -337,7 +350,22 @@ async function preparePushIdentity(OneSignal, externalId, { requestPermission = 
       OneSignal.login(externalId),
       new Promise((_resolve, reject) => setTimeout(() => reject(new Error("login_timeout")), 8000)),
     ]);
+    const observed = OneSignal.User?.externalId || "";
+    if (!pushIdentityAccepted(observed, externalId)) {
+      if (failedSwitchNeedsLogout(observed, externalId) && typeof OneSignal.logout === "function") {
+        await OneSignal.logout();
+      }
+      return { status: "failed", reason: "login_failed", linked: false, notificationsOn: false, sync: null };
+    }
   } catch {
+    try {
+      const observed = OneSignal?.User?.externalId || "";
+      if (failedSwitchNeedsLogout(observed, externalId) && typeof OneSignal.logout === "function") {
+        await OneSignal.logout();
+      }
+    } catch {
+      /* The switch stays failed and sends no registration. */
+    }
     return { status: "failed", reason: "login_failed", linked: false, notificationsOn: false, sync: null };
   }
   const current = readSdkRegistration(OneSignal, externalId);

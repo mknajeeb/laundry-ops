@@ -7,8 +7,10 @@ import {
   browserNotificationPermission,
   describePushReadiness,
   phoneRegistrationState,
+  failedSwitchNeedsLogout,
   nextPushIdentityAction,
   pinPushAssociation,
+  pushIdentityAccepted,
   compactPushStatus,
   employeePushStatusKey,
   pushRefreshNoteKey,
@@ -35,6 +37,15 @@ describe("company push identity", () => {
     expect(nextPushIdentityAction("lo-3-9", "lo-3-9")).toBe("login");
     expect(nextPushIdentityAction("", "lo-3-9")).toBe("login");
     expect(nextPushIdentityAction("lo-3-9", "")).toBe("skip");
+  });
+
+  it("accepts only the employee who just signed in and clears a leftover id", () => {
+    expect(pushIdentityAccepted("lo-1-9", "lo-1-9")).toBe(true);
+    expect(pushIdentityAccepted("lo-1-4", "lo-1-9")).toBe(false);
+    expect(pushIdentityAccepted("", "lo-1-9")).toBe(false);
+    expect(failedSwitchNeedsLogout("lo-1-4", "lo-1-9")).toBe(true);
+    expect(failedSwitchNeedsLogout("lo-1-9", "lo-1-9")).toBe(false);
+    expect(failedSwitchNeedsLogout("", "lo-1-9")).toBe(false);
   });
 });
 

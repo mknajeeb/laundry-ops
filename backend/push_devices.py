@@ -623,6 +623,17 @@ def register_device(store, command: dict, *, employee_name: str) -> dict:
                     actor_user_id=command["user_id"],
                 )
     existing = store.get_by_subscription(subscription_id)
+    different_employee = existing is not None and (
+        int(existing["organization_id"]) != int(prepared["organization_id"])
+        or int(existing["user_id"]) != int(prepared["user_id"])
+    )
+    # A shared phone moves only after OneSignal confirms the new external id.
+    # An unread or missing provider result leaves the previous employee in place.
+    if different_employee and provider != "confirmed":
+        view = public_registration(None, employee_name=employee_name)
+        view["provider_sync"] = provider
+        view["status"] = "failed"
+        return view
     decision = apply_registration(existing, prepared)
     if decision.get("blocked"):
         view = public_registration(decision.get("row"), employee_name=employee_name, blocked=True)
@@ -642,7 +653,10 @@ def revoke_device(store, row: dict, *, reason: str, relink_blocked: bool, now: d
     if reason in SECURITY_PROVIDER_DISABLE:
         from backend.onesignal_client import disable_subscription
 
-        state = disable_subscription(str(row.get("subscription_id") or ""))
+        state = disable_subscription(
+            str(row.get("subscription_id") or ""),
+            organization_id=row.get("organization_id"),
+        )
         if state != "disabled":
             store.add_event(
                 {
