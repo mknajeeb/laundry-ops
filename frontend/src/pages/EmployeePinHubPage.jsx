@@ -38,6 +38,7 @@ import {
   Timeline,
 } from "@mui/icons-material";
 import {
+  attendancePinBreakResume,
   attendancePinBreakStart,
   attendancePinHub,
   authAttendancePinUnlock,
@@ -591,6 +592,34 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
       if (featureId === "resume_work") {
         if (hub?.attendance?.on_break !== true) {
           setError(t("mobileOps.break.notOnBreak"));
+          return;
+        }
+        // Role tracking stays a VeeWash work-session step. Companies that do
+        // not assign operational roles end the break and return to the hub.
+        if (hub?.features?.switch_role?.allowed !== true) {
+          const res = await attendancePinBreakResume(slug, hub.pin, { hubToken: hub.token });
+          const body = res?.data && typeof res.data === "object" ? res.data : {};
+          if (!(res?.status >= 200 && res?.status < 300 && body.ok && body.on_break === false)) {
+            throw new Error(body.error || t("mobileOps.break.endFailed"));
+          }
+          const hubRes = await attendancePinHub(slug, hub.pin);
+          const hubBody = hubRes?.data && typeof hubRes.data === "object" ? hubRes.data : {};
+          if (hubRes?.status >= 200 && hubRes?.status < 300 && hubBody.ok) {
+            applyHubBody(hubBody, hub.pin);
+            return;
+          }
+          const next = {
+            ...hub,
+            attendance: {
+              ...(hub.attendance || {}),
+              clocked_in: true,
+              on_break: false,
+              break_started_at: null,
+            },
+          };
+          savePinHubSession(next);
+          setHub(next);
+          setPhase("menu");
           return;
         }
         navigate(`/attendance/role/${encodeURIComponent(slug)}?from=hub&mode=resume`);

@@ -264,9 +264,11 @@ def perform_pin_break_resume(
     idempotency_key: Optional[str] = None,
 ) -> tuple[dict, int]:
     """
-    Resume from break: end break + start role segment (shared Role selector).
+    Resume from break.
 
-    Without category/role: return selection tree (needs_selection).
+    When category and role tracking is on, a role is required and the shared
+    selector starts the next work segment. When tracking is off, the break
+    ends and the shift stays open with no operational role assigned.
     """
     ctx, err = _gate_common(
         conn,
@@ -299,16 +301,39 @@ def perform_pin_break_resume(
         return {"ok": False, "error": NOT_ON_BREAK_MESSAGE}, 400
 
     if not is_category_role_tracking_enabled(conn, org_id):
+        try:
+            row, _segment = end_break_on_session(
+                conn,
+                session_id,
+                org_id,
+                user_id,
+                require_role_when_tracking=False,
+            )
+        except BreakOpError as e:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            return {"ok": False, "error": e.message, **(e.payload or {})}, e.status
         record_pin_attempt(
             conn,
             org_id,
             ip_address,
-            success=False,
+            success=True,
             user_id=user_id,
-            action="pin_break_resume_tracking_off",
+            action="pin_break_resume",
         )
         conn.commit()
-        return {"ok": False, "error": FEATURE_DISABLED_MESSAGE}, 403
+        return {
+            "ok": True,
+            "action": "break_resume",
+            "employee_first_name": _employee_first_name(matched),
+            "shift_session_id": session_id,
+            "break": json_safe(row),
+            "on_break": False,
+            "needs_selection": False,
+            "segment": None,
+        }, 200
 
     first_name = _employee_first_name(matched)
     has_assignment = category_id is not None and role_id is not None and str(category_id) and str(
