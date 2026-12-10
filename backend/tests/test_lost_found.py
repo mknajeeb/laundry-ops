@@ -755,7 +755,7 @@ def test_notify_only_the_reporting_organization(monkeypatch):
     assert seen["organization_id"] == 7
     assert seen["channels"] == ["push"]
     assert seen["event_key"] == "lost_found.item_reported"
-    assert seen["title"] == "VeeWash — New Found Item"
+    assert seen["title"] == "Notification — New Found Item"
     assert "Ana submitted a Found Item report." in seen["body"]
     assert "Washer W23-30-VW" in seen["body"]
     assert "#4" in seen["body"]
@@ -788,7 +788,7 @@ def test_notify_names_each_report_type():
         location_label="",
         item_id=3,
     )
-    assert missing_title == "VeeWash — New Missing Item"
+    assert missing_title == "Notification — New Missing Item"
     assert "Ana submitted a Missing Item report. #3." in missing_body
 
     redry_title, _redry_body = compose_issue_push(
@@ -797,8 +797,9 @@ def test_notify_names_each_report_type():
         redry_flags={"missing_ticket": True, "mesh_bag": True},
         location_label="Pocket 2",
         item_id=9,
+        brand="Washpro",
     )
-    assert redry_title == "VeeWash — New Re-Dry Issue"
+    assert redry_title == "Washpro — New Re-Dry Issue"
     secret = compose_issue_push(
         reporter_name="Ana",
         category="orphan",

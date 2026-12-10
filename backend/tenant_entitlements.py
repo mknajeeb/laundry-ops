@@ -114,6 +114,7 @@ MODULE_PATH_GATES: tuple[tuple[str, str], ...] = (
     ("/checkout_log", "checkout"),
     ("/checkout_undo", "checkout"),
     ("/checkout_history", "checkout"),
+    ("/auth/notifications", "notifications"),
 )
 
 
@@ -196,6 +197,20 @@ def entitlement_enabled(rows: Sequence[Mapping[str, Any]] | None, module_key: st
                 return bool(row.get("enabled"))
         return False
     return bool(resolve_tenant_modules(present, [key]).get(key))
+
+
+def organization_module_enabled(cursor, organization_id: int, module_key: str) -> bool:
+    """Read one company's stored module flag. This does not insert or update a row."""
+    from backend.ta_helpers import table_exists
+
+    key = str(module_key or "").strip()
+    if not table_exists(cursor, "tenant_entitlements"):
+        return key not in FAIL_CLOSED_MODULES
+    cursor.execute(
+        "SELECT module_key, enabled FROM tenant_entitlements WHERE organization_id=%s",
+        (int(organization_id),),
+    )
+    return entitlement_enabled(cursor.fetchall() or [], key)
 
 
 def module_key_for_path(path: str) -> str | None:

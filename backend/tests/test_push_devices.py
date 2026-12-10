@@ -477,6 +477,51 @@ def test_security_revoke_disables_provider_and_rollback_does_not_enable(monkeypa
     assert calls == []
 
 
+def test_disabling_notifications_for_one_company_leaves_the_other_company_open(monkeypatch):
+    monkeypatch.setattr(
+        "backend.employee_pin_hub.verify_hub_session_token",
+        lambda _token: {"organization_id": 1, "employee_id": 4},
+    )
+    monkeypatch.setattr("backend.ta_helpers.table_exists", lambda *_a, **_k: True)
+    seen = {}
+
+    class Cur:
+        def execute(self, sql, params=None):
+            seen["organization_id"] = params[0] if params else None
+
+        def fetchall(self):
+            if seen.get("organization_id") == 1:
+                return [{"module_key": "notifications", "enabled": 0}, {"module_key": "home", "enabled": 1}]
+            return [{"module_key": "notifications", "enabled": 1}]
+
+        def close(self):
+            return None
+
+    class Conn:
+        def cursor(self, dictionary=True):
+            return Cur()
+
+    blocked, status = handle_pin_push_action(Conn(), {"hub_token": "session"}, action="test")
+    assert status == 403 and blocked["error"] == "module_disabled"
+    assert seen["organization_id"] == 1
+
+    monkeypatch.setattr(
+        "backend.employee_pin_hub.verify_hub_session_token",
+        lambda _token: {"organization_id": 3, "employee_id": 28},
+    )
+    monkeypatch.setattr(
+        "backend.push_devices._employee_row",
+        lambda *_a, **_k: {"active": 1, "first_name": "Amna", "last_name": "Khan"},
+    )
+    monkeypatch.setattr(
+        "backend.push_devices.send_own_device_test",
+        lambda *_a, **_k: {"ok": True, "status": "sent"},
+    )
+    allowed, allowed_status = handle_pin_push_action(Conn(), {"hub_token": "session"}, action="test")
+    assert allowed_status == 200 and allowed["ok"] is True
+    assert seen["organization_id"] == 3
+
+
 def test_registration_uses_the_pin_session_not_a_supplied_employee(monkeypatch):
     captured = {}
     monkeypatch.setattr(
@@ -506,6 +551,9 @@ def test_registration_uses_the_pin_session_not_a_supplied_employee(monkeypatch):
 
         def fetchone(self):
             return None
+
+        def fetchall(self):
+            return [{"module_key": "notifications", "enabled": 1}]
 
         def close(self):
             return None
@@ -550,6 +598,12 @@ def test_missing_subscription_is_diagnostic_only_and_uses_the_session(monkeypatc
     monkeypatch.setattr("backend.push_devices._employee_row", employee)
 
     class Cur:
+        def execute(self, sql, params=None):
+            return None
+
+        def fetchall(self):
+            return [{"module_key": "notifications", "enabled": 1}]
+
         def close(self):
             return None
 

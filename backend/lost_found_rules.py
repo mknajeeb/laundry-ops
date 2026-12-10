@@ -239,11 +239,11 @@ def compose_issue_push(
     redry_flags: Mapping[str, Any] | None,
     location_label: Any,
     item_id: Any,
-    brand: str = "VeeWash",
+    brand: str = "Notification",
 ) -> tuple[str, str]:
     label = push_incident_label(category, redry_flags)
     who = _push_first_name(reporter_name)
-    brand_name = " ".join(str(brand or "VeeWash").split())[:40] or "VeeWash"
+    brand_name = " ".join(str(brand or "Notification").split())[:40] or "Notification"
     title = f"{brand_name} — New {label}"
     article = "an" if label[:1].lower() in "aeiou" else "a"
     parts = []

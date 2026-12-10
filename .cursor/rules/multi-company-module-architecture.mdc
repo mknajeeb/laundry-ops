@@ -1,0 +1,35 @@
+---
+description: Washpro and VeeWash share one module architecture with per-company configuration
+alwaysApply: true
+---
+
+# Multi-company module architecture (locked)
+
+Washpro (organization 1) and VeeWash (organization 3) use one implementation. Company differences are configuration, permissions, and stored data.
+
+## Shared modules
+
+Tasks, Task Review, Operations Planner, Inventory, and Notifications follow this contract:
+
+- One code path. No module implementation that exists only for VeeWash or only for Washpro.
+- Company on/off is a `tenant_entitlements` row. A missing key stays off. Do not invent a second enablement flag.
+- Permissions, records, and workflows stay inside the signed-in organization.
+- Turning a module on for one company leaves the other company unchanged.
+
+Do not enable a module, or change a production permission, PIN grant, or entitlement row, without approval.
+
+## Tests
+
+Functional, permission, company-isolation, and regression tests for these modules include both companies. A passing VeeWash case does not cover Washpro.
+
+## Examples
+
+```python
+# Separate implementation for one company
+if organization_slug == "veewash":
+    return veewash_tasks()
+
+# Shared behavior. The company gate comes from stored configuration.
+if not tenant_module_enabled(conn, organization_id, "tasks"):
+    return forbidden()
+```

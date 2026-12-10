@@ -47,6 +47,8 @@ def test_module_gate_covers_plant_paths_and_leaves_payroll_open():
     assert module_key_for_path("/api/management/revenue") == "finance"
     assert module_key_for_path("/api/lost-found") == "issues"
     assert module_key_for_path("/operations-planner/v2/week") is None
+    assert module_key_for_path("/auth/notifications/management/outbox") == "notifications"
+    assert module_key_for_path("/auth/notifications/center/broadcast") == "notifications"
 
     washpro = [
         {"module_key": "scoreboard", "enabled": 0},
@@ -64,6 +66,18 @@ def test_module_gate_covers_plant_paths_and_leaves_payroll_open():
     assert entitlement_enabled(washpro, "issues") is False
     assert entitlement_enabled(washpro, "checkout") is True
     assert entitlement_enabled(veewash, "scoreboard") is True
+    washpro_notifications = [*washpro, {"module_key": "notifications", "enabled": 0}]
+    veewash_notifications = [*veewash, {"module_key": "notifications", "enabled": 1}]
+    assert entitlement_enabled(washpro_notifications, "notifications") is False
+    assert entitlement_enabled(veewash_notifications, "notifications") is True
+    assert entitlement_enabled(
+        [{"module_key": "notifications", "enabled": 1}],
+        "notifications",
+    ) is True
+    assert entitlement_enabled(
+        [{"module_key": "home", "enabled": 1}, {"module_key": "notifications", "enabled": 0}],
+        "notifications",
+    ) is False
     assert entitlement_enabled([], "scoreboard") is False
     assert entitlement_enabled([], "home") is True
 

@@ -29,6 +29,12 @@ def _notification_org_id(me):
     return oid, None, None
 
 
+def company_notification_brand(display_name: str | None) -> str:
+    """The signed-in company's stored name. A missing name does not become another company."""
+    name = str(display_name or "").strip()
+    return name or "Notification"
+
+
 def register_notification_routes(app):
     """Register on app; lazy-imports app helpers to avoid circular imports."""
 
@@ -496,7 +502,7 @@ def register_notification_routes(app):
             if uid < 1:
                 return jsonify({"error": "Forbidden"}), 403
             slug = ""
-            brand = "VeeWash"
+            brand = company_notification_brand(None)
             if table_exists(cursor, "organizations"):
                 cursor.execute(
                     "SELECT slug, display_name FROM organizations WHERE id=%s LIMIT 1",
@@ -504,7 +510,7 @@ def register_notification_routes(app):
                 )
                 org = cursor.fetchone() or {}
                 slug = str(org.get("slug") or "").strip().lower()
-                brand = str(org.get("display_name") or "").strip() or brand
+                brand = company_notification_brand(org.get("display_name"))
             open_path = pin_issues_open_path(slug, 0).split("?")[0]
             if slug:
                 open_path = f"/pin/{slug}?next=/pin-issues"

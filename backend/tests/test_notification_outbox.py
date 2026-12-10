@@ -67,7 +67,7 @@ def test_enqueue_uses_one_idempotency_key(monkeypatch):
         payload={"id": 79},
         now=NOW,
     )
-    sql, params = cursor.writes[0]
+    sql, params = next(item for item in cursor.writes if "INSERT IGNORE" in item[0])
     assert "INSERT IGNORE" in sql
     assert params[0] == 3
     assert params[3] == "lf-3-79"

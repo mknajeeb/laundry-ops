@@ -1845,14 +1845,14 @@ def issue_reviewer_user_ids(cursor, organization_id: int) -> set[int]:
 
 def _org_push_identity(cursor, organization_id: int) -> tuple[str, str]:
     if not table_exists(cursor, "organizations"):
-        return "", "VeeWash"
+        return "", "Notification"
     row = _fetch_one(
         cursor,
         "SELECT slug, display_name FROM organizations WHERE id=%s LIMIT 1",
         (int(organization_id),),
     ) or {}
     slug = str(row.get("slug") or "").strip().lower()
-    brand = str(row.get("display_name") or "").strip() or "VeeWash"
+    brand = str(row.get("display_name") or "").strip() or "Notification"
     return slug, brand
 
 
@@ -1860,6 +1860,10 @@ def notify_found_item(cursor, organization_id: int, item: Mapping[str, Any]) -> 
     """Push to this organization's issue reviewers. Never raises into the report save."""
     skipped = {"ok": True, "errors": [], "recipient_user_ids": [], "skipped": "not_installed"}
     try:
+        from backend.tenant_entitlements import organization_module_enabled
+
+        if not organization_module_enabled(cursor, int(organization_id), "notifications"):
+            return {**skipped, "skipped": "module_disabled"}
         if not table_exists(cursor, "notification_event_definitions"):
             logger.warning("lost found push skipped: notification events are not installed")
             return skipped
@@ -1951,6 +1955,10 @@ def enqueue_found_item_notification(cursor, organization_id: int, item: Mapping[
     """Write the event on the report's transaction. False when the outbox table is not installed."""
     from backend.notification_outbox import enqueue_event, issue_idempotency_key
 
+    from backend.tenant_entitlements import organization_module_enabled
+
+    if not organization_module_enabled(cursor, int(organization_id), "notifications"):
+        return False
     item_id = item.get("id")
     flags = item.get("redry_flags") or {}
     return enqueue_event(

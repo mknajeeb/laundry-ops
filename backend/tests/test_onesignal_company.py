@@ -1,11 +1,19 @@
 """Each company must dispatch on its own OneSignal application."""
 
+from backend.notification_routes import company_notification_brand
 from backend.onesignal_client import (
     WASHPRO_ONESIGNAL_APP_ID,
     company_for_organization,
     push_credentials,
     send_push_to_external_user_ids,
 )
+
+
+def test_notification_brand_comes_from_the_company_record():
+    assert company_notification_brand("Washpro") == "Washpro"
+    assert company_notification_brand("VeeWash") == "VeeWash"
+    assert company_notification_brand("  ") == "Notification"
+    assert "VeeWash" not in company_notification_brand(None)
 
 
 def test_washpro_does_not_send_on_the_veewash_app(monkeypatch):

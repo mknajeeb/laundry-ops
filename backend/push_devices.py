@@ -1275,6 +1275,10 @@ def handle_pin_push_action(conn, data: dict | None, *, action: str) -> tuple[dic
             return {"ok": False, "error": "schema_missing", "migration": MIGRATION_FILE}, 503
         org_id = int(claims["organization_id"])
         user_id = int(claims["employee_id"])
+        from backend.tenant_entitlements import organization_module_enabled
+
+        if not organization_module_enabled(cursor, org_id, "notifications"):
+            return {"ok": False, "error": "module_disabled"}, 403
         person = _employee_row(cursor, org_id, user_id)
         if not person or int(person.get("active") if person.get("active") is not None else 1) != 1:
             return {"ok": False, "error": "inactive_employee"}, 403
