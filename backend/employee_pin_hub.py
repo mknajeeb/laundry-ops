@@ -875,6 +875,9 @@ def perform_pin_hub_open(
             organization_id=org_id, employee_id=employee_id
         )
 
+    issue_mods = _tenant_modules_enabled(conn, org_id, ("issues",))
+    issue_reports_enabled = bool(issue_mods.get("issues", True))
+
     first = _employee_first_name(matched)
     display = (
         (matched.get("display_name") or "").strip()
@@ -897,4 +900,5 @@ def perform_pin_hub_open(
         "attendance": attendance,
         "selection_tree": selection_tree,
         "is_system": _hub_user_is_system(conn, employee_id),
+        "issue_reports_enabled": issue_reports_enabled,
     }, 200

@@ -161,6 +161,14 @@ function iconForTile(tile) {
  * Phone PIN hub — launcher for Role, Revenue & Cash, Hang Dry, Tasks, Stock, Clock.
  * Route: /pin/:orgSlug
  */
+/** Floor Report Issue follows the company Issues module, not the manager Issues tile. */
+function employeeMayReportIssues(hub) {
+  if (!hub || hub.is_system === true) return false;
+  if (hub.issue_reports_enabled === true) return true;
+  if (hub.issue_reports_enabled === false) return false;
+  return hub?.features?.issues?.allowed === true;
+}
+
 export default function EmployeePinHubPage({ onLoggedIn }) {
   const { t, locale } = useI18n();
   const navigate = useNavigate();
@@ -210,7 +218,7 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
       ...tile,
       icon: iconForTile(tile),
     }));
-    if (hub?.token && hub?.is_system !== true && hub?.features?.issues?.allowed) {
+    if (hub?.token && employeeMayReportIssues(hub)) {
       const reportTile = {
         id: "lost_found_report",
         label: t("lostFound.report"),
@@ -412,6 +420,9 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
         expires_in_seconds: body.expires_in_seconds,
         attendance,
         selection_tree: Array.isArray(body.selection_tree) ? body.selection_tree : null,
+        ...(body.issue_reports_enabled === true || body.issue_reports_enabled === false
+          ? { issue_reports_enabled: body.issue_reports_enabled === true }
+          : {}),
       };
       savePinHubSession(sess);
       setHub(sess);
@@ -611,11 +622,20 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
           setError(t("mobileOps.break.notOnBreak"));
           return;
         }
-        // Washpro resumes the shift without a role. VeeWash still chooses one
-        // when role tracking is allowed.
-        if (slug === "washpro" || hub?.features?.switch_role?.allowed !== true) {
+        // While on break the hub marks Role allowed:false with blocked_reason
+        // on_break. That still means VeeWash must pick a role. Only a company
+        // with role tracking off (Washpro) ends the break immediately.
+        const roleFeature = hub?.features?.switch_role;
+        const resumeNeedsRole =
+          slug !== "washpro" &&
+          (roleFeature?.allowed === true || roleFeature?.blocked_reason === "on_break");
+        if (!resumeNeedsRole) {
           const res = await attendancePinBreakResume(slug, hub.pin, { hubToken: hub.token });
           const body = res?.data && typeof res.data === "object" ? res.data : {};
+          if (res?.status >= 200 && res?.status < 300 && body.ok && body.needs_selection) {
+            navigate(`/attendance/role/${encodeURIComponent(slug)}?from=hub&mode=resume`);
+            return;
+          }
           if (!(res?.status >= 200 && res?.status < 300 && body.ok && body.on_break === false)) {
             throw new Error(body.error || t("mobileOps.break.endFailed"));
           }
@@ -655,7 +675,7 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
         return;
       }
       if (featureId === "lost_found_report") {
-        if (hub?.is_system === true || !hub?.features?.issues?.allowed) return;
+        if (!employeeMayReportIssues(hub)) return;
         navigate(`/attendance/lost-found/${encodeURIComponent(slug)}`);
         return;
       }
