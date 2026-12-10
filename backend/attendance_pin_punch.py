@@ -313,8 +313,9 @@ def resolve_user_by_attendance_pin(
 ) -> Optional[dict]:
     """Return matched user row dict or None.
 
-    Clock punch excludes admin roles. The PIN hub passes allow_admin so an
-    administrator can open Issues without gaining a floor punch.
+    The default lookup hides admin roles. Attendance punch, break, and role
+    switch pass allow_admin so a saved PIN identifies its owner. That match
+    does not change the person's roles or permissions.
     """
     c = conn.cursor(dictionary=True)
     has_last4 = table_has_column(c, "payroll_profiles", "attendance_pin_last4")
@@ -702,7 +703,11 @@ def perform_pin_punch(
     if is_rate_limited(conn, org_id, ip_address):
         return {"ok": False, "error": INVALID_PIN_MESSAGE}, 429
 
-    matched = resolve_user_by_attendance_pin(conn, org_id, pin_clean, fetch_roles_fn)
+    # A saved PIN authenticates the employee who owns it. An admin role does not
+    # turn a correct PIN into "Invalid PIN", and it does not add permissions.
+    matched = resolve_user_by_attendance_pin(
+        conn, org_id, pin_clean, fetch_roles_fn, allow_admin=True
+    )
     if not matched:
         record_pin_attempt(conn, org_id, ip_address, success=False, action="pin_punch_fail")
         commit_pin_audit(conn)

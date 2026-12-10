@@ -311,6 +311,31 @@ def prepare_folder_scan_windows(
     }
 
 
+def _review_bag_without_fold_evidence(bag: dict) -> dict | None:
+    """Keep a named completed fold visible when the OI window cannot prove it.
+
+    The bag stays on the review path. It does not become approved hours.
+    """
+    name = str(
+        bag.get("effective_employee")
+        or bag.get("credited_employee")
+        or bag.get("employee")
+        or bag.get("productivity_employee_name")
+        or bag.get("canonical_completion_employee")
+        or ""
+    ).strip()
+    if not is_provable_folder_employee(name):
+        return None
+    bag["credited_employee"] = name
+    bag["effective_employee"] = name
+    bag["employee"] = name
+    bag["folder_fold_qualified"] = False
+    bag["missing_fold_evidence"] = True
+    bag["review_required"] = True
+    bag["folder_employee_source"] = "day_bag_pending_review"
+    return bag
+
+
 def enrich_folder_performance_bags_with_oi_fold_attribution(
     cursor,
     organization_id: int,
@@ -391,6 +416,9 @@ def enrich_folder_performance_bags_with_oi_fold_attribution(
             continue
         oi = picked.get(bid)
         if not oi:
+            review = _review_bag_without_fold_evidence(bag)
+            if review is not None:
+                out.append(review)
             continue
         hint = _parse_dt(
             bag.get("completion_time")
@@ -416,7 +444,12 @@ def enrich_folder_performance_bags_with_oi_fold_attribution(
             next_anchor_provided=True,
         )
         if not evidence:
-            # Non-fold lifecycle completion (e.g. PBV-only) — exclude from Folder Perf.
+            # The day bag already names a folder employee, but this window has no
+            # garments-reviewed proof. Keep the bag for management review.
+            # Do not treat it as an approved fold.
+            review = _review_bag_without_fold_evidence(bag)
+            if review is not None:
+                out.append(review)
             continue
 
         bag["folder_fold_qualified"] = True

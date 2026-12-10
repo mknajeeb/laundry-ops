@@ -1107,6 +1107,16 @@ def build_day_folder_performance(
     for bag in attributed:
         emp = str(bag.get("effective_employee") or bag.get("credited_employee") or "").strip()
         has_emp = is_provable_folder_employee(emp)
+        if bag.get("missing_fold_evidence") and has_emp:
+            # Named production without a proven fold window stays visible.
+            # It is not attached to a session and does not create approved hours.
+            pending = dict(bag)
+            pending["unmapped_reason"] = "MISSING_FOLD_EVIDENCE"
+            pending["exception_class"] = EXCEPTION_OUTSIDE_FOLDER_SESSION
+            pending["session_id"] = None
+            pending["session_assignment"] = ASSIGNMENT_NEEDS_REVIEW
+            outside_folder_session.append(pending)
+            continue
         sessions = sessions_by_employee.get(emp) or [] if has_emp else []
         assigned = _assign_bag_into_folder_sessions(bag, sessions)
         sid = assigned.get("session_id")

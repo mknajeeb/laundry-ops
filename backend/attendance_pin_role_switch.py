@@ -176,7 +176,7 @@ def perform_pin_role_switch(
     matched = None
     if hub_clean:
         matched = _resolve_user_by_hub_token(
-            conn, org_id, org_slug, hub_clean, fetch_roles_fn
+            conn, org_id, org_slug, hub_clean, fetch_roles_fn, allow_admin=True
         )
         if not matched:
             record_pin_attempt(
@@ -185,7 +185,9 @@ def perform_pin_role_switch(
             commit_pin_audit(conn)
             return {"ok": False, "error": INVALID_PIN_MESSAGE}, 401
     else:
-        matched = resolve_user_by_attendance_pin(conn, org_id, pin_clean, fetch_roles_fn)
+        matched = resolve_user_by_attendance_pin(
+            conn, org_id, pin_clean, fetch_roles_fn, allow_admin=True
+        )
         if not matched:
             record_pin_attempt(
                 conn, org_id, ip_address, success=False, action="pin_role_switch_fail"

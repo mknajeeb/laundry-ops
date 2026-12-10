@@ -1877,7 +1877,7 @@ export const TRANSLATIONS = {
     "profile.attendancePinHint":
       "Optional. Used only when your organization enables shared-tablet attendance: after clock in/out, staff unlock with their PIN. Leave blank to keep unchanged; check below to remove.",
     "profile.attendancePinHintAdmin":
-      "Optional for employees. Tenant admins use full login on shared devices; this PIN is not used for admin accounts.",
+      "Optional. A saved PIN signs this person in on the shared attendance screen. It does not change management permissions.",
     "profile.attendancePinClear": "Remove attendance PIN",
     "profile.attendancePinSaved": "Attendance PIN saved.",
     "profile.attendancePinCleared": "Attendance PIN removed.",

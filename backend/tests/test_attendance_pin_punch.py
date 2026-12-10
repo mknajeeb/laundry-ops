@@ -136,6 +136,43 @@ class TestResolveUserByPin(unittest.TestCase):
         self.assertIsNotNone(matched)
         self.assertEqual(matched["id"], 7)
 
+    def test_leading_zero_stays_distinct_and_lookup_stays_in_the_company(self):
+        pin = "0131"
+        stored = hash_password(pin)
+        self.assertTrue(verify_password(stored, "0131"))
+        self.assertFalse(verify_password(stored, "131"))
+        conn = MagicMock()
+        cursor = MagicMock()
+        conn.cursor.return_value = cursor
+        cursor.fetchall.return_value = [
+            {
+                "id": 1,
+                "username": "admin",
+                "display_name": "Sarah",
+                "active": 1,
+                "organization_id": 1,
+                "attendance_pin_hash": stored,
+                "first_name": "Sarah",
+                "last_name": "Kamran",
+                "termination_date": None,
+                "attendance_pin_last4": "0131",
+            }
+        ]
+
+        def roles_admin(c, uid):
+            return ["PLATFORM_ADMIN"]
+
+        matched = resolve_user_by_attendance_pin(
+            conn, 1, pin, roles_admin, allow_admin=True
+        )
+        self.assertEqual(matched["id"], 1)
+        self.assertEqual(matched["organization_id"], 1)
+        sql, params = cursor.execute.call_args[0]
+        self.assertIn("u.organization_id = %s", sql)
+        self.assertEqual(params[0], 1)
+        self.assertNotIn(131, params)
+        self.assertTrue(all(not isinstance(value, int) or value == 1 for value in params))
+
 
 class TestPerformPinPunchFlow(unittest.TestCase):
     @patch("backend.attendance_pin_punch.record_pin_attempt")
@@ -177,6 +214,7 @@ class TestPerformPinPunchFlow(unittest.TestCase):
         self.assertTrue(body["ok"])
         self.assertEqual(body["action"], "CLOCK_IN")
         self.assertNotIn("token", body)
+        self.assertTrue(resolve.call_args.kwargs.get("allow_admin"))
         clock_in.assert_called_once()
         conn.commit.assert_called()
 

@@ -281,7 +281,10 @@ def test_latest_portal_observations_stop_after_limit_per_bag(monkeypatch):
     ]
     out = load_latest_portal_observations(cursor, 3, ["A1"], limit_per_bag=12)
     sql = " ".join(str(cursor.execute.call_args[0][0]).split())
-    assert "LATERAL" in sql
+    assert "LATERAL" not in sql
+    assert "organization_id = %s" in sql
+    assert "bag_id = %s" in sql
+    assert "ORDER BY observed_at DESC, id DESC" in sql
     assert "LIMIT" in sql
     assert [row["observed_at"] for row in out["A1"]] == ["t2", "t3"]
     assert final_portal_wf_lbs_from_observations(out["A1"]) == 3.0

@@ -190,36 +190,29 @@ def load_latest_portal_observations(
     out: dict[str, list[dict[str, Any]]] = {b: [] for b in ids}
     if not ids or not table_exists(cursor, "rinse_cleaner_ticket_presence_run_rows"):
         return out
-    # Same last-N set as a full-history scan, but each bag stops after N rows
-    # on (organization_id, bag_id, observed_at). A day of ~270 bags otherwise
-    # pulls tens of thousands of presence rows and discards all but 12.
+    # One indexed lookup per bag. The (organization_id, bag_id, observed_at)
+    # index can walk newest-first and stop at N rows.
+    # A LATERAL join of the same statement filesorts every historical row for
+    # the bag before applying LIMIT. Measured on production: 293ms per bag,
+    # about 0.25ms for this direct lookup.
     limit_n = max(1, int(limit_per_bag))
     tmp: dict[str, list[dict[str, Any]]] = {b: [] for b in ids}
-    chunk = 80
     org = int(organization_id)
-    for i in range(0, len(ids), chunk):
-        part = ids[i : i + chunk]
-        unions = " UNION ALL ".join(["SELECT %s AS bag_id"] * len(part))
-        cursor.execute(
-            f"""
-            SELECT r.bag_id, r.observed_at, r.weight_num, r.wf_lbs_num, r.portal_status
-            FROM ({unions}) bags
-            JOIN LATERAL (
-              SELECT bag_id, observed_at, weight_num, wf_lbs_num, portal_status
-              FROM rinse_cleaner_ticket_presence_run_rows
-              WHERE organization_id = %s
-                AND bag_id = bags.bag_id
-              ORDER BY observed_at DESC, id DESC
-              LIMIT %s
-            ) r ON TRUE
-            """,
-            (*part, org, limit_n),
-        )
+    lookup_sql = """
+        SELECT bag_id, observed_at, weight_num, wf_lbs_num, portal_status
+        FROM rinse_cleaner_ticket_presence_run_rows
+        WHERE organization_id = %s
+          AND bag_id = %s
+        ORDER BY observed_at DESC, id DESC
+        LIMIT %s
+    """
+    for bid in ids:
+        cursor.execute(lookup_sql, (org, bid, limit_n))
         for row in cursor.fetchall() or []:
-            bid = _norm_bag(row.get("bag_id"))
-            if bid not in tmp or len(tmp[bid]) >= limit_n:
+            key = _norm_bag(row.get("bag_id")) or bid
+            if key not in tmp or len(tmp[key]) >= limit_n:
                 continue
-            tmp[bid].append(dict(row))
+            tmp[key].append(dict(row))
     for bid, rows in tmp.items():
         # Newest-first from SQL → chronological, matching the previous scan.
         out[bid] = list(reversed(rows))

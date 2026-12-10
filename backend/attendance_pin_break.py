@@ -68,7 +68,9 @@ def _resolve_matched(
             commit_pin_audit(conn)
             return None, ({"ok": False, "error": INVALID_PIN_MESSAGE}, 401)
     else:
-        matched = resolve_user_by_attendance_pin(conn, org_id, pin_clean, fetch_roles_fn)
+        matched = resolve_user_by_attendance_pin(
+            conn, org_id, pin_clean, fetch_roles_fn, allow_admin=allow_admin
+        )
         if not matched:
             record_pin_attempt(
                 conn, org_id, ip_address, success=False, action=f"{action_prefix}_fail"
@@ -170,6 +172,7 @@ def perform_pin_break_start(
         fetch_roles_fn,
         ip_address,
         action_prefix="pin_break_start",
+        allow_admin=True,
     )
     if err:
         return err
@@ -278,6 +281,7 @@ def perform_pin_break_resume(
         fetch_roles_fn,
         ip_address,
         action_prefix="pin_break_resume",
+        allow_admin=True,
     )
     if err:
         return err
