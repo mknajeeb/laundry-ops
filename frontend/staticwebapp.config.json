@@ -4,6 +4,8 @@
     "exclude": [
       "/assets/*",
       "/api/*",
+      "/icons/*",
+      "/link-previews/*",
       "/*.webmanifest",
       "/attendance.manifest.webmanifest",
       "/attendance-maintenance.manifest.webmanifest",
@@ -18,6 +20,118 @@
     ".webmanifest": "application/manifest+json"
   },
   "routes": [
+    {
+      "route": "/pin/washpro",
+      "rewrite": "/link-previews/washpro-mobile.html",
+      "headers": {
+        "Cache-Control": "no-cache, no-store, must-revalidate"
+      }
+    },
+    {
+      "route": "/pin/washpro/",
+      "rewrite": "/link-previews/washpro-mobile.html",
+      "headers": {
+        "Cache-Control": "no-cache, no-store, must-revalidate"
+      }
+    },
+    {
+      "route": "/pin/veewash",
+      "rewrite": "/link-previews/veewash-mobile.html",
+      "headers": {
+        "Cache-Control": "no-cache, no-store, must-revalidate"
+      }
+    },
+    {
+      "route": "/pin/veewash/",
+      "rewrite": "/link-previews/veewash-mobile.html",
+      "headers": {
+        "Cache-Control": "no-cache, no-store, must-revalidate"
+      }
+    },
+    {
+      "route": "/attendance/washpro",
+      "rewrite": "/link-previews/washpro-attendance.html",
+      "headers": {
+        "Cache-Control": "no-cache, no-store, must-revalidate"
+      }
+    },
+    {
+      "route": "/attendance/washpro/",
+      "rewrite": "/link-previews/washpro-attendance.html",
+      "headers": {
+        "Cache-Control": "no-cache, no-store, must-revalidate"
+      }
+    },
+    {
+      "route": "/attendance/veewash",
+      "rewrite": "/link-previews/veewash-attendance.html",
+      "headers": {
+        "Cache-Control": "no-cache, no-store, must-revalidate"
+      }
+    },
+    {
+      "route": "/attendance/veewash/",
+      "rewrite": "/link-previews/veewash-attendance.html",
+      "headers": {
+        "Cache-Control": "no-cache, no-store, must-revalidate"
+      }
+    },
+    {
+      "route": "/login/washpro",
+      "rewrite": "/link-previews/washpro-portal.html",
+      "headers": {
+        "Cache-Control": "no-cache, no-store, must-revalidate"
+      }
+    },
+    {
+      "route": "/login/washpro/",
+      "rewrite": "/link-previews/washpro-portal.html",
+      "headers": {
+        "Cache-Control": "no-cache, no-store, must-revalidate"
+      }
+    },
+    {
+      "route": "/login/veewash",
+      "rewrite": "/link-previews/veewash-portal.html",
+      "headers": {
+        "Cache-Control": "no-cache, no-store, must-revalidate"
+      }
+    },
+    {
+      "route": "/login/veewash/",
+      "rewrite": "/link-previews/veewash-portal.html",
+      "headers": {
+        "Cache-Control": "no-cache, no-store, must-revalidate"
+      }
+    },
+    {
+      "route": "/login",
+      "rewrite": "/index.html",
+      "headers": {
+        "Cache-Control": "no-cache, no-store, must-revalidate"
+      }
+    },
+    {
+      "route": "/login/",
+      "rewrite": "/index.html",
+      "headers": {
+        "Cache-Control": "no-cache, no-store, must-revalidate"
+      }
+    },
+    {
+      "route": "/management",
+      "rewrite": "/index.html",
+      "headers": {
+        "Cache-Control": "no-cache, no-store, must-revalidate"
+      }
+    },
+    {
+      "route": "/management/*",
+      "rewrite": "/index.html",
+      "headers": {
+        "Cache-Control": "no-cache, no-store, must-revalidate"
+      }
+    },
     {
       "route": "/",
       "headers": {

@@ -1,16 +1,70 @@
+import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadEnv } from 'vite'
 import { configDefaults, defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
-import { applyWashproValidationHtml } from './src/washproSiteHtml.js'
+import {
+  LINK_PREVIEW_SHELLS,
+  LINK_PREVIEW_SPECS,
+  applyHostPortalHtml,
+  applyLinkPreviewHtml,
+  linkPreviewForPath,
+  previewShellForPath,
+} from './src/linkPreviewHtml.js'
 
-function washproValidationHtml() {
+function linkPreviewHtmlPlugin(indexPath) {
   return {
-    name: 'washpro-validation-html',
+    name: 'link-preview-html',
     transformIndexHtml(html) {
-      if (process.env.WASHPRO_VALIDATION_SITE !== 'true') return html
-      return applyWashproValidationHtml(html)
+      return applyHostPortalHtml(html, {
+        washpro: process.env.WASHPRO_VALIDATION_SITE === 'true',
+      })
+    },
+    writeBundle(options) {
+      const dir = options.dir || path.resolve(path.dirname(indexPath), 'dist')
+      const indexFile = path.join(dir, 'index.html')
+      if (!fs.existsSync(indexFile)) return
+      const html = fs.readFileSync(indexFile, 'utf8')
+      for (const shell of LINK_PREVIEW_SHELLS) {
+        const target = path.join(dir, shell.fileName)
+        fs.mkdirSync(path.dirname(target), { recursive: true })
+        fs.writeFileSync(target, applyLinkPreviewHtml(html, LINK_PREVIEW_SPECS[shell.id]))
+      }
+    },
+    configureServer(server) {
+      server.middlewares.use(async (req, res, next) => {
+        if (req.method !== 'GET' && req.method !== 'HEAD') return next()
+        const pathname = decodeURIComponent(String(req.url || '').split('?')[0] || '')
+        const spec = linkPreviewForPath(pathname)
+        if (!spec) return next()
+        try {
+          const stamped = applyLinkPreviewHtml(fs.readFileSync(indexPath, 'utf8'), spec)
+          const transformed = await server.transformIndexHtml(req.url, stamped)
+          res.statusCode = 200
+          res.setHeader('Content-Type', 'text/html; charset=utf-8')
+          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate')
+          res.end(req.method === 'HEAD' ? undefined : transformed)
+        } catch (err) {
+          next(err)
+        }
+      })
+    },
+    configurePreviewServer(server) {
+      const dist = path.resolve(path.dirname(indexPath), 'dist')
+      server.middlewares.use((req, res, next) => {
+        if (req.method !== 'GET' && req.method !== 'HEAD') return next()
+        const pathname = decodeURIComponent(String(req.url || '').split('?')[0] || '')
+        const shell = previewShellForPath(pathname)
+        if (!shell) return next()
+        const file = path.join(dist, shell)
+        if (!fs.existsSync(file)) return next()
+        res.statusCode = 200
+        res.setHeader('Content-Type', 'text/html; charset=utf-8')
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate')
+        if (req.method === 'HEAD') return res.end()
+        res.end(fs.readFileSync(file))
+      })
     },
   }
 }
@@ -84,7 +138,7 @@ export default defineConfig(({ mode }) => {
   return {
     // Use repo-root `.env` (next to Flask DB vars). Only `VITE_*` keys are exposed to the client bundle.
     envDir: root,
-    plugins: [react(), washproValidationHtml()],
+    plugins: [react(), linkPreviewHtmlPlugin(path.resolve(__dirname, 'index.html'))],
     build: {
       chunkSizeWarningLimit: 900,
       rollupOptions: {

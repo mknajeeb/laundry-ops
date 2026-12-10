@@ -20,16 +20,17 @@ describe("Washpro validation HTML", () => {
     expect(indexHtml).not.toContain('property="og:title"');
   });
 
-  it("puts Washpro title, logo, and absolute preview URLs in the first HTML response", () => {
+  it("puts the Washpro portal title and white preview image in the first HTML response", () => {
     const html = applyWashproValidationHtml(indexHtml);
-    expect(html).toContain("<title>Washpro Mobile Ops</title>");
-    expect(html).toContain('content="Washpro Mobile Ops"');
-    expect(html).toContain(`href="${WASHPRO_SITE_ORIGIN}/icons/washpro-apple-touch-180-v3.png"`);
-    expect(html).toContain(`href="${WASHPRO_SITE_ORIGIN}/icons/washpro-favicon-32-v3.png"`);
-    expect(html).toContain('property="og:title" content="Washpro Mobile Ops"');
-    expect(html).toContain('name="twitter:title" content="Washpro Mobile Ops"');
-    expect(html).toContain(`property="og:image" content="${WASHPRO_SITE_ORIGIN}/icons/washpro-og.png"`);
+    expect(html).toContain("<title>Washpro Portal</title>");
+    expect(html).toContain('property="og:title" content="Washpro Portal"');
+    expect(html).toContain('name="twitter:title" content="Washpro Portal"');
+    expect(html).toContain(
+      `property="og:image" content="${WASHPRO_SITE_ORIGIN}/icons/link-preview-washpro-v1.png"`,
+    );
+    expect(html).toContain('id="app-icon-apple" rel="apple-touch-icon" href="/icons/washpro-apple-touch-180-v3.png"');
     expect(html).not.toContain('id="app-icon-apple" rel="apple-touch-icon" href="/icons/veewash-apple-touch-180-v2.png"');
+    expect(html).not.toContain("washpro-og.png");
     expect(applyWashproValidationHtml(html).match(/property="og:title"/g)).toHaveLength(1);
   });
 
