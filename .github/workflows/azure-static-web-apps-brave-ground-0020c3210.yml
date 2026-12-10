@@ -15,6 +15,12 @@ jobs:
         with:
           submodules: true
           lfs: false
+      - name: Employee release gates
+        working-directory: frontend
+        run: |
+          npm ci
+          npx vitest run src/opsMobile/employeeReleaseGates.test.js src/opsMobile/peopleSaveReleaseGate.test.js src/opsMobile/buildPinLauncherTiles.test.js src/opsMobile/checkoutLanes.test.js
+
       - name: Build And Deploy
         env:
           VITE_ONESIGNAL_APP_ID: d72b4e3c-ca14-4558-ac3f-85b61bbe2e4c

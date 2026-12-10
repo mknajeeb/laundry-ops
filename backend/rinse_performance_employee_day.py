@@ -390,7 +390,9 @@ def session_effective_performance_lbs(session: Mapping[str, Any] | None) -> floa
 
     Manager rate overrides (Edit Session) publish lb/hr directly. Convert via
     published_numerator or rate × hours so day/graph totals match the Pub rate.
-    Without an override, use evidence PRE pounds on the session card.
+    A stored rate of exactly 0, with a zero numerator, does not replace evidence
+    PRE pounds. Those rows were saved when the edit field had no rate, and they
+    hid bags that still have weight. A non-zero manager rate still replaces them.
     """
     if not session:
         return 0.0
@@ -402,20 +404,30 @@ def session_effective_performance_lbs(session: Mapping[str, Any] | None) -> floa
         num = (pub or {}).get("published_numerator")
         if num is None:
             num = session.get("published_numerator")
-        if num is not None:
-            try:
-                return round(float(num), 2)
-            except (TypeError, ValueError):
-                pass
         rate = (pub or {}).get("published_metric_value")
         if rate is None:
             rate = session.get("published_metric_value")
-        hours = session.get("performance_hours")
+        num_f = None
+        rate_f = None
         try:
-            if rate is not None and hours is not None and float(hours) > 0:
-                return round(float(rate) * float(hours), 2)
+            if num is not None:
+                num_f = float(num)
         except (TypeError, ValueError):
-            pass
+            num_f = None
+        try:
+            if rate is not None:
+                rate_f = float(rate)
+        except (TypeError, ValueError):
+            rate_f = None
+        if not (rate_f == 0.0 and (num_f is None or num_f == 0.0)):
+            if num_f is not None:
+                return round(num_f, 2)
+            hours = session.get("performance_hours")
+            try:
+                if rate_f is not None and hours is not None and float(hours) > 0:
+                    return round(rate_f * float(hours), 2)
+            except (TypeError, ValueError):
+                pass
     try:
         return round(float(session.get("total_pre_lbs") or 0), 2)
     except (TypeError, ValueError):

@@ -11,25 +11,25 @@
   "theme_color": "#2d3d9c",
   "icons": [
     {
-      "src": "/icons/washpro-icon-192.png",
+      "src": "/icons/washpro-icon-192-v2.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icons/washpro-icon-512.png",
+      "src": "/icons/washpro-icon-512-v2.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icons/washpro-icon-192-maskable.png",
+      "src": "/icons/washpro-icon-192-maskable-v2.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "maskable"
     },
     {
-      "src": "/icons/washpro-icon-512-maskable.png",
+      "src": "/icons/washpro-icon-512-maskable-v2.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

@@ -5,9 +5,9 @@ import { resolveOrgLogoUrl } from "./resolveOrgLogoUrl";
 const DEFAULT_FAVICON = "/icons/veewash-favicon-32-v2.png";
 const DEFAULT_PNG = "/icons/veewash-icon-192-v2.png";
 const DEFAULT_APPLE = "/icons/veewash-apple-touch-180-v2.png";
-const WASHPRO_FAVICON = "/icons/washpro-favicon-32.png";
-const WASHPRO_PNG = "/icons/washpro-icon-192.png";
-const WASHPRO_APPLE = "/icons/washpro-apple-touch-180.png";
+const WASHPRO_FAVICON = "/icons/washpro-favicon-32-v2.png";
+const WASHPRO_PNG = "/icons/washpro-icon-192-v2.png";
+const WASHPRO_APPLE = "/icons/washpro-apple-touch-180-v2.png";
 
 export function defaultAppIcons(origin = "") {
   if (isWashproWebOrigin(origin)) {

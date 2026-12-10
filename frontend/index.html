@@ -37,7 +37,7 @@
           var href = washproHost ? "/pin-manifests/washpro.webmanifest" : "/manifest.webmanifest";
           var appleTitle = washproHost ? "Washpro Mobile Ops" : "Laundry Ops";
           var icon = washproHost
-            ? "/icons/washpro-apple-touch-180.png"
+            ? "/icons/washpro-apple-touch-180-v2.png"
             : "/icons/veewash-apple-touch-180-v2.png";
           var pinSurface = false;
 
@@ -73,7 +73,7 @@
             pinSurface = true;
             if (pinSlug === "washpro") {
               appleTitle = "Washpro Mobile Ops";
-              icon = "/icons/washpro-apple-touch-180.png";
+              icon = "/icons/washpro-apple-touch-180-v2.png";
             } else {
               appleTitle = "VeeWash Mobile Ops";
               if (pinSlug !== "veewash") icon = "";
@@ -103,7 +103,7 @@
 
           if (washproHost) {
             appleTitle = "Washpro Mobile Ops";
-            icon = "/icons/washpro-apple-touch-180.png";
+            icon = "/icons/washpro-apple-touch-180-v2.png";
             if (href.indexOf("veewash") !== -1 || href === "/manifest.webmanifest") {
               href = "/pin-manifests/washpro.webmanifest";
             }
@@ -132,14 +132,14 @@
             var pngIcon = document.getElementById("app-icon-png");
             var appleIcon = document.getElementById("app-icon-apple");
             if (favicon) {
-              favicon.setAttribute("href", "/icons/washpro-favicon-32.png");
+              favicon.setAttribute("href", "/icons/washpro-favicon-32-v2.png");
               favicon.setAttribute("type", "image/png");
             }
             if (pngIcon) {
-              pngIcon.setAttribute("href", "/icons/washpro-icon-192.png");
+              pngIcon.setAttribute("href", "/icons/washpro-icon-192-v2.png");
               pngIcon.setAttribute("type", "image/png");
             }
-            if (appleIcon) appleIcon.setAttribute("href", "/icons/washpro-apple-touch-180.png");
+            if (appleIcon) appleIcon.setAttribute("href", "/icons/washpro-apple-touch-180-v2.png");
           } else if (icon) {
             ["app-icon-apple", "app-icon-png", "app-icon-svg"].forEach(function (id) {
               var el = document.getElementById(id);

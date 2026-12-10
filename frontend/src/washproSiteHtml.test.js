@@ -24,8 +24,8 @@ describe("Washpro validation HTML", () => {
     const html = applyWashproValidationHtml(indexHtml);
     expect(html).toContain("<title>Washpro Mobile Ops</title>");
     expect(html).toContain('content="Washpro Mobile Ops"');
-    expect(html).toContain(`href="${WASHPRO_SITE_ORIGIN}/icons/washpro-apple-touch-180.png"`);
-    expect(html).toContain(`href="${WASHPRO_SITE_ORIGIN}/icons/washpro-favicon-32.png"`);
+    expect(html).toContain(`href="${WASHPRO_SITE_ORIGIN}/icons/washpro-apple-touch-180-v2.png"`);
+    expect(html).toContain(`href="${WASHPRO_SITE_ORIGIN}/icons/washpro-favicon-32-v2.png"`);
     expect(html).toContain('property="og:title" content="Washpro Mobile Ops"');
     expect(html).toContain('name="twitter:title" content="Washpro Mobile Ops"');
     expect(html).toContain(`property="og:image" content="${WASHPRO_SITE_ORIGIN}/icons/washpro-og.png"`);
@@ -37,6 +37,6 @@ describe("Washpro validation HTML", () => {
     expect(defaultAppIcons("https://zealous-bay-0fb502610.4.azurestaticapps.net").apple).toBe(
       "/icons/veewash-apple-touch-180-v2.png",
     );
-    expect(defaultAppIcons(WASHPRO_SITE_ORIGIN).apple).toBe("/icons/washpro-apple-touch-180.png");
+    expect(defaultAppIcons(WASHPRO_SITE_ORIGIN).apple).toBe("/icons/washpro-apple-touch-180-v2.png");
   });
 });

@@ -6,9 +6,9 @@ export const WASHPRO_SITE_DESCRIPTION =
   "Washpro mobile operations for PIN access, attendance, and daily work.";
 
 const ICON = {
-  favicon: `${WASHPRO_SITE_ORIGIN}/icons/washpro-favicon-32.png`,
-  png: `${WASHPRO_SITE_ORIGIN}/icons/washpro-icon-192.png`,
-  apple: `${WASHPRO_SITE_ORIGIN}/icons/washpro-apple-touch-180.png`,
+  favicon: `${WASHPRO_SITE_ORIGIN}/icons/washpro-favicon-32-v2.png`,
+  png: `${WASHPRO_SITE_ORIGIN}/icons/washpro-icon-192-v2.png`,
+  apple: `${WASHPRO_SITE_ORIGIN}/icons/washpro-apple-touch-180-v2.png`,
   image: `${WASHPRO_SITE_ORIGIN}/icons/washpro-og.png`,
 };
 

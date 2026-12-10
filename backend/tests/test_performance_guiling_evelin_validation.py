@@ -495,6 +495,31 @@ def test_evelin_graph_never_shows_stale_evidence_after_override():
     assert session_effective_performance_lbs(emp["sessions"][0]) == 200.0
 
 
+def test_zero_rate_override_keeps_evidence_pounds():
+    """Approving with an empty rate stored 0 lb/hr and hid the bag weight."""
+    hidden = {
+        "total_pre_lbs": 117.6,
+        "performance_hours": 3.0747,
+        "publication": {
+            "status": "APPROVED",
+            "is_rate_override": True,
+            "published_metric_value": 0,
+            "published_numerator": 0,
+            "published_denominator": 3.0747,
+        },
+    }
+    assert session_effective_performance_lbs(hidden) == 117.6
+    empty = {
+        "total_pre_lbs": 0,
+        "publication": {
+            "is_rate_override": True,
+            "published_metric_value": 0,
+            "published_numerator": 0,
+        },
+    }
+    assert session_effective_performance_lbs(empty) == 0.0
+
+
 # ---------------------------------------------------------------------------
 # 3. Save performance — rebuild elimination
 # ---------------------------------------------------------------------------

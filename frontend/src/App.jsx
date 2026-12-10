@@ -881,7 +881,7 @@ function AppShell() {
                     {t("nav.home")}
                   </Button>
                   <Typography sx={{ fontWeight: 800, color: "#0f172a" }}>
-                    {new URLSearchParams(location.search).get("lane") === "RUSH"
+                    {pinAppSession?.module === "rush_checkout"
                       ? t("mobileOps.checkout.rush")
                       : t("mobileOps.tile.checkout")}
                   </Typography>
