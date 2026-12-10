@@ -228,8 +228,13 @@ def assemble_supervisor_day(
         approved_measured_lbs = float(day_report.get("reported_lbs") or 0)
         measured_rate = _per_hour(approved_measured_lbs, approved_measured_hours)
         achievement = _achievement(rate, achievement_target)
-        excluded = bool(sessions_public) and all(
-            row.get("excluded") or row.get("publication_status") == "EXCLUDED" for row in sessions_public
+        day_excluded = str(employee.get("day_publication_status") or "").upper() == "EXCLUDED"
+        excluded = day_excluded or (
+            bool(sessions_public)
+            and all(
+                row.get("excluded") or row.get("publication_status") == "EXCLUDED"
+                for row in sessions_public
+            )
         )
         uid = employee.get("user_id")
         points = None
@@ -272,6 +277,11 @@ def assemble_supervisor_day(
                 "session_count": len(sessions_public),
                 "sessions": sessions_public,
                 "score": score,
+                "missing_session": bool(employee.get("missing_session")),
+                "review_required": bool(employee.get("review_required") or employee.get("missing_session")),
+                "session_status": employee.get("session_status"),
+                "review_bags": int(employee.get("review_orders_completed") or 0),
+                "review_pounds": employee.get("review_total_pre_lbs"),
             }
         )
     team = team_comparison(

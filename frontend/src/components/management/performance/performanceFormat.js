@@ -5,13 +5,14 @@ export function fmtRate(v, digits = 1) {
   return Number(v).toFixed(digits);
 }
 
-export function fmtLbs(v, { compact = false } = {}) {
+export function fmtLbs(v, { compact = false, digits = 0 } = {}) {
   if (v == null || Number.isNaN(Number(v))) return "—";
   const n = Number(v);
-  if (compact) {
-    return `${n.toLocaleString(undefined, { maximumFractionDigits: 0 })} lb`;
-  }
-  return `${n.toLocaleString(undefined, { maximumFractionDigits: 0 })} lb`;
+  const fraction = compact ? 0 : digits;
+  return `${n.toLocaleString(undefined, {
+    minimumFractionDigits: fraction,
+    maximumFractionDigits: fraction,
+  })} lb`;
 }
 
 export function fmtHours(v, digits = 1) {
@@ -68,5 +69,24 @@ export function recordedDay(employee) {
     pounds: pounds ?? 0,
     hours,
     rate,
+  };
+}
+
+/**
+ * Completed folds with no work session.
+ * Bags and pounds are production. Hours stay empty — scan duration is not working time.
+ */
+export function missingSessionPresentation(employee) {
+  const status = String(
+    employee?.day_publication_status || employee?.publication_status || ""
+  ).toUpperCase();
+  const missing = Boolean(employee?.missing_session) || status === "MISSING_SESSION";
+  if (!missing) return null;
+  return {
+    bags: firstNumber(employee?.review_orders_completed, employee?.review_bags) ?? 0,
+    pounds: firstNumber(employee?.review_total_pre_lbs, employee?.review_pounds) ?? 0,
+    hours: null,
+    rate: null,
+    status: "Missing session · Review required",
   };
 }

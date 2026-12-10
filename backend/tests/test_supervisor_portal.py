@@ -318,6 +318,53 @@ def test_training_checklist_does_not_imply_competency_and_trainee_cannot_verify(
     assert checklist_ready([{"id": 1, "required": True}], {1: False}) is False
 
 
+def test_missing_session_employee_stays_visible_without_approved_hours():
+    """Production without a work session is review production, not approved time."""
+    completed = [_bag(1, pre_lbs=37.98), _bag(2, pre_lbs=20)]
+    day = {
+        "employees": [
+            {
+                "employee": "Muhammad Umar",
+                "user_id": 88,
+                "orders_completed": 0,
+                "total_pre_lbs": 0,
+                "performance_hours": None,
+                "session_hours": None,
+                "sessions": [],
+                "missing_session": True,
+                "review_required": True,
+                "session_status": "missing_session",
+                "review_orders_completed": 2,
+                "review_total_pre_lbs": 37.98,
+            }
+        ],
+        "outside_folder_session_orders": [
+            _bag(1, pre_lbs=37.98, employee="Muhammad Umar"),
+        ],
+        "needs_attribution_orders": [],
+    }
+    payload = assemble_supervisor_day(
+        selected_date=date(2026, 12, 9),
+        completed=completed,
+        day=day,
+        auto_approval_threshold=40,
+    )
+    umar = payload["employees"][0]
+    assert umar["employee"] == "Muhammad Umar"
+    assert umar["missing_session"] is True
+    assert umar["review_required"] is True
+    assert umar["review_bags"] == 2
+    assert float(umar["review_pounds"]) == 37.98
+    assert umar["bags"] == 0
+    assert umar["eligible_hours"] in (None, 0, 0.0)
+    assert float(payload["approved_productivity"]["approved_pounds"] or 0) == 0.0
+    assert float(payload["approved_productivity"]["approved_hours"] or 0) == 0.0
+    assert payload["approved_productivity"]["pending_is_excluded_from_approved_rate"] is True
+    assert payload["reconciliation"]["categories"]["outside_session"] == 1
+    assert payload["timezone"] == "America/New_York"
+    assert payload["date_et"] == "2026-12-09"
+
+
 def test_assemble_day_keeps_the_reconciliation_invariant():
     completed = [_bag(1), _bag(2)]
     day = {

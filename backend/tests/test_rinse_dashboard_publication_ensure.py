@@ -77,7 +77,7 @@ class EnsureCursor(PubCursor):
             self._rinse_qcount += 1
             self.statements.append(s[:300])
             return
-        if (
+        if "orders_completed" not in s and (
             f"select employee_user_id, employee_name from {DAY_PUBLICATIONS_TABLE}" in s
             or (
                 f"from {DAY_PUBLICATIONS_TABLE}" in s
@@ -247,6 +247,27 @@ def test_cold_start_partial_tarannum_publishes_approved_subset():
     assert payload["approved_employee_day_count"] == 1
     assert payload["included_bags"] == 4
     assert "Tarannum" in [r["name"] for r in payload["leaderboard"]]
+
+
+def test_unchanged_day_does_not_rewrite_publication_cache():
+    """A repeat Management Performance read must not upsert unchanged employee-days."""
+    cur = EnsureCursor()
+    payload = _day_payload_from_sessions(
+        [_sess("1", "WF-01", "APPROVED", 4, 100.0, 1.5)]
+    )
+    sync_day_payload_publications(
+        cur, 3, payload, role_key=ROLE_FOLDER, business_date_et=DAY
+    )
+    inserts = [sql for sql in cur.statements if sql.startswith("insert into")]
+    assert len(inserts) == 1
+    before = len(cur.statements)
+    sync_day_payload_publications(
+        cur, 3, payload, role_key=ROLE_FOLDER, business_date_et=DAY
+    )
+    inserts_after = [sql for sql in cur.statements if sql.startswith("insert into")]
+    assert len(inserts_after) == 1
+    assert len(cur.statements) > before
+    assert len(cur.rows) == 1
 
 
 def test_orphan_publication_key_removed_on_day_resync():

@@ -115,6 +115,10 @@ _scope_local = threading.local()
 _column_cache: dict[tuple[str, str, str], bool] = {}
 _table_cache: dict[tuple[str, str], bool] = {}
 _table_columns: dict[tuple[str, str], set[str]] = {}
+# One SHOW FULL TABLES per schema. Names missing from that snapshot still use
+# INFORMATION_SCHEMA, so a table created after the snapshot is still found.
+_schema_table_names: dict[str, frozenset[str]] = {}
+_schema_snapshot_unavailable: set[str] = set()
 
 
 def _schema_scope(cursor) -> str | None:
@@ -209,6 +213,47 @@ def table_has_column(cursor, table_name: str, col_name: str) -> bool:
     return ok
 
 
+def _show_table_name(row) -> str:
+    if isinstance(row, dict):
+        raw = None
+        for key, value in row.items():
+            if str(key).lower().startswith("tables_in_"):
+                raw = value
+                break
+        if raw is None:
+            raw = next(iter(row.values()), None)
+    elif row:
+        raw = row[0]
+    else:
+        raw = None
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8", "replace")
+    return str(raw or "").strip()
+
+
+def _known_schema_tables(cursor, scope: str) -> frozenset[str] | None:
+    """Existing tables and views for this database. None when the snapshot cannot be read."""
+    with _schema_lock:
+        cached = _schema_table_names.get(scope)
+        if cached is not None:
+            return cached
+        if scope in _schema_snapshot_unavailable:
+            return None
+    try:
+        cursor.execute("SHOW FULL TABLES")
+        rows = cursor.fetchall() or []
+    except Exception:
+        with _schema_lock:
+            _schema_snapshot_unavailable.add(scope)
+        return None
+    names = frozenset(name for name in (_show_table_name(row) for row in rows) if name)
+    with _schema_lock:
+        _schema_table_names[scope] = names
+        for name in names:
+            _table_cache[(scope, name)] = True
+    return names
+
+
 def table_exists(cursor, table_name: str) -> bool:
     scope = _schema_scope(cursor)
     key = (scope, table_name) if scope else None
@@ -216,6 +261,9 @@ def table_exists(cursor, table_name: str) -> bool:
         with _schema_lock:
             if key in _table_cache:
                 return _table_cache[key]
+        known = _known_schema_tables(cursor, scope)
+        if known is not None and table_name in known:
+            return True
     cursor.execute(
         """
         SELECT 1 FROM INFORMATION_SCHEMA.TABLES
@@ -251,6 +299,9 @@ def invalidate_table_schema(table_name: str) -> None:
             _table_columns.pop(key, None)
         for key in [item for item in _column_cache if item[1] == table_name]:
             _column_cache.pop(key, None)
+        for scope, names in list(_schema_table_names.items()):
+            if table_name in names:
+                _schema_table_names[scope] = names - {table_name}
 
 
 _AUDIT_REDACT_KEYS = frozenset(

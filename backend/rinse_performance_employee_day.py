@@ -1112,8 +1112,68 @@ def _sessions_publication_snapshot(sessions: Sequence[Mapping[str, Any]]) -> lis
     return out
 
 
+_PUB_TABLES_READY = False
+
+
+def _same_number(left: Any, right: Any, places: int = 4) -> bool:
+    if left is None and right is None:
+        return True
+    if left is None or right is None:
+        return False
+    try:
+        return round(float(left), places) == round(float(right), places)
+    except (TypeError, ValueError):
+        return False
+
+
+def _publication_params_match(existing: Mapping[str, Any] | None, params: tuple) -> bool:
+    """True when the cache row already stores this upsert."""
+    if not isinstance(existing, Mapping):
+        return False
+    if "orders_completed" not in existing or "sessions_json" not in existing:
+        return False
+    (
+        _org,
+        _rk,
+        _biz,
+        uid,
+        name,
+        bags,
+        lbs,
+        hours,
+        bags_hr,
+        num,
+        den,
+        rate,
+        inc,
+        scount,
+        status,
+        rankable,
+        sessions_json,
+    ) = params[:17]
+    return (
+        int(existing.get("employee_user_id") or 0) == int(uid or 0)
+        and str(existing.get("employee_name") or "") == str(name)
+        and int(existing.get("orders_completed") or 0) == int(bags)
+        and _same_number(existing.get("total_pre_lbs"), lbs)
+        and _same_number(existing.get("performance_hours"), hours, 6)
+        and _same_number(existing.get("bags_per_hour"), bags_hr)
+        and _same_number(existing.get("published_numerator"), num)
+        and _same_number(existing.get("published_denominator"), den, 6)
+        and _same_number(existing.get("published_metric_value"), rate)
+        and int(existing.get("included_session_count") or 0) == int(inc)
+        and int(existing.get("session_count") or 0) == int(scount)
+        and str(existing.get("day_publication_status") or "") == str(status)
+        and int(existing.get("dashboard_rankable") or 0) == int(rankable or 0)
+        and str(existing.get("sessions_json") or "") == str(sessions_json or "")
+    )
+
+
 def ensure_employee_day_publication_tables(cursor) -> None:
     """Derived employee-day publication cache for Rinse Hub weekly boards."""
+    global _PUB_TABLES_READY
+    if _PUB_TABLES_READY:
+        return
     if not table_exists(cursor, DAY_PUBLICATIONS_TABLE):
         cursor.execute(
             f"""
@@ -1157,6 +1217,7 @@ def ensure_employee_day_publication_tables(cursor) -> None:
             cursor.execute(f"ALTER TABLE {DAY_PUBLICATIONS_TABLE} {ddl}")
         except Exception:
             pass
+    _PUB_TABLES_READY = True
 
 
 def sync_employee_day_publication(
@@ -1166,7 +1227,8 @@ def sync_employee_day_publication(
     *,
     role_key: str = ROLE_FOLDER,
     business_date_et: date | None = None,
-) -> None:
+    existing_row: Mapping[str, Any] | None = None,
+) -> bool:
     """Upsert/clear derived publication row from an authoritative employee-day.
 
     Source of truth remains compose/recompute — this table is a Rinse-safe cache.
@@ -1254,6 +1316,27 @@ def sync_employee_day_publication(
         except (TypeError, ValueError):
             bags = 0
     sessions_json = json.dumps(_sessions_publication_snapshot(emp.get("sessions") or []))
+    upsert_params = (
+        int(organization_id),
+        str(role_key).upper(),
+        biz,
+        uid_i,
+        name,
+        bags,
+        lbs,
+        hours_f if hours is not None else None,
+        float(bags_hr) if bags_hr is not None else None,
+        published_numerator,
+        published_denominator,
+        float(rate) if rate is not None else None,
+        int(emp.get("included_session_count") or emp.get("approved_session_count") or 0),
+        int(emp.get("session_count") or len(emp.get("sessions") or [])),
+        day_status or ("APPROVED" if rankable else "NEEDS_APPROVAL"),
+        1 if rankable else 0,
+        sessions_json,
+    )
+    if _publication_params_match(existing_row, upsert_params):
+        return False
 
     # Published boards include any employee-day with an approved contribution.
     # Pending siblings stay out of the stored totals (recompute uses approved only).
@@ -1287,26 +1370,9 @@ def sync_employee_day_publication(
           sessions_json=VALUES(sessions_json),
           employee_name=VALUES(employee_name)
         """,
-        (
-            int(organization_id),
-            str(role_key).upper(),
-            biz,
-            uid_i,
-            name,
-            bags,
-            lbs,
-            hours_f if hours is not None else None,
-            float(bags_hr) if bags_hr is not None else None,
-            published_numerator,
-            published_denominator,
-            float(rate) if rate is not None else None,
-            int(emp.get("included_session_count") or emp.get("approved_session_count") or 0),
-            int(emp.get("session_count") or len(emp.get("sessions") or [])),
-            day_status or ("APPROVED" if rankable else "NEEDS_APPROVAL"),
-            1 if rankable else 0,
-            sessions_json,
-        ),
+        upsert_params,
     )
+    return True
 
 
 def sync_day_payload_publications(
@@ -1337,6 +1403,31 @@ def sync_day_payload_publications(
         return
 
     ensure_employee_day_publication_tables(cursor)
+    # One read for the day. Unchanged employee-days are not rewritten.
+    cursor.execute(
+        f"""
+        SELECT employee_user_id, employee_name, orders_completed, total_pre_lbs,
+               performance_hours, bags_per_hour, published_numerator,
+               published_denominator, published_metric_value,
+               included_session_count, session_count, day_publication_status,
+               dashboard_rankable, sessions_json
+        FROM {DAY_PUBLICATIONS_TABLE}
+        WHERE organization_id=%s AND role_key=%s AND business_date_et=%s
+        """,
+        (int(organization_id), str(role_key).upper(), biz),
+    )
+    existing_rows = [row for row in (cursor.fetchall() or []) if isinstance(row, Mapping)]
+    cache_complete = all(
+        "orders_completed" in row and "sessions_json" in row for row in existing_rows
+    )
+    existing_by_key: dict[tuple[int, str], Mapping[str, Any]] = {}
+    for row in existing_rows:
+        try:
+            uid_i = int(row.get("employee_user_id") or 0)
+        except (TypeError, ValueError):
+            uid_i = 0
+        existing_by_key[(uid_i, str(row.get("employee_name") or "").strip())] = row
+
     kept: set[tuple[int, str]] = set()
     for emp in list(day_payload.get("employees") or []) + list(
         day_payload.get("excluded_employees") or []
@@ -1348,25 +1439,26 @@ def sync_day_payload_publications(
             uid_i = int(emp.get("user_id")) if emp.get("user_id") not in (None, "") else 0
         except (TypeError, ValueError):
             uid_i = 0
-        kept.add((uid_i, name))
+        key = (uid_i, name)
+        if key in kept:
+            continue
+        kept.add(key)
+        status = str(
+            emp.get("day_publication_status") or emp.get("publication_status") or ""
+        ).upper()
+        if cache_complete and status == "EXCLUDED" and key not in existing_by_key:
+            continue
         sync_employee_day_publication(
             cursor,
             organization_id,
             emp,
             role_key=role_key,
             business_date_et=biz,
+            existing_row=existing_by_key.get(key) if cache_complete else None,
         )
 
     # Purge orphans for this date (old identity keys must not linger).
-    cursor.execute(
-        f"""
-        SELECT employee_user_id, employee_name
-        FROM {DAY_PUBLICATIONS_TABLE}
-        WHERE organization_id=%s AND role_key=%s AND business_date_et=%s
-        """,
-        (int(organization_id), str(role_key).upper(), biz),
-    )
-    for row in cursor.fetchall() or []:
+    for row in existing_rows:
         try:
             uid_i = int(row.get("employee_user_id") or 0)
         except (TypeError, ValueError):

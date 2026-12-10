@@ -276,6 +276,13 @@ def attach_publication_status_to_day(
             sess["publication_status"] = pub["status"]
             sess["publication"] = pub
         day_pub = derive_employee_day_publication_status(emp.get("sessions") or [])
+        # No Folder session: completed folds stay visible for review and are
+        # not an approval, an exclusion, or approved hours.
+        if emp.get("missing_session") and not (emp.get("sessions") or []):
+            day_pub = dict(day_pub)
+            day_pub["status"] = "MISSING_SESSION"
+            emp["review_required"] = True
+            emp["session_status"] = "missing_session"
         emp["day_publication_status"] = day_pub["status"]
         emp["day_publication"] = day_pub
         emp["publication_status"] = day_pub["status"]
@@ -408,6 +415,18 @@ def approve_folder_employee_day(
             "status": "employee_not_found",
         }
     sess_list = list(sessions) if sessions is not None else list(emp.get("sessions") or [])
+    if not sess_list and emp.get("missing_session"):
+        return {
+            "ok": False,
+            "changed": False,
+            "approved": 0,
+            "status": "missing_session_not_approvable",
+            "error": "A missing Folder session cannot be approved. Review the completed folds only.",
+            "employee": emp.get("employee"),
+            "user_id": emp.get("user_id"),
+            "selected_date_et": selected_date_et.isoformat(),
+            "day_publication_status": "MISSING_SESSION",
+        }
     summary = {
         "ok": True,
         "approved": 0,
@@ -463,7 +482,11 @@ def exclude_folder_employee_day(
     actor_name: str | None = None,
     sessions: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Exclude all countable sessions for an employee-day via existing session exclude."""
+    """Exclude countable Folder sessions for an employee-day.
+
+    An employee with completed folds and no Folder session stays in review.
+    That day is not an exclusion record.
+    """
     from backend.rinse_performance_approvals import (
         exclude_session_publication,
         session_counts_toward_employee_day,
@@ -485,6 +508,18 @@ def exclude_folder_employee_day(
         sess_list = list(emp.get("sessions") or [])
         employee_name = emp.get("employee") or employee_name
         employee_user_id = emp.get("user_id") if emp.get("user_id") is not None else employee_user_id
+        if not sess_list and emp.get("missing_session"):
+            return {
+                "ok": False,
+                "changed": False,
+                "excluded": 0,
+                "status": "missing_session_not_excludable",
+                "error": "A missing Folder session cannot be excluded. Review the completed folds only.",
+                "employee": employee_name,
+                "user_id": employee_user_id,
+                "selected_date_et": selected_date_et.isoformat(),
+                "day_publication_status": "MISSING_SESSION",
+            }
 
     results = []
     excluded = 0

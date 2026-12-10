@@ -1506,18 +1506,17 @@ def load_current_cycle_weight_map(
             if bid in timelines:
                 timelines[bid].append(dict(row))
 
-    observations = load_presence_weight_observations_for_bags(
-        cursor, organization_id, ids, selected_date_et=selected_date_et
-    )
-
+    # Both resolves below force portal fallback off, so presence observations
+    # cannot change PRE or POST. Skip that read.
     manuals = _load_manual_corrections(cursor, organization_id, ids)
     out: dict[str, dict[str, Any]] = {}
     for bid in ids:
         anchor_override = (cycle_anchor_overrides or {}).get(bid)
+        timeline = timelines.get(bid) or []
         base = resolve_current_cycle_weights(
-            timelines.get(bid) or [],
+            timeline,
             selected_date_et=selected_date_et,
-            observations=observations.get(bid) or [],
+            observations=[],
             entry_racks=entry_racks,
             cycle_anchor_override=anchor_override,
             allow_portal_weight_fallback=False,
@@ -1531,16 +1530,19 @@ def load_current_cycle_weight_map(
             detected_pre_source=base.pre_weight_source,
             detected_post_source=base.post_weight_source,
         )
-        result = resolve_current_cycle_weights(
-            timelines.get(bid) or [],
-            selected_date_et=selected_date_et,
-            observations=observations.get(bid) or [],
-            entry_racks=entry_racks,
-            cycle_anchor_override=anchor_override,
-            manual_pre_lbs=manual.get("pre"),
-            manual_post_lbs=manual.get("post"),
-            allow_portal_weight_fallback=False,
-        )
+        if manual.get("pre") is None and manual.get("post") is None:
+            result = base
+        else:
+            result = resolve_current_cycle_weights(
+                timeline,
+                selected_date_et=selected_date_et,
+                observations=[],
+                entry_racks=entry_racks,
+                cycle_anchor_override=anchor_override,
+                manual_pre_lbs=manual.get("pre"),
+                manual_post_lbs=manual.get("post"),
+                allow_portal_weight_fallback=False,
+            )
         out[bid] = result.as_weight_info()
         out[bid]["_resolver"] = "current_cycle_weight"
         out[bid]["_raw_result"] = result.as_dict()

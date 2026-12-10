@@ -254,6 +254,63 @@ def resolve_folder_fold_attribution_for_bag(
     return evidence
 
 
+def prepare_folder_scan_windows(
+    cursor,
+    organization_id: int,
+    selected_date_et: date,
+    bags: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """OI windows for one day, loaded once and shared by the scan read and attribution.
+
+    ``ceilings`` is the next-cycle boundary. The boundary scan stays in the
+    timeline. Scans after it are a later cycle. Bags with no next boundary are
+    omitted so their read stays open-ended.
+    """
+    from backend.management_wf_lifecycle_bulk import (
+        bulk_load_next_oi_anchors,
+        bulk_load_wf_order_instances_for_bags,
+    )
+
+    bag_ids = [
+        normalize_bag_id(b.get("bag_id"))
+        for b in (bags or [])
+        if normalize_bag_id((b or {}).get("bag_id"))
+    ]
+    ois_by_bag = bulk_load_wf_order_instances_for_bags(cursor, organization_id, bag_ids)
+    oi_keys: list[tuple[str, datetime]] = []
+    for raw in bags or []:
+        bid = normalize_bag_id(raw.get("bag_id"))
+        if not bid:
+            continue
+        hint = _parse_dt(
+            raw.get("completion_time")
+            or raw.get("completion_timestamp")
+            or raw.get("productivity_completed_at")
+            or raw.get("canonical_completion_timestamp")
+        )
+        oi = resolve_day_bag_folder_oi(
+            cursor,
+            organization_id,
+            bag_id=bid,
+            selected_date_et=selected_date_et,
+            completion_hint=hint,
+            preloaded_ois=ois_by_bag.get(bid) or [],
+        )
+        anchor = (oi or {}).get("cycle_anchor_at")
+        if isinstance(anchor, datetime):
+            oi_keys.append((bid, anchor))
+    next_anchors = bulk_load_next_oi_anchors(cursor, organization_id, oi_keys)
+    ceilings: dict[str, datetime | None] = {}
+    for (bid, _anchor), end in next_anchors.items():
+        if isinstance(end, datetime):
+            ceilings[bid] = end
+    return {
+        "ois_by_bag": ois_by_bag,
+        "next_anchors": next_anchors,
+        "ceilings": ceilings,
+    }
+
+
 def enrich_folder_performance_bags_with_oi_fold_attribution(
     cursor,
     organization_id: int,
@@ -261,6 +318,8 @@ def enrich_folder_performance_bags_with_oi_fold_attribution(
     bags: Sequence[Mapping[str, Any]],
     *,
     preloaded_timelines: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+    preloaded_ois: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+    preloaded_next_anchors: Mapping[tuple[str, datetime], datetime | None] | None = None,
 ) -> list[dict[str, Any]]:
     """Filter to qualifying folds and fill missing employee from OI-window evidence.
 
@@ -278,8 +337,10 @@ def enrich_folder_performance_bags_with_oi_fold_attribution(
         for b in (bags or [])
         if normalize_bag_id((b or {}).get("bag_id"))
     ]
-    ois_by_bag = bulk_load_wf_order_instances_for_bags(
-        cursor, organization_id, bag_ids
+    ois_by_bag = (
+        preloaded_ois
+        if preloaded_ois is not None
+        else bulk_load_wf_order_instances_for_bags(cursor, organization_id, bag_ids)
     )
     # Resolve OI pick first (in memory), then bulk next-anchors + timelines.
     picked: dict[str, dict[str, Any]] = {}
@@ -309,7 +370,11 @@ def enrich_folder_performance_bags_with_oi_fold_attribution(
         if isinstance(anchor, datetime):
             oi_keys.append((bid, anchor))
 
-    next_anchors = bulk_load_next_oi_anchors(cursor, organization_id, oi_keys)
+    next_anchors = (
+        preloaded_next_anchors
+        if preloaded_next_anchors is not None
+        else bulk_load_next_oi_anchors(cursor, organization_id, oi_keys)
+    )
     if preloaded_timelines is not None:
         timelines = {
             bid: list(preloaded_timelines.get(bid) or [])

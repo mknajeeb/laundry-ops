@@ -293,6 +293,39 @@ def register_management_wf_folder_performance_routes(
                 or request.args.get("include_baseline_delta")
                 or "0"
             ).strip().lower() in {"1", "true", "yes"}
+            baseline_only = str(request.args.get("baseline_only") or "").strip().lower() in {
+                "1",
+                "true",
+                "yes",
+            }
+            if baseline_only:
+                from backend.management_wf_folder_performance import (
+                    COMPARE_SAME_WEEKDAY_LAST_WEEK,
+                    resolve_comparison_window,
+                )
+
+                window = resolve_comparison_window(
+                    anchor_date_et=selected,
+                    compare=COMPARE_SAME_WEEKDAY_LAST_WEEK,
+                )
+                base_day = build_day_folder_performance(
+                    cursor,
+                    oid,
+                    selected_date_et=window["dates"][0],
+                    attach_customers=False,
+                )
+                attach_publication_status_to_day(cursor, oid, base_day)
+                partition_employees_by_exclusion(base_day)
+                summary = base_day.get("summary") or {}
+                return jsonify(
+                    {
+                        "baseline_only": True,
+                        "baseline_date_et": window["dates"][0].isoformat(),
+                        "bags_per_hour": summary.get("bags_per_hour"),
+                        "lbs_per_hour": summary.get("lbs_per_hour"),
+                        "timezone": "America/New_York",
+                    }
+                )
             payload = build_folder_performance_dashboard(
                 cursor,
                 oid,

@@ -68,6 +68,22 @@ class PubCursor:
             return
         if (
             f"from {DAY_PUBLICATIONS_TABLE}" in s
+            and "orders_completed" in s
+            and "sessions_json" in s
+            and "group by" not in s
+            and "order by" not in s
+        ):
+            org, rk, biz = params[:3]
+            self._last = [
+                dict(row)
+                for key, row in self.rows.items()
+                if key[0] == int(org)
+                and key[1] == str(rk).upper()
+                and key[2] == biz
+            ]
+            return
+        if (
+            f"from {DAY_PUBLICATIONS_TABLE}" in s
             and "employee_user_id, employee_name" in s
             and "group by" not in s
             and "order by" not in s

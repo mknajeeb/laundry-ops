@@ -121,6 +121,9 @@ def aggregate_period(days: Sequence[Mapping[str, Any]], *, quality: Mapping[str,
                     "pending_bags": 0,
                     "pending_pounds": 0.0,
                     "pending_hours": 0.0,
+                    "review_bags": 0,
+                    "review_pounds": 0.0,
+                    "missing_session": False,
                     "days": 0,
                     "trend": [],
                     "measurement_basis": "approved_sessions",
@@ -137,6 +140,12 @@ def aggregate_period(days: Sequence[Mapping[str, Any]], *, quality: Mapping[str,
             slot["pending_bags"] += pending_bags
             slot["pending_pounds"] = round(slot["pending_pounds"] + employee_pending_pounds, 4)
             slot["pending_hours"] = round(slot["pending_hours"] + employee_pending_hours, 4)
+            slot["review_bags"] += int(employee.get("review_bags") or 0)
+            slot["review_pounds"] = round(
+                slot["review_pounds"] + _num(employee.get("review_pounds")), 4
+            )
+            if employee.get("missing_session"):
+                slot["missing_session"] = True
             slot["days"] += 1
             day_rate = _rate(pounds, hours)
             slot["trend"].append(
@@ -184,6 +193,11 @@ def aggregate_period(days: Sequence[Mapping[str, Any]], *, quality: Mapping[str,
                 "quality_points": points.get(ident, 0),
                 "below_target": bool(_achievement(rate, target) is not None and _achievement(rate, target) < 100),
                 "excluded": False,
+                "missing_session": bool(slot.get("missing_session")) and not slot.get("eligible_hours"),
+                "review_required": bool(slot.get("missing_session")) and not slot.get("eligible_hours"),
+                "session_status": "missing_session" if slot.get("missing_session") and not slot.get("eligible_hours") else None,
+                "review_bags": slot.get("review_bags") or 0,
+                "review_pounds": slot.get("review_pounds") or 0,
                 "sessions": [],
                 "score": {"overall": None, "activated": False, "status": "inactive", "reason": "Scoring formula is not authorized"},
             }

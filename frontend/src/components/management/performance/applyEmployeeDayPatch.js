@@ -143,9 +143,19 @@ export function applyEmployeeDayPatch(prev, employeeDay) {
   ]) {
     if (prev.summary && prev.summary[k] != null) summary[k] = prev.summary[k];
   }
+  const patchedSessions = new Map(
+    (employeeDay.sessions || []).map((session) => [String(session.session_id || ""), session])
+  );
+  const sessions = patchedSessions.size
+    ? (prev.sessions || []).map((session) => {
+        const next = patchedSessions.get(String(session.session_id || ""));
+        return next ? { ...session, ...next } : session;
+      })
+    : prev.sessions;
   return {
     ...prev,
     employees,
+    sessions,
     excluded_employees: excluded,
     excluded_employee_count: excluded.length,
     summary,

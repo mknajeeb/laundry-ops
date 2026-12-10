@@ -210,9 +210,30 @@ class TestEnrichFillsMissingEmployeeAndExcludesNonFold:
             "cycle_anchor_at": ANCHOR,
             "lifecycle_end_exclusive": None,
         }
-        with patch(
-            "backend.management_wf_folder_fold_attribution.resolve_folder_fold_attribution_for_bag",
-            return_value=evidence,
+        oi = {
+            "order_instance_id": 4188,
+            "bag_id": "2R2O1YCZHY",
+            "cycle_anchor_at": ANCHOR,
+            "completed_at": datetime(2026, 9, 4, 9, 5),
+            "completion_source": "weight-entry",
+        }
+        with (
+            patch(
+                "backend.management_wf_lifecycle_bulk.bulk_load_wf_order_instances_for_bags",
+                return_value={"2R2O1YCZHY": [oi]},
+            ),
+            patch(
+                "backend.management_wf_lifecycle_bulk.bulk_load_next_oi_anchors",
+                return_value={},
+            ),
+            patch(
+                "backend.management_wf_lifecycle_bulk.bulk_load_bag_timelines",
+                return_value={"2R2O1YCZHY": []},
+            ),
+            patch(
+                "backend.management_wf_folder_fold_attribution.resolve_folder_fold_attribution_for_bag",
+                return_value=evidence,
+            ),
         ):
             out = enrich_folder_performance_bags_with_oi_fold_attribution(
                 MagicMock(), 3, DAY, bags

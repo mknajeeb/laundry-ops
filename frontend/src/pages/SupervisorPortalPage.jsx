@@ -388,18 +388,76 @@ function RoleReadiness() {
   );
 }
 
+function formatReviewPounds(value) {
+  if (value == null || Number.isNaN(Number(value))) return "—";
+  return Number(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
 function approvalStatus(employee) {
   const pending = Number(employee.pending_bags || 0) > 0 || Number(employee.pending_hours || 0) > 0 || Number(employee.pending_pounds || 0) > 0;
+  if (employee.missing_session || employee.session_status === "missing_session") {
+    return employee.excluded
+      ? "Excluded · Missing session"
+      : "Missing session · Review required";
+  }
   if (employee.excluded) return "Excluded";
   if (employee.reported_rate == null) return pending ? "Waiting for approval" : "No approved folding";
   if (employee.below_target) return pending ? "Below target · more pending" : "Below target";
   return pending ? "On track · more pending" : "On track";
 }
 
+function EmployeeCards({ employees, onOpen }) {
+  return (
+    <Stack spacing={1} sx={{ display: { xs: "flex", md: "none" } }}>
+      {employees.map((employee) => {
+        const missing = Boolean(employee.missing_session || employee.session_status === "missing_session");
+        const bags = missing ? employee.review_bags : employee.bags;
+        const pounds = missing ? employee.review_pounds : employee.pounds;
+        return (
+          <Box
+            key={`${employee.user_id}-${employee.employee}`}
+            onClick={() => onOpen(employee)}
+            sx={{
+              border: "1px solid",
+              borderColor: missing ? "#fdba74" : "#e2e8f0",
+              borderRadius: 1.5,
+              p: 1.25,
+              bgcolor: missing ? "#fff7ed" : "#fff",
+              cursor: "pointer",
+            }}
+          >
+            <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
+              <Typography sx={{ fontWeight: 800, color: NAVY, minWidth: 0 }}>{employee.employee}</Typography>
+              <Typography sx={{ fontWeight: 800, fontSize: 12, color: missing ? "#b45309" : "#0f172a", textAlign: "right", flexShrink: 0 }}>
+                {approvalStatus(employee)}
+              </Typography>
+            </Stack>
+            <Typography sx={{ mt: 0.5, fontSize: 15, fontWeight: 700 }}>
+              {formatNumber(bags)} bags · {missing ? formatReviewPounds(pounds) : formatNumber(pounds)} lb
+            </Typography>
+            {missing ? (
+              <Typography sx={{ mt: 0.5, fontSize: 13, fontWeight: 700, color: "#b45309" }}>
+                Missing session · review required. These completed folds are not approved hours.
+              </Typography>
+            ) : (
+              <Typography sx={{ mt: 0.5, fontSize: 12, color: "#64748b" }}>
+                {formatNumber(employee.eligible_hours)} h · {formatRate(employee.reported_rate)}
+                {Number(employee.pending_bags) ? ` · ${formatNumber(employee.pending_bags)} pending` : ""}
+              </Typography>
+            )}
+          </Box>
+        );
+      })}
+    </Stack>
+  );
+}
+
 function EmployeeTable({ employees, onOpen }) {
   if (!employees.length) return <Typography color="text.secondary">No folding employees in this view.</Typography>;
   return (
-    <Box sx={{ overflowX: "auto" }}>
+    <>
+    <EmployeeCards employees={employees} onOpen={onOpen} />
+    <Box sx={{ overflowX: "auto", display: { xs: "none", md: "block" } }}>
       <Table size="small" sx={{ minWidth: 980 }}>
         <TableHead>
           <TableRow>
@@ -411,7 +469,14 @@ function EmployeeTable({ employees, onOpen }) {
         <TableBody>
           {employees.map((employee) => (
             <TableRow key={`${employee.user_id}-${employee.employee}`} hover onClick={() => onOpen(employee)} sx={{ cursor: "pointer" }}>
-              <TableCell>{employee.employee}</TableCell>
+              <TableCell>
+                {employee.employee}
+                {employee.missing_session ? (
+                  <Typography sx={{ fontSize: 12, color: "#b45309" }}>
+                    {formatNumber(employee.review_bags)} completed bags · {formatReviewPounds(employee.review_pounds)} lb · no work session
+                  </Typography>
+                ) : null}
+              </TableCell>
               <TableCell>{formatNumber(employee.bags)}</TableCell>
               <TableCell>{formatNumber(employee.pounds)}</TableCell>
               <TableCell>{formatNumber(employee.eligible_hours)}</TableCell>
@@ -426,6 +491,7 @@ function EmployeeTable({ employees, onOpen }) {
         </TableBody>
       </Table>
     </Box>
+    </>
   );
 }
 
@@ -498,6 +564,11 @@ function EmployeeDrawer({ employee, date, onChanged, onClose }) {
       <Typography sx={{ color: "#64748b", mb: 1 }}>
         Approved speed {formatRate(employee.reported_rate)} · {formatNumber(employee.bags)} bags · {formatNumber(employee.pounds)} lb · {formatNumber(employee.eligible_hours)} h
       </Typography>
+      {employee.missing_session ? (
+        <Alert severity="warning" sx={{ mb: 1 }}>
+          {formatNumber(employee.review_bags)} completed bags · {formatNumber(employee.review_pounds)} lb. No work session is recorded, so these pounds are not approved hours. Scan duration is not used as working time.
+        </Alert>
+      ) : null}
       <Typography sx={{ fontSize: 13, mb: 1 }}>
         Pending, not in the approved speed: {formatNumber(employee.pending_bags)} bags · {formatNumber(employee.pending_pounds)} lb · {formatNumber(employee.pending_hours)} h
       </Typography>
@@ -533,6 +604,7 @@ function EmployeeDrawer({ employee, date, onChanged, onClose }) {
           ))}
         </Box>
       ))}
+      {employee.missing_session && !(employee.sessions || []).length ? null : (
       <Box component="form" onSubmit={submit} sx={{ display: "grid", gap: 1 }}>
         <TextField select size="small" label="Session" value={sessionId} onChange={(event) => setSessionId(event.target.value)}>
           {(employee.sessions || []).map((row) => (
@@ -564,6 +636,7 @@ function EmployeeDrawer({ employee, date, onChanged, onClose }) {
           </Typography>
         ) : null}
       </Box>
+      )}
     </Box>
   );
 }

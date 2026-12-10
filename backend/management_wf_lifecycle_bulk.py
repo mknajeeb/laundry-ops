@@ -163,42 +163,75 @@ def load_shared_bag_timelines(
     cursor,
     organization_id: int,
     bag_ids: Iterable[str],
+    *,
+    not_after_by_bag: Mapping[str, datetime | None] | None = None,
 ) -> TimelineMap:
-    """One lifetime scan read shared by PRE weight and fold attribution.
+    """One scan read shared by PRE weight and fold attribution.
 
-    No epoch filter here. Callers that already applied ``epoch_sql_predicate``
-    must filter with ``filter_scan_event_rows`` so the row set stays the same.
+    The SQL fence matches ``filter_scan_event_rows``: scans before the WF reset
+    epoch are omitted. Callers still apply that filter, so the kept rows match.
+
+    ``not_after_by_bag`` is the next cycle boundary for that bag. The boundary
+    scan is kept. Later scans belong to a later cycle and are not fetched when
+    every bag in the chunk has a boundary. Bags with no boundary stay open.
     """
     bags = sorted({normalize_bag_id(b) for b in bag_ids if normalize_bag_id(b)})
     out: TimelineMap = {b: [] for b in bags}
     if not bags or not table_exists(cursor, "rinse_bag_scan_events"):
         return out
     org = int(organization_id)
-    chunk = 200
-    for i in range(0, len(bags), chunk):
-        part = bags[i : i + chunk]
-        ph = ",".join(["%s"] * len(part))
-        cursor.execute(
-            f"""
-            SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed,
-                   weight_lbs, weight_role, weight_source, weight_observed_at,
-                   weight_attach_reason, weight_presence_run_id,
-                   weight_presence_run_row_id, source_filename,
-                   time_scanned_raw
-            FROM rinse_bag_scan_events
-            WHERE organization_id = %s
-              AND bag_id IN ({ph})
-              AND scanned_at_parsed IS NOT NULL
-            ORDER BY bag_id ASC, scanned_at_parsed ASC, id ASC
-            """,
-            (org, *part),
-        )
-        for row in cursor.fetchall() or []:
-            if not isinstance(row, dict):
-                continue
-            bid = normalize_bag_id(row.get("bag_id"))
-            if bid and bid in out:
+    from backend.wf_ops_reset_epoch import epoch_sql_predicate
+
+    epoch_sql, epoch_params = epoch_sql_predicate(cursor, org)
+    bounds: dict[str, datetime] = {}
+    if not_after_by_bag:
+        for key, raw in not_after_by_bag.items():
+            bid = normalize_bag_id(key)
+            end = _as_naive_dt(raw)
+            if bid and end is not None:
+                bounds[bid] = end
+    capped = [b for b in bags if b in bounds]
+    open_bags = [b for b in bags if b not in bounds]
+
+    def _read(part_bags: list[str], *, apply_ceiling: bool) -> None:
+        chunk = 200
+        for i in range(0, len(part_bags), chunk):
+            part = part_bags[i : i + chunk]
+            ph = ",".join(["%s"] * len(part))
+            ceiling_sql = ""
+            ceiling_params: tuple[Any, ...] = ()
+            if apply_ceiling:
+                ceiling = max(bounds[b] for b in part)
+                ceiling_sql = " AND scanned_at_parsed <= %s"
+                ceiling_params = (ceiling,)
+            cursor.execute(
+                f"""
+                SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed,
+                       weight_lbs, weight_role, weight_source, weight_observed_at,
+                       weight_attach_reason, weight_presence_run_id,
+                       weight_presence_run_row_id, source_filename
+                FROM rinse_bag_scan_events
+                WHERE organization_id = %s
+                  AND bag_id IN ({ph})
+                  AND scanned_at_parsed IS NOT NULL{epoch_sql}{ceiling_sql}
+                ORDER BY bag_id ASC, scanned_at_parsed ASC, id ASC
+                """,
+                (org, *part, *epoch_params, *ceiling_params),
+            )
+            for row in cursor.fetchall() or []:
+                if not isinstance(row, dict):
+                    continue
+                bid = normalize_bag_id(row.get("bag_id"))
+                if not bid or bid not in out:
+                    continue
+                limit = bounds.get(bid) if apply_ceiling else None
+                ts = row.get("scanned_at_parsed")
+                if limit is not None and isinstance(ts, datetime) and ts > limit:
+                    continue
                 out[bid].append(dict(row))
+
+    _read(open_bags, apply_ceiling=False)
+    _read(capped, apply_ceiling=True)
     return out
 
 
@@ -215,6 +248,9 @@ def bulk_load_bag_timelines(
     if not table_exists(cursor, "rinse_bag_scan_events"):
         return out
     org = int(organization_id)
+    from backend.wf_ops_reset_epoch import epoch_sql_predicate
+
+    epoch_sql, epoch_params = epoch_sql_predicate(cursor, org)
     chunk = 200
     for i in range(0, len(bags), chunk):
         part = bags[i : i + chunk]
@@ -226,10 +262,10 @@ def bulk_load_bag_timelines(
             FROM rinse_bag_scan_events
             WHERE organization_id = %s
               AND bag_id IN ({ph})
-              AND scanned_at_parsed IS NOT NULL
+              AND scanned_at_parsed IS NOT NULL{epoch_sql}
             ORDER BY bag_id ASC, scanned_at_parsed ASC, id ASC
             """,
-            (org, *part),
+            (org, *part, *epoch_params),
         )
         for row in cursor.fetchall() or []:
             if not isinstance(row, dict):

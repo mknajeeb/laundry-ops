@@ -82,7 +82,7 @@ import {
   perfKpiStripSx,
   perfRowSx,
 } from "./performance/performanceTokens";
-import { fmtCount, fmtDelta, fmtHours, fmtLbs, fmtRate, recordedDay } from "./performance/performanceFormat";
+import { fmtCount, fmtDelta, fmtHours, fmtLbs, fmtRate, missingSessionPresentation, recordedDay } from "./performance/performanceFormat";
 import { displayCustomerName } from "../../utils/displayCustomerName";
 import { orderDisplayIdFromRow } from "../../utils/orderDisplayId";
 
@@ -115,6 +115,8 @@ function dayStatusLabel(status) {
       return "Partially approved";
     case "EXCLUDED":
       return "Excluded";
+    case "MISSING_SESSION":
+      return "Missing session · Review required";
     case "NEEDS_APPROVAL":
     case "UNAPPROVED":
     default:
@@ -130,6 +132,8 @@ function dayStatusColor(status) {
       return "#b45309";
     case "EXCLUDED":
       return "#92400e";
+    case "MISSING_SESSION":
+      return "#b45309";
     default:
       return "#94a3b8";
   }
@@ -188,13 +192,18 @@ function WfEmployeeDayRow({
   const approved = status === "APPROVED";
   const partial = status === "PARTIALLY_APPROVED";
   const needsApproval = status === "NEEDS_APPROVAL";
-  const recorded = recordedDay(employee);
+  const missing = missingSessionPresentation(employee);
+  const recorded = missing || recordedDay(employee);
   const hours = employee.performance_hours ?? employee.session_hours;
-  const primaryLine = `${fmtCount(recorded.bags)} bags · ${fmtLbs(recorded.pounds, {
-    compact: true,
-  })} · ${fmtHours(recorded.hours)} · ${fmtRate(recorded.rate)} lb/hr`;
-  let secondaryLine = null;
-  let statusHint = dayStatusLabel(status);
+  const primaryLine = missing
+    ? `${fmtCount(missing.bags)} bags · ${fmtLbs(missing.pounds, { digits: 2 })} · — · — lb/hr`
+    : `${fmtCount(recorded.bags)} bags · ${fmtLbs(recorded.pounds, {
+        compact: true,
+      })} · ${fmtHours(recorded.hours)} · ${fmtRate(recorded.rate)} lb/hr`;
+  let secondaryLine = missing
+    ? "Completed folding is waiting for a work session. Scan time is not working hours."
+    : null;
+  let statusHint = missing ? missing.status : dayStatusLabel(status);
   if (employee.speed_only_adjustment && employee.approved_lbs_per_hour != null) {
     secondaryLine = `Approved folding speed ${fmtRate(employee.approved_lbs_per_hour)} lb/hr`;
   } else if (partial) {
@@ -203,7 +212,7 @@ function WfEmployeeDayRow({
       { compact: true }
     )} · ${fmtHours(hours)} · ${fmtRate(employee.lbs_per_hour)} lb/hr`;
     statusHint = "Partially approved · Published totals use approved sessions only";
-  } else if (needsApproval) {
+  } else if (needsApproval && !missing) {
     statusHint = "Needs approval";
   }
 
@@ -275,7 +284,7 @@ function WfEmployeeDayRow({
         >
           Review
         </Button>
-        {!excluded && !approved ? (
+        {!excluded && !approved && !missing ? (
           <Button
             size="small"
             variant="outlined"
@@ -286,15 +295,17 @@ function WfEmployeeDayRow({
             Approve
           </Button>
         ) : null}
-        <Button
-          size="small"
-          variant="text"
-          disabled={approveBusy}
-          onClick={() => (excluded ? onIncludeDay?.(employee) : onExcludeDay?.(employee))}
-          sx={{ minHeight: 28, py: 0, px: 1, fontSize: 11, textTransform: "none" }}
-        >
-          {excluded ? "Include" : "Exclude"}
-        </Button>
+        {!missing ? (
+          <Button
+            size="small"
+            variant="text"
+            disabled={approveBusy}
+            onClick={() => (excluded ? onIncludeDay?.(employee) : onExcludeDay?.(employee))}
+            sx={{ minHeight: 28, py: 0, px: 1, fontSize: 11, textTransform: "none" }}
+          >
+            {excluded ? "Include" : "Exclude"}
+          </Button>
+        ) : null}
       </Stack>
     </Box>
   );
@@ -720,14 +731,28 @@ export default function ManagementWfFolderPerformanceSection({
           !(opts && opts.skip_lazy_baseline)
         ) {
           getManagementWfFolderPerformance(dateEt, {
-            compare: "today",
-            last_n: nextLastN,
-            include_baseline: 1,
+            baseline_only: 1,
           })
             .then((deltaRes) => {
-              const deltas = deltaRes?.data?.deltas;
-              if (!deltas) return;
-              setData((prev) => (prev ? { ...prev, deltas } : prev));
+              const base = deltaRes?.data;
+              if (!base?.baseline_date_et) return;
+              const pct = (current, baseline) => {
+                if (current == null || baseline == null || Number(baseline) === 0) return null;
+                return Math.round(((Number(current) - Number(baseline)) / Number(baseline)) * 1000) / 10;
+              };
+              setData((prev) => {
+                if (!prev) return prev;
+                const summary = prev.summary || {};
+                return {
+                  ...prev,
+                  deltas: {
+                    baseline_compare: "same_weekday_last_week",
+                    baseline_date_et: base.baseline_date_et,
+                    bags_per_hour_delta_pct: pct(summary.bags_per_hour, base.bags_per_hour),
+                    lbs_per_hour_delta_pct: pct(summary.lbs_per_hour, base.lbs_per_hour),
+                  },
+                };
+              });
             })
             .catch(() => {
               /* deltas optional */
@@ -905,8 +930,8 @@ export default function ManagementWfFolderPerformanceSection({
         return;
       }
       setPubMessage(`Approved ${session.session_code || session.session_id}`);
-      applyMutationResult(body);
-      void refreshAfterMutation();
+      const patched = applyMutationResult(body);
+      if (!patched) void refreshAfterMutation();
     } catch (err) {
       setError(apiErr(err, "Approve failed"));
     } finally {
@@ -935,8 +960,8 @@ export default function ManagementWfFolderPerformanceSection({
         `Approved ${employee.employee}: ${body.approved || 0} session(s)` +
           (body.already_approved ? ` · ${body.already_approved} already` : "")
       );
-      applyMutationResult(body);
-      void refreshAfterMutation();
+      const patched = applyMutationResult(body);
+      if (!patched) void refreshAfterMutation();
     } catch (err) {
       setError(apiErr(err, "Approve employee day failed"));
     } finally {
@@ -977,8 +1002,8 @@ export default function ManagementWfFolderPerformanceSection({
         return;
       }
       setPubMessage(`Disapproved ${session.session_code || session.session_id}`);
-      applyMutationResult(body);
-      void refreshAfterMutation();
+      const patched = applyMutationResult(body);
+      if (!patched) void refreshAfterMutation();
     } catch (err) {
       setError(apiErr(err, "Disapprove failed"));
     } finally {
@@ -1173,8 +1198,8 @@ export default function ManagementWfFolderPerformanceSection({
         return;
       }
       setPubMessage(`Excluded ${session.session_code || session.session_id}`);
-      applyMutationResult(body);
-      void refreshAfterMutation();
+      const patched = applyMutationResult(body);
+      if (!patched) void refreshAfterMutation();
     } catch (err) {
       setError(apiErr(err, "Exclude failed"));
     } finally {
@@ -1201,8 +1226,8 @@ export default function ManagementWfFolderPerformanceSection({
         return;
       }
       setPubMessage(`Included ${session.session_code || session.session_id}`);
-      applyMutationResult(body);
-      void refreshAfterMutation();
+      const patched = applyMutationResult(body);
+      if (!patched) void refreshAfterMutation();
     } catch (err) {
       setError(apiErr(err, "Include failed"));
     } finally {
@@ -1227,8 +1252,8 @@ export default function ManagementWfFolderPerformanceSection({
         return;
       }
       setPubMessage(`Excluded ${employee.employee} for ${dateEt}`);
-      applyMutationResult(body);
-      void refreshAfterMutation();
+      const patched = applyMutationResult(body);
+      if (!patched) void refreshAfterMutation();
     } catch (err) {
       setError(apiErr(err, "Exclude failed"));
     } finally {
@@ -1254,8 +1279,8 @@ export default function ManagementWfFolderPerformanceSection({
         return;
       }
       setPubMessage(`Included ${employee.employee}`);
-      applyMutationResult(body);
-      void refreshAfterMutation();
+      const patched = applyMutationResult(body);
+      if (!patched) void refreshAfterMutation();
     } catch (err) {
       setError(apiErr(err, "Include failed"));
     } finally {
@@ -1823,7 +1848,10 @@ export default function ManagementWfFolderPerformanceSection({
                 <Box component="span" sx={{ fontWeight: 600 }}>
                   {outsideFolderSessionCount} bags
                   {outsideFolderLbs > 0
-                    ? ` · ${Math.round(outsideFolderLbs).toLocaleString("en-US")} lb`
+                    ? ` · ${Number(outsideFolderLbs).toLocaleString("en-US", {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })} lb`
                     : ""}
                 </Box>
               </Button>
@@ -2281,6 +2309,8 @@ export default function ManagementWfFolderPerformanceSection({
               <Button disabled={controlsLocked} onClick={() => excludeEmployeeDay(reviewEmployee)}>
                 Exclude Day
               </Button>
+              {reviewEmployee?.missing_session ||
+              String(reviewEmployee?.day_publication_status || "").toUpperCase() === "MISSING_SESSION" ? null : (
               <Button
                 variant="contained"
                 disabled={approveBusy || reviewEmployee?.day_publication_status === "APPROVED"}
@@ -2288,6 +2318,7 @@ export default function ManagementWfFolderPerformanceSection({
               >
                 Approve Day
               </Button>
+              )}
             </>
           )}
         </DialogActions>

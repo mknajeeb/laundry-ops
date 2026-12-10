@@ -121,7 +121,11 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
             if str(row.get("service_type") or row.get("service_bucket") or "").upper() == "WF"
         ]
         day = build_day_folder_performance(
-            cursor, org, selected_date_et=selected, attach_customers=False
+            cursor,
+            org,
+            selected_date_et=selected,
+            attach_customers=False,
+            preloaded_completed_bags=completed,
         )
         attach_publication_status_to_day(cursor, org, day)
         stamp_approval_sources(cursor, org, day)

@@ -873,6 +873,22 @@ def _assign_bag_into_folder_sessions(
     return b
 
 
+def _is_completed_folder_production_bag(bag: Mapping[str, Any]) -> bool:
+    """Completed, credit-eligible folds only.
+
+    An explicit incomplete or ineligible status drops the bag. Callers that
+    already loaded completions often omit ``effective_status``; those rows stay.
+    Open bags are never completed production.
+    """
+    status = str(bag.get("effective_status") or "").strip().lower()
+    if status and status not in {"completed", "complete"}:
+        return False
+    eligible = bag.get("productivity_credit_eligible")
+    if eligible is False or eligible == 0:
+        return False
+    return True
+
+
 def build_day_folder_performance(
     cursor,
     organization_id: int,
@@ -880,31 +896,45 @@ def build_day_folder_performance(
     selected_date_et: date,
     now_et: datetime | None = None,
     attach_customers: bool = False,
+    preloaded_completed_bags: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Build Folder Performance for one ET day (canonical unit)."""
+    """Build Folder Performance for one ET day (canonical unit).
+
+    Employee population is production activity plus Folder work sessions.
+    A qualifying completed fold with no work session still appears, marked
+    missing-session. Scan-derived fold duration is not working time.
+    Leaderboard and TV exclusions are not applied on this management surface.
+    """
     from backend.rinse_simple_shift_performance import _load_rinse_user_maps
 
     org = int(organization_id)
     now = now_et or eastern_now().replace(tzinfo=None)
-    bags = load_completed_productivity_day_bags(
-        cursor,
-        org,
-        selected_date_et=selected_date_et,
-        include_hd=False,
-        rush_filter="all",
-    )
-    # WF only
+    if preloaded_completed_bags is None:
+        bags = load_completed_productivity_day_bags(
+            cursor,
+            org,
+            selected_date_et=selected_date_et,
+            include_hd=False,
+            rush_filter="all",
+        )
+    else:
+        bags = preloaded_completed_bags
+    # WF completed production only. Open bags stay out of the employee totals.
     bags = [
         dict(b)
         for b in bags
         if str(b.get("service_type") or b.get("service_bucket") or "").upper() == "WF"
+        and _is_completed_folder_production_bag(b)
     ]
+    from backend.management_wf_folder_fold_attribution import prepare_folder_scan_windows
     from backend.management_wf_lifecycle_bulk import load_shared_bag_timelines
 
+    windows = prepare_folder_scan_windows(cursor, org, selected_date_et, bags)
     shared_timelines = load_shared_bag_timelines(
         cursor,
         org,
         [normalize_bag_id(b.get("bag_id")) for b in bags],
+        not_after_by_bag=windows["ceilings"],
     )
     bags = apply_canonical_pre_to_folder_performance_bags(
         cursor, org, selected_date_et, bags, preloaded_timelines=shared_timelines
@@ -913,7 +943,13 @@ def build_day_folder_performance(
     # Precedence: manual manager attribution > fold or weight-entry user.
     # Recalculation must not replace an active override.
     bags = enrich_folder_performance_bags_with_oi_fold_attribution(
-        cursor, org, selected_date_et, bags, preloaded_timelines=shared_timelines
+        cursor,
+        org,
+        selected_date_et,
+        bags,
+        preloaded_timelines=shared_timelines,
+        preloaded_ois=windows["ois_by_bag"],
+        preloaded_next_anchors=windows["next_anchors"],
     )
     for b in bags:
         b["selected_date_et"] = selected_date_et.isoformat()
@@ -1106,6 +1142,14 @@ def build_day_folder_performance(
             needs_attribution.append(assigned)
 
     unmapped = needs_attribution + outside_folder_session
+    outside_by_employee: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    outside_by_employee_cf: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in outside_folder_session:
+        name = str(row.get("effective_employee") or row.get("credited_employee") or "").strip()
+        if not is_provable_folder_employee(name):
+            continue
+        outside_by_employee[name].append(row)
+        outside_by_employee_cf[name.casefold()].append(row)
 
     # Build session cards + employee cards
     session_cards: list[dict[str, Any]] = []
@@ -1141,12 +1185,18 @@ def build_day_folder_performance(
                 perf_hours_total += float(card["performance_hours"])
                 has_perf_hours = True
 
-        # Employees with Folder sessions stay on the leaderboard even when
-        # they have not completed an order yet. Their hours are the same
-        # hours that feed Total Hours.
-        if not emp_sessions and emp not in employee_orders:
+        review_rows = outside_by_employee.get(emp) or outside_by_employee_cf.get(emp.casefold()) or []
+        # Folder sessions stay visible with zero bags. Completed folds with no
+        # work session also stay visible. Mapped users with neither do not.
+        # Leaderboard/TV exclusion lists are not consulted.
+        if not emp_sessions and not review_rows:
             continue
 
+        review_lbs = round(sum(_bag_credited_lbs_pre(o) for o in review_rows), 2)
+        review_count = len(review_rows)
+        missing_session = not emp_sessions and review_count > 0
+        # Approved hours come only from Folder sessions. Fold-scan duration
+        # on the bags is not working time and is not copied onto the card.
         rates = weighted_aggregate_rates(
             total_orders=emp_orders,
             total_pre_lbs=emp_lbs,
@@ -1162,6 +1212,16 @@ def build_day_folder_performance(
             (s.get("user_id") for s in emp_sessions if s.get("user_id") is not None),
             name_to_uid.get(emp),
         )
+        approved_hours = round(perf_hours_total, 4) if has_perf_hours else None
+        if missing_session:
+            time_range_label = None
+            duration_label = None
+        else:
+            time_range_label = (
+                f"{_fmt_clock(min(starts)) if starts else '—'} – "
+                f"{'Open' if any_open else (_fmt_clock(max(ends)) if ends else '—')}"
+            )
+            duration_label = _fmt_duration_hours(approved_hours)
         employees_out.append(
             {
                 "employee": emp,
@@ -1170,18 +1230,18 @@ def build_day_folder_performance(
                 "total_pre_lbs": round(emp_lbs, 2),
                 "bags_per_hour": rates["bags_per_hour"],
                 "lbs_per_hour": rates["lbs_per_hour"],
-                "performance_hours": round(perf_hours_total, 4) if has_perf_hours else None,
-                "session_hours": round(perf_hours_total, 4) if has_perf_hours else None,
+                "performance_hours": approved_hours,
+                "session_hours": approved_hours,
                 "session_count": len(emp_sessions),
-                "time_range_label": (
-                    f"{_fmt_clock(min(starts)) if starts else '—'} – "
-                    f"{'Open' if any_open else (_fmt_clock(max(ends)) if ends else '—')}"
-                ),
-                "duration_label": _fmt_duration_hours(
-                    perf_hours_total if has_perf_hours else None
-                ),
+                "time_range_label": time_range_label,
+                "duration_label": duration_label,
                 "sessions": emp_sessions,
                 "credited_weight_basis": "EVIDENCE_PRE",
+                "missing_session": missing_session,
+                "review_required": missing_session,
+                "session_status": "missing_session" if missing_session else None,
+                "review_orders_completed": review_count,
+                "review_total_pre_lbs": review_lbs,
             }
         )
 
@@ -1293,6 +1353,7 @@ def merge_day_payloads(day_payloads: Sequence[Mapping[str, Any]]) -> dict[str, A
                 name,
                 {
                     "employee": name,
+                    "user_id": emp.get("user_id"),
                     "orders_completed": 0,
                     "total_pre_lbs": 0.0,
                     "performance_hours": 0.0,
@@ -1300,8 +1361,13 @@ def merge_day_payloads(day_payloads: Sequence[Mapping[str, Any]]) -> dict[str, A
                     "session_count": 0,
                     "sessions": [],
                     "credited_weight_basis": "EVIDENCE_PRE",
+                    "review_orders_completed": 0,
+                    "review_total_pre_lbs": 0.0,
+                    "missing_session": False,
                 },
             )
+            if slot.get("user_id") is None and emp.get("user_id") is not None:
+                slot["user_id"] = emp.get("user_id")
             slot["orders_completed"] += int(emp.get("orders_completed") or 0)
             slot["total_pre_lbs"] = round(
                 float(slot["total_pre_lbs"]) + float(emp.get("total_pre_lbs") or 0), 2
@@ -1315,6 +1381,14 @@ def merge_day_payloads(day_payloads: Sequence[Mapping[str, Any]]) -> dict[str, A
                 )
                 slot["session_hours"] = slot["performance_hours"]
             slot["session_count"] += int(emp.get("session_count") or 0)
+            slot["review_orders_completed"] = int(slot.get("review_orders_completed") or 0) + int(
+                emp.get("review_orders_completed") or 0
+            )
+            slot["review_total_pre_lbs"] = round(
+                float(slot.get("review_total_pre_lbs") or 0)
+                + float(emp.get("review_total_pre_lbs") or 0),
+                2,
+            )
             for sess in emp.get("sessions") or []:
                 if isinstance(sess, Mapping):
                     slot["sessions"].append(dict(sess))
@@ -1339,7 +1413,19 @@ def merge_day_payloads(day_payloads: Sequence[Mapping[str, Any]]) -> dict[str, A
         )
         emp["bags_per_hour"] = rates["bags_per_hour"]
         emp["lbs_per_hour"] = rates["lbs_per_hour"]
-        emp["duration_label"] = _fmt_duration_hours(emp.get("performance_hours"))
+        missing_session = (
+            int(emp.get("session_count") or 0) == 0
+            and int(emp.get("review_orders_completed") or 0) > 0
+        )
+        emp["missing_session"] = missing_session
+        emp["review_required"] = missing_session
+        emp["session_status"] = "missing_session" if missing_session else None
+        if missing_session:
+            emp["performance_hours"] = None
+            emp["session_hours"] = None
+        emp["duration_label"] = _fmt_duration_hours(
+            None if missing_session else emp.get("performance_hours")
+        )
         emp["session_hours"] = emp.get("performance_hours")
         # Compact card: drop nested order arrays in multi-day merge to keep payload small
         compact_sessions = []
@@ -1411,6 +1497,25 @@ def _limit_last_n_sessions(merged: Mapping[str, Any], last_n: int) -> dict[str, 
             if str(s.get("session_id")) in keep_ids
         ]
         if not sess:
+            if int(emp.get("review_orders_completed") or 0) <= 0 and not emp.get("missing_session"):
+                continue
+            employees_out.append(
+                {
+                    **dict(emp),
+                    "sessions": [],
+                    "orders_completed": 0,
+                    "total_pre_lbs": 0.0,
+                    "performance_hours": None,
+                    "session_hours": None,
+                    "session_count": 0,
+                    "bags_per_hour": None,
+                    "lbs_per_hour": None,
+                    "duration_label": None,
+                    "missing_session": True,
+                    "review_required": True,
+                    "session_status": "missing_session",
+                }
+            )
             continue
         orders = sum(int(s.get("orders_completed") or 0) for s in sess)
         lbs = round(sum(float(s.get("total_pre_lbs") or 0) for s in sess), 2)
@@ -1815,8 +1920,16 @@ def build_targeted_session_orders(
         return False
 
     bags = [b for b in bags if _keep(b)]
+    from backend.management_wf_folder_fold_attribution import prepare_folder_scan_windows
+
+    session_windows = prepare_folder_scan_windows(
+        cursor, int(organization_id), selected_date_et, bags
+    )
     timelines = load_shared_bag_timelines(
-        cursor, int(organization_id), [normalize_bag_id(b.get("bag_id")) for b in bags]
+        cursor,
+        int(organization_id),
+        [normalize_bag_id(b.get("bag_id")) for b in bags],
+        not_after_by_bag=session_windows["ceilings"],
     )
     bags = apply_canonical_pre_to_folder_performance_bags(
         cursor,
@@ -1831,6 +1944,8 @@ def build_targeted_session_orders(
         selected_date_et,
         bags,
         preloaded_timelines=timelines,
+        preloaded_ois=session_windows["ois_by_bag"],
+        preloaded_next_anchors=session_windows["next_anchors"],
     )
     attributed = [
         apply_override_to_bag(bag, overrides.get(normalize_bag_id(bag.get("bag_id"))))

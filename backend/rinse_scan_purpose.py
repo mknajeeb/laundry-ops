@@ -3,14 +3,26 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from typing import Any
+
+_TRAILING_LAST = re.compile(r"\s+last\s+\w+$", re.IGNORECASE)
+_WHITESPACE = re.compile(r"\s+")
+
+
+@lru_cache(maxsize=1024)
+def _normalize_scan_purpose_cached(raw: str | None) -> str:
+    s = (raw or "").strip()
+    s = _TRAILING_LAST.sub("", s)
+    return _WHITESPACE.sub("-", s.strip().lower())
 
 
 def normalize_scan_purpose(raw: str | None) -> str:
+    if raw is None or isinstance(raw, str):
+        return _normalize_scan_purpose_cached(raw)
     s = (raw or "").strip()
-    s = re.sub(r"\s+last\s+\w+$", "", s, flags=re.I)
-    s = re.sub(r"\s+", "-", s.strip().lower())
-    return s
+    s = _TRAILING_LAST.sub("", s)
+    return _WHITESPACE.sub("-", s.strip().lower())
 
 
 def is_start_cleaning_purpose(raw: str | None) -> bool:
