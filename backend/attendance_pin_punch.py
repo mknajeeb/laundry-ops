@@ -26,6 +26,10 @@ OPEN_BREAK_MESSAGE = "Please end your break before clocking out."
 PIN_LEN_KIOSK = 4
 RATE_LIMIT_WINDOW_MINUTES = 15
 RATE_LIMIT_MAX_FAILURES = 10
+# A second Washpro submission this soon repeats the punch that just committed.
+# The keypad stays locked through the success message, so a deliberate next
+# punch starts after this window and still clocks the other direction.
+WASHPRO_REPEAT_WINDOW_SECONDS = 1
 PIN_AUDIT_ACTION_MAX = 32
 PIN_AUDIT_ACTION_REJECTED = "pin_audit_name_rejected"
 
@@ -159,6 +163,42 @@ def commit_pin_audit(conn) -> bool:
         except Exception:
             logger.exception("pin audit rollback after commit failure failed")
         return False
+
+
+def recent_successful_punch_action(conn, user_id: int, *, within_seconds: int) -> Optional[str]:
+    """Latest successful clock in/out for this employee inside the repeat window.
+
+    The bound uses the database clock that wrote created_at. This is a short
+    duplicate-submission interval, not a business-day comparison.
+    """
+    c = conn.cursor(dictionary=True)
+    c.execute(
+        """
+        SELECT action FROM auth_pin_attempts
+        WHERE user_id=%s AND success=1 AND action IN ('CLOCK_IN', 'CLOCK_OUT')
+          AND created_at >= (NOW() - INTERVAL %s SECOND)
+        ORDER BY id DESC
+        LIMIT 1
+        """,
+        (int(user_id), int(within_seconds)),
+    )
+    row = c.fetchone()
+    action = str((row or {}).get("action") or "").upper()
+    return action or None
+
+
+def latest_completed_shift(conn, user_id: int) -> Optional[dict]:
+    c = conn.cursor(dictionary=True)
+    c.execute(
+        """
+        SELECT * FROM shift_sessions
+        WHERE user_id=%s AND status='completed'
+        ORDER BY id DESC
+        LIMIT 1
+        """,
+        (int(user_id),),
+    )
+    return c.fetchone()
 
 
 def is_rate_limited(conn, organization_id: int, ip_address: str) -> bool:
@@ -546,11 +586,16 @@ def kiosk_clock_out(conn, user_id: int, organization_id: int) -> tuple[Optional[
     net = elapsed - br
 
     from backend.category_role_tracking_settings import is_category_role_tracking_enabled
-    from backend.shift_job_tracking import get_open_job_segment, on_manual_clock_out
 
-    had_open_segment = get_open_job_segment(conn, sess["id"]) is not None
-    on_manual_clock_out(conn, sess["id"])
-    if is_category_role_tracking_enabled(conn, organization_id) and not had_open_segment:
+    tracking_enabled = is_category_role_tracking_enabled(conn, organization_id)
+    if tracking_enabled:
+        from backend.shift_job_tracking import get_open_job_segment, on_manual_clock_out
+
+        had_open_segment = get_open_job_segment(conn, sess["id"]) is not None
+        on_manual_clock_out(conn, sess["id"])
+    else:
+        had_open_segment = True
+    if tracking_enabled and not had_open_segment:
         write_audit(
             conn,
             user_id,
@@ -664,27 +709,34 @@ def perform_pin_punch(
         matched.get("organization_id"), org_id
     ):
         return {"ok": False, "error": "This account is not authorized for this company."}, 403
+
+    from backend.company_origins import WASHPRO_ORG_ID
+
+    washpro_kiosk = int(org_id) == int(WASHPRO_ORG_ID)
+    if washpro_kiosk:
+        # Serialize this employee's punch so two submissions cannot insert
+        # two active shifts or reverse a shift that just completed.
+        lock = conn.cursor()
+        lock.execute("SELECT id FROM users WHERE id=%s FOR UPDATE", (user_id,))
+        lock.fetchall()
     active = _active_shift(conn, user_id)
+    if washpro_kiosk:
+        recent = recent_successful_punch_action(
+            conn, user_id, within_seconds=WASHPRO_REPEAT_WINDOW_SECONDS
+        )
+        if recent == "CLOCK_IN" and active:
+            conn.commit()
+            return build_success_payload(matched, "CLOCK_IN", active), 200
+        if recent == "CLOCK_OUT" and not active:
+            last = latest_completed_shift(conn, user_id) or {}
+            conn.commit()
+            return build_success_payload(matched, "CLOCK_OUT", last), 200
 
     try:
         if active:
-            from backend.company_origins import WASHPRO_ORG_ID
-
-            # Washpro kiosk: identifying a clocked-in employee does not end the
-            # shift. Clock out happens only after an explicit confirmation.
-            # VeeWash keeps the existing single-PIN clock-out.
-            if int(org_id) == int(WASHPRO_ORG_ID) and not confirm_clock_out:
-                return {
-                    "ok": False,
-                    "needs_clock_out_confirmation": True,
-                    "clocked_in": True,
-                    "employee_first_name": _employee_first_name(matched),
-                    "employee_name": _employee_display_name(matched),
-                    "error": (
-                        f"{_employee_first_name(matched)} is clocked in. "
-                        "Confirm clock out to end this shift."
-                    ),
-                }, 200
+            # The first PIN ends the shift. confirm_clock_out is still accepted
+            # so an older kiosk screen cannot stay stuck on a second tap.
+            _ = confirm_clock_out
             sess, err, status = kiosk_clock_out(conn, user_id, org_id)
             action = "CLOCK_OUT"
         else:

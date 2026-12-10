@@ -57,6 +57,7 @@ import {
   OpsTopBar,
   OPS_MOBILE,
   buildPinLauncherTiles,
+  shapeWashproPinHomeTiles,
 } from "../opsMobile";
 import OpsLocaleToggle from "../opsMobile/OpsLocaleToggle";
 import { VEEWASH_BRAND, VEEWASH_LOGO_URL } from "../theme/veewashBrand";
@@ -230,7 +231,14 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
         });
       }
     }
-    return tiles;
+    return shapeWashproPinHomeTiles(tiles, {
+      organizationSlug: slug,
+      attendance: hub?.attendance,
+      t,
+    }).map((tile) => ({
+      ...tile,
+      icon: tile.icon || iconForTile(tile),
+    }));
   }, [hub, slug, t]);
 
   useLayoutEffect(() => {
@@ -302,6 +310,11 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
   }, [slug]);
 
   const refreshPhonePush = useCallback((body, source = "pin_login") => {
+    if (slug === "washpro") {
+      setPhonePush(null);
+      setPhonePushChecking(false);
+      return;
+    }
     const pushRequest = phonePushRequest.current + 1;
     phonePushRequest.current = pushRequest;
     const employeeName = body?.employee_name || body?.employee_first_name || "";
@@ -379,7 +392,7 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
       setPhonePush(registrationFromServer(res.data, local));
       setPhonePushChecking(false);
     });
-  }, []);
+  }, [slug]);
 
   const applyHubBody = useCallback(
     (body, cleanPin) => {
@@ -562,8 +575,12 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
     setError("");
     setFeatureLoading(featureId);
     try {
+      if (featureId === "checkout_menu") {
+        setPhase("checkout");
+        return;
+      }
       if (featureId === "clock") {
-        if (tile?.disabled || hub?.attendance?.allow_clock_from_hub === false) {
+        if (slug === "washpro" || tile?.disabled || hub?.attendance?.allow_clock_from_hub === false) {
           return;
         }
         // Mid-shift Clock Out is the common mistake vs Take a Break (see Team Status
@@ -594,9 +611,9 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
           setError(t("mobileOps.break.notOnBreak"));
           return;
         }
-        // Role tracking stays a VeeWash work-session step. Companies that do
-        // not assign operational roles end the break and return to the hub.
-        if (hub?.features?.switch_role?.allowed !== true) {
+        // Washpro resumes the shift without a role. VeeWash still chooses one
+        // when role tracking is allowed.
+        if (slug === "washpro" || hub?.features?.switch_role?.allowed !== true) {
           const res = await attendancePinBreakResume(slug, hub.pin, { hubToken: hub.token });
           const body = res?.data && typeof res.data === "object" ? res.data : {};
           if (!(res?.status >= 200 && res?.status < 300 && body.ok && body.on_break === false)) {
@@ -1009,7 +1026,7 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
             </Alert>
           ) : null}
 
-          {(phase === "menu" || phase === "break") && phonePush ? (
+          {(phase === "menu" || phase === "break") && slug !== "washpro" && phonePush ? (
             <Box data-testid="phone-push-status" sx={{ width: "100%" }}>
               <Stack
                 direction="row"
@@ -1062,7 +1079,7 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
             </Box>
           ) : null}
 
-          {phase === "menu" && hub?.attendance?.clocked_in ? (
+          {phase === "menu" && slug !== "washpro" && hub?.attendance?.clocked_in ? (
             <Box sx={{ width: "100%", textAlign: "center", px: 0.5 }}>
               <Typography sx={{ fontWeight: 800, fontSize: "1rem", color: VW.navy }}>
                 {t("mobileOps.currentRole")}: {hub?.attendance?.current_display_label || "—"}
@@ -1130,6 +1147,47 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
               {loading ? <CircularProgress size={28} /> : null}
             </Stack>
           )}
+
+          {phase === "menu" && slug === "washpro" && hub?.attendance?.clocked_in !== true ? (
+            <Alert severity="info" sx={{ width: "100%" }}>
+              {t("mobileOps.kioskClockFirst")}
+            </Alert>
+          ) : null}
+
+          {phase === "checkout" && slug === "washpro" ? (
+            <Stack spacing={1.25} sx={{ width: "100%" }}>
+              <Typography variant="h6" fontWeight={800} textAlign="center" color="#152238">
+                {t("mobileOps.tile.checkout")}
+              </Typography>
+              {hub?.features?.checkout?.allowed ? (
+                <Button
+                  variant="contained"
+                  disabled={!!featureLoading}
+                  onClick={() => void openFeature({ id: "checkout" })}
+                  sx={{ minHeight: 56, textTransform: "none", fontWeight: 800 }}
+                >
+                  {t("mobileOps.checkout.full")}
+                </Button>
+              ) : null}
+              {hub?.features?.rush_checkout?.allowed ? (
+                <Button
+                  variant="contained"
+                  disabled={!!featureLoading}
+                  onClick={() => void openFeature({ id: "rush_checkout" })}
+                  sx={{ minHeight: 56, textTransform: "none", fontWeight: 800, bgcolor: "#b91c1c" }}
+                >
+                  {t("mobileOps.checkout.rush")}
+                </Button>
+              ) : null}
+              <Button
+                variant="text"
+                onClick={() => setPhase("menu")}
+                sx={{ textTransform: "none", fontWeight: 700 }}
+              >
+                {t("mobileOps.checkout.back")}
+              </Button>
+            </Stack>
+          ) : null}
 
           {phase === "menu" &&
             (menuRefreshing ? (

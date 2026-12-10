@@ -264,39 +264,7 @@ class TestPerformPinPunchFlow(unittest.TestCase):
     @patch("backend.attendance_pin_punch.shared_device_attendance_enabled", return_value=True)
     @patch("backend.attendance_pin_punch.fetch_organization_by_slug")
     @patch("backend.attendance_pin_punch.payroll_profiles_active", return_value=True)
-    def test_washpro_pin_does_not_clock_out_without_confirmation(
-        self,
-        _ppa,
-        fetch_org,
-        _sda,
-        _rl,
-        resolve,
-        active_shift,
-        clock_out,
-        _rec,
-    ):
-        fetch_org.return_value = {"id": 1, "slug": "washpro", "active": 1}
-        resolve.return_value = {"id": 10, "first_name": "Sam", "last_name": "Lee", "username": "sam"}
-        active_shift.return_value = {"id": 50, "status": "active"}
-        conn = MagicMock()
-        body, status = perform_pin_punch(conn, "washpro", "1234", _mock_roles, "10.0.0.1")
-        self.assertEqual(status, 200)
-        self.assertFalse(body["ok"])
-        self.assertTrue(body["needs_clock_out_confirmation"])
-        self.assertEqual(body["employee_first_name"], "Sam")
-        self.assertTrue(body["clocked_in"])
-        clock_out.assert_not_called()
-        conn.commit.assert_not_called()
-
-    @patch("backend.attendance_pin_punch.record_pin_attempt")
-    @patch("backend.attendance_pin_punch.kiosk_clock_out")
-    @patch("backend.attendance_pin_punch._active_shift")
-    @patch("backend.attendance_pin_punch.resolve_user_by_attendance_pin")
-    @patch("backend.attendance_pin_punch.is_rate_limited", return_value=False)
-    @patch("backend.attendance_pin_punch.shared_device_attendance_enabled", return_value=True)
-    @patch("backend.attendance_pin_punch.fetch_organization_by_slug")
-    @patch("backend.attendance_pin_punch.payroll_profiles_active", return_value=True)
-    def test_washpro_confirmed_clock_out_ends_the_shift(
+    def test_washpro_pin_clocks_out_on_the_first_entry(
         self,
         _ppa,
         fetch_org,
@@ -316,14 +284,47 @@ class TestPerformPinPunchFlow(unittest.TestCase):
             200,
         )
         conn = MagicMock()
-        body, status = perform_pin_punch(
-            conn, "washpro", "1234", _mock_roles, "10.0.0.1", confirm_clock_out=True
-        )
+        body, status = perform_pin_punch(conn, "washpro", "1234", _mock_roles, "10.0.0.1")
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
         self.assertEqual(body["action"], "CLOCK_OUT")
         self.assertEqual(body["employee_first_name"], "Sam")
+        self.assertNotIn("needs_clock_out_confirmation", body)
         clock_out.assert_called_once()
+
+    @patch("backend.attendance_pin_punch.latest_completed_shift")
+    @patch("backend.attendance_pin_punch.recent_successful_punch_action", return_value="CLOCK_OUT")
+    @patch("backend.attendance_pin_punch.record_pin_attempt")
+    @patch("backend.attendance_pin_punch.kiosk_clock_in")
+    @patch("backend.attendance_pin_punch._active_shift", return_value=None)
+    @patch("backend.attendance_pin_punch.resolve_user_by_attendance_pin")
+    @patch("backend.attendance_pin_punch.is_rate_limited", return_value=False)
+    @patch("backend.attendance_pin_punch.shared_device_attendance_enabled", return_value=True)
+    @patch("backend.attendance_pin_punch.fetch_organization_by_slug")
+    @patch("backend.attendance_pin_punch.payroll_profiles_active", return_value=True)
+    def test_washpro_repeat_clock_out_request_does_not_reverse_the_shift(
+        self,
+        _ppa,
+        fetch_org,
+        _sda,
+        _rl,
+        resolve,
+        _active,
+        clock_in,
+        _rec,
+        _recent,
+        last_shift,
+    ):
+        fetch_org.return_value = {"id": 1, "slug": "washpro", "active": 1}
+        resolve.return_value = {"id": 10, "first_name": "Sam", "last_name": "Lee", "username": "sam"}
+        last_shift.return_value = {"id": 50, "clock_out_at": datetime(2026, 5, 19, 17, 30, 0)}
+        conn = MagicMock()
+        body, status = perform_pin_punch(conn, "washpro", "1234", _mock_roles, "10.0.0.1")
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["action"], "CLOCK_OUT")
+        self.assertEqual(body["employee_name"], "Sam Lee")
+        clock_in.assert_not_called()
 
     @patch("backend.attendance_pin_punch.record_pin_attempt")
     @patch("backend.attendance_pin_punch.resolve_user_by_attendance_pin", return_value=None)

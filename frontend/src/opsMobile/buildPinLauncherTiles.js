@@ -290,3 +290,43 @@ export function buildPinLauncherTiles({
 
   return tiles;
 }
+
+/**
+ * Washpro employee home: break and authorized checkout only.
+ * Clock in/out stays on the attendance kiosk. VeeWash tiles are unchanged.
+ */
+export function shapeWashproPinHomeTiles(tiles, { organizationSlug, attendance, t } = {}) {
+  if (String(organizationSlug || "").toLowerCase() !== "washpro") return tiles;
+  const att = attendance && typeof attendance === "object" ? attendance : {};
+  const list = Array.isArray(tiles) ? tiles : [];
+  const tr = typeof t === "function" ? t : null;
+  const checkout = list.find((tile) => tile.id === "checkout" && !tile.disabled);
+  const rush = list.find((tile) => tile.id === "rush_checkout" && !tile.disabled);
+  const next = [];
+  if (att.clocked_in === true && att.on_break === true) {
+    const resume = list.find((tile) => tile.id === "resume_work");
+    if (resume) {
+      next.push({
+        ...resume,
+        label: tr ? tr("mobileOps.tile.endBreak") : "End Break / Resume Work",
+      });
+    }
+    return next;
+  }
+  if (att.clocked_in === true) {
+    const brk = list.find((tile) => tile.id === "take_break");
+    if (brk) next.push(brk);
+  }
+  if (checkout && rush) {
+    next.push({
+      id: "checkout_menu",
+      label: tr ? tr("mobileOps.tile.checkout") : "Checkout",
+      color: checkout.color || "#1d4ed8",
+      iconKey: checkout.iconKey || "tasks",
+      icon: checkout.icon,
+      group: "work",
+    });
+  } else if (checkout) next.push(checkout);
+  else if (rush) next.push(rush);
+  return next;
+}

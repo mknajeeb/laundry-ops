@@ -5,6 +5,7 @@ import {
   CLOCK_DISABLED_HELPER,
   ROLE_CLOCK_IN_FIRST_MESSAGE,
   isClockAllowedFromHub,
+  shapeWashproPinHomeTiles,
 } from "./buildPinLauncherTiles";
 
 describe("clockTileLabel", () => {
@@ -172,5 +173,94 @@ describe("buildPinLauncherTiles", () => {
     expect(onBreak.find((t) => t.id === "switch_role")).toBeUndefined();
     expect(onBreak.find((t) => t.id === "take_break")).toBeUndefined();
     expect(onBreak.find((t) => t.id === "clock")).toBeUndefined();
+  });
+});
+
+describe("shapeWashproPinHomeTiles", () => {
+  const features = {
+    switch_role: { allowed: true },
+    take_break: { allowed: true },
+    machines: { allowed: true },
+    checkout: { allowed: true },
+    rush_checkout: { allowed: true },
+    inventory: { allowed: true },
+  };
+
+  it("keeps VeeWash clock, machines, and role tiles", () => {
+    const tiles = buildPinLauncherTiles({
+      features,
+      attendance: { clocked_in: true, on_break: false, allow_clock_from_hub: true },
+    });
+    const shaped = shapeWashproPinHomeTiles(tiles, {
+      organizationSlug: "veewash",
+      attendance: { clocked_in: true },
+    });
+    expect(shaped.map((tile) => tile.id)).toEqual(tiles.map((tile) => tile.id));
+    expect(shaped.map((tile) => tile.id)).toContain("clock");
+    expect(shaped.map((tile) => tile.id)).toContain("switch_role");
+  });
+
+  it("shows only Take a Break and one Checkout tile when both lanes are allowed", () => {
+    const tiles = buildPinLauncherTiles({
+      features,
+      attendance: { clocked_in: true, on_break: false, allow_clock_from_hub: true },
+    });
+    const shaped = shapeWashproPinHomeTiles(tiles, {
+      organizationSlug: "washpro",
+      attendance: { clocked_in: true, on_break: false },
+    });
+    expect(shaped.map((tile) => tile.id)).toEqual(["take_break", "checkout_menu"]);
+  });
+
+  it("opens the only authorized checkout lane directly", () => {
+    const rushOnly = buildPinLauncherTiles({
+      features: { rush_checkout: { allowed: true }, take_break: { allowed: true } },
+      attendance: { clocked_in: true, on_break: false },
+    });
+    expect(
+      shapeWashproPinHomeTiles(rushOnly, {
+        organizationSlug: "washpro",
+        attendance: { clocked_in: true, on_break: false },
+      }).map((tile) => tile.id)
+    ).toEqual(["take_break", "rush_checkout"]);
+
+    const neither = buildPinLauncherTiles({
+      features: { take_break: { allowed: true } },
+      attendance: { clocked_in: true, on_break: false },
+    });
+    expect(
+      shapeWashproPinHomeTiles(neither, {
+        organizationSlug: "washpro",
+        attendance: { clocked_in: true, on_break: false },
+      }).map((tile) => tile.id)
+    ).toEqual(["take_break"]);
+  });
+
+  it("offers End Break only while on break and no break action while clocked out", () => {
+    const onBreak = buildPinLauncherTiles({
+      features: {
+        resume_work: { allowed: true },
+        checkout: { allowed: true },
+        rush_checkout: { allowed: true },
+      },
+      attendance: { clocked_in: true, on_break: true },
+    });
+    const ended = shapeWashproPinHomeTiles(onBreak, {
+      organizationSlug: "washpro",
+      attendance: { clocked_in: true, on_break: true },
+    });
+    expect(ended.map((tile) => tile.id)).toEqual(["resume_work"]);
+    expect(ended[0].label).toBe("End Break / Resume Work");
+
+    const out = buildPinLauncherTiles({
+      features: { take_break: { allowed: true }, checkout: { allowed: true } },
+      attendance: { clocked_in: false, on_break: false },
+    });
+    expect(
+      shapeWashproPinHomeTiles(out, {
+        organizationSlug: "washpro",
+        attendance: { clocked_in: false },
+      }).map((tile) => tile.id)
+    ).toEqual(["checkout"]);
   });
 });

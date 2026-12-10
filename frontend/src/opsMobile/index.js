@@ -15,6 +15,7 @@ export { default as OpsRoleFirstSelector } from "./OpsRoleFirstSelector";
 export { default as OpsTaskCard } from "./OpsTaskCard";
 export {
   buildPinLauncherTiles,
+  shapeWashproPinHomeTiles,
   clockTileLabel,
   CLOCK_DISABLED_HELPER,
   ROLE_CLOCK_IN_FIRST_MESSAGE,

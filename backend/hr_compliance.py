@@ -1067,8 +1067,18 @@ def fetch_hr_org_settings(conn, organization_id: int) -> dict:
     return out
 
 
+_DOC_COMPLIANCE_TABLES_READY = False
+
+
 def ensure_document_compliance_tables(cursor) -> None:
-    """Runtime-safe table bootstrap for document policy + employee document records."""
+    """Runtime-safe table bootstrap for document policy + employee document records.
+
+    The kiosk calls this on every clock-in. CREATE TABLE IF NOT EXISTS takes a
+    metadata lock even when the tables already exist, so a process does it once.
+    """
+    global _DOC_COMPLIANCE_TABLES_READY
+    if _DOC_COMPLIANCE_TABLES_READY:
+        return
     cursor.execute(
         """
         CREATE TABLE IF NOT EXISTS org_document_compliance_policy (
@@ -1118,6 +1128,7 @@ def ensure_document_compliance_tables(cursor) -> None:
         ) ENGINE=InnoDB
         """
     )
+    _DOC_COMPLIANCE_TABLES_READY = True
 
 
 def get_document_compliance_policy(conn, organization_id: int) -> dict:
