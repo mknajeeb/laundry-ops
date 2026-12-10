@@ -571,9 +571,13 @@ def kiosk_clock_out(conn, user_id: int, organization_id: int) -> tuple[Optional[
 
     now = eastern_now_naive()
     if get_open_break(conn, sess["id"]):
+        from backend.company_origins import WASHPRO_ORG_ID
+
+        if int(organization_id) == int(WASHPRO_ORG_ID):
+            return None, OPEN_BREAK_MESSAGE, 403
         from backend.shift_break_ops import close_open_break_at
 
-        # Safe clock-out: close open break at out time (no new role), then finish shift.
+        # VeeWash clock-out still closes an open break, then finishes the shift.
         close_open_break_at(conn, int(sess["id"]), now=now)
 
     br = sum_break_seconds(conn, sess["id"])

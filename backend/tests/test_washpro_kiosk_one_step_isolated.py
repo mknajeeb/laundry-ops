@@ -14,8 +14,8 @@ from datetime import timedelta
 import mysql.connector
 import pytest
 
-from backend.attendance_pin_break import perform_pin_break_start
-from backend.attendance_pin_punch import perform_pin_punch
+from backend.attendance_pin_break import perform_pin_break_resume, perform_pin_break_start
+from backend.attendance_pin_punch import OPEN_BREAK_MESSAGE, perform_pin_punch
 from backend.company_origins import WASHPRO_ORG_ID
 from backend.hr_compliance import ensure_document_compliance_tables
 from backend.payroll_identity import eastern_now_naive
@@ -303,6 +303,28 @@ def test_washpro_one_step_punch_timing_and_repeat_guard(isolated):
         conn, "washpro", pin_b, _roles, "127.0.0.1"
     )
     assert start_status == 200 and started["ok"] is True
+    time.sleep(2.5)
+    blocked, blocked_status = perform_pin_punch(conn, "washpro", pin_b, _roles, "127.0.0.1")
+    assert blocked_status == 403 and blocked["ok"] is False
+    assert blocked["error"] == OPEN_BREAK_MESSAGE
+    cur.execute(
+        "SELECT status FROM shift_sessions WHERE user_id=%s AND status='active'",
+        (user_b,),
+    )
+    assert cur.fetchone()[0] == "active"
+    cur.execute(
+        """
+        SELECT COUNT(*) FROM shift_breaks sb
+        JOIN shift_sessions ss ON ss.id = sb.shift_session_id
+        WHERE ss.user_id=%s AND sb.break_end_at IS NULL
+        """,
+        (user_b,),
+    )
+    assert int(cur.fetchone()[0]) == 1
+    resumed, resume_status = perform_pin_break_resume(
+        conn, "washpro", pin_b, _roles, "127.0.0.1"
+    )
+    assert resume_status == 200 and resumed["ok"] is True and resumed["on_break"] is False
     time.sleep(2.5)
     out, out_status = perform_pin_punch(conn, "washpro", pin_b, _roles, "127.0.0.1")
     assert out_status == 200 and out["action"] == "CLOCK_OUT"

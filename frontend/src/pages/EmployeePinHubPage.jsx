@@ -933,7 +933,9 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
           localeTag={localeTag}
           onResume={() => void openFeature({ id: "resume_work" })}
           onLock={lockSession}
-          resumeLabel={t("mobileOps.tile.resumeWork")}
+          resumeLabel={
+            slug === "washpro" ? t("mobileOps.tile.endBreak") : t("mobileOps.tile.resumeWork")
+          }
           lockLabel={t("mobileOps.lock")}
           title={t("mobileOps.break.modeTitle")}
           startedLabel={t("mobileOps.break.started")}
@@ -1213,7 +1215,9 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
         </DialogTitle>
         <DialogContent>
           <Typography sx={{ fontWeight: 650, color: OPS_MOBILE.muted }}>
-            {t("mobileOps.break.confirmBody")}
+            {slug === "washpro"
+              ? t("mobileOps.break.confirmBodyWashpro")
+              : t("mobileOps.break.confirmBody")}
           </Typography>
         </DialogContent>
         <DialogActions sx={{ px: 2.5, pb: 2 }}>
