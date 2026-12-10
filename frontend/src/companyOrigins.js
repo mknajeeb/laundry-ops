@@ -66,11 +66,10 @@ export function dedicatedEmployeeSlug(origin, pathname = "/") {
   return "";
 }
 
-/** The Washpro origin initializes only its own verified app. It never falls back to VeeWash. */
+/** The Washpro origin initializes only its own app. It never uses the VeeWash app. */
 export function onesignalAppIdForOrigin(configuredId, origin = "") {
-  if (!isWashproWebOrigin(origin)) return String(configuredId || "");
-  const dedicated = String(import.meta.env.VITE_ONESIGNAL_APP_ID_WASHPRO || "");
-  return dedicated === WASHPRO_ONESIGNAL_APP_ID ? dedicated : "";
+  if (isWashproWebOrigin(origin)) return WASHPRO_ONESIGNAL_APP_ID;
+  return String(configuredId || "");
 }
 
 /** On the Washpro host, open that company's own PIN, login, or attendance page. */

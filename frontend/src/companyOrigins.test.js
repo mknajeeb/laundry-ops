@@ -74,10 +74,10 @@ describe("company web origins", () => {
     );
     expect(washproHostEntry({ origin: WASHPRO_WEB_ORIGIN, pathname: "/login/washpro", search: "" })).toBe("");
     expect(washproHostEntry({ origin: VEEWASH_WEB_ORIGIN, pathname: "/pin/washpro", search: "" })).toBe("");
-    vi.stubEnv("VITE_ONESIGNAL_APP_ID_WASHPRO", "");
-    expect(onesignalAppIdForOrigin(VEEWASH_ONESIGNAL_APP_ID, WASHPRO_WEB_ORIGIN)).toBe("");
-    vi.stubEnv("VITE_ONESIGNAL_APP_ID_WASHPRO", WASHPRO_ONESIGNAL_APP_ID);
-    expect(onesignalAppIdForOrigin(VEEWASH_ONESIGNAL_APP_ID, WASHPRO_WEB_ORIGIN)).toBe(WASHPRO_ONESIGNAL_APP_ID);
+    expect(onesignalAppIdForOrigin(VEEWASH_ONESIGNAL_APP_ID, WASHPRO_WEB_ORIGIN)).toBe(
+      WASHPRO_ONESIGNAL_APP_ID,
+    );
+    expect(onesignalAppIdForOrigin("", WASHPRO_WEB_ORIGIN)).toBe(WASHPRO_ONESIGNAL_APP_ID);
     expect(onesignalAppIdForOrigin(VEEWASH_ONESIGNAL_APP_ID, VEEWASH_WEB_ORIGIN)).toBe(VEEWASH_ONESIGNAL_APP_ID);
   });
 

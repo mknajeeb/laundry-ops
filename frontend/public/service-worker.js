@@ -1,5 +1,5 @@
 // Bump when fetch strategy changes so clients pick up new worker.
-const CACHE_NAME = "laundry-ops-shell-v14-notification-center";
+const CACHE_NAME = "laundry-ops-shell-v15-washpro-icon";
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -7,7 +7,9 @@ const APP_SHELL = [
   "/icons/veewash-icon-192-v2.png",
   "/icons/veewash-icon-512-v2.png",
   "/icons/veewash-apple-touch-180-v2.png",
-  "/washpro-mark.png"
+  "/icons/washpro-apple-touch-180-v3.png",
+  "/icons/washpro-icon-192-v3.png",
+  "/icons/washpro-icon-512-v3.png"
 ];
 
 self.addEventListener("install", (event) => {

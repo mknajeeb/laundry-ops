@@ -372,12 +372,20 @@ async function preparePushIdentity(OneSignal, externalId, { requestPermission = 
   const needsOptIn = requestPermission && current.localOptedIn !== true && current.permission !== "denied";
   if (needsOptIn) {
     const notes = OneSignal.Notifications;
-    if (current.permission === "default" && notes && typeof notes.requestPermission === "function") {
+    if (current.permission === "default") {
+      const slide = OneSignal.Slidedown;
       try {
-        await Promise.race([
-          notes.requestPermission(),
-          new Promise((_resolve, reject) => setTimeout(() => reject(new Error("permission_timeout")), 8000)),
-        ]);
+        if (slide && typeof slide.promptPush === "function") {
+          await Promise.race([
+            slide.promptPush({ force: false }),
+            new Promise((_resolve, reject) => setTimeout(() => reject(new Error("permission_timeout")), 8000)),
+          ]);
+        } else if (notes && typeof notes.requestPermission === "function") {
+          await Promise.race([
+            notes.requestPermission(),
+            new Promise((_resolve, reject) => setTimeout(() => reject(new Error("permission_timeout")), 8000)),
+          ]);
+        }
       } catch {
         /* A dismissed prompt stays permission-required. */
       }

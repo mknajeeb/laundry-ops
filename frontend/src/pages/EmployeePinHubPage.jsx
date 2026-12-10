@@ -589,10 +589,6 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
     setError("");
     setFeatureLoading(featureId);
     try {
-      if (featureId === "checkout_menu") {
-        setPhase("checkout");
-        return;
-      }
       if (featureId === "clock") {
         if (slug === "washpro" || tile?.disabled || hub?.attendance?.allow_clock_from_hub === false) {
           return;
@@ -722,23 +718,24 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
         return;
       }
       if (featureId === "checkout" || featureId === "rush_checkout") {
-        const feature = hub?.features?.[featureId];
-        if (tile?.disabled || feature?.disabled || !feature?.allowed) {
-          return;
-        }
+        const standard = hub?.features?.checkout;
+        const rush = hub?.features?.rush_checkout;
+        const standardOk = !!standard?.allowed && !standard?.disabled;
+        const rushOk = !!rush?.allowed && !rush?.disabled;
+        if (tile?.disabled || (!standardOk && !rushOk)) return;
+        const moduleName = standardOk ? "checkout" : "rush_checkout";
         const res = await authAttendancePinUnlock(slug, hub.pin, {
           hubToken: hub.token,
-          pinHubModule: featureId,
+          pinHubModule: moduleName,
         });
         const payload = res?.data || {};
         if (!payload?.token || !payload?.user) {
           throw new Error(payload?.error || "Could not open checkout");
         }
-        markPinHubAppSession(slug, featureId);
+        markPinHubAppSession(slug, moduleName);
         setAuthSession(payload);
         onLoggedIn?.(payload.user);
-        const lane = featureId === "rush_checkout" ? "RUSH" : "NON-RUSH";
-        navigate(`/checkout?lane=${lane}`, { replace: true });
+        navigate("/checkout", { replace: true });
         return;
       }
       if (featureId === "inventory") {
@@ -1182,41 +1179,6 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
             <Alert severity="info" sx={{ width: "100%" }}>
               {t("mobileOps.kioskClockFirst")}
             </Alert>
-          ) : null}
-
-          {phase === "checkout" && slug === "washpro" ? (
-            <Stack spacing={1.25} sx={{ width: "100%" }}>
-              <Typography variant="h6" fontWeight={800} textAlign="center" color="#152238">
-                {t("mobileOps.tile.checkout")}
-              </Typography>
-              {hub?.features?.checkout?.allowed ? (
-                <Button
-                  variant="contained"
-                  disabled={!!featureLoading}
-                  onClick={() => void openFeature({ id: "checkout" })}
-                  sx={{ minHeight: 56, textTransform: "none", fontWeight: 800 }}
-                >
-                  {t("mobileOps.checkout.full")}
-                </Button>
-              ) : null}
-              {hub?.features?.rush_checkout?.allowed ? (
-                <Button
-                  variant="contained"
-                  disabled={!!featureLoading}
-                  onClick={() => void openFeature({ id: "rush_checkout" })}
-                  sx={{ minHeight: 56, textTransform: "none", fontWeight: 800, bgcolor: "#b91c1c" }}
-                >
-                  {t("mobileOps.checkout.rush")}
-                </Button>
-              ) : null}
-              <Button
-                variant="text"
-                onClick={() => setPhase("menu")}
-                sx={{ textTransform: "none", fontWeight: 700 }}
-              >
-                {t("mobileOps.checkout.back")}
-              </Button>
-            </Stack>
           ) : null}
 
           {phase === "menu" &&

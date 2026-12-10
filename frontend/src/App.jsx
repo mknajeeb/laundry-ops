@@ -144,6 +144,7 @@ import {
   clearPinHubAppSession,
   isPinHubAppSessionActive,
   loadPinHubAppSession,
+  loadPinHubSession,
   pinHubMenuPath,
 } from "./utils/pinHubSession";
 
@@ -309,18 +310,12 @@ function pinFloorCheckout(session) {
   return moduleName === "checkout" || moduleName === "rush_checkout";
 }
 
-function ReturnToPinLauncher({ setUser }) {
-  const slug = loadPinHubAppSession()?.organization_slug || "";
+function ReturnToPinLauncher() {
+  const slug =
+    loadPinHubAppSession()?.organization_slug || loadPinHubSession()?.organization_slug || "";
   useLayoutEffect(() => {
     clearPinHubAppSession();
-    clearAuthSession();
-    try {
-      localStorage.removeItem("ta_token");
-    } catch {
-      /* ignore */
-    }
-    setUser(null);
-  }, [setUser]);
+  }, []);
   return <Navigate to={pinHubMenuPath(slug)} replace />;
 }
 
@@ -814,8 +809,14 @@ function AppShell() {
    * employee permission source; manager Daily Revenue & Cost stays separate.
    */
   const pinAppSession = isPinHubAppSessionActive() ? loadPinHubAppSession() : null;
+  const leavePinCheckout = () => {
+    const slug =
+      loadPinHubAppSession()?.organization_slug || loadPinHubSession()?.organization_slug || "";
+    clearPinHubAppSession();
+    navigate(pinHubMenuPath(slug));
+  };
   if (pinFloorCheckout(pinAppSession) && !isCheckoutRoute(pathname)) {
-    return <ReturnToPinLauncher setUser={setUser} />;
+    return <ReturnToPinLauncher />;
   }
 
   if (
@@ -850,45 +851,8 @@ function AppShell() {
           <Route
             path="/checkout"
             element={
-              <Box sx={{ height: "100%", minHeight: 0, display: "flex", flexDirection: "column" }}>
-                <Box
-                  sx={{
-                    px: 1,
-                    py: 1,
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 1,
-                    borderBottom: "1px solid #e2e8f0",
-                    bgcolor: "#fff",
-                  }}
-                >
-                  <Button
-                    startIcon={<ArrowBack />}
-                    onClick={() => {
-                      const slug = loadPinHubAppSession()?.organization_slug || "";
-                      clearPinHubAppSession();
-                      clearAuthSession();
-                      try {
-                        localStorage.removeItem("ta_token");
-                      } catch {
-                        /* ignore */
-                      }
-                      setUser(null);
-                      navigate(pinHubMenuPath(slug));
-                    }}
-                    sx={{ textTransform: "none", fontWeight: 800 }}
-                  >
-                    {t("nav.home")}
-                  </Button>
-                  <Typography sx={{ fontWeight: 800, color: "#0f172a" }}>
-                    {pinAppSession?.module === "rush_checkout"
-                      ? t("mobileOps.checkout.rush")
-                      : t("mobileOps.tile.checkout")}
-                  </Typography>
-                </Box>
-                <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
-                  <CheckoutPage user={user} />
-                </Box>
+              <Box sx={{ height: "100%", minHeight: 0, overflow: "auto" }}>
+                <CheckoutPage onPinHome={leavePinCheckout} />
               </Box>
             }
           />

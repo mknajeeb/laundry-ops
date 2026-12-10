@@ -329,16 +329,13 @@ export function shapeWashproPinHomeTiles(tiles, { organizationSlug, attendance, 
     }
   }
   next.push(...reports);
-  if (checkout && rush) {
+  if (checkout || rush) {
+    const source = checkout || rush;
     next.push({
-      id: "checkout_menu",
+      ...source,
+      id: "checkout",
       label: tr ? tr("mobileOps.tile.checkout") : "Checkout",
-      color: checkout.color || "#1d4ed8",
-      iconKey: checkout.iconKey || "tasks",
-      icon: checkout.icon,
-      group: "work",
     });
-  } else if (checkout) next.push(checkout);
-  else if (rush) next.push(rush);
+  }
   return next;
 }

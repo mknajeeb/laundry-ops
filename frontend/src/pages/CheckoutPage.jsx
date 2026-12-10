@@ -66,7 +66,7 @@ function normalizeCode(value) {
   return String(value || "").trim().toUpperCase();
 }
 
-function CheckoutPage() {
+function CheckoutPage({ onPinHome } = {}) {
   const { t } = useI18n();
   const { opsUi } = useAuth();
   const masterScan = opsUi?.scan_lookup_enabled !== false;
@@ -492,6 +492,8 @@ function CheckoutPage() {
         <>
           <TaOperationalBanner message={bannerMessage} />
           <StandardScreenHeader
+            onBack={onPinHome}
+            onHome={onPinHome}
             title={isMobile ? undefined : t("nav.checkout")}
             titleRight={
               isMobile ? undefined : (
@@ -770,7 +772,8 @@ function CheckoutPage() {
             title={t("ops.sentTitle")}
             dense
             onBack={() => setSentDrawerOpen(false)}
-            homePath="/checkout"
+            onHome={onPinHome}
+            homePath={onPinHome ? undefined : "/checkout"}
             right={
               <Tooltip title={t("common.refresh")}>
                 <IconButton

@@ -17,6 +17,7 @@ export default function StandardScreenHeader({
   mid,
   right,
   onBack,
+  onHome,
   homePath = "/",
   dense = false,
   onLogout,
@@ -24,6 +25,7 @@ export default function StandardScreenHeader({
   const navigate = useNavigate();
   const { t } = useI18n();
   const handleBack = onBack ?? (() => navigate(-1));
+  const handleHome = onHome ?? (() => navigate(homePath));
 
   return (
     <Box
@@ -52,7 +54,7 @@ export default function StandardScreenHeader({
             <ArrowBack />
           </IconButton>
           <IconButton
-            onClick={() => navigate(homePath)}
+            onClick={handleHome}
             aria-label="Main menu"
             size="large"
             sx={{

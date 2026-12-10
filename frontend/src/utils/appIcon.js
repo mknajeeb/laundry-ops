@@ -1,13 +1,12 @@
 import { isWashproWebOrigin } from "../companyOrigins";
-import { resolveOrgLogoUrl } from "./resolveOrgLogoUrl";
 
 /** Default VeeWash home-screen / favicon set (versioned; replaces legacy LO mark). */
 const DEFAULT_FAVICON = "/icons/veewash-favicon-32-v2.png";
 const DEFAULT_PNG = "/icons/veewash-icon-192-v2.png";
 const DEFAULT_APPLE = "/icons/veewash-apple-touch-180-v2.png";
-const WASHPRO_FAVICON = "/icons/washpro-favicon-32-v2.png";
-const WASHPRO_PNG = "/icons/washpro-icon-192-v2.png";
-const WASHPRO_APPLE = "/icons/washpro-apple-touch-180-v2.png";
+const WASHPRO_FAVICON = "/icons/washpro-favicon-32-v3.png";
+const WASHPRO_PNG = "/icons/washpro-icon-192-v3.png";
+const WASHPRO_APPLE = "/icons/washpro-apple-touch-180-v3.png";
 
 export function defaultAppIcons(origin = "") {
   if (isWashproWebOrigin(origin)) {
@@ -17,60 +16,24 @@ export function defaultAppIcons(origin = "") {
 }
 
 /**
- * Set tab / home-screen icons to the tenant organization logo when available.
- * With no tenant logo, use the VeeWash icon set — never the legacy LO mark.
+ * Home-screen and tab icons stay the prepared square company mark.
+ * The uploaded organization logo is a wide transparent image. iOS stretches
+ * that file into the square icon and paints the transparent area black.
  */
-export function applyAppIconFromOrganizationLogo(logoUrl) {
+export function applyAppIconFromOrganizationLogo(_logoUrl) {
   if (typeof document === "undefined") return;
 
+  const icons = defaultAppIcons(typeof window !== "undefined" ? window.location.origin : "");
   const svgEl = document.getElementById("app-icon-svg");
   const pngEl = document.getElementById("app-icon-png");
   const appleEl = document.getElementById("app-icon-apple");
-
-  const raw =
-    logoUrl != null && String(logoUrl).trim()
-      ? resolveOrgLogoUrl(String(logoUrl).trim())
-      : null;
-  const tenant = raw && String(raw).trim() ? String(raw).trim() : null;
-
-  if (!tenant) {
-    const icons = defaultAppIcons(typeof window !== "undefined" ? window.location.origin : "");
-    if (svgEl) {
-      svgEl.href = icons.favicon;
-      svgEl.type = "image/png";
-    }
-    if (pngEl) {
-      pngEl.href = icons.png;
-      pngEl.type = "image/png";
-    }
-    if (appleEl) {
-      appleEl.href = icons.apple;
-    }
-    return;
+  if (svgEl) {
+    svgEl.href = icons.favicon;
+    svgEl.type = "image/png";
   }
-
-  const isSvg = /\.svg(\?|;|#|$)/i.test(tenant);
-
-  if (isSvg) {
-    if (svgEl) {
-      svgEl.href = tenant;
-      svgEl.type = "image/svg+xml";
-    }
-    if (pngEl) {
-      pngEl.href = tenant;
-      pngEl.type = "image/svg+xml";
-    }
-    if (appleEl) appleEl.href = tenant;
-  } else {
-    /** Raster tenant logo — same URL on svg/png/apple so tab + iOS home screen match the tenant. */
-    if (svgEl) {
-      svgEl.href = tenant;
-      svgEl.removeAttribute("type");
-    }
-    if (pngEl) {
-      pngEl.href = tenant;
-      pngEl.type = "image/png";
-    }
-    if (appleEl) appleEl.href = tenant;
+  if (pngEl) {
+    pngEl.href = icons.png;
+    pngEl.type = "image/png";
   }
+  if (appleEl) appleEl.href = icons.apple;
 }

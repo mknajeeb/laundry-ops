@@ -209,7 +209,7 @@ describe("shapeWashproPinHomeTiles", () => {
       organizationSlug: "washpro",
       attendance: { clocked_in: true, on_break: false },
     });
-    expect(shaped.map((tile) => tile.id)).toEqual(["take_break", "checkout_menu"]);
+    expect(shaped.map((tile) => tile.id)).toEqual(["take_break", "checkout"]);
   });
 
   it("opens the only authorized checkout lane directly", () => {
@@ -222,7 +222,7 @@ describe("shapeWashproPinHomeTiles", () => {
         organizationSlug: "washpro",
         attendance: { clocked_in: true, on_break: false },
       }).map((tile) => tile.id)
-    ).toEqual(["take_break", "rush_checkout"]);
+    ).toEqual(["take_break", "checkout"]);
 
     const neither = buildPinLauncherTiles({
       features: { take_break: { allowed: true } },

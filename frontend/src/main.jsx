@@ -8,7 +8,12 @@ import ErrorBoundary from "./ErrorBoundary.jsx";
 import "./index.css";
 import { AuthProvider } from "./context/AuthContext.jsx";
 import { I18nProvider } from "./i18n/I18nContext.jsx";
-import { dedicatedHostEntry, legacyWashproPinRedirectTarget, onesignalAppIdForOrigin } from "./companyOrigins";
+import {
+  dedicatedHostEntry,
+  isWashproWebOrigin,
+  legacyWashproPinRedirectTarget,
+  onesignalAppIdForOrigin,
+} from "./companyOrigins";
 
 const washproEntry = dedicatedHostEntry(window.location, {
   signedIn: Boolean(getSavedUser()?.id),
@@ -39,10 +44,28 @@ if (typeof window !== "undefined" && onesignalActive && !window.__laundryOpsOneS
   window.__laundryOpsOneSignalInitQueued = true;
   window.OneSignalDeferred = window.OneSignalDeferred || [];
   window.OneSignalDeferred.push(async function initOneSignal(OneSignal) {
+    const washproPrompt = isWashproWebOrigin(window.location.origin);
     await OneSignal.init({
       appId: ONESIGNAL_APP_ID,
       allowLocalhostAsSecureOrigin: Boolean(import.meta.env.DEV),
       // Default: /OneSignalSDKWorker.js in public/ (from OneSignal SDK zip)
+      promptOptions: {
+        slidedown: {
+          prompts: [
+            {
+              type: "push",
+              autoPrompt: false,
+              text: {
+                actionMessage: washproPrompt
+                  ? "Allow Washpro notifications for checkout, breaks, and issues."
+                  : "Allow VeeWash notifications for shifts, breaks, and issues.",
+                acceptButton: "Allow",
+                cancelButton: "Not now",
+              },
+            },
+          ],
+        },
+      },
     });
     try {
       const notes = OneSignal.Notifications;
