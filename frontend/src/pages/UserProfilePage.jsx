@@ -79,6 +79,10 @@ import {
   normalizedRoles,
 } from "../utils/platformAccess";
 import {
+  onboardingLocksPayrollTab,
+  shouldOpenPayrollDirectly,
+} from "../payroll/payrollWorkspaceAccess";
+import {
   catalogLabel,
   classifyEmploymentCategory,
   currentAssignment,
@@ -444,6 +448,8 @@ export default function UserProfilePage({ user: sessionUser }) {
   const [saving, setSaving] = useState(false);
   const [removingPayroll, setRemovingPayroll] = useState(false);
   const [error, setError] = useState("");
+  const [saveNotice, setSaveNotice] = useState("");
+  const payrollTabOpenedForUserRef = useRef(null);
   const [futureRelease, setFutureRelease] = useState(null);
   const [hasPayroll, setHasPayroll] = useState(false);
   const [onboardingFreeNav, setOnboardingFreeNav] = useState(false);
@@ -627,6 +633,17 @@ export default function UserProfilePage({ user: sessionUser }) {
 
   const isWorkspaceTabLocked = useCallback(
     (tab) => {
+      if (
+        tab === "payroll" &&
+        !onboardingLocksPayrollTab({
+          hasPayroll,
+          platformMode,
+          onboardingFreeNav,
+          onboardMaxStep,
+        })
+      ) {
+        return false;
+      }
       if (!platformMode && !onboardingFreeNav) {
         if (tab === "summary") return false;
         const ord = ONBOARD_STEP_INDEX[tab];
@@ -979,6 +996,13 @@ export default function UserProfilePage({ user: sessionUser }) {
         if (hrPayload && !hrPayload.error) {
           applyHrFromProfile(hrPayload);
         }
+        if (
+          shouldOpenPayrollDirectly(true) &&
+          payrollTabOpenedForUserRef.current !== uid
+        ) {
+          payrollTabOpenedForUserRef.current = uid;
+          setWorkspaceTab("payroll");
+        }
       } else {
         setHasPayroll(false);
         const parts = String(auth.display_name || auth.username || "").trim().split(/\s+/);
@@ -1023,6 +1047,9 @@ export default function UserProfilePage({ user: sessionUser }) {
   async function save() {
     setSaving(true);
     setError("");
+    setSaveNotice("");
+    const pinDigits = attendancePin.replace(/\D/g, "");
+    const pinAction = clearAttendancePin ? "clear" : pinDigits ? "set" : "";
     try {
       if (!platformMode && workspaceTab === "scheduling" && hasPayroll && canEditPayrollRecords) {
         await schedulingPanelRef.current?.save();
@@ -1431,7 +1458,7 @@ export default function UserProfilePage({ user: sessionUser }) {
           localStorage.setItem(`profile_onboard_done_${uid}`, "1");
           setOnboardingFreeNav(true);
         }
-        if (wasStrictOnboarding && workspaceTab !== "compliance") {
+        if (wasStrictOnboarding && workspaceTab !== "compliance" && !pinAction) {
           const stepSnap = Number(localStorage.getItem(`profile_onboard_step_${uid}`)) || 0;
           const start = WORKSPACE_TAB_FLOW.indexOf(workspaceTab);
           if (start >= 0) {
@@ -1446,6 +1473,9 @@ export default function UserProfilePage({ user: sessionUser }) {
           }
         }
       }
+      if (pinAction === "set") setSaveNotice(t("profile.attendancePinSaved"));
+      else if (pinAction === "clear") setSaveNotice(t("profile.attendancePinCleared"));
+      else setSaveNotice(t("profile.saved"));
     } catch (e) {
       console.error(e);
       setError(e?.response?.data?.error || e?.message || "Save failed");
@@ -1509,6 +1539,11 @@ export default function UserProfilePage({ user: sessionUser }) {
       {error ? (
         <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError("")}>
           {error}
+        </Alert>
+      ) : null}
+      {saveNotice ? (
+        <Alert severity="success" sx={{ mb: 2 }} onClose={() => setSaveNotice("")}>
+          {saveNotice}
         </Alert>
       ) : null}
 

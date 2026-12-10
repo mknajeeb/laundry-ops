@@ -51,6 +51,7 @@ import SchedulingReadinessChip from "../components/worker/SchedulingReadinessChi
 import { useAuth } from "../context/AuthContext";
 import { useI18n } from "../i18n/I18nContext";
 import { catalogLabel, emptyAssignmentRow, mapAssignmentRow } from "../payroll/employmentCategory";
+import { userSatisfiesRoleGate } from "../utils/platformAccess";
 
 function formatEmploymentStatusCell(ta, wpActive, t) {
   if (ta && ta.termination_date && String(ta.termination_date).trim() !== "") {
@@ -107,7 +108,7 @@ function PeoplePage({ user }) {
   const navigate = useNavigate();
   const { hasPerm } = useAuth();
   const { t } = useI18n();
-  const isAdmin = (user?.roles || []).map((r) => String(r).toUpperCase()).includes("ADMIN");
+  const isAdmin = userSatisfiesRoleGate(user, ["ADMIN"]);
   const canTaView = hasPerm("users.view");
   const canTaEdit = hasPerm("users.edit");
   const canTaAdd = hasPerm("users.add");

@@ -1870,6 +1870,9 @@ export const TRANSLATIONS = {
     "profile.attendancePinHintAdmin":
       "Optional for employees. Tenant admins use full login on shared devices; this PIN is not used for admin accounts.",
     "profile.attendancePinClear": "Remove attendance PIN",
+    "profile.attendancePinSaved": "Attendance PIN saved.",
+    "profile.attendancePinCleared": "Attendance PIN removed.",
+    "profile.saved": "Saved.",
     "profile.errAttendancePinDigits": "Attendance PIN must be 4–10 digits.",
     "profile.noPayrollYet": "No payroll profile yet. Fill payroll fields and save to create one (requires users.add).",
     "profile.payrollCreateIncomplete": "To create payroll: first name, last name, email, role, and payroll password are required.",
@@ -4335,6 +4338,9 @@ export const TRANSLATIONS = {
     "profile.attendancePinHintAdmin":
       "Opcional para empleados. Los administradores del inquilino usan el inicio de sesión completo en tabletas compartidas; este PIN no aplica a cuentas de administrador.",
     "profile.attendancePinClear": "Quitar PIN de asistencia",
+    "profile.attendancePinSaved": "PIN de asistencia guardado.",
+    "profile.attendancePinCleared": "PIN de asistencia eliminado.",
+    "profile.saved": "Guardado.",
     "profile.errAttendancePinDigits": "El PIN de asistencia debe tener entre 4 y 10 dígitos.",
     "profile.noPayrollYet":
       "Aún no hay perfil de nómina. Rellene los campos y guarde para crearlo (requiere users.add).",

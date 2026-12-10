@@ -152,8 +152,20 @@ describe("Washpro admin portal landing", () => {
 
   it("lets a Washpro platform admin open Employees to assign attendance PINs", () => {
     expect(userSatisfiesRoleGate(washproAdmin, ["ADMIN"])).toBe(true);
+    expect(userSatisfiesRoleGate({ roles: ["SUPER_ADMIN"] }, ["ADMIN"])).toBe(true);
+    expect(userSatisfiesRoleGate({ roles: ["ADMIN"] }, ["ADMIN"])).toBe(true);
+    expect(userSatisfiesRoleGate({ roles: ["OPS"] }, ["ADMIN"])).toBe(false);
+    expect(userSatisfiesRoleGate({ roles: ["MANAGER"] }, ["ADMIN"])).toBe(false);
+    expect(userSatisfiesRoleGate({ roles: ["CHECKOUT"] }, ["ADMIN"])).toBe(false);
+    expect(userSatisfiesRoleGate({ roles: [] }, ["ADMIN"])).toBe(false);
     const people = TENANT_NAV_ITEMS.find((item) => item.to === "/employees");
     expect(tenantNavItemVisible(washproAdmin, people)).toBe(true);
+    expect(tenantNavItemVisible({ id: 4, organization_slug: "veewash", roles: ["ADMIN"] }, people)).toBe(
+      true,
+    );
+    expect(tenantNavItemVisible({ id: 9, organization_slug: "washpro", roles: ["CHECKOUT"] }, people)).toBe(
+      false,
+    );
   });
 });
 

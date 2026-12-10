@@ -34,6 +34,7 @@ import {
 } from "../api";
 import { useAuth } from "../context/AuthContext";
 import { useI18n } from "../i18n/I18nContext";
+import { userSatisfiesRoleGate } from "../utils/platformAccess";
 import { getFormChecklistLines } from "../constants/hrFormChecklists";
 import I9DetailsForm, {
   emptyI9,
@@ -567,7 +568,7 @@ export function PayrollFormsHubCore({
     }
   };
 
-  const isAdmin = (sessionUser?.roles || []).map((r) => String(r).toUpperCase()).includes("ADMIN");
+  const isAdmin = userSatisfiesRoleGate(sessionUser, ["ADMIN"]);
   if (!isAdmin) {
     return (
       <Box sx={{ p: 2 }}>
