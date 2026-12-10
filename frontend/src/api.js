@@ -116,7 +116,11 @@ export const setAuthSession = ({ token, user }) => {
     if (user) localStorage.setItem(scopedUserKey(slug), JSON.stringify(user));
     localStorage.setItem(ACTIVE_ORG_KEY, slug);
   }
-  if (token) localStorage.setItem(AUTH_TOKEN_KEY, token);
+  if (token) {
+    localStorage.setItem(AUTH_TOKEN_KEY, token);
+    // Payroll routes prefer this key. It must be the session that just logged in.
+    localStorage.setItem("ta_token", token);
+  }
   if (user) localStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
   invalidateClockPayrollUiSettingsCache();
   window.dispatchEvent(new CustomEvent("washpro-session-changed"));
@@ -130,6 +134,7 @@ export const clearAuthSession = () => {
   localStorage.removeItem(ACTIVE_ORG_KEY);
   localStorage.removeItem(AUTH_TOKEN_KEY);
   localStorage.removeItem(AUTH_USER_KEY);
+  localStorage.removeItem("ta_token");
   invalidateClockPayrollUiSettingsCache();
   window.dispatchEvent(new CustomEvent("washpro-session-changed"));
 };
@@ -172,17 +177,12 @@ axios.interceptors.request.use((config) => {
   ) {
     return config;
   }
-  const isTa = url.includes("/api/ta/");
   config.headers = config.headers || {};
-  const ta = localStorage.getItem("ta_token");
-  const wp = getAuthToken();
-  if (isTa) {
-    if (ta) config.headers.Authorization = `Bearer ${ta}`;
-    else if (wp) config.headers.Authorization = `Bearer ${wp}`;
-  } else {
-    if (wp) config.headers.Authorization = `Bearer ${wp}`;
-    else if (ta) config.headers.Authorization = `Bearer ${ta}`;
-  }
+  // One login owns every management request. A leftover ta_token from an older
+  // session was sent to payroll, HR, geofences, and Mobile PIN Access after
+  // re-login, and those calls returned 401 Unauthorized.
+  const bearer = getAuthToken() || localStorage.getItem("ta_token") || "";
+  if (bearer) config.headers.Authorization = `Bearer ${bearer}`;
   return config;
 });
 

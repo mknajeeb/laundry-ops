@@ -531,6 +531,7 @@ export default function UserProfilePage({ user: sessionUser }) {
   const catalogsPrimedRef = useRef(false);
   const profileLoadSeqRef = useRef(0);
   const schedulingPanelRef = useRef(null);
+  const sectionBaselineRef = useRef({ geofences: "", categories: "" });
 
   const mapsForPayrollTab = !platformMode && workspaceTab === "payroll";
   const mapsForComplianceTab = !platformMode && workspaceTab === "compliance";
@@ -718,9 +719,21 @@ export default function UserProfilePage({ user: sessionUser }) {
           ? "1"
           : "0",
     );
-    setGeofenceIds((ta.geofence_ids || []).map(Number));
+    const nextGeofences = (ta.geofence_ids || []).map(Number);
+    setGeofenceIds(nextGeofences);
+    sectionBaselineRef.current.geofences = [...nextGeofences].sort((a, b) => a - b).join(",");
     const assigns = ta.employment_assignments || [];
-    setCatRows(assigns.length > 0 ? assigns.map(mapAssignmentRow) : [emptyAssignmentRow()]);
+    const nextCats = assigns.length > 0 ? assigns.map(mapAssignmentRow) : [emptyAssignmentRow()];
+    setCatRows(nextCats);
+    sectionBaselineRef.current.categories = JSON.stringify(
+      nextCats
+        .filter((r) => r.employment_category_id)
+        .map((r) => ({
+          id: Number(r.employment_category_id),
+          from: r.effective_from || "",
+          to: r.effective_to || "",
+        })),
+    );
   }, [uid]);
 
   const buildHrExtendedPutBody = useCallback(
@@ -1010,10 +1023,20 @@ export default function UserProfilePage({ user: sessionUser }) {
         setLastName(parts.slice(1).join(" ") || "");
         setEmail("");
         setClockGeofenceExempt(false);
-        setGeofenceIds((auth.geofence_ids || []).map(Number));
+        const nextGeofences = (auth.geofence_ids || []).map(Number);
+        setGeofenceIds(nextGeofences);
+        sectionBaselineRef.current.geofences = [...nextGeofences].sort((a, b) => a - b).join(",");
         const assigns = auth.employment_assignments || [];
-        setCatRows(
-          assigns.length > 0 ? assigns.map(mapAssignmentRow) : [emptyAssignmentRow()],
+        const nextCats = assigns.length > 0 ? assigns.map(mapAssignmentRow) : [emptyAssignmentRow()];
+        setCatRows(nextCats);
+        sectionBaselineRef.current.categories = JSON.stringify(
+          nextCats
+            .filter((r) => r.employment_category_id)
+            .map((r) => ({
+              id: Number(r.employment_category_id),
+              from: r.effective_from || "",
+              to: r.effective_to || "",
+            })),
         );
       }
 
@@ -1237,12 +1260,24 @@ export default function UserProfilePage({ user: sessionUser }) {
           setError(t("profile.errSerialize"));
           return;
         }
+        const geofenceKey = [...geofenceIds].map(Number).sort((a, b) => a - b).join(",");
+        const categoryKey = JSON.stringify(
+          catRows
+            .filter((r) => r.employment_category_id)
+            .map((r) => ({
+              id: Number(r.employment_category_id),
+              from: r.effective_from || "",
+              to: r.effective_to || "",
+            })),
+        );
+        const geofencesChanged = geofenceKey !== sectionBaselineRef.current.geofences;
+        const categoriesChanged = categoryKey !== sectionBaselineRef.current.categories;
         const settled = await Promise.all(
           [
             { key: "login", label: t("profile.sectionLogin"), request: userUpdatePromise },
             { key: "payroll", label: t("profile.sectionPayroll"), request: updateTaUser(uid, taPayload) },
             { key: "hr", label: t("profile.sectionHr"), request: putTaUserHrProfile(uid, hrPutBody) },
-            ...(canEditPayrollRecords
+            ...(canEditPayrollRecords && geofencesChanged
               ? [
                   {
                     key: "geofences",
@@ -1252,6 +1287,10 @@ export default function UserProfilePage({ user: sessionUser }) {
                       primary_geofence_id: null,
                     }),
                   },
+                ]
+              : []),
+            ...(canEditPayrollRecords && categoriesChanged
+              ? [
                   {
                     key: "employment",
                     label: t("profile.sectionEmployment"),
@@ -1361,28 +1400,47 @@ export default function UserProfilePage({ user: sessionUser }) {
       }
 
       if (canEditPayrollRecords && !hasPayroll) {
+        const geofenceKey = [...geofenceIds].map(Number).sort((a, b) => a - b).join(",");
+        const categoryKey = JSON.stringify(
+          catRows
+            .filter((r) => r.employment_category_id)
+            .map((r) => ({
+              id: Number(r.employment_category_id),
+              from: r.effective_from || "",
+              to: r.effective_to || "",
+            })),
+        );
+        const extraSections = [
+          ...(geofenceKey !== sectionBaselineRef.current.geofences
+            ? [
+                {
+                  label: t("profile.sectionGeofences"),
+                  request: putUserGeofences(uid, {
+                    geofence_ids: geofenceIds.map(Number),
+                    primary_geofence_id: null,
+                  }),
+                },
+              ]
+            : []),
+          ...(categoryKey !== sectionBaselineRef.current.categories
+            ? [
+                {
+                  label: t("profile.sectionEmployment"),
+                  request: putUserEmploymentCategories(uid, {
+                    assignments: catRows
+                      .filter((r) => r.employment_category_id)
+                      .map((r) => ({
+                        employment_category_id: Number(r.employment_category_id),
+                        effective_from: r.effective_from,
+                        effective_to: r.effective_to || null,
+                      })),
+                  }),
+                },
+              ]
+            : []),
+        ];
         const extra = await Promise.all(
-          [
-            {
-              label: t("profile.sectionGeofences"),
-              request: putUserGeofences(uid, {
-                geofence_ids: geofenceIds.map(Number),
-                primary_geofence_id: null,
-              }),
-            },
-            {
-              label: t("profile.sectionEmployment"),
-              request: putUserEmploymentCategories(uid, {
-                assignments: catRows
-                  .filter((r) => r.employment_category_id)
-                  .map((r) => ({
-                    employment_category_id: Number(r.employment_category_id),
-                    effective_from: r.effective_from,
-                    effective_to: r.effective_to || null,
-                  })),
-              }),
-            },
-          ].map(async (section) => {
+          extraSections.map(async (section) => {
             try {
               await section.request;
               return { label: section.label, ok: true };
