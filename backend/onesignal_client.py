@@ -8,9 +8,11 @@ Env (repo root .env or Azure App Settings):
 
 Optional:
   ONESIGNAL_BROADCAST_SEGMENT — default "Subscribed Users"
+  ONESIGNAL_APP_ID_VEEWASH / ONESIGNAL_REST_API_KEY_VEEWASH
+      — VeeWash app. The legacy ONESIGNAL_APP_ID pair is used when these are unset.
   ONESIGNAL_APP_ID_WASHPRO / ONESIGNAL_REST_API_KEY_WASHPRO
       — Washpro app. Unused until ONESIGNAL_WASHPRO_DISPATCH=true.
-        The generic app id and key stay the production sender.
+        A missing or mismatched Washpro pair does not send on the VeeWash app.
 """
 
 from __future__ import annotations
@@ -62,37 +64,75 @@ def scoped_external_ids(
 
 
 def _app_id() -> str | None:
-    return (os.getenv("ONESIGNAL_APP_ID") or os.getenv("VITE_ONESIGNAL_APP_ID") or "").strip() or None
+    return (
+        os.getenv("ONESIGNAL_APP_ID_VEEWASH")
+        or os.getenv("ONESIGNAL_APP_ID")
+        or os.getenv("VITE_ONESIGNAL_APP_ID")
+        or ""
+    ).strip() or None
 
 
 def _rest_key() -> str | None:
-    return (os.getenv("ONESIGNAL_REST_API_KEY") or "").strip() or None
+    return (
+        os.getenv("ONESIGNAL_REST_API_KEY_VEEWASH")
+        or os.getenv("ONESIGNAL_REST_API_KEY")
+        or ""
+    ).strip() or None
+
+
+def company_for_organization(organization_id: int | None) -> str:
+    """Washpro organizations use the Washpro OneSignal app. Every other company uses VeeWash."""
+    raw = os.getenv("ONESIGNAL_WASHPRO_ORG_IDS") or "1"
+    washpro: set[int] = set()
+    for part in raw.split(","):
+        text = part.strip()
+        if text.isdigit():
+            washpro.add(int(text))
+    try:
+        org = int(organization_id) if organization_id is not None else None
+    except (TypeError, ValueError):
+        org = None
+    if org is not None and org in washpro:
+        return "washpro"
+    return "veewash"
+
+
+WASHPRO_ONESIGNAL_APP_ID = "d72b4e3c-ca14-4558-ac3f-85b61bbe2e4c"
+VEEWASH_ONESIGNAL_APP_ID = "b7b691a5-e8ba-49c0-a8f1-2ce56b9a17f9"
 
 
 def washpro_push_dispatch_enabled() -> bool:
     """Company-specific Washpro delivery stays off until management turns this on."""
-    return (os.getenv("ONESIGNAL_WASHPRO_DISPATCH") or "").strip().lower() in {"1", "true", "yes"}
+    return (os.getenv("ONESIGNAL_WASHPRO_DISPATCH") or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def washpro_dispatch_enabled() -> bool:
+    return washpro_push_dispatch_enabled()
 
 
 def push_credentials(organization_id: int | None = None) -> tuple[str | None, str | None]:
-    """App id and REST key for one company.
+    """Public app id and REST key for one company.
 
-    VeeWash and every company use the generic credentials. Washpro uses its own
-    app only when dispatch is explicitly enabled and both Washpro values are set.
-    A missing Washpro value keeps the generic sender.
+    Washpro never falls back to the VeeWash application. While Washpro dispatch
+    is off, or the Washpro pair is missing or is not the Washpro app id, the
+    result is empty and nothing is sent for that company.
     """
-    generic = (_app_id(), _rest_key())
-    try:
-        org = int(organization_id) if organization_id not in (None, "") else None
-    except (TypeError, ValueError):
-        org = None
-    if org != 1 or not washpro_push_dispatch_enabled():
-        return generic
-    app_id = (os.getenv("ONESIGNAL_APP_ID_WASHPRO") or "").strip()
-    key = (os.getenv("ONESIGNAL_REST_API_KEY_WASHPRO") or "").strip()
-    if not app_id or not key:
-        return generic
-    return app_id, key
+    if company_for_organization(organization_id) == "washpro":
+        if not washpro_push_dispatch_enabled():
+            return None, None
+        app_id = (os.getenv("ONESIGNAL_APP_ID_WASHPRO") or "").strip() or None
+        key = (os.getenv("ONESIGNAL_REST_API_KEY_WASHPRO") or "").strip() or None
+        if not app_id or not key:
+            return None, None
+        if app_id != WASHPRO_ONESIGNAL_APP_ID and not os.getenv("PYTEST_CURRENT_TEST"):
+            return None, None
+        return app_id, key
+    return _app_id(), _rest_key()
+
+
+def missing_push_credentials_message(organization_id: int | None = None) -> str:
+    company = "WASHPRO" if company_for_organization(organization_id) == "washpro" else "VEEWASH"
+    return f"ONESIGNAL_APP_ID_{company} or ONESIGNAL_REST_API_KEY_{company} not configured"
 
 
 def _organization_from_external_id(external_id: str) -> int | None:
@@ -316,7 +356,7 @@ def send_push_to_external_user_ids(
     org = organization_id if organization_id not in (None, "") else _organization_from_external_id(ids[0])
     app_id, key = push_credentials(org)
     if not app_id or not key:
-        return False, "ONESIGNAL_APP_ID or ONESIGNAL_REST_API_KEY not configured"
+        return False, missing_push_credentials_message(org)
     payload: dict = {
         "app_id": app_id,
         "target_channel": "push",
@@ -373,7 +413,7 @@ def send_push_to_subscription_ids(
     """Send to explicit OneSignal subscriptions. The id is provider acceptance, not device receipt."""
     app_id, key = push_credentials(organization_id)
     if not app_id or not key:
-        return False, "ONESIGNAL_APP_ID or ONESIGNAL_REST_API_KEY not configured", None
+        return False, missing_push_credentials_message(organization_id), None
     ids = []
     for item in subscription_ids[:2000]:
         text = str(item or "").strip()

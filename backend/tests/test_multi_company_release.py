@@ -85,7 +85,7 @@ def test_segment_broadcast_is_refused_without_a_provider_call():
     assert "disabled" in (err or "")
 
 
-def test_washpro_push_stays_on_the_shared_app_until_dispatch_is_enabled(monkeypatch):
+def test_washpro_push_does_not_use_the_veewash_app(monkeypatch):
     from backend.onesignal_client import push_credentials, send_push_to_external_user_ids
 
     monkeypatch.setenv("ONESIGNAL_APP_ID", "veewash-app")
@@ -93,7 +93,7 @@ def test_washpro_push_stays_on_the_shared_app_until_dispatch_is_enabled(monkeypa
     monkeypatch.delenv("ONESIGNAL_WASHPRO_DISPATCH", raising=False)
     monkeypatch.setenv("ONESIGNAL_APP_ID_WASHPRO", "washpro-app")
     monkeypatch.setenv("ONESIGNAL_REST_API_KEY_WASHPRO", "washpro-key")
-    assert push_credentials(1) == ("veewash-app", "veewash-key")
+    assert push_credentials(1) == (None, None)
     assert push_credentials(3) == ("veewash-app", "veewash-key")
 
     captured = {}
@@ -116,4 +116,5 @@ def test_washpro_push_stays_on_the_shared_app_until_dispatch_is_enabled(monkeypa
     refused, refuse_err = send_push_to_external_user_ids(["lo-1-4"], "Title", "Body", organization_id=3)
     assert refused is False and refuse_err
     monkeypatch.delenv("ONESIGNAL_REST_API_KEY_WASHPRO", raising=False)
-    assert push_credentials(1) == ("veewash-app", "veewash-key")
+    assert push_credentials(1) == (None, None)
+    assert push_credentials(3) == ("veewash-app", "veewash-key")
