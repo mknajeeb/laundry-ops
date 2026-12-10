@@ -91,6 +91,11 @@ jobs:
           source antenv/bin/activate
           python -m pytest backend/tests/test_daily_upload_checkout_regression.py -q --tb=short
 
+      - name: Employee break and report release gate (required)
+        run: |
+          source antenv/bin/activate
+          python -m pytest backend/tests/test_employee_break_report_release_gate.py -q --tb=short
+
       - name: Ensure startup.sh is executable
         run: chmod +x startup.sh
 

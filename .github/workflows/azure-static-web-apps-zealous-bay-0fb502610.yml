@@ -19,6 +19,12 @@ jobs:
         with:
           submodules: true
           lfs: false
+      - name: Employee release gates
+        working-directory: frontend
+        run: |
+          npm ci
+          npx vitest run src/opsMobile/employeeReleaseGates.test.js
+
       - name: Build And Deploy
         id: builddeploy
         env:

@@ -75,6 +75,7 @@ import {
   registrationAttemptPlan,
 } from "../onesignalUser";
 import { safePinIssuesPath } from "../opsMobile/pinIssuesDeepLink";
+import { employeeMayReportIssues, resumeNeedsRole } from "../opsMobile/employeeReleaseGates";
 import {
   clearPinHubAppSession,
   clearPinHubSession,
@@ -161,14 +162,6 @@ function iconForTile(tile) {
  * Phone PIN hub — launcher for Role, Revenue & Cash, Hang Dry, Tasks, Stock, Clock.
  * Route: /pin/:orgSlug
  */
-/** Floor Report Issue follows the company Issues module, not the manager Issues tile. */
-function employeeMayReportIssues(hub) {
-  if (!hub || hub.is_system === true) return false;
-  if (hub.issue_reports_enabled === true) return true;
-  if (hub.issue_reports_enabled === false) return false;
-  return hub?.features?.issues?.allowed === true;
-}
-
 export default function EmployeePinHubPage({ onLoggedIn }) {
   const { t, locale } = useI18n();
   const navigate = useNavigate();
@@ -625,11 +618,7 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
         // While on break the hub marks Role allowed:false with blocked_reason
         // on_break. That still means VeeWash must pick a role. Only a company
         // with role tracking off (Washpro) ends the break immediately.
-        const roleFeature = hub?.features?.switch_role;
-        const resumeNeedsRole =
-          slug !== "washpro" &&
-          (roleFeature?.allowed === true || roleFeature?.blocked_reason === "on_break");
-        if (!resumeNeedsRole) {
+        if (!resumeNeedsRole(slug, hub?.features?.switch_role)) {
           const res = await attendancePinBreakResume(slug, hub.pin, { hubToken: hub.token });
           const body = res?.data && typeof res.data === "object" ? res.data : {};
           if (res?.status >= 200 && res?.status < 300 && body.ok && body.needs_selection) {
