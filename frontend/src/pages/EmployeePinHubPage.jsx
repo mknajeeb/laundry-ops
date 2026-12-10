@@ -75,7 +75,7 @@ import {
   registrationAttemptPlan,
 } from "../onesignalUser";
 import { safePinIssuesPath } from "../opsMobile/pinIssuesDeepLink";
-import { employeeMayReportIssues, resumeNeedsRole } from "../opsMobile/employeeReleaseGates";
+import { employeeIssueReportTile, employeeMayReportIssues, resumeNeedsRole } from "../opsMobile/employeeReleaseGates";
 import {
   clearPinHubAppSession,
   clearPinHubSession,
@@ -211,7 +211,8 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
       ...tile,
       icon: iconForTile(tile),
     }));
-    if (hub?.token && employeeMayReportIssues(hub)) {
+    const reportDecision = hub?.token ? employeeIssueReportTile(hub, t) : null;
+    if (reportDecision) {
       const reportTile = {
         id: "lost_found_report",
         label: t("lostFound.report"),
@@ -219,6 +220,8 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
         iconKey: "issue",
         icon: ReportProblemOutlined,
         group: hub?.features?.issues?.allowed ? "management" : "work",
+        disabled: reportDecision.disabled === true,
+        disabledHelper: reportDecision.disabledHelper || "",
       };
       const clockAt = tiles.findIndex((tile) => tile.id === "clock");
       tiles.splice(clockAt === -1 ? tiles.length : clockAt, 0, reportTile);
@@ -416,6 +419,9 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
         ...(body.issue_reports_enabled === true || body.issue_reports_enabled === false
           ? { issue_reports_enabled: body.issue_reports_enabled === true }
           : {}),
+        ...(body.issues_access === "allow" || body.issues_access === "deny" || body.issues_access === "inherited"
+          ? { issues_access: body.issues_access }
+          : {}),
       };
       savePinHubSession(sess);
       setHub(sess);
@@ -572,7 +578,11 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
     const featureId = tile?.id || tile;
     if (!hub || !slug || featureLoading) return;
     // Break Mode is exclusive — only Resume Work may leave this surface.
-    if (hub?.attendance?.on_break === true && featureId !== "resume_work") {
+    if (
+      hub?.attendance?.on_break === true &&
+      featureId !== "resume_work" &&
+      featureId !== "lost_found_report"
+    ) {
       setError(t("mobileOps.break.modeOnlyResume"));
       return;
     }
@@ -664,7 +674,10 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
         return;
       }
       if (featureId === "lost_found_report") {
-        if (!employeeMayReportIssues(hub)) return;
+        if (tile?.disabled || !employeeMayReportIssues(hub)) {
+          setError(tile?.disabledHelper || t("mobileOps.issuesCompanyOff"));
+          return;
+        }
         navigate(`/attendance/lost-found/${encodeURIComponent(slug)}`);
         return;
       }
@@ -721,7 +734,7 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
         if (!payload?.token || !payload?.user) {
           throw new Error(payload?.error || "Could not open checkout");
         }
-        markPinHubAppSession(slug);
+        markPinHubAppSession(slug, featureId);
         setAuthSession(payload);
         onLoggedIn?.(payload.user);
         const lane = featureId === "rush_checkout" ? "RUSH" : "NON-RUSH";
@@ -740,7 +753,7 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
         if (!payload?.token || !payload?.user) {
           throw new Error(payload?.error || "Could not unlock inventory");
         }
-        markPinHubAppSession(slug);
+        markPinHubAppSession(slug, featureId);
         setAuthSession(payload);
         onLoggedIn?.(payload.user);
         navigate("/inventory", { replace: true });
@@ -758,7 +771,7 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
         if (!payload?.token || !payload?.user) {
           throw new Error(payload?.error || "Could not unlock Revenue / Cash");
         }
-        markPinHubAppSession(slug);
+        markPinHubAppSession(slug, featureId);
         setAuthSession(payload);
         onLoggedIn?.(payload.user);
         navigate("/revenue-cash", { replace: true });
@@ -784,7 +797,7 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
         if (!payload?.token || !payload?.user) {
           throw new Error(payload?.error || "Could not open this PIN module");
         }
-        markPinHubAppSession(slug);
+        markPinHubAppSession(slug, featureId);
         setAuthSession(payload);
         onLoggedIn?.(payload.user);
         const destination =
@@ -817,7 +830,7 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
         if (!payload?.token || !payload?.user) {
           throw new Error(payload?.error || t("mobileOps.team.unlockFailed"));
         }
-        markPinHubAppSession(slug);
+        markPinHubAppSession(slug, featureId);
         setAuthSession(payload);
         onLoggedIn?.(payload.user);
         navigate("/team-status", { replace: true });
@@ -941,10 +954,16 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
           breakStartedAt={hub?.attendance?.break_started_at || null}
           localeTag={localeTag}
           onResume={() => void openFeature({ id: "resume_work" })}
+          onReport={
+            employeeMayReportIssues(hub)
+              ? () => void openFeature({ id: "lost_found_report" })
+              : undefined
+          }
           onLock={lockSession}
           resumeLabel={
             slug === "washpro" ? t("mobileOps.tile.endBreak") : t("mobileOps.tile.resumeWork")
           }
+          reportLabel={t("lostFound.report")}
           lockLabel={t("mobileOps.lock")}
           title={t("mobileOps.break.modeTitle")}
           startedLabel={t("mobileOps.break.started")}

@@ -303,6 +303,7 @@ export function shapeWashproPinHomeTiles(tiles, { organizationSlug, attendance, 
   const checkout = list.find((tile) => tile.id === "checkout" && !tile.disabled);
   const rush = list.find((tile) => tile.id === "rush_checkout" && !tile.disabled);
   const next = [];
+  const reports = list.filter((tile) => tile.id === "lost_found_report");
   if (att.clocked_in === true && att.on_break === true) {
     const resume = list.find((tile) => tile.id === "resume_work");
     if (resume) {
@@ -311,12 +312,23 @@ export function shapeWashproPinHomeTiles(tiles, { organizationSlug, attendance, 
         label: tr ? tr("mobileOps.tile.endBreak") : "End Break / Resume Work",
       });
     }
+    next.push(...reports);
     return next;
   }
-  if (att.clocked_in === true) {
-    const brk = list.find((tile) => tile.id === "take_break");
-    if (brk) next.push(brk);
+  const brk = list.find((tile) => tile.id === "take_break");
+  if (brk) {
+    if (att.clocked_in === true) next.push(brk);
+    else {
+      next.push({
+        ...brk,
+        disabled: true,
+        disabledHelper: tr
+          ? tr("mobileOps.kioskClockFirst")
+          : "Clock in at the attendance kiosk first.",
+      });
+    }
   }
+  next.push(...reports);
   if (checkout && rush) {
     next.push({
       id: "checkout_menu",

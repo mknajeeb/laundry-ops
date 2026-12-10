@@ -41,18 +41,24 @@ export function takePinHubPinForSlug(orgSlug) {
   return String(sess.pin || "");
 }
 
-export function markPinHubAppSession(orgSlug) {
+export function markPinHubAppSession(orgSlug, module) {
   try {
     sessionStorage.setItem(
       APP_SESSION_KEY,
       JSON.stringify({
         organization_slug: String(orgSlug || "").toLowerCase(),
+        module: String(module || ""),
         at: Date.now(),
       }),
     );
   } catch {
     /* ignore */
   }
+}
+
+export function isPinCheckoutModule(session) {
+  const moduleName = String(session?.module || "");
+  return moduleName === "checkout" || moduleName === "rush_checkout";
 }
 
 export function loadPinHubAppSession() {

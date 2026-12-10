@@ -35,8 +35,10 @@ export default function OpsBreakModeScreen({
   breakStartedAt = null,
   localeTag = "en-US",
   onResume,
+  onReport,
   onLock,
   resumeLabel = "Resume Work",
+  reportLabel = "Report Issue",
   lockLabel = "Lock",
   title = "On Break",
   startedLabel = "Break started",
@@ -167,6 +169,22 @@ export default function OpsBreakModeScreen({
         >
           {resumeLabel}
         </Button>
+
+        {onReport ? (
+          <Button
+            fullWidth
+            variant="outlined"
+            onClick={onReport}
+            sx={{
+              minHeight: 52,
+              borderRadius: `${OPS_MOBILE.radius.button}px`,
+              textTransform: "none",
+              fontWeight: 800,
+            }}
+          >
+            {reportLabel}
+          </Button>
+        ) : null}
 
         <Stack spacing={0.75} alignItems="stretch">
           <OpsLockButton onClick={onLock} label={lockLabel} fullWidth />

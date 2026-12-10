@@ -202,6 +202,15 @@ def register_lost_found_routes(
         except Exception:
             pass
         cursor = conn.cursor(dictionary=True)
+        from backend.management_pin_access import floor_issue_report_allowed
+
+        if not floor_issue_report_allowed(cursor, int(ctx["org_id"]), int(ctx["user_id"])):
+            _close(conn)
+            return jsonify({
+                "ok": False,
+                "error": "This account cannot file issue reports.",
+                "code": "reporting_not_allowed",
+            }), 403
         stored_photos: list[dict[str, str]] = []
         try:
             try:
@@ -500,6 +509,14 @@ def register_lost_found_routes(
             if denied:
                 resp, code = denied
                 return resp, code
+            from backend.management_pin_access import floor_issue_report_allowed
+
+            if not floor_issue_report_allowed(cursor, oid, int(me.get("user_id") or me.get("id") or 0)):
+                return jsonify({
+                    "ok": False,
+                    "error": "This account cannot file issue reports.",
+                    "code": "reporting_not_allowed",
+                }), 403
             try:
                 conn.autocommit = False
             except Exception:

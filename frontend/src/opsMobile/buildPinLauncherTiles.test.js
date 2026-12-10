@@ -236,7 +236,7 @@ describe("shapeWashproPinHomeTiles", () => {
     ).toEqual(["take_break"]);
   });
 
-  it("offers End Break only while on break and no break action while clocked out", () => {
+  it("offers End Break only while on break and keeps Take a Break visible but unavailable while clocked out", () => {
     const onBreak = buildPinLauncherTiles({
       features: {
         resume_work: { allowed: true },
@@ -256,11 +256,26 @@ describe("shapeWashproPinHomeTiles", () => {
       features: { take_break: { allowed: true }, checkout: { allowed: true } },
       attendance: { clocked_in: false, on_break: false },
     });
-    expect(
-      shapeWashproPinHomeTiles(out, {
-        organizationSlug: "washpro",
-        attendance: { clocked_in: false },
-      }).map((tile) => tile.id)
-    ).toEqual(["checkout"]);
+    const clockedOut = shapeWashproPinHomeTiles(out, {
+      organizationSlug: "washpro",
+      attendance: { clocked_in: false },
+    });
+    expect(clockedOut.map((tile) => tile.id)).toEqual(["take_break", "checkout"]);
+    expect(clockedOut[0].disabled).toBe(true);
+    expect(clockedOut[0].disabledHelper).toContain("Clock in");
+  });
+
+  it("keeps Report Issue and does not add Rush when only standard checkout is allowed", () => {
+    const tiles = [
+      { id: "take_break", label: "Take a Break" },
+      { id: "lost_found_report", label: "Report Issue", disabled: true, disabledHelper: "Issues are turned off for this company." },
+      { id: "checkout", label: "Checkout" },
+      { id: "rush_checkout", label: "Rush Checkout", disabled: true },
+    ];
+    const shaped = shapeWashproPinHomeTiles(tiles, {
+      organizationSlug: "washpro",
+      attendance: { clocked_in: true, on_break: false },
+    });
+    expect(shaped.map((tile) => tile.id)).toEqual(["take_break", "lost_found_report", "checkout"]);
   });
 });

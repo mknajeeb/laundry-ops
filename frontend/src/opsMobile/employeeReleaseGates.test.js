@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   directResumeNeedsRolePicker,
+  employeeIssueReportTile,
   employeeMayReportIssues,
   resumeNeedsRole,
 } from "./employeeReleaseGates";
@@ -71,6 +72,28 @@ describe("report issue permission release gate", () => {
     ).toBe(false);
   });
 
+  it("respects an explicit Deny even when the company Issues module is on", () => {
+    expect(
+      employeeMayReportIssues({
+        is_system: false,
+        issues_access: "deny",
+        issue_reports_enabled: true,
+      }),
+    ).toBe(false);
+    expect(
+      employeeIssueReportTile({
+        issues_access: "allow",
+        issue_reports_enabled: false,
+      }).disabled,
+    ).toBe(true);
+    expect(
+      employeeIssueReportTile({
+        issues_access: "inherited",
+        issue_reports_enabled: false,
+      }),
+    ).toBe(null);
+  });
+
   it("falls back to the manager tile only when the company flag is absent", () => {
     expect(employeeMayReportIssues({ features: { issues: { allowed: true } } })).toBe(true);
     expect(employeeMayReportIssues({ features: { issues: { allowed: false } } })).toBe(false);
@@ -89,13 +112,13 @@ describe("employee hub uses the release gates", () => {
     expect(page).not.toContain('slug === "washpro" || hub?.features?.switch_role?.allowed');
   });
 
-  it("shows Report Issue from the company module, not the manager Issues grant", () => {
-    expect(page).toContain("if (hub?.token && employeeMayReportIssues(hub))");
+  it("shows Report Issue from the company module and the employee choice, not the manager Issues grant", () => {
+    expect(page).toContain("employeeIssueReportTile(hub, t)");
     const lost = page.slice(
       page.indexOf('featureId === "lost_found_report"'),
       page.indexOf('featureId === "my_training"'),
     );
-    expect(lost).toContain("if (!employeeMayReportIssues(hub)) return;");
+    expect(lost).toContain("!employeeMayReportIssues(hub)");
     expect(lost).not.toContain("issues?.allowed");
   });
 });

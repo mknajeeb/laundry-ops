@@ -361,14 +361,25 @@ def apply_attendance_gates_to_features(
             role["blocked_reason"] = "on_break"
             out["switch_role"] = role
 
-    if clocked_in and not on_break and allow_take_break:
+    if on_break or not allow_take_break:
+        out.pop("take_break", None)
+    elif clocked_in:
         out["take_break"] = {
             "allowed": True,
             "label": "Take a Break",
             "path": None,
         }
     else:
-        out.pop("take_break", None)
+        # The grant stays visible. A break cannot start until the kiosk clock-in.
+        out["take_break"] = {
+            "allowed": True,
+            "disabled": True,
+            "hidden": False,
+            "label": "Take a Break",
+            "path": None,
+            "blocked_reason": "not_clocked_in",
+            "disabled_helper": "Clock in at the attendance kiosk first.",
+        }
 
     if on_break:
         out["resume_work"] = {
@@ -877,6 +888,10 @@ def perform_pin_hub_open(
 
     issue_mods = _tenant_modules_enabled(conn, org_id, ("issues",))
     issue_reports_enabled = bool(issue_mods.get("issues", True))
+    if isinstance(emp_access, dict) and "issues" in emp_access:
+        issues_access = "allow" if emp_access.get("issues") else "deny"
+    else:
+        issues_access = "inherited"
 
     first = _employee_first_name(matched)
     display = (
@@ -901,4 +916,5 @@ def perform_pin_hub_open(
         "selection_tree": selection_tree,
         "is_system": _hub_user_is_system(conn, employee_id),
         "issue_reports_enabled": issue_reports_enabled,
+        "issues_access": issues_access,
     }, 200

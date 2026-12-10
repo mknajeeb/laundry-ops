@@ -298,6 +298,55 @@ def test_apply_attendance_gates_keeps_switch_role_when_clocked_in():
     assert gated["take_break"]["allowed"] is True
 
 
+def test_floor_report_follows_company_module_and_explicit_choice():
+    from backend.management_pin_access import floor_issue_report_allowed
+
+    cursor = MagicMock()
+    cursor.fetchall.return_value = [{"module_key": "issues", "enabled": 0}]
+    with patch(
+        "backend.employee_mobile_pin_access.explicit_issues_grant", return_value=True
+    ):
+        assert floor_issue_report_allowed(cursor, 1, 8) is False
+    cursor.fetchall.return_value = [{"module_key": "issues", "enabled": 1}]
+    with patch(
+        "backend.employee_mobile_pin_access.explicit_issues_grant", return_value=False
+    ):
+        assert floor_issue_report_allowed(cursor, 1, 8) is False
+    with patch(
+        "backend.employee_mobile_pin_access.explicit_issues_grant", return_value=True
+    ):
+        assert floor_issue_report_allowed(cursor, 1, 8) is True
+    with patch(
+        "backend.employee_mobile_pin_access.explicit_issues_grant", return_value=None
+    ):
+        assert floor_issue_report_allowed(cursor, 3, 60) is True
+
+
+def test_take_break_stays_visible_until_clock_in_and_does_not_approve_hours():
+    gated = apply_attendance_gates_to_features(
+        {},
+        {"clocked_in": False, "on_break": False},
+        allow_take_break=True,
+    )
+    assert gated["take_break"]["allowed"] is True
+    assert gated["take_break"]["disabled"] is True
+    assert gated["take_break"]["blocked_reason"] == "not_clocked_in"
+    working = apply_attendance_gates_to_features(
+        {},
+        {"clocked_in": True, "on_break": False},
+        allow_take_break=True,
+    )
+    assert working["take_break"]["allowed"] is True
+    assert working["take_break"].get("disabled") is not True
+    resumed = apply_attendance_gates_to_features(
+        {},
+        {"clocked_in": True, "on_break": False},
+        allow_take_break=True,
+    )
+    assert resumed["take_break"]["allowed"] is True
+    assert resumed.get("resume_work") is None
+
+
 def test_apply_attendance_gates_hides_take_break_when_permission_off():
     features = {"switch_role": {"id": "switch_role", "allowed": True}}
     gated = apply_attendance_gates_to_features(

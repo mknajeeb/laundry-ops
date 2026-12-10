@@ -17,9 +17,25 @@ export function resumeNeedsRole(organizationSlug, roleFeature) {
 
 export function employeeMayReportIssues(hub) {
   if (!hub || hub.is_system === true) return false;
+  if (hub.issues_access === "deny") return false;
   if (hub.issue_reports_enabled === true) return true;
   if (hub.issue_reports_enabled === false) return false;
   return hub?.features?.issues?.allowed === true;
+}
+
+/** Explicit Allow stays visible when the company Issues module is off. */
+export function employeeIssueReportTile(hub, t) {
+  if (!hub || hub.is_system === true || hub.issues_access === "deny") return null;
+  if (employeeMayReportIssues(hub)) {
+    return { id: "lost_found_report", disabled: false };
+  }
+  if (hub.issues_access === "allow" && hub.issue_reports_enabled === false) {
+    const helper = typeof t === "function"
+      ? t("mobileOps.issuesCompanyOff")
+      : "Issues are turned off for this company.";
+    return { id: "lost_found_report", disabled: true, disabledHelper: helper };
+  }
+  return null;
 }
 
 /** Direct resume answered "pick a role" — open the picker instead of failing. */

@@ -64,6 +64,31 @@ def user_holds_pin_management_role(cursor, user_id: int) -> bool:
     return holds_pin_management_role(labels)
 
 
+def floor_issue_report_allowed(cursor, organization_id: int, user_id: int) -> bool:
+    """Floor Report Issue: company module first, then the employee's own choice.
+
+    Inherited follows the company module. Explicit Allow does not turn a
+    disabled company module on. Explicit Deny stays off when the module is on.
+    """
+    from backend.employee_mobile_pin_access import explicit_issues_grant
+    from backend.tenant_entitlements import entitlement_enabled
+
+    try:
+        cursor.execute(
+            "SELECT module_key, enabled FROM tenant_entitlements WHERE organization_id = %s",
+            (int(organization_id),),
+        )
+        rows = cursor.fetchall() or []
+    except Exception:
+        rows = []
+    if not entitlement_enabled(rows, "issues"):
+        return False
+    explicit = explicit_issues_grant(cursor, int(organization_id), int(user_id))
+    if explicit is False:
+        return False
+    return True
+
+
 def issues_module_allowed(cursor, organization_id: int, user_id: int, roles) -> bool:
     """Who may open the Mobile Ops Issues module.
 

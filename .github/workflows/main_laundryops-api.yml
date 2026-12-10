@@ -99,7 +99,7 @@ jobs:
       - name: People save and notification release gate (required)
         run: |
           source antenv/bin/activate
-          python -m pytest backend/tests/test_people_and_notification_release_gate.py backend/tests/test_push_devices.py backend/tests/test_attendance_pin_punch.py backend/tests/test_folder_activity_without_session.py backend/tests/test_settled_bulk_only_weight.py -q --tb=short
+          python -m pytest backend/tests/test_people_and_notification_release_gate.py backend/tests/test_push_devices.py backend/tests/test_attendance_pin_punch.py backend/tests/test_folder_activity_without_session.py backend/tests/test_settled_bulk_only_weight.py backend/tests/test_employee_pin_hub.py -q --tb=short
 
       - name: Ensure startup.sh is executable
         run: chmod +x startup.sh

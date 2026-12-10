@@ -23,7 +23,7 @@ jobs:
         working-directory: frontend
         run: |
           npm ci
-          npx vitest run src/opsMobile/employeeReleaseGates.test.js src/opsMobile/peopleSaveReleaseGate.test.js
+          npx vitest run src/opsMobile/employeeReleaseGates.test.js src/opsMobile/peopleSaveReleaseGate.test.js src/opsMobile/buildPinLauncherTiles.test.js src/opsMobile/checkoutLanes.test.js
 
       - name: Build And Deploy
         id: builddeploy
