@@ -339,24 +339,26 @@ def send_push_to_external_user_ids(
     url: str | None = None,
     idempotency_key: str | None = None,
     organization_id: int | None = None,
-) -> tuple[bool, str | None]:
+) -> tuple[bool, str | None, str | None]:
     """
     Send a web push to specific External User IDs (every device currently linked to that user).
-    Returns (ok, error_message). ok is false when OneSignal reports no subscribed device.
+    Returns (ok, error_message, provider_notification_id).
+    ok is false when OneSignal reports no subscribed device.
+    The provider id records acceptance. It does not prove the phone displayed the alert.
     """
     if not external_ids:
-        return False, "no external_ids"
+        return False, "no external_ids", None
 
     ids = [str(item) for item in external_ids[:2000] if str(item or "").strip()]
     if not ids:
-        return False, "no external_ids"
+        return False, "no external_ids", None
     ids, scope_err = scoped_external_ids(ids, organization_id)
     if scope_err:
-        return False, scope_err
+        return False, scope_err, None
     org = organization_id if organization_id not in (None, "") else _organization_from_external_id(ids[0])
     app_id, key = push_credentials(org)
     if not app_id or not key:
-        return False, missing_push_credentials_message(org)
+        return False, missing_push_credentials_message(org), None
     payload: dict = {
         "app_id": app_id,
         "target_channel": "push",
@@ -372,9 +374,9 @@ def send_push_to_external_user_ids(
     if idem:
         payload["idempotency_key"] = idem
 
-    ok, err, _note_id = _post_notification(payload, idempotency_key=idem, rest_key=key)
+    ok, err, note_id = _post_notification(payload, idempotency_key=idem, rest_key=key)
     if ok:
-        return ok, err
+        return ok, err, note_id
     # A rejected create (not an accepted notification with zero devices) can be retried
     # on the older endpoint. Do not send twice when the first call was accepted.
     if err and err.startswith(("http_400", "http_404", "http_422")) and "include_aliases" in err.lower():
@@ -390,14 +392,14 @@ def send_push_to_external_user_ids(
             legacy["url"] = url
         if idem:
             legacy["idempotency_key"] = idem
-        ok, err, _note_id = _post_notification(
+        ok, err, note_id = _post_notification(
             legacy,
             endpoint=ONESIGNAL_NOTIFY_URL_V1,
             idempotency_key=idem,
             rest_key=key,
         )
-        return ok, err
-    return ok, err
+        return ok, err, note_id
+    return ok, err, note_id
 
 
 def send_push_to_subscription_ids(
@@ -450,7 +452,7 @@ def _post_notification(
     endpoint: str | None = None,
     idempotency_key: str | None = None,
     rest_key: str | None = None,
-) -> tuple[bool, str | None]:
+) -> tuple[bool, str | None, str | None]:
     key = rest_key or _rest_key()
     assert key
     raw = json.dumps(payload).encode("utf-8")
@@ -535,7 +537,7 @@ def notify_geofence_outside_cooldown(
     eid = external_user_id(organization_id, user_id)
     title = "Laundry Ops"
     body = f"You're outside your work geofence (~{int(distance_m)}m). Please return when you can."
-    ok, err = send_push_to_external_user_ids(
+    ok, err, _note_id = send_push_to_external_user_ids(
         [eid],
         title,
         body,

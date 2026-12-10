@@ -5804,6 +5804,99 @@ def public_attendance_push_device():
             pass
 
 
+@app.route("/api/public/attendance/push-device/suspend", methods=["POST"])
+def public_attendance_push_device_suspend():
+    """Shared-device Lock suspends that employee's subscription. Personal devices stay registered."""
+    from backend.push_devices import handle_pin_push_action
+
+    data = request.json or {}
+    conn = get_db()
+    try:
+        body, status = handle_pin_push_action(conn, data, action="suspend")
+        if status < 500:
+            conn.commit()
+        return jsonify(body), status
+    except Exception:
+        logger = __import__("logging").getLogger(__name__)
+        logger.exception("public_attendance_push_device_suspend failed")
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return jsonify({"ok": False, "error": "push_device_failed"}), 500
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+@app.route("/api/public/attendance/push-device/test", methods=["POST"])
+def public_attendance_push_device_test():
+    """Send one test push to the signed-in employee only. This is not a broadcast."""
+    from backend.push_devices import handle_pin_push_action
+
+    data = request.json or {}
+    conn = get_db()
+    try:
+        body, status = handle_pin_push_action(conn, data, action="test")
+        if status < 500:
+            conn.commit()
+        return jsonify(body), status
+    except Exception:
+        logger = __import__("logging").getLogger(__name__)
+        logger.exception("public_attendance_push_device_test failed")
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return jsonify({"ok": False, "error": "push_device_failed"}), 500
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+@app.route("/api/public/attendance/notification-inbox", methods=["GET", "POST"])
+def public_attendance_notification_inbox():
+    """The signed-in employee's inbox. A POST marks one item read."""
+    from backend.employee_pin_hub import verify_hub_session_token
+    from backend.notification_outbox import inbox_for_user, mark_inbox_read
+
+    data = request.get_json(silent=True) or {}
+    token = str((data.get("hub_token") if request.method == "POST" else request.args.get("hub_token")) or "").strip()
+    if not token:
+        return jsonify({"ok": False, "error": "pin_required"}), 401
+    try:
+        claims = verify_hub_session_token(token)
+    except ValueError:
+        return jsonify({"ok": False, "error": "session_expired"}), 401
+    conn = get_db()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        org_id = int(claims["organization_id"])
+        user_id = int(claims["employee_id"])
+        if request.method == "POST":
+            mark_inbox_read(cursor, org_id, user_id, int(data.get("id") or 0))
+            conn.commit()
+        return jsonify({"ok": True, **inbox_for_user(cursor, org_id, user_id)})
+    except Exception:
+        logger = __import__("logging").getLogger(__name__)
+        logger.exception("public_attendance_notification_inbox failed")
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return jsonify({"ok": False, "error": "inbox_failed"}), 500
+    finally:
+        try:
+            cursor.close()
+            conn.close()
+        except Exception:
+            pass
+
+
 @app.route("/api/public/attendance/push-device/unlink", methods=["POST"])
 def public_attendance_push_device_unlink():
     from backend.push_devices import handle_pin_push_action

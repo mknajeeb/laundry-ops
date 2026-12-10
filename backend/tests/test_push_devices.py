@@ -25,7 +25,7 @@ ANDROID = "22222222-2222-4222-8222-222222222222"
 INSTALL = "33333333-3333-4333-8333-333333333333"
 
 
-def _register(store, *, user_id, subscription_id, platform, installation_id=INSTALL, source="pin_login", provider="confirmed", organization_id=3, employee_active=True, opted_in=True):
+def _register(store, *, user_id, subscription_id, platform, installation_id=INSTALL, source="pin_login", provider="confirmed", organization_id=3, employee_active=True, opted_in=True, device_class=""):
     return register_device(
         store,
         {
@@ -40,6 +40,7 @@ def _register(store, *, user_id, subscription_id, platform, installation_id=INST
             "source": source,
             "now": NOW,
             "employee_active": employee_active,
+            "device_class": device_class,
         },
         employee_name="Sarah Kamran" if user_id == 33 else "Jasanpreet Singh",
     )
@@ -120,10 +121,12 @@ def test_deactivation_pin_change_and_credential_reset():
         store, organization_id=3, user_id=33, changed={"password": "new-secret"}, now=NOW
     ) == "credential_reset"
     assert store.active_subscription_ids(3, 33) == []
-    blocked = _register(store, user_id=33, subscription_id=IOS, platform="ios")
-    assert blocked["linked"] is False and blocked["status"] == "blocked"
-    allow_device_reconnect(store, store.get_by_subscription(IOS), now=NOW, actor_user_id=15)
-    assert _register(store, user_id=33, subscription_id=IOS, platform="ios")["linked"] is True
+    silent = _register(store, user_id=33, subscription_id=IOS, platform="ios", source="check")
+    assert silent["linked"] is False
+    assert silent["status"] == "credential_reset"
+    restored = _register(store, user_id=33, subscription_id=IOS, platform="ios", source="pin_login")
+    assert restored["linked"] is True
+    assert store.active_subscription_ids(3, 33) == [IOS]
     _register(store, user_id=28, subscription_id=ANDROID, platform="android", installation_id=None)
     assert sync_push_devices_for_account_change(
         store, organization_id=3, user_id=28, changed={"active": 0}, now=NOW
@@ -133,6 +136,46 @@ def test_deactivation_pin_change_and_credential_reset():
     assert inactive["status"] == "inactive"
     taken = _register(store, user_id=33, subscription_id=ANDROID, platform="android", installation_id=None)
     assert taken["linked"] is False or store.rows[ANDROID]["user_id"] != 28
+
+
+def test_personal_management_phone_stays_during_another_pin():
+    from backend.push_devices import suspend_shared_devices
+
+    store = MemoryDeviceStore()
+    _register(store, user_id=33, subscription_id=IOS, platform="ios", device_class="personal_management")
+    held = _register(
+        store,
+        user_id=28,
+        subscription_id=IOS,
+        platform="ios",
+        installation_id=None,
+        device_class="personal_employee",
+    )
+    assert held["status"] == "held"
+    assert held["linked"] is False
+    assert store.rows[IOS]["user_id"] == 33
+    assert suspend_shared_devices(store, 3, 33, None, NOW)["suspended"] == 0
+    assert store.active_subscription_ids(3, 33) == [IOS]
+
+
+def test_shared_lock_stops_delivery_until_the_next_employee():
+    from backend.push_devices import suspend_shared_devices
+
+    store = MemoryDeviceStore()
+    _register(store, user_id=33, subscription_id=IOS, platform="ios", device_class="shared_operational")
+    assert suspend_shared_devices(store, 3, 33, None, NOW)["suspended"] == 1
+    assert store.active_subscription_ids(3, 33) == []
+    taken = _register(
+        store,
+        user_id=28,
+        subscription_id=IOS,
+        platform="ios",
+        installation_id=None,
+        device_class="shared_operational",
+    )
+    assert taken["linked"] is True
+    assert store.rows[IOS]["user_id"] == 28
+    assert store.rows[IOS]["device_class"] == "shared_operational"
 
 
 def test_subscription_replacement_stale_and_cross_organization():
@@ -294,7 +337,7 @@ def test_registration_while_routing_off_keeps_legacy_delivery(monkeypatch):
 
     def send_external(ids, title, body, **kwargs):
         external.append(list(ids))
-        return True, None
+        return True, None, "external-note"
 
     def send_subscriptions(ids, title, body, **kwargs):
         subscriptions.append(list(ids))
@@ -594,7 +637,7 @@ def test_provider_disable_failure_keeps_revoked_device_out_of_legacy_delivery(mo
 
     def send_external(ids, title, body, **kwargs):
         external.append(list(ids))
-        return True, None
+        return True, None, "external-note"
 
     def send_subscriptions(ids, title, body, **kwargs):
         subscriptions.append(list(ids))

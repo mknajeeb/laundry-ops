@@ -55,7 +55,8 @@ def test_a_mismatched_washpro_app_id_does_not_send(monkeypatch):
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
 
     assert push_credentials(1) == (None, None)
-    ok, err = send_push_to_external_user_ids(["lo-1-4"], "Title", "Body", organization_id=1)
+    ok, err, note_id = send_push_to_external_user_ids(["lo-1-4"], "Title", "Body", organization_id=1)
+    assert note_id is None
     assert ok is False
     assert "WASHPRO" in (err or "")
     assert push_credentials(3) == ("veewash-app", "veewash-key")

@@ -281,10 +281,20 @@ def register_lost_found_routes(
                 for stored in stored_photos:
                     discard_found_item_image(stored)
                 stored_photos = []
+            enqueued = False
+            if created:
+                try:
+                    from backend.lost_found import enqueue_found_item_notification
+
+                    enqueued = bool(enqueue_found_item_notification(cursor, int(ctx["org_id"]), item))
+                except Exception:
+                    enqueued = False
             conn.commit()
             if created:
                 try:
-                    schedule_found_item_notification(int(ctx["org_id"]), item)
+                    notice = dict(item)
+                    notice["outbox_enqueued"] = enqueued
+                    schedule_found_item_notification(int(ctx["org_id"]), notice)
                 except Exception:
                     pass
             return jsonify({"ok": True, "created": created, "item": item})
@@ -581,10 +591,20 @@ def register_lost_found_routes(
                 for stored in stored_photos:
                     discard_found_item_image(stored)
                 stored_photos = []
+            enqueued = False
+            if created:
+                try:
+                    from backend.lost_found import enqueue_found_item_notification
+
+                    enqueued = bool(enqueue_found_item_notification(cursor, oid, item))
+                except Exception:
+                    enqueued = False
             conn.commit()
             if created:
                 try:
-                    schedule_found_item_notification(oid, item)
+                    notice = dict(item)
+                    notice["outbox_enqueued"] = enqueued
+                    schedule_found_item_notification(oid, notice)
                 except Exception:
                     pass
             return jsonify({"ok": True, "created": created, "item": item})

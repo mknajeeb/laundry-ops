@@ -260,7 +260,7 @@ def test_dispatch_dedupes_and_honors_push_opt_out(monkeypatch):
 
     def send(ids, title, body, **kwargs):
         sent.append(list(ids))
-        return True, None
+        return True, None, "external-note"
 
     class Cursor:
         def execute(self, sql, params=None):

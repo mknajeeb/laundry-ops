@@ -1582,7 +1582,7 @@ def maybe_clock_in_geofence_reminder(
     click_url = company_absolute_url("/clock", organization_id=int(organization_id))
 
     eid = external_user_id(int(organization_id), uid)
-    ok, err = send_push_to_external_user_ids(
+    ok, err, _note_id = send_push_to_external_user_ids(
         [eid],
         "Laundry Ops",
         "You're at work — tap to clock in.",

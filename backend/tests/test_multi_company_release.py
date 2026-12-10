@@ -107,13 +107,13 @@ def test_washpro_push_does_not_use_the_veewash_app(monkeypatch):
     monkeypatch.setenv("ONESIGNAL_WASHPRO_DISPATCH", "true")
     assert push_credentials(1) == ("washpro-app", "washpro-key")
     assert push_credentials(3) == ("veewash-app", "veewash-key")
-    ok, err = send_push_to_external_user_ids(["lo-1-4"], "Title", "Body", organization_id=1)
-    assert ok is True and err is None
+    ok, err, note_id = send_push_to_external_user_ids(["lo-1-4"], "Title", "Body", organization_id=1)
+    assert ok is True and err is None and note_id == "note"
     assert captured == {"app_id": "washpro-app", "key": "washpro-key"}
-    ok, err = send_push_to_external_user_ids(["lo-3-12"], "Title", "Body", organization_id=3)
+    ok, err, _note_id = send_push_to_external_user_ids(["lo-3-12"], "Title", "Body", organization_id=3)
     assert ok is True
     assert captured["app_id"] == "veewash-app"
-    refused, refuse_err = send_push_to_external_user_ids(["lo-1-4"], "Title", "Body", organization_id=3)
+    refused, refuse_err, _note_id = send_push_to_external_user_ids(["lo-1-4"], "Title", "Body", organization_id=3)
     assert refused is False and refuse_err
     monkeypatch.delenv("ONESIGNAL_REST_API_KEY_WASHPRO", raising=False)
     assert push_credentials(1) == (None, None)

@@ -281,7 +281,7 @@ def dispatch_notification_event(
                 plan = legacy_delivery_plan(blocked, live_state, live_ids)
                 excluded_revoked = len(plan["blocked"])
                 if plan["mode"] == "external":
-                    ok, err = send_push_to_external_user_ids(
+                    ok, err, note_id = send_push_to_external_user_ids(
                         [eid_str],
                         title,
                         body,
@@ -377,7 +377,13 @@ def dispatch_notification_event(
             )
             sent["whatsapp"] += 1
 
-    return {"ok": True, "recipients": len(user_ids), "sent": sent, "errors": errors[:20]}
+    return {
+        "ok": True,
+        "recipients": len(user_ids),
+        "recipient_user_ids": sorted(user_ids),
+        "sent": sent,
+        "errors": errors[:20],
+    }
 
 
 # -----------------------------------------------------------------------------

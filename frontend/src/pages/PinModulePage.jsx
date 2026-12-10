@@ -4,7 +4,8 @@
  */
 import { useCallback, useEffect, useMemo } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { authLogout, clearAuthSession } from "../api";
+import { authLogout, clearAuthSession, suspendPinPushDevice } from "../api";
+import { readDeviceClass, releaseSharedDeviceNotifications } from "../onesignalUser";
 import {
   clearPinHubAppSession,
   clearPinHubSession,
@@ -41,7 +42,12 @@ export default function PinModulePage({ onPinHubDone, children }) {
   }, [clearWashproSession, location.state, navigate]);
 
   const onLock = useCallback(async () => {
-    // Lock returns to the PIN pad. It does not unsubscribe this phone.
+    // A shared phone stops the signed-in employee's alerts. A personal phone keeps them.
+    const token = loadPinHubSession()?.token;
+    if (readDeviceClass() === "shared_operational" && token) {
+      suspendPinPushDevice({ hub_token: token }).catch(() => {});
+      releaseSharedDeviceNotifications();
+    }
     clearPinHubSession();
     clearPinHubAppSession();
     await clearWashproSession();

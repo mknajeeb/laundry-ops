@@ -1856,12 +1856,13 @@ def _org_push_identity(cursor, organization_id: int) -> tuple[str, str]:
     return slug, brand
 
 
-def notify_found_item(cursor, organization_id: int, item: Mapping[str, Any]) -> None:
+def notify_found_item(cursor, organization_id: int, item: Mapping[str, Any]) -> dict:
     """Push to this organization's issue reviewers. Never raises into the report save."""
+    skipped = {"ok": True, "errors": [], "recipient_user_ids": [], "skipped": "not_installed"}
     try:
         if not table_exists(cursor, "notification_event_definitions"):
             logger.warning("lost found push skipped: notification events are not installed")
-            return
+            return skipped
         cursor.execute(
             """
             INSERT IGNORE INTO notification_event_definitions
@@ -1886,7 +1887,7 @@ def notify_found_item(cursor, organization_id: int, item: Mapping[str, Any]) -> 
         )
         event = cursor.fetchone()
         if not event:
-            return
+            return skipped
         from backend.notification_assignments import management_dispatch_recipients
         from backend.notification_catalog import LEGACY_ROUTING
 
@@ -1935,8 +1936,44 @@ def notify_found_item(cursor, organization_id: int, item: Mapping[str, Any]) -> 
             len(reviewers),
             (result or {}).get("sent"),
         )
+        return {
+            "ok": bool((result or {}).get("ok", True)),
+            "errors": list((result or {}).get("errors") or []),
+            "recipient_user_ids": list(reviewers),
+            "sent": (result or {}).get("sent"),
+        }
     except Exception:
         logger.warning("lost found notification skipped", exc_info=True)
+        return {"ok": False, "errors": ["notify_failed"], "recipient_user_ids": []}
+
+
+def enqueue_found_item_notification(cursor, organization_id: int, item: Mapping[str, Any]) -> bool:
+    """Write the event on the report's transaction. False when the outbox table is not installed."""
+    from backend.notification_outbox import enqueue_event, issue_idempotency_key
+
+    item_id = item.get("id")
+    flags = item.get("redry_flags") or {}
+    return enqueue_event(
+        cursor,
+        organization_id=int(organization_id),
+        module_key="issues",
+        event_key=NOTIFY_EVENT_KEY,
+        idempotency_key=issue_idempotency_key(int(organization_id), item_id),
+        title="Issue reported",
+        body="",
+        payload={
+            "id": item_id,
+            "employee_name": item.get("employee_name") or item.get("reporter_name"),
+            "report_category": item.get("report_category"),
+            "location_label": item.get("location_label"),
+            "open_path": "",
+            "redry_flags": {
+                "missing_ticket": bool(flags.get("missing_ticket")),
+                "mesh_bag": bool(flags.get("mesh_bag")),
+                "wrong_pocket": bool(flags.get("wrong_pocket")),
+            },
+        },
+    )
 
 
 def schedule_found_item_notification(organization_id: int, item: Mapping[str, Any]) -> None:
@@ -1954,6 +1991,7 @@ def schedule_found_item_notification(organization_id: int, item: Mapping[str, An
             "mesh_bag": bool(flags.get("mesh_bag")),
             "wrong_pocket": bool(flags.get("wrong_pocket")),
         },
+        "outbox_enqueued": bool(item.get("outbox_enqueued")),
     }
     app = current_app._get_current_object()
 
@@ -1964,7 +2002,12 @@ def schedule_found_item_notification(organization_id: int, item: Mapping[str, An
             conn = get_db()
             try:
                 cur = conn.cursor(dictionary=True)
-                notify_found_item(cur, int(organization_id), snapshot)
+                if snapshot.get("outbox_enqueued"):
+                    from backend.notification_outbox import process_due_events
+
+                    process_due_events(cur)
+                else:
+                    notify_found_item(cur, int(organization_id), snapshot)
                 conn.commit()
             except Exception:
                 logger.warning("lost found notification failed", exc_info=True)
