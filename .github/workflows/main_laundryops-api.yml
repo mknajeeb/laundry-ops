@@ -96,6 +96,11 @@ jobs:
           source antenv/bin/activate
           python -m pytest backend/tests/test_employee_break_report_release_gate.py -q --tb=short
 
+      - name: People save and notification release gate (required)
+        run: |
+          source antenv/bin/activate
+          python -m pytest backend/tests/test_people_and_notification_release_gate.py backend/tests/test_push_devices.py -q --tb=short
+
       - name: Ensure startup.sh is executable
         run: chmod +x startup.sh
 
