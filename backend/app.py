@@ -5497,6 +5497,9 @@ def public_attendance_pin_punch():
             category_id=data.get("category_id"),
             role_id=data.get("role_id"),
             requested_organization_id=data.get("organization_id"),
+            confirm_clock_out=str(data.get("confirm_clock_out") or "").strip().lower()
+            in {"1", "true", "yes"}
+            or data.get("confirm_clock_out") is True,
         )
         return jsonify(body), status
     except DatabasePoolBusy:

@@ -620,6 +620,7 @@ def perform_pin_punch(
     category_id: Optional[int] = None,
     role_id: Optional[int] = None,
     requested_organization_id=None,
+    confirm_clock_out: bool = False,
 ) -> tuple[dict, int]:
     """
     Main entry. Returns (json_body, http_status).
@@ -667,6 +668,23 @@ def perform_pin_punch(
 
     try:
         if active:
+            from backend.company_origins import WASHPRO_ORG_ID
+
+            # Washpro kiosk: identifying a clocked-in employee does not end the
+            # shift. Clock out happens only after an explicit confirmation.
+            # VeeWash keeps the existing single-PIN clock-out.
+            if int(org_id) == int(WASHPRO_ORG_ID) and not confirm_clock_out:
+                return {
+                    "ok": False,
+                    "needs_clock_out_confirmation": True,
+                    "clocked_in": True,
+                    "employee_first_name": _employee_first_name(matched),
+                    "employee_name": _employee_display_name(matched),
+                    "error": (
+                        f"{_employee_first_name(matched)} is clocked in. "
+                        "Confirm clock out to end this shift."
+                    ),
+                }, 200
             sess, err, status = kiosk_clock_out(conn, user_id, org_id)
             action = "CLOCK_OUT"
         else:

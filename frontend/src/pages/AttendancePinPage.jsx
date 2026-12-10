@@ -272,6 +272,7 @@ export default function AttendancePinPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(null);
+  const [clockOutConfirm, setClockOutConfirm] = useState(null);
   const [branding, setBranding] = useState(null);
 
   const prevPinLenRef = useRef(0);
@@ -361,6 +362,7 @@ export default function AttendancePinPage() {
   const resetPinScreen = useCallback(() => {
     clearSuccessTimer();
     setSuccess(null);
+    setClockOutConfirm(null);
     setPin("");
     setError("");
     prevPinLenRef.current = 0;
@@ -377,7 +379,7 @@ export default function AttendancePinPage() {
 
   const pinDigits = String(pin).replace(/\D/g, "");
   const appendDigit = (n) => {
-    if (success || loading) return;
+    if (success || loading || clockOutConfirm) return;
     const ch = String(n).replace(/\D/g, "").slice(0, 1);
     if (!ch) return;
     setPin((p) => `${String(p).replace(/\D/g, "")}${ch}`.slice(0, PIN_LEN));
@@ -407,6 +409,7 @@ export default function AttendancePinPage() {
         const opts = {};
         if (assignment?.category_id != null) opts.category_id = assignment.category_id;
         if (assignment?.role_id != null) opts.role_id = assignment.role_id;
+        if (assignment?.confirm_clock_out) opts.confirm_clock_out = true;
         const res = await attendancePinPunch(slug, clean, opts);
         const status = res?.status ?? 0;
         const data = res?.data;
@@ -421,6 +424,7 @@ export default function AttendancePinPage() {
         }
         const body = data && typeof data === "object" ? data : {};
         if (status >= 200 && status < 300 && body.ok) {
+          setClockOutConfirm(null);
           setSuccess(body);
           setPin("");
           setPendingPin("");
@@ -428,6 +432,15 @@ export default function AttendancePinPage() {
           setSelectionTree([]);
           prevPinLenRef.current = 0;
           scheduleReset();
+          return;
+        }
+        if (body.needs_clock_out_confirmation) {
+          setClockOutConfirm({
+            pin: clean,
+            name: body.employee_first_name || body.employee_name || "",
+          });
+          setPin("");
+          prevPinLenRef.current = 0;
           return;
         }
         if (body.needs_category_role && Array.isArray(body.selection_tree)) {
@@ -473,7 +486,7 @@ export default function AttendancePinPage() {
   );
 
   useEffect(() => {
-    if (!slug || success || loading) return;
+    if (!slug || success || loading || clockOutConfirm) return;
     const len = pinDigits.length;
     if (len < PIN_LEN) {
       prevPinLenRef.current = len;
@@ -483,7 +496,7 @@ export default function AttendancePinPage() {
       prevPinLenRef.current = PIN_LEN;
       void performPunch(pinDigits);
     }
-  }, [slug, pinDigits, performPunch, success, loading]);
+  }, [slug, pinDigits, performPunch, success, loading, clockOutConfirm]);
 
   const goToSlugRoute = (newSlug) => {
     const s = sanitizeSlug(newSlug);
@@ -670,7 +683,41 @@ export default function AttendancePinPage() {
             </Box>
           )}
 
-          {success ? (
+          {clockOutConfirm ? (
+            <Stack spacing={1.5} alignItems="center" sx={{ py: 1, width: "100%" }}>
+              <Typography variant="h6" fontWeight={800} textAlign="center" color="#152238">
+                {t("attendance.clockOutConfirm", { name: clockOutConfirm.name || t("attendance.title") })}
+              </Typography>
+              <Typography variant="body2" color="text.secondary" textAlign="center">
+                {t("attendance.clockOutConfirmHelp")}
+              </Typography>
+              <Button
+                variant="contained"
+                disabled={loading}
+                onClick={() =>
+                  void performPunch(clockOutConfirm.pin, { confirm_clock_out: true })
+                }
+                sx={{ minHeight: 48, px: 3, textTransform: "none", fontWeight: 800 }}
+              >
+                {t("attendance.clockOutNow")}
+              </Button>
+              <Button
+                variant="text"
+                disabled={loading}
+                onClick={() => {
+                  setClockOutConfirm(null);
+                  setPin("");
+                  setError("");
+                  prevPinLenRef.current = 0;
+                }}
+                sx={{ textTransform: "none" }}
+              >
+                {t("attendance.stayClockedIn")}
+              </Button>
+            </Stack>
+          ) : null}
+
+          {!clockOutConfirm && success ? (
             <Stack spacing={1.5} alignItems="center" sx={{ py: 2, width: "100%" }}>
               <CheckCircle sx={{ fontSize: 56, color: "#059669" }} />
               <Typography variant="h6" fontWeight={700} textAlign="center" color="#152238">
@@ -682,7 +729,7 @@ export default function AttendancePinPage() {
                 </Typography>
               ) : null}
             </Stack>
-          ) : (
+          ) : clockOutConfirm ? null : (
             <>
               <Box
                 sx={{

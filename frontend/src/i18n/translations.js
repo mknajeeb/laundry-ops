@@ -340,6 +340,10 @@ export const TRANSLATIONS = {
 
     "attendance.title": "Attendance",
     "attendance.enterPin": "Enter your PIN",
+    "attendance.clockOutConfirm": "{name} is clocked in.",
+    "attendance.clockOutConfirmHelp": "Clock out only if this is you and the shift should end.",
+    "attendance.clockOutNow": "Clock out",
+    "attendance.stayClockedIn": "Stay clocked in",
     "attendance.pinLabel": "PIN entry",
     "attendance.invalidPin": "Invalid PIN. Please try again.",
     "attendance.punchFailed": "Could not record attendance. Try again.",
@@ -2799,6 +2803,10 @@ export const TRANSLATIONS = {
 
     "attendance.title": "Asistencia",
     "attendance.enterPin": "Ingrese su PIN",
+    "attendance.clockOutConfirm": "{name} está fichado.",
+    "attendance.clockOutConfirmHelp": "Fiche la salida solo si es usted y el turno debe terminar.",
+    "attendance.clockOutNow": "Fichar salida",
+    "attendance.stayClockedIn": "Seguir fichado",
     "attendance.pinLabel": "Entrada de PIN",
     "attendance.invalidPin": "PIN no válido. Inténtelo de nuevo.",
     "attendance.punchFailed": "No se pudo registrar la asistencia. Inténtelo de nuevo.",
