@@ -10,7 +10,9 @@ import { AuthProvider } from "./context/AuthContext.jsx";
 import { I18nProvider } from "./i18n/I18nContext.jsx";
 import { dedicatedHostEntry, legacyWashproPinRedirectTarget, onesignalAppIdForOrigin } from "./companyOrigins";
 
-const washproEntry = dedicatedHostEntry(window.location);
+const washproEntry = dedicatedHostEntry(window.location, {
+  signedIn: Boolean(getSavedUser()?.id),
+});
 const washproPinMove = washproEntry || legacyWashproPinRedirectTarget();
 if (washproPinMove) {
   window.location.replace(washproPinMove);

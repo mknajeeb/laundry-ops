@@ -74,9 +74,11 @@ export function onesignalAppIdForOrigin(configuredId, origin = "") {
 }
 
 /** On the Washpro host, open that company's own PIN, login, or attendance page. */
-export function washproHostEntry(location) {
+export function washproHostEntry(location, options = {}) {
   if (!location || !isWashproWebOrigin(location.origin)) return "";
   const path = barePath(location.pathname);
+  // A signed-in admin portal stays on the app home. Anonymous visitors still open the PIN hub.
+  if (path === "/" && options.signedIn) return "";
   if (path === "/" || path === "/pin") return "/pin/washpro";
   if (path === "/login") return "/login/washpro";
   if (path === "/attendance") return "/attendance/washpro";
@@ -109,8 +111,8 @@ export function veewashEmployeeEntry(location) {
   return "";
 }
 
-export function dedicatedHostEntry(location) {
-  return washproHostEntry(location) || veewashEmployeeEntry(location);
+export function dedicatedHostEntry(location, options) {
+  return washproHostEntry(location, options) || veewashEmployeeEntry(location);
 }
 
 /** Old Washpro PIN bookmarks move only after the cutover flag is on, and only from the VeeWash origin. */

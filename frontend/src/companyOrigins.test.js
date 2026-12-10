@@ -96,6 +96,12 @@ describe("company web origins", () => {
       "/attendance/washpro",
     );
     expect(washproHostEntry({ origin, pathname: "/login/platform", search: "" })).toBe("");
+    expect(washproHostEntry({ origin, pathname: "/login/washpro", search: "" })).toBe("");
+    expect(washproHostEntry({ origin, pathname: "/attendance/washpro", search: "" })).toBe("");
+    expect(washproHostEntry({ origin, pathname: "/pin/washpro", search: "" })).toBe("");
+    expect(washproHostEntry({ origin, pathname: "/management", search: "" })).toBe("");
+    expect(washproHostEntry({ origin, pathname: "/employees", search: "" })).toBe("");
+    expect(washproHostEntry({ origin, pathname: "/", search: "" }, { signedIn: true })).toBe("");
     expect(dedicatedEmployeeSlug(origin, "/attendance")).toBe("washpro");
   });
 

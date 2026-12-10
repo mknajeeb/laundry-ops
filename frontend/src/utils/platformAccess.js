@@ -88,6 +88,12 @@ export function tenantDefaultRoute(user) {
   if (isPayrollManagementOnlyUser(user)) return "/payroll";
   if (isRinsePartnerOnlyUser(user)) return "/rinse/performance";
   const roles = normalizedRoles(user);
+  const washproManager =
+    String(user?.organization_slug || "").toLowerCase() === "washpro" &&
+    roles.some((role) =>
+      ["ADMIN", "OPS", "MANAGER", "SUPER_ADMIN", "PLATFORM_ADMIN"].includes(role),
+    );
+  if (washproManager) return "/management";
   if (roles.some((r) => ["ADMIN", "OPS", "MANAGER", "SUPER_ADMIN"].includes(r))) {
     return "/management";
   }

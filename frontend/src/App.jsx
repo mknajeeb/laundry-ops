@@ -445,11 +445,14 @@ function AppShell() {
   const pathname = location.pathname || "/";
   const normalizedPathname = normalizePathname(pathname);
   useEffect(() => {
-    const next = dedicatedHostEntry(window.location);
+    // A full page load of "/" while logged out is sent to the PIN hub before React.
+    // Once the session is gone, stay on the login route instead of the kiosk.
+    if (!user?.id && (pathname === "/" || pathname === "")) return;
+    const next = dedicatedHostEntry(window.location, { signedIn: Boolean(user?.id) });
     if (next && window.location.pathname !== next) {
       window.location.replace(next);
     }
-  }, [pathname]);
+  }, [pathname, user?.id]);
   const isWeeklyScheduleRoute =
     normalizedPathname === "/performance/weekly-schedule" ||
     normalizedPathname.startsWith("/performance/weekly-schedule/");

@@ -8,6 +8,7 @@ import {
   isRinseScheduleOnlyUser,
   tenantDefaultRoute,
   userMayUseKioskLock,
+  userSatisfiesRoleGate,
 } from "../utils/platformAccess";
 
 describe("accountant-only navigation", () => {
@@ -121,6 +122,38 @@ describe("rinse schedule-only navigation", () => {
 
   it("blocks kiosk lock for rinse-only users", () => {
     expect(userMayUseKioskLock(rinseOnly)).toBe(false);
+  });
+});
+
+describe("Washpro admin portal landing", () => {
+  const washproAdmin = {
+    id: 1,
+    organization_slug: "washpro",
+    roles: ["PLATFORM_ADMIN"],
+  };
+  const veewashPlatformAdmin = {
+    id: 3,
+    organization_slug: "veewash",
+    roles: ["PLATFORM_ADMIN"],
+  };
+
+  it("opens Management after a Washpro manager signs in", () => {
+    expect(tenantDefaultRoute(washproAdmin)).toBe("/management");
+    expect(tenantDefaultRoute({ ...washproAdmin, roles: ["OPS"] })).toBe("/management");
+    expect(tenantDefaultRoute(null)).toBe("/");
+  });
+
+  it("leaves a VeeWash platform admin on the existing home route", () => {
+    expect(tenantDefaultRoute(veewashPlatformAdmin)).toBe("/");
+    expect(tenantDefaultRoute({ id: 4, organization_slug: "veewash", roles: ["ADMIN"] })).toBe(
+      "/management",
+    );
+  });
+
+  it("lets a Washpro platform admin open Employees to assign attendance PINs", () => {
+    expect(userSatisfiesRoleGate(washproAdmin, ["ADMIN"])).toBe(true);
+    const people = TENANT_NAV_ITEMS.find((item) => item.to === "/employees");
+    expect(tenantNavItemVisible(washproAdmin, people)).toBe(true);
   });
 });
 
