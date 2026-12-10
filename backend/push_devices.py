@@ -756,12 +756,16 @@ def blocked_subscription_ids_from(rows, events, organization_id: int, user_id: i
     user = int(user_id)
     found: list[str] = []
     seen: set[str] = set()
+    active_now: set[str] = set()
     for row in rows or []:
         if int(row.get("organization_id") or 0) != org or int(row.get("user_id") or 0) != user:
             continue
+        sid = str(row.get("subscription_id") or "").strip()
+        if row.get("status") == "active" and sid:
+            active_now.add(sid)
+            continue
         if row.get("status") != "revoked":
             continue
-        sid = str(row.get("subscription_id") or "").strip()
         if sid and sid not in seen:
             seen.add(sid)
             found.append(sid)
@@ -771,9 +775,10 @@ def blocked_subscription_ids_from(rows, events, organization_id: int, user_id: i
         if int(event.get("organization_id") or 0) != org or int(event.get("user_id") or 0) != user:
             continue
         sid = str(event.get("subscription_id") or "").strip()
-        if sid and sid not in seen:
-            seen.add(sid)
-            found.append(sid)
+        if not sid or sid in seen or sid in active_now:
+            continue
+        seen.add(sid)
+        found.append(sid)
     return found
 
 
@@ -817,9 +822,9 @@ def blocked_subscription_ids(cursor, organization_id: int, user_id: int) -> list
         return []
     cursor.execute(
         """
-        SELECT subscription_id
+        SELECT subscription_id, status
         FROM push_device_registrations
-        WHERE organization_id=%s AND user_id=%s AND status='revoked'
+        WHERE organization_id=%s AND user_id=%s AND status IN ('revoked', 'active')
         """,
         (int(organization_id), int(user_id)),
     )
@@ -827,7 +832,7 @@ def blocked_subscription_ids(cursor, organization_id: int, user_id: int) -> list
         {
             "organization_id": int(organization_id),
             "user_id": int(user_id),
-            "status": "revoked",
+            "status": row.get("status"),
             "subscription_id": row.get("subscription_id"),
         }
         for row in (cursor.fetchall() or [])

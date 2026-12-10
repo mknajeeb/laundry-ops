@@ -674,6 +674,21 @@ def test_reassigned_device_stays_off_the_previous_employee_when_routing_is_off()
     assert store.active_subscription_ids(3, 28) == [IOS]
 
 
+def test_logging_back_in_clears_the_reassigned_block_for_that_phone():
+    from backend.push_devices import blocked_subscription_ids_from
+
+    store = MemoryDeviceStore()
+    _register(store, user_id=23, subscription_id=IOS, platform="ios")
+    _register(store, user_id=60, subscription_id=IOS, platform="ios")
+    _register(store, user_id=23, subscription_id=IOS, platform="ios")
+    assert store.rows[IOS]["user_id"] == 23
+    assert store.rows[IOS]["status"] == "active"
+    blocked = blocked_subscription_ids_from(store.list_for_user(3, 23), store.events, 3, 23)
+    assert blocked == []
+    still_away = blocked_subscription_ids_from(store.list_for_user(3, 60), store.events, 3, 60)
+    assert still_away == [IOS]
+
+
 def test_self_unlink_can_reconnect_and_opted_out_does_not_clear_it():
     from backend.push_devices import revoke_device
 
