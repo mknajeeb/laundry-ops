@@ -142,6 +142,12 @@ describe("phone registration status", () => {
 });
 
 describe("PIN Lock keeps the notification association", () => {
+  it("registers a Washpro phone on the same path as VeeWash", () => {
+    const hub = src("pages/EmployeePinHubPage.jsx");
+    const start = hub.indexOf("const refreshPhonePush");
+    expect(hub.slice(start, start + 400)).not.toContain('if (slug === "washpro")');
+  });
+
   it("hub lock clears the PIN session and does not log out of OneSignal", () => {
     const hub = block(src("pages/EmployeePinHubPage.jsx"), "const lockSession = () => {");
     expect(hub).toContain("clearPinHubSession()");

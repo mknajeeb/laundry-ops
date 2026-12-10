@@ -314,11 +314,6 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
   }, [slug]);
 
   const refreshPhonePush = useCallback((body, source = "pin_login") => {
-    if (slug === "washpro") {
-      setPhonePush(null);
-      setPhonePushChecking(false);
-      return;
-    }
     const pushRequest = phonePushRequest.current + 1;
     phonePushRequest.current = pushRequest;
     const employeeName = body?.employee_name || body?.employee_first_name || "";
