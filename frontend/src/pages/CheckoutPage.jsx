@@ -35,6 +35,7 @@ import { initialRushTab, orderVisibleForLanes, visibleRushTabs } from "../opsMob
 import TaOperationalBanner from "../components/TaOperationalBanner";
 import { useTaOperationalGate } from "../hooks/useTaOperationalGate";
 import StandardScreenHeader from "../components/layout/StandardScreenHeader";
+import MobilePinHeader from "../opsMobile/MobilePinHeader";
 import OpsAlphaJumpRail from "../components/layout/OpsAlphaJumpRail";
 import OpsSearchBar from "../components/layout/OpsSearchBar";
 import RushTabCountBar from "../components/layout/RushTabCountBar";
@@ -66,7 +67,7 @@ function normalizeCode(value) {
   return String(value || "").trim().toUpperCase();
 }
 
-function CheckoutPage({ onPinHome } = {}) {
+function CheckoutPage({ onPinHome, onPinLock } = {}) {
   const { t } = useI18n();
   const { opsUi } = useAuth();
   const masterScan = opsUi?.scan_lookup_enabled !== false;
@@ -490,11 +491,20 @@ function CheckoutPage({ onPinHome } = {}) {
     >
       {!sentDrawerOpen && (
         <>
+          {onPinHome ? (
+            <MobilePinHeader
+              onBack={onPinHome}
+              onLock={onPinLock}
+              backLabel={t("nav.home")}
+              title={t("mobileOps.tile.checkout")}
+            />
+          ) : null}
           <TaOperationalBanner message={bannerMessage} />
           <StandardScreenHeader
+            showNav={!onPinHome}
             onBack={onPinHome}
             onHome={onPinHome}
-            title={isMobile ? undefined : t("nav.checkout")}
+            title={isMobile || onPinHome ? undefined : t("nav.checkout")}
             titleRight={
               isMobile ? undefined : (
                 <Typography sx={{ fontSize: 12, fontWeight: 600, color: "text.secondary", whiteSpace: "nowrap" }}>
@@ -768,9 +778,18 @@ function CheckoutPage({ onPinHome } = {}) {
             pt: 1,
           }}
         >
+          {onPinHome ? (
+            <MobilePinHeader
+              onBack={() => setSentDrawerOpen(false)}
+              onLock={onPinLock}
+              backLabel={t("common.back")}
+              title={t("ops.sentTitle")}
+            />
+          ) : null}
           <StandardScreenHeader
-            title={t("ops.sentTitle")}
+            title={onPinHome ? undefined : t("ops.sentTitle")}
             dense
+            showNav={!onPinHome}
             onBack={() => setSentDrawerOpen(false)}
             onHome={onPinHome}
             homePath={onPinHome ? undefined : "/checkout"}

@@ -2,8 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Alert, Button, Stack, Typography } from "@mui/material";
 import { getPinTraining, savePinTrainingProgress } from "../api";
-import { OpsMobileShell, OpsTopBar } from "../opsMobile";
-import { loadPinHubSession, pinHubMenuPath } from "../utils/pinHubSession";
+import { OpsMobileShell, MobilePinHeader } from "../opsMobile";
+import { clearPinHubSession, loadPinHubSession, pinHubMenuPath } from "../utils/pinHubSession";
 
 function slugOf(raw) {
   try {
@@ -43,7 +43,15 @@ export default function PinTrainingPage() {
 
   return (
     <OpsMobileShell>
-      <OpsTopBar title="My Training" onBack={() => navigate(pinHubMenuPath(slug))} />
+      <MobilePinHeader
+        title="My Training"
+        backLabel="Home"
+        onBack={() => navigate(pinHubMenuPath(slug))}
+        onLock={() => {
+          clearPinHubSession();
+          navigate(pinHubMenuPath(slug));
+        }}
+      />
       <Stack spacing={1.25} sx={{ p: 2 }}>
         {!hub?.token ? <Alert severity="warning">Enter your PIN again to open training.</Alert> : null}
         {error ? <Alert severity="error">{error}</Alert> : null}

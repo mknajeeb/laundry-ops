@@ -5,6 +5,7 @@ export { default as OpsLauncherTile } from "./OpsLauncherTile";
 export { default as OpsLauncherGrid, OpsLauncherSections } from "./OpsLauncherGrid";
 export { default as OpsLauncherEmpty } from "./OpsLauncherEmpty";
 export { default as OpsTopBar } from "./OpsTopBar";
+export { default as MobilePinHeader } from "./MobilePinHeader";
 export { default as OpsBackToPin } from "./OpsBackToPin";
 export { default as OpsLockButton } from "./OpsLockButton";
 export { default as OpsChoiceCard } from "./OpsChoiceCard";

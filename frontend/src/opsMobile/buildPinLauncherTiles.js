@@ -300,11 +300,8 @@ export function shapeWashproPinHomeTiles(tiles, { organizationSlug, attendance, 
   const att = attendance && typeof attendance === "object" ? attendance : {};
   const list = Array.isArray(tiles) ? tiles : [];
   const tr = typeof t === "function" ? t : null;
-  const checkout = list.find((tile) => tile.id === "checkout" && !tile.disabled);
-  const rush = list.find((tile) => tile.id === "rush_checkout" && !tile.disabled);
-  const next = [];
-  const reports = list.filter((tile) => tile.id === "lost_found_report");
   if (att.clocked_in === true && att.on_break === true) {
+    const next = [];
     const resume = list.find((tile) => tile.id === "resume_work");
     if (resume) {
       next.push({
@@ -312,27 +309,42 @@ export function shapeWashproPinHomeTiles(tiles, { organizationSlug, attendance, 
         label: tr ? tr("mobileOps.tile.endBreak") : "End Break / Resume Work",
       });
     }
-    next.push(...reports);
+    next.push(...list.filter((tile) => tile.id === "lost_found_report"));
     return next;
   }
-  const brk = list.find((tile) => tile.id === "take_break");
-  if (brk) {
-    if (att.clocked_in === true) next.push(brk);
-    else {
+  const checkout = list.find((tile) => tile.id === "checkout" && !tile.disabled);
+  const rush = list.find((tile) => tile.id === "rush_checkout" && !tile.disabled);
+  const next = [];
+  let sawCheckout = false;
+  for (const tile of list) {
+    if (tile.id === "clock" || tile.id === "rush_checkout") continue;
+    if (tile.id === "checkout") {
+      sawCheckout = true;
+      if (checkout || rush) {
+        const source = checkout || rush;
+        next.push({
+          ...source,
+          id: "checkout",
+          label: tr ? tr("mobileOps.tile.checkout") : "Checkout",
+        });
+      }
+      continue;
+    }
+    if (tile.id === "take_break" && att.clocked_in !== true) {
       next.push({
-        ...brk,
+        ...tile,
         disabled: true,
         disabledHelper: tr
           ? tr("mobileOps.kioskClockFirst")
           : "Clock in at the attendance kiosk first.",
       });
+      continue;
     }
+    next.push(tile);
   }
-  next.push(...reports);
-  if (checkout || rush) {
-    const source = checkout || rush;
+  if (!sawCheckout && rush) {
     next.push({
-      ...source,
+      ...rush,
       id: "checkout",
       label: tr ? tr("mobileOps.tile.checkout") : "Checkout",
     });

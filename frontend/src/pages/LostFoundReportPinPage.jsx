@@ -5,7 +5,8 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { getPublicOrgBranding, pinLostFoundLocations, pinLostFoundReport } from "../api";
 import LostFoundReportForm from "../components/lostFound/LostFoundReportForm";
 import { useI18n } from "../i18n/I18nContext";
-import { OpsMobileShell, OpsTopBar } from "../opsMobile";
+import { OpsMobileShell } from "../opsMobile";
+import MobilePinHeader from "../opsMobile/MobilePinHeader";
 import { clearPinHubSession, loadPinHubSession, pinHubMenuPath } from "../utils/pinHubSession";
 import { VEEWASH_BRAND, VEEWASH_LOGO_URL } from "../theme/veewashBrand";
 import { resolveOrgLogoUrl } from "../utils/resolveOrgLogoUrl";
@@ -117,11 +118,11 @@ export default function LostFoundReportPinPage() {
   }
 
   const page = (
-    <OpsMobileShell showLocaleToggle contentSx={{ gap: 0.75 }} maxWidth={880}>
-      <OpsTopBar
+    <OpsMobileShell contentSx={{ gap: 0.75 }} maxWidth={880}>
+      <MobilePinHeader
         title={t("lostFound.report")}
         logoSrc={logoSrc}
-        backLabel={t("lostFound.back")}
+        backLabel={t("nav.home")}
         onBack={() => navigate(pinHubMenuPath(slug))}
         onLock={lock}
       />

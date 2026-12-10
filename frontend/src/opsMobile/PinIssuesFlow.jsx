@@ -34,7 +34,7 @@ import { reportFailureMessage, savedReport } from "../utils/lostFoundSubmit";
 import { formatFriendlyEtWall } from "../utils/rinseTimeFormat";
 import OpsLocaleToggle from "./OpsLocaleToggle";
 import OpsMobileShell from "./OpsMobileShell";
-import OpsTopBar from "./OpsTopBar";
+import MobilePinHeader from "./MobilePinHeader";
 import { OPS_MOBILE } from "./tokens";
 import {
   canGoNext,
@@ -599,7 +599,7 @@ export default function PinIssuesFlow({ onBack, onLock, preview = null }) {
 
   return (
     <OpsMobileShell maxWidth={560} showLocaleToggle={false}>
-      <OpsTopBar
+      <MobilePinHeader
         title={view === "create" ? t("issues.new") : view === "detail" ? t("issues.detail") : t("issues.title")}
         backLabel={view === "list" ? undefined : t("issues.title")}
         onBack={

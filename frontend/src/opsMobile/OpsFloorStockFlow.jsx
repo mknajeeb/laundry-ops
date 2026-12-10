@@ -22,7 +22,7 @@ import {
 } from "../api";
 import OpsMobileShell from "./OpsMobileShell";
 import OpsStickyActionBar from "./OpsStickyActionBar";
-import OpsTopBar from "./OpsTopBar";
+import MobilePinHeader from "./MobilePinHeader";
 import { OPS_MOBILE } from "./tokens";
 import OpsFloorStockCard from "./OpsFloorStockCard";
 import {
@@ -282,7 +282,7 @@ export default function OpsFloorStockFlow({
             boxShadow: `0 8px 28px -16px ${alpha(OPS_MOBILE.navy, 0.35)}`,
           }}
         >
-          <OpsTopBar title={t("inventory.stock")} onBack={onBack} backLabel="PIN" onLock={onLock} sticky />
+          <MobilePinHeader title={t("inventory.stock")} onBack={onBack} backLabel="Home" onLock={onLock} />
           <Stack direction="row" spacing={1} alignItems="center" sx={{ py: 2 }}>
             <CheckCircleOutlineIcon sx={{ color: OPS_MOBILE.success, fontSize: 28 }} />
             <Box>
@@ -340,7 +340,7 @@ export default function OpsFloorStockFlow({
           gap: 1.25,
         }}
       >
-        <OpsTopBar title={t("inventory.stock")} onBack={onBack} backLabel="PIN" onLock={onLock} sticky />
+        <MobilePinHeader title={t("inventory.stock")} onBack={onBack} backLabel="Home" onLock={onLock} />
 
         <Stack direction="row" alignItems="center" spacing={1}>
           {mode === "count" ? (

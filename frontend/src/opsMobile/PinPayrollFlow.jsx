@@ -16,7 +16,7 @@ import { useI18n } from "../i18n/I18nContext";
 import { businessTodayYmd } from "../utils/businessTime";
 import { formatFriendlyEtWall } from "../utils/rinseTimeFormat";
 import OpsMobileShell from "./OpsMobileShell";
-import OpsTopBar from "./OpsTopBar";
+import MobilePinHeader from "./MobilePinHeader";
 import { OPS_MOBILE } from "./tokens";
 import {
   approvedPublicBatches,
@@ -235,7 +235,7 @@ export default function PinPayrollFlow({ onBack, onLock, preview = null }) {
 
   return (
     <OpsMobileShell>
-      <OpsTopBar
+      <MobilePinHeader
         title={selected ? t("pinMgmt.batchDetail") : t("pinMgmt.payroll")}
         backLabel={selected ? t("pinMgmt.payroll") : "PIN"}
         onBack={selected ? leaveDetail : onBack}

@@ -6,7 +6,7 @@ import OpsLocaleToggle from "./OpsLocaleToggle";
 import OpsLockButton from "./OpsLockButton";
 import OpsMobileShell from "./OpsMobileShell";
 import OpsRoleFirstSelector from "./OpsRoleFirstSelector";
-import OpsTopBar from "./OpsTopBar";
+import MobilePinHeader from "./MobilePinHeader";
 import { successAssignmentLabelFromBody } from "./mobileOpsCopy";
 import { OPS_MOBILE } from "./tokens";
 
@@ -52,7 +52,7 @@ export default function OpsSwitchRoleFlow({
       }}
       contentSx={{ gap: { xs: 1.5, sm: 2 } }}
     >
-      <OpsTopBar
+      <MobilePinHeader
         title={title || t("mobileOps.changeRole")}
         identity=""
         onBack={success ? null : onBack}

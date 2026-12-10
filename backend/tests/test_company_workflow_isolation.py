@@ -277,7 +277,7 @@ def test_live_companies_keep_their_orders_and_scrapes():
         assert washpro["scoreboard"] == 0
         assert washpro["production"] == 0
         assert washpro["finance"] == 0
-        assert washpro["issues"] == 0
+        assert washpro["issues"] == 1
         cur.execute(
             """
             SELECT module_key, enabled FROM tenant_entitlements

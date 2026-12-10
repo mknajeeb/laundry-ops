@@ -28,10 +28,9 @@ import {
   teamRoleColors,
   teamRoleEdgeSx,
 } from "./roleColors";
-import OpsLocaleToggle from "./OpsLocaleToggle";
 import OpsLockButton from "./OpsLockButton";
 import OpsMobileShell from "./OpsMobileShell";
-import OpsTopBar from "./OpsTopBar";
+import MobilePinHeader from "./MobilePinHeader";
 import { OPS_MOBILE } from "./tokens";
 
 const GOLD = "#c4a052";
@@ -1021,14 +1020,11 @@ export default function TeamStatusFlow({ onBack, onLock }) {
       maxWidth={tab === "today" && dense ? 960 : 720}
       sx={{ px: { xs: 1.25, sm: 2, md: 2.5 }, py: { xs: 1.15, sm: 1.75 } }}
     >
-      <OpsTopBar
+      <MobilePinHeader
         title={t("mobileOps.team.title")}
         onBack={onBack}
-        backLabel={t("mobileOps.backPin")}
+        backLabel={t("nav.home")}
         onLock={onLock}
-        lockLabel={t("mobileOps.lock")}
-        right={<OpsLocaleToggle />}
-        sticky
       />
 
       <TabBar

@@ -209,7 +209,15 @@ describe("shapeWashproPinHomeTiles", () => {
       organizationSlug: "washpro",
       attendance: { clocked_in: true, on_break: false },
     });
-    expect(shaped.map((tile) => tile.id)).toEqual(["take_break", "checkout"]);
+    expect(shaped.map((tile) => tile.id)).toEqual([
+      "switch_role",
+      "take_break",
+      "machines",
+      "inventory",
+      "checkout",
+    ]);
+    expect(shaped.map((tile) => tile.id)).not.toContain("clock");
+    expect(shaped.map((tile) => tile.id)).not.toContain("rush_checkout");
   });
 
   it("opens the only authorized checkout lane directly", () => {

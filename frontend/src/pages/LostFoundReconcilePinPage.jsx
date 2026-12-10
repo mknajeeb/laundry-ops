@@ -19,7 +19,7 @@ import {
 import LostFoundPhoto from "../components/lostFound/LostFoundPhoto";
 import LostFoundReportForm from "../components/lostFound/LostFoundReportForm";
 import { useI18n } from "../i18n/I18nContext";
-import { OpsMobileShell, OpsTopBar } from "../opsMobile";
+import { OpsMobileShell, MobilePinHeader } from "../opsMobile";
 import { clearPinHubSession, loadPinHubSession, pinHubMenuPath } from "../utils/pinHubSession";
 import { displayFoundEvent, displayFoundLocation } from "../utils/lostFoundLocation";
 
@@ -217,7 +217,7 @@ export default function LostFoundReconcilePinPage() {
 
   return (
     <OpsMobileShell>
-      <OpsTopBar
+      <MobilePinHeader
         title={t("lostFound.reconcileTitle")}
         onBack={() => navigate(pinHubMenuPath(slug))}
         onLock={lock}

@@ -4,7 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { getFacilityMachine, getFacilityMachines, patchFacilityMachine } from "../api";
 import { useI18n } from "../i18n/I18nContext";
 import OpsMobileShell from "./OpsMobileShell";
-import OpsTopBar from "./OpsTopBar";
+import MobilePinHeader from "./MobilePinHeader";
 import { OPS_MOBILE } from "./tokens";
 
 const STATUSES = ["operational", "needs_attention", "out_of_service", "under_repair", "retired"];
@@ -101,7 +101,7 @@ export default function PinMachinesFlow({ onBack, onLock, orgSlug = "", preview 
 
   return (
     <OpsMobileShell>
-      <OpsTopBar
+      <MobilePinHeader
         title={machine && selected ? "Machine" : t("pinMgmt.machines")}
         backLabel={selected ? t("pinMgmt.machines") : "PIN"}
         onBack={selected ? () => setSelected(null) : onBack}

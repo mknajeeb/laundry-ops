@@ -33,7 +33,7 @@ import {
   OpsMobileShell,
   OpsStickyActionBar,
   OpsTaskCard,
-  OpsTopBar,
+  MobilePinHeader,
   OPS_MOBILE,
 } from "../opsMobile";
 import { createTaskSubmitController } from "../opsMobile/createTaskSubmitController";
@@ -416,7 +416,7 @@ export default function MaintenanceTaskListPinPage() {
             gap: 1.5,
           }}
         >
-          <OpsTopBar title={t("mobileOps.tile.checklist")} onBack={onBack} backLabel="PIN" onLock={onLock} sticky />
+          <MobilePinHeader title={t("mobileOps.tile.checklist")} onBack={onBack} backLabel="Home" onLock={onLock} sticky />
           <Stack spacing={0.5} alignItems="center" sx={{ py: 1.5, textAlign: "center" }}>
             <Typography sx={{ fontWeight: 900, fontSize: "1.15rem", color: OPS_MOBILE.navy }}>
               {t("maintenance.checklistSubmitted")}
@@ -483,10 +483,10 @@ export default function MaintenanceTaskListPinPage() {
             gap: 1.5,
           }}
         >
-          <OpsTopBar
+          <MobilePinHeader
             title={t("mobileOps.tile.checklist")}
             onBack={onBack}
-            backLabel="PIN"
+            backLabel="Home"
             onLock={onLock}
             sticky
           />

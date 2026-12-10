@@ -686,7 +686,7 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
         if (tile?.disabled || hub?.features?.cleaning_tasks?.disabled) {
           return;
         }
-        if (hub?.attendance?.clocked_in !== true) {
+        if (hub?.management_access !== true && hub?.attendance?.clocked_in !== true) {
           setError(t("mobileOps.clockInFirst"));
           return;
         }

@@ -18,11 +18,10 @@ def test_missing_sensitive_pin_features_stay_off_and_washpro_keeps_checkout():
     veewash = default_pin_feature_map(3)
     assert washpro["checkout"] is True
     assert washpro["rush_checkout"] is True
-    assert washpro["issues"] is False
-    assert washpro["revenue_cost"] is False
-    assert washpro["payroll"] is False
-    assert veewash["checkout"] is False
-    assert veewash["issues"] is False
+    assert washpro["issues"] is True
+    assert washpro["payroll"] is True
+    assert veewash["checkout"] is True
+    assert veewash["issues"] is True
     assert veewash["checklist"] is True
     assert veewash["cleaning_tasks"] is True
 
@@ -35,7 +34,7 @@ def test_stored_pin_menu_keeps_omitted_features_and_honors_explicit_off():
     assert stored["checklist"] is True
     explicit = pin_feature_map(3, {"features": {"issues": False}})
     assert explicit["issues"] is False
-    assert pin_feature_map(1, None)["issues"] is False
+    assert pin_feature_map(1, None)["issues"] is True
     assert pin_feature_map(1, None)["checkout"] is True
 
 
@@ -664,9 +663,9 @@ def test_admin_pin_keeps_management_modules_and_blocks_clock():
     assert body["features"]["scan_chronology"]["allowed"] is True
     assert body["features"]["payroll"]["allowed"] is True
     assert body["features"]["ops_dashboard"]["allowed"] is True
-    assert body["features"]["inventory"]["allowed"] is False
-    assert body["features"]["inventory"]["hidden"] is True
-    assert body["features"]["team_status"]["allowed"] is False
+    assert body["features"]["inventory"]["allowed"] is True
+    assert body["features"]["team_status"]["allowed"] is True
+    assert body["management_access"] is True
 
 
 def test_perform_pin_hub_open_menu_disabled():

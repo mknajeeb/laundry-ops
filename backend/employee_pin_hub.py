@@ -457,13 +457,13 @@ WASHPRO_PRESERVED_PIN_FEATURES = frozenset({"checkout", "rush_checkout"})
 
 
 def default_pin_feature_map(org_id: int | None = None) -> dict[str, bool]:
-    from backend.company_origins import WASHPRO_ORG_ID
+    """A company with no saved PIN menu starts from on.
 
-    preserved = WASHPRO_PRESERVED_PIN_FEATURES if int(org_id or 0) == int(WASHPRO_ORG_ID) else frozenset()
-    return {
-        d["id"]: (d["id"] in preserved) if d["id"] in SENSITIVE_PIN_FEATURES else True
-        for d in PIN_HUB_FEATURE_DEFS
-    }
+    Employee grants and company entitlements still decide who can open a module.
+    A saved menu can turn a feature off. ``org_id`` is accepted for callers.
+    """
+    del org_id
+    return {d["id"]: True for d in PIN_HUB_FEATURE_DEFS}
 
 
 def pin_feature_map(org_id: int | None, stored_pin_menu: dict | None) -> dict[str, bool]:
@@ -556,7 +556,13 @@ def _user_may_use_feature(
     if feature_id in ("ops_dashboard", "scan_chronology", "payroll"):
         from backend.management_pin_access import holds_pin_management_role
 
-        return holds_pin_management_role(held_roles)
+        if not holds_pin_management_role(held_roles):
+            return False
+        if isinstance(tenant_modules, dict):
+            module_key = "payroll" if feature_id == "payroll" else "scoreboard"
+            if tenant_modules.get(module_key) is False:
+                return False
+        return True
     if feature_id == "switch_role":
         return bool(is_category_role_tracking_enabled(conn, org_id))
 
@@ -636,7 +642,7 @@ def resolve_hub_features(
                 pass
 
     tenant_modules = _tenant_modules_enabled(
-        conn, org_id, ("inventory", "finance", "checkout", "issues")
+        conn, org_id, ("inventory", "finance", "checkout", "issues", "scoreboard", "payroll")
     )
     # Task Review is the supervisor grant already stored on the employee.
     supervisor_grant = bool(isinstance(emp_access, dict) and emp_access.get("cleaning_task_review"))
@@ -675,13 +681,22 @@ def resolve_hub_features(
         issues_closed = fid == "issues" and tenant_modules.get("issues") is False
         if issues_closed:
             user_ok = False
+        entitlement_for = {
+            "issues": "issues",
+            "ops_dashboard": "scoreboard",
+            "scan_chronology": "scoreboard",
+            "payroll": "payroll",
+        }
+        company_module_off = (
+            fid in entitlement_for and tenant_modules.get(entitlement_for[fid]) is False
+        )
         if (
             not explicit_issues
             and not user_ok
             and supervisor_grant
             and org_on
             and emp_on
-            and not issues_closed
+            and not company_module_off
             and fid in ("issues", "ops_dashboard", "scan_chronology", "payroll")
         ):
             user_ok = True
@@ -781,20 +796,17 @@ def perform_pin_hub_open(
         attendance,
         allow_take_break=bool(emp_access.get("take_break")),
     )
-    # Admin PIN opens management modules only. Clock punch stays closed.
+    # Administrators keep the modules they were granted. Clock punch stays on the kiosk.
     if _role_set(matched) & ADMIN_ROLE_CODES:
-        from backend.management_pin_access import PIN_MANAGEMENT_MODULES
-
         attendance = dict(attendance or {})
         attendance["allow_clock_from_hub"] = False
-        for fid, feat in list(features.items()):
-            if fid in PIN_MANAGEMENT_MODULES or fid in ("machines", "cleaning_task_review") or not isinstance(feat, dict) or not feat.get("allowed"):
-                continue
-            blocked = dict(feat)
-            blocked["allowed"] = False
-            blocked["hidden"] = True
-            blocked["blocked_reason"] = "admin_pin_issues"
-            features[fid] = blocked
+        clock = features.get("clock")
+        if isinstance(clock, dict):
+            clock = dict(clock)
+            clock["allowed"] = False
+            clock["hidden"] = True
+            clock["blocked_reason"] = "admin_pin_issues"
+            features["clock"] = clock
 
     # Weekday checklist assignment: tile stays visible when org-enabled; disable if not assigned.
     checklist = features.get("checklist")
@@ -893,6 +905,8 @@ def perform_pin_hub_open(
     else:
         issues_access = "inherited"
 
+    from backend.management_pin_access import holds_pin_management_role
+
     first = _employee_first_name(matched)
     display = (
         (matched.get("display_name") or "").strip()
@@ -915,6 +929,7 @@ def perform_pin_hub_open(
         "attendance": attendance,
         "selection_tree": selection_tree,
         "is_system": _hub_user_is_system(conn, employee_id),
+        "management_access": holds_pin_management_role(_role_set(matched)),
         "issue_reports_enabled": issue_reports_enabled,
         "issues_access": issues_access,
     }, 200

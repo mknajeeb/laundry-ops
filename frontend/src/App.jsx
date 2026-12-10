@@ -142,6 +142,7 @@ import { clearOneSignalUser } from "./onesignalUser";
 import { lockSessionToKiosk } from "./utils/kioskLockNavigation";
 import {
   clearPinHubAppSession,
+  clearPinHubSession,
   isPinHubAppSessionActive,
   loadPinHubAppSession,
   loadPinHubSession,
@@ -815,6 +816,13 @@ function AppShell() {
     clearPinHubAppSession();
     navigate(pinHubMenuPath(slug));
   };
+  const lockPinCheckout = () => {
+    const slug =
+      loadPinHubSession()?.organization_slug || loadPinHubAppSession()?.organization_slug || "";
+    clearPinHubSession();
+    clearPinHubAppSession();
+    navigate(pinHubMenuPath(slug));
+  };
   if (pinFloorCheckout(pinAppSession) && !isCheckoutRoute(pathname)) {
     return <ReturnToPinLauncher />;
   }
@@ -852,7 +860,7 @@ function AppShell() {
             path="/checkout"
             element={
               <Box sx={{ height: "100%", minHeight: 0, overflow: "auto" }}>
-                <CheckoutPage onPinHome={leavePinCheckout} />
+                <CheckoutPage onPinHome={leavePinCheckout} onPinLock={lockPinCheckout} />
               </Box>
             }
           />

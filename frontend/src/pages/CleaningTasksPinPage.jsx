@@ -26,7 +26,8 @@ import {
   attendancePinResolveUnassignedVerification,
   attendancePinSwitchRole,
 } from "../api";
-import { OpsLocaleToggle, OpsMobileShell, OpsStatusChip, OpsTopBar, OPS_MOBILE } from "../opsMobile";
+import { OpsMobileShell, OpsStatusChip, OPS_MOBILE } from "../opsMobile";
+import MobilePinHeader from "../opsMobile/MobilePinHeader";
 import { useI18n } from "../i18n/I18nContext";
 import { categoryLabel, localizedConfigured, localizedInstruction, taskStatusLabel } from "../components/tasks/taskEmployeeI18n";
 import ActivityRemarks from "../components/tasks/ActivityRemarks";
@@ -730,13 +731,12 @@ export default function CleaningTasksPinPage() {
 
   return (
     <OpsMobileShell maxWidth={880}>
-      <OpsTopBar
+      <MobilePinHeader
         title={t("tasks.pin.title")}
         onBack={goHub}
         onLock={lock}
-        lockLabel={t("mobileOps.lock")}
+        backLabel={t("nav.home")}
         identity={hub.employee_first_name || hub.employee_name || ""}
-        right={<OpsLocaleToggle />}
       />
       <Button
         fullWidth

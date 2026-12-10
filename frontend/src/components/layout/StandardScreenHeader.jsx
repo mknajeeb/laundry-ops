@@ -21,6 +21,7 @@ export default function StandardScreenHeader({
   homePath = "/",
   dense = false,
   onLogout,
+  showNav = true,
 }) {
   const navigate = useNavigate();
   const { t } = useI18n();
@@ -40,33 +41,37 @@ export default function StandardScreenHeader({
     >
       <Stack direction="row" alignItems="center" spacing={0.75} sx={{ minHeight: 50 }}>
         <Stack direction="row" spacing={0.35} alignItems="center" sx={{ flexShrink: 0 }}>
-          <IconButton
-            onClick={handleBack}
-            aria-label="Back"
-            size="large"
-            sx={{
-              bgcolor: "rgba(226, 232, 240, 0.95)",
-              "&:hover": { bgcolor: "rgba(203, 213, 225, 0.95)" },
-              width: 48,
-              height: 48,
-            }}
-          >
-            <ArrowBack />
-          </IconButton>
-          <IconButton
-            onClick={handleHome}
-            aria-label="Main menu"
-            size="large"
-            sx={{
-              bgcolor: "rgba(219, 234, 254, 0.95)",
-              color: "primary.main",
-              "&:hover": { bgcolor: "rgba(191, 219, 254, 0.98)" },
-              width: 48,
-              height: 48,
-            }}
-          >
-            <HomeRounded />
-          </IconButton>
+          {showNav ? (
+            <IconButton
+              onClick={handleBack}
+              aria-label="Back"
+              size="large"
+              sx={{
+                bgcolor: "rgba(226, 232, 240, 0.95)",
+                "&:hover": { bgcolor: "rgba(203, 213, 225, 0.95)" },
+                width: 48,
+                height: 48,
+              }}
+            >
+              <ArrowBack />
+            </IconButton>
+          ) : null}
+          {showNav ? (
+            <IconButton
+              onClick={handleHome}
+              aria-label="Main menu"
+              size="large"
+              sx={{
+                bgcolor: "rgba(219, 234, 254, 0.95)",
+                color: "primary.main",
+                "&:hover": { bgcolor: "rgba(191, 219, 254, 0.98)" },
+                width: 48,
+                height: 48,
+              }}
+            >
+              <HomeRounded />
+            </IconButton>
+          ) : null}
           {mid ? (
             <Box sx={{ display: "flex", alignItems: "center", gap: 0.35, flexWrap: "nowrap" }}>{mid}</Box>
           ) : null}

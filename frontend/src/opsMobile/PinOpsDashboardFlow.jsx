@@ -5,7 +5,7 @@ import { useI18n } from "../i18n/I18nContext";
 import { addDaysYmd, businessTodayYmd } from "../utils/businessTime";
 import { loadPinHubSession } from "../utils/pinHubSession";
 import OpsMobileShell from "./OpsMobileShell";
-import OpsTopBar from "./OpsTopBar";
+import MobilePinHeader from "./MobilePinHeader";
 import { OPS_MOBILE } from "./tokens";
 import { approvedPublicBatches, formatMoney } from "./pinPayrollModel";
 
@@ -144,7 +144,7 @@ export default function PinOpsDashboardFlow({ onBack, onLock, onOpen, preview = 
 
   return (
     <OpsMobileShell>
-      <OpsTopBar title={t("pinMgmt.dashboard")} onBack={onBack} onLock={onLock} />
+      <MobilePinHeader title={t("pinMgmt.dashboard")} onBack={onBack} onLock={onLock} backLabel={t("nav.home")} />
       <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", pb: 2 }}>
         <Stack spacing={1.25} sx={{ pt: 1 }}>
           <Typography variant="body2" color="text.secondary">

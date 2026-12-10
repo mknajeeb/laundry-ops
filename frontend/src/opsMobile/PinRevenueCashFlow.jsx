@@ -42,7 +42,7 @@ import HdMobileAwaitingEntryPanel from "./HdMobileAwaitingEntryPanel";
 import OpsLocaleToggle from "./OpsLocaleToggle";
 import OpsLockButton from "./OpsLockButton";
 import OpsMobileShell from "./OpsMobileShell";
-import OpsTopBar from "./OpsTopBar";
+import MobilePinHeader from "./MobilePinHeader";
 import { useI18n } from "../i18n/I18nContext";
 
 function formatHomeDate(iso) {
@@ -546,7 +546,7 @@ export default function PinRevenueCashFlow({ onBack, onLock }) {
         maxWidth: { xs: 560, sm: 720, md: 960 },
       }}
     >
-      <OpsTopBar
+      <MobilePinHeader
         title={title}
         onBack={handleTopBack}
         backLabel={backLabel}
