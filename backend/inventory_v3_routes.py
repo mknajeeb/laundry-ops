@@ -271,10 +271,11 @@ def register_inventory_v3_routes(app, *, _me, _admin, _supervisor, _is_admin, _i
             if not upload:
                 return jsonify({"error": "Choose a file"}), 400
             shared = request.args.get("shared") in ("1", "true")
+            internal = request.args.get("internal") in ("1", "true")
             if shared and not _is_admin(_roles(me)):
                 return jsonify({"error": "Forbidden"}), 403
             meta = save_invoice_file(org_id, order_id, upload.filename or "invoice", upload.read(), upload.mimetype or "")
-            out = attach_invoice_file(cursor, org_id, order_id, meta, shared=shared)
+            out = attach_invoice_file(cursor, org_id, order_id, meta, shared=shared, internal=internal)
             conn.commit()
             return jsonify(out)
         except ValueError as e:

@@ -32,6 +32,8 @@ export default function DashboardTab({
   onOpenCheck,
   onOpenOrders,
   onOpenInvoices,
+  allowPurchases = true,
+  allowInvoices = true,
 }) {
   const { locale } = useI18n();
   const copy = invCopy(locale);
@@ -54,22 +56,22 @@ export default function DashboardTab({
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
           <Button variant="contained" onClick={() => onOpenCheck?.("FULL")}>{copy.fullCheck}</Button>
           <Button variant="outlined" onClick={() => onOpenCheck?.("QUICK")}>{copy.quickCheck}</Button>
-          <Button variant="outlined" onClick={() => onOpenOrders?.("order")}>{copy.shopping}</Button>
-          <Button variant="outlined" onClick={() => onOpenOrders?.("restock")}>{copy.restock}</Button>
-          <Button variant="outlined" onClick={() => onOpenInvoices?.()}>{copy.uploadInvoice}</Button>
+          {allowPurchases ? <Button variant="outlined" onClick={() => onOpenOrders?.("order")}>{copy.shopping}</Button> : null}
+          {allowPurchases ? <Button variant="outlined" onClick={() => onOpenOrders?.("restock")}>{copy.restock}</Button> : null}
+          {allowInvoices ? <Button variant="outlined" onClick={() => onOpenInvoices?.()}>{copy.uploadInvoice}</Button> : null}
         </Stack>
       </Stack>
 
       <Grid container spacing={1.5}>
         {[
-          [copy.lowStock, kpis.items_low ?? 0, () => onOpenOrders?.("order"), "warning.main"],
-          [copy.outOfStock, kpis.items_out ?? 0, () => onOpenOrders?.("order"), "error.main"],
+          [copy.lowStock, kpis.items_low ?? 0, allowPurchases ? () => onOpenOrders?.("order") : () => onOpenCheck?.("FULL"), "warning.main"],
+          [copy.outOfStock, kpis.items_out ?? 0, allowPurchases ? () => onOpenOrders?.("order") : () => onOpenCheck?.("FULL"), "error.main"],
           [copy.notCounted, kpis.items_not_counted ?? 0, () => onOpenCheck?.("FULL"), "text.secondary"],
-          [copy.toOrder, kpis.need_ordering ?? suggestions?.length ?? 0, () => onOpenOrders?.("order"), "primary.main"],
-          [copy.pendingDeliveries, kpis.pending_purchase_orders ?? pending.length, () => onOpenOrders?.("pending"), "info.main"],
-          [copy.spentMonth, formatCurrency(kpis.this_month_purchases ?? 0), () => onOpenInvoices?.(), "success.main"],
-          [copy.rinseNotSubmitted, formatCurrency(kpis.rinse_not_submitted ?? 0), () => onOpenInvoices?.(), "warning.main"],
-          [copy.rinseAwaiting, formatCurrency(kpis.rinse_awaiting ?? 0), () => onOpenInvoices?.(), "warning.main"],
+          [copy.toOrder, kpis.need_ordering ?? suggestions?.length ?? 0, allowPurchases ? () => onOpenOrders?.("order") : null, "primary.main"],
+          [copy.pendingDeliveries, kpis.pending_purchase_orders ?? pending.length, allowPurchases ? () => onOpenOrders?.("pending") : null, "info.main"],
+          [copy.spentMonth, formatCurrency(kpis.this_month_purchases ?? 0), allowInvoices ? () => onOpenInvoices?.() : null, "success.main"],
+          [copy.rinseNotSubmitted, formatCurrency(kpis.rinse_not_submitted ?? 0), allowInvoices ? () => onOpenInvoices?.() : null, "warning.main"],
+          [copy.rinseAwaiting, formatCurrency(kpis.rinse_awaiting ?? 0), allowInvoices ? () => onOpenInvoices?.() : null, "warning.main"],
         ].map(([label, value, onClick, color]) => (
           <Grid size={{ xs: 6, sm: 4, md: 3 }} key={label}>
             <SummaryStatCard label={label} value={value} color={color} onClick={onClick} />
@@ -88,7 +90,7 @@ export default function DashboardTab({
             ))}
           </SectionCard>
         </Grid>
-        <Grid size={{ xs: 12, md: 6 }}>
+        {allowPurchases ? <Grid size={{ xs: 12, md: 6 }}>
           <SectionCard title={copy.shopping} action={<Button size="small" onClick={() => onOpenOrders?.("order")}>{copy.open}</Button>}>
             {(suggestions || []).slice(0, 6).map((item) => (
               <Typography key={item.id} variant="body2" sx={{ py: 0.4 }}>
@@ -97,8 +99,8 @@ export default function DashboardTab({
             ))}
             {(suggestions || []).length === 0 ? <Typography variant="body2" color="text.secondary">{copy.noPurchases}</Typography> : null}
           </SectionCard>
-        </Grid>
-        <Grid size={{ xs: 12, md: 6 }}>
+        </Grid> : null}
+        {allowPurchases ? <Grid size={{ xs: 12, md: 6 }}>
           <SectionCard title={copy.pendingDeliveries}>
             {pending.length === 0 ? <Typography variant="body2" color="text.secondary">{copy.noDeliveries}</Typography> : pending.map((order) => (
               <Typography key={order.id} variant="body2" sx={{ py: 0.4 }}>
@@ -106,8 +108,8 @@ export default function DashboardTab({
               </Typography>
             ))}
           </SectionCard>
-        </Grid>
-        <Grid size={{ xs: 12, md: 6 }}>
+        </Grid> : null}
+        {allowPurchases ? <Grid size={{ xs: 12, md: 6 }}>
           <SectionCard title={copy.recentPurchases} action={<Button size="small" onClick={onRefresh}>{copy.refresh}</Button>}>
             {(orders || []).slice(0, 5).map((order) => (
               <Typography key={order.id} variant="body2" sx={{ py: 0.4 }}>
@@ -115,7 +117,7 @@ export default function DashboardTab({
               </Typography>
             ))}
           </SectionCard>
-        </Grid>
+        </Grid> : null}
       </Grid>
     </Stack>
   );

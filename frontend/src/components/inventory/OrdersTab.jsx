@@ -8,6 +8,7 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  FormControlLabel,
   Grid,
   MenuItem,
   Stack,
@@ -110,11 +111,13 @@ function CreateOrderDialog({ open, onClose, vendors, suggestions, onSaved }) {
   const [form, setForm] = useState(() => ({
     ...emptyOrderForm(),
     order_date: today,
-    lines: (suggestions || []).map((s) => ({
+      lines: (suggestions || []).map((s) => ({
       item_id: s.id,
       item_name: s.name || s.item_name,
       qty_ordered: s.suggested_qty ?? s.suggested_order_qty ?? 1,
-      unit_cost: s.default_unit_cost ?? 0,
+      unit_cost: s.default_unit_cost == null || s.default_unit_cost === "" ? "" : s.default_unit_cost,
+      zero_cost_confirmed: false,
+      zero_cost_reason: "",
     })),
   }));
   const [saving, setSaving] = useState(false);
@@ -125,19 +128,26 @@ function CreateOrderDialog({ open, onClose, vendors, suggestions, onSaved }) {
       setForm({
         ...emptyOrderForm(),
         order_date: today,
-        lines: (suggestions || []).map((s) => ({
-          item_id: s.id,
-          item_name: s.name || s.item_name,
-          qty_ordered: s.suggested_qty ?? s.suggested_order_qty ?? 1,
-          unit_cost: s.default_unit_cost ?? 0,
-        })),
+      lines: (suggestions || []).map((s) => ({
+      item_id: s.id,
+      item_name: s.name || s.item_name,
+      qty_ordered: s.suggested_qty ?? s.suggested_order_qty ?? 1,
+      unit_cost: s.default_unit_cost == null || s.default_unit_cost === "" ? "" : s.default_unit_cost,
+      zero_cost_confirmed: false,
+      zero_cost_reason: "",
+    })),
       });
       setError("");
     }
   }, [open, suggestions, today]);
 
   const subtotal = useMemo(
-    () => form.lines.reduce((sum, ln) => sum + Number(ln.qty_ordered || 0) * Number(ln.unit_cost || 0), 0),
+    () => form.lines.reduce((sum, ln) => {
+      if (ln.unit_cost === "" || ln.unit_cost == null) return sum;
+      const cost = Number(ln.unit_cost);
+      if (!Number.isFinite(cost)) return sum;
+      return sum + Number(ln.qty_ordered || 0) * cost;
+    }, 0),
     [form.lines]
   );
 
@@ -152,6 +162,32 @@ function CreateOrderDialog({ open, onClose, vendors, suggestions, onSaved }) {
     if (!form.lines.length) {
       setError(copy.addAtLeast);
       return;
+    }
+    const finalized = form.status !== "DRAFT";
+    if (finalized && !form.vendor_id) {
+      setError(copy.errVendorRequired);
+      return;
+    }
+    for (const ln of form.lines) {
+      const missing = ln.unit_cost === "" || ln.unit_cost == null;
+      const cost = Number(ln.unit_cost);
+      if (missing || !Number.isFinite(cost) || cost < 0) {
+        if (finalized) {
+          setError(copy.errCostRequired);
+          return;
+        }
+        continue;
+      }
+      if (finalized && cost === 0) {
+        if (!ln.zero_cost_confirmed) {
+          setError(copy.errZeroConfirm);
+          return;
+        }
+        if (String(ln.zero_cost_reason || "").trim().length < 3) {
+          setError(copy.errZeroReason);
+          return;
+        }
+      }
     }
     try {
       setSaving(true);
@@ -169,7 +205,9 @@ function CreateOrderDialog({ open, onClose, vendors, suggestions, onSaved }) {
         lines: form.lines.map((ln) => ({
           item_id: ln.item_id,
           qty_ordered: Number(ln.qty_ordered),
-          unit_cost: Number(ln.unit_cost),
+          unit_cost: ln.unit_cost === "" || ln.unit_cost == null ? null : Number(ln.unit_cost),
+          zero_cost_confirmed: Boolean(ln.zero_cost_confirmed),
+          zero_cost_reason: ln.zero_cost_reason || "",
         })),
       });
       onSaved?.();
@@ -272,6 +310,28 @@ function CreateOrderDialog({ open, onClose, vendors, suggestions, onSaved }) {
               }}
               sx={{ maxWidth: 120 }}
             />
+            {form.status !== "DRAFT" && Number(ln.unit_cost) === 0 && ln.unit_cost !== "" ? (
+              <Stack sx={{ minWidth: 220 }}>
+                <FormControlLabel
+                  control={<Checkbox checked={Boolean(ln.zero_cost_confirmed)} onChange={(e) => {
+                    const next = [...form.lines];
+                    next[idx] = { ...ln, zero_cost_confirmed: e.target.checked };
+                    setForm((p) => ({ ...p, lines: next }));
+                  }} />}
+                  label={copy.zeroCostConfirm}
+                />
+                <TextField
+                  label={copy.zeroCostReason}
+                  size="small"
+                  value={ln.zero_cost_reason || ""}
+                  onChange={(e) => {
+                    const next = [...form.lines];
+                    next[idx] = { ...ln, zero_cost_reason: e.target.value };
+                    setForm((p) => ({ ...p, lines: next }));
+                  }}
+                />
+              </Stack>
+            ) : null}
           </Stack>
         ))}
 

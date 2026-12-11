@@ -18,7 +18,7 @@ import { businessTodayYmd } from "../../utils/businessTime";
 import { useI18n } from "../../i18n/I18nContext";
 import { invCopy, shownError } from "./inventoryCopy";
 
-const emptyLine = () => ({ item_id: "", qty: "1", unit_cost: "", rinse_eligible: false, split: false, homeQty: "", otherQty: "", otherOrg: "" });
+const emptyLine = () => ({ item_id: "", qty: "1", unit_cost: "", zero_cost_confirmed: false, zero_cost_reason: "", rinse_eligible: false, split: false, homeQty: "", otherQty: "", otherOrg: "" });
 
 export default function RestockDialog({ open, onClose, vendors, items, onSaved }) {
   const { locale } = useI18n();
@@ -52,6 +52,33 @@ export default function RestockDialog({ open, onClose, vendors, items, onSaved }
   const save = async () => {
     setSaving(true);
     setError("");
+    if (!vendorId) {
+      setError(copy.errVendorRequired);
+      setSaving(false);
+      return;
+    }
+    const priced = lines.filter((line) => line.item_id);
+    for (const line of priced) {
+      const missing = line.unit_cost === "" || line.unit_cost == null;
+      const cost = Number(line.unit_cost);
+      if (missing || !Number.isFinite(cost) || cost < 0) {
+        setError(copy.errCostRequired);
+        setSaving(false);
+        return;
+      }
+      if (cost === 0) {
+        if (!line.zero_cost_confirmed) {
+          setError(copy.errZeroConfirm);
+          setSaving(false);
+          return;
+        }
+        if (String(line.zero_cost_reason || "").trim().length < 3) {
+          setError(copy.errZeroReason);
+          setSaving(false);
+          return;
+        }
+      }
+    }
     try {
       const mismatch = lines.some((line) => {
         if (!line.split || !line.item_id) return false;
@@ -79,7 +106,9 @@ export default function RestockDialog({ open, onClose, vendors, items, onSaved }
           return {
             item_id: Number(line.item_id),
             qty_ordered: split ? homeQty + otherQty : Number(line.qty || 0),
-            unit_cost: Number(line.unit_cost || 0),
+            unit_cost: Number(line.unit_cost),
+            zero_cost_confirmed: Boolean(line.zero_cost_confirmed),
+            zero_cost_reason: line.zero_cost_reason || "",
             rinse_eligible: line.rinse_eligible,
             allocations: split ? [
               { organization_id: homeOrg, qty: homeQty },
@@ -131,6 +160,12 @@ export default function RestockDialog({ open, onClose, vendors, items, onSaved }
                 <TextField label={copy.unit} value={(items || []).find((item) => String(item.id) === String(line.item_id))?.purchase_unit || ""} InputProps={{ readOnly: true }} sx={{ width: { sm: 120 } }} />
                 <TextField label={copy.unitPrice} type="number" value={line.unit_cost} onChange={(e) => setLines((prev) => prev.map((row, i) => i === index ? { ...row, unit_cost: e.target.value } : row))} sx={{ width: { sm: 140 } }} />
               </Stack>
+              {line.unit_cost !== "" && Number(line.unit_cost) === 0 ? (
+                <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
+                  <FormControlLabel control={<Checkbox checked={Boolean(line.zero_cost_confirmed)} onChange={(e) => setLines((prev) => prev.map((row, i) => i === index ? { ...row, zero_cost_confirmed: e.target.checked } : row))} />} label={copy.zeroCostConfirm} />
+                  <TextField label={copy.zeroCostReason} value={line.zero_cost_reason || ""} onChange={(e) => setLines((prev) => prev.map((row, i) => i === index ? { ...row, zero_cost_reason: e.target.value } : row))} fullWidth />
+                </Stack>
+              ) : null}
               <Stack direction="row" spacing={2} sx={{ flexWrap: "wrap" }}>
                 <Typography variant="caption">{copy.receivedQty}: {receiveNow ? line.qty || 0 : 0}</Typography>
                 <Typography variant="caption">{copy.remaining}: {line.split ? (Number(line.qty || 0) - Number(line.homeQty || 0) - Number(line.otherQty || 0)) : (receiveNow ? 0 : (line.qty || 0))}</Typography>

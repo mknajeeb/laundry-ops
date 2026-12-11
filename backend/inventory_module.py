@@ -1414,6 +1414,7 @@ def _sum_purchase_orders(cursor, org_id: int, start: date, end: date) -> float:
         FROM inventory_orders
         WHERE organization_id = %s
           AND status IN ({placeholders})
+          AND (vendor_id IS NOT NULL OR (vendor_name IS NOT NULL AND vendor_name <> ''))
           AND order_date IS NOT NULL
           AND order_date >= %s AND order_date <= %s
         """,
@@ -1849,6 +1850,13 @@ def save_order(cursor, org_id: int, data: dict, user_id: int | None, user_name: 
     if not lines_in:
         raise ValueError("At least one order line is required")
 
+    from backend.inventory_v3 import require_purchase_vendor, resolved_unit_cost
+
+    status = (data.get("status") or ORDER_DRAFT).upper()
+    if status not in {ORDER_DRAFT, ORDER_ORDERED, ORDER_PARTIALLY_RECEIVED, ORDER_RECEIVED, ORDER_CANCELLED}:
+        raise ValueError("Invalid order status")
+    finalized = status != ORDER_DRAFT
+    require_purchase_vendor({**data, "status": status})
     vendor_id = data.get("vendor_id") or None
     vendor_name = (data.get("vendor_name") or "").strip() or None
     if vendor_id:
@@ -1856,10 +1864,6 @@ def save_order(cursor, org_id: int, data: dict, user_id: int | None, user_name: 
         vrow = cursor.fetchone()
         if vrow:
             vendor_name = vrow.get("name")
-
-    status = (data.get("status") or ORDER_DRAFT).upper()
-    if status not in {ORDER_DRAFT, ORDER_ORDERED, ORDER_PARTIALLY_RECEIVED, ORDER_RECEIVED, ORDER_CANCELLED}:
-        raise ValueError("Invalid order status")
 
     order_date = data.get("order_date") or business_today().isoformat()
     expected_date = data.get("expected_date") or None
@@ -1871,16 +1875,16 @@ def save_order(cursor, org_id: int, data: dict, user_id: int | None, user_name: 
         qty = _float(ln.get("qty_ordered"))
         if not item_id or qty <= 0:
             continue
-        unit_cost = _money(ln.get("unit_cost") if ln.get("unit_cost") not in (None, "") else ln.get("default_unit_cost"))
-        if unit_cost == 0:
-            item = get_item(cursor, org_id, int(item_id))
-            if item:
-                unit_cost = item["default_unit_cost"]
+        unit_cost = float(resolved_unit_cost(ln, finalized=finalized))
+        note = (ln.get("notes") or "").strip()
+        if unit_cost == 0 and finalized:
+            reason = str(ln.get("zero_cost_reason") or "").strip()
+            note = f"[zero cost] {reason}" + (f" — {note}" if note else "")
         lines.append({
             "item_id": int(item_id),
             "qty_ordered": qty,
             "unit_cost": unit_cost,
-            "notes": (ln.get("notes") or "").strip() or None,
+            "notes": note or None,
         })
 
     if not lines:
@@ -1957,6 +1961,8 @@ def receive_order(cursor, org_id: int, order_id: int, data: dict, user_id: int |
         raise ValueError("Cannot receive cancelled order")
     if order.get("status") == ORDER_RECEIVED:
         raise ValueError("Order already fully received")
+    if not order.get("vendor_id") and not str(order.get("vendor_name") or "").strip():
+        raise ValueError("Choose a vendor before saving this purchase")
 
     received_date = data.get("received_date") or business_today().isoformat()
     lines_in = {int(ln["line_id"]): ln for ln in (data.get("lines") or []) if ln.get("line_id")}

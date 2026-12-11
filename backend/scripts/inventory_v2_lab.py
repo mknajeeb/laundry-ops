@@ -28,7 +28,8 @@ PEOPLE = {
 def local_db():
     if DATABASE in ("laundryapp", "ops_planner_test"):
         raise RuntimeError("refusing a protected database")
-    return mysql.connector.connect(host=HOST, port=PORT, user="root", database=DATABASE)
+    # use_pure avoids the macOS C-extension crash (exit 139) seen in the Flask dev server.
+    return mysql.connector.connect(host=HOST, port=PORT, user="root", database=DATABASE, use_pure=True)
 
 
 def public_user(user: dict) -> dict:

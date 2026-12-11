@@ -925,24 +925,103 @@ def invoice_file_path(org_id: int, order_id: int, file_id: str) -> Path:
     return path
 
 
-def attach_invoice_file(cursor, org_id: int, order_id: int, meta: dict, *, shared: bool = False) -> dict:
-    column = "shared_attachment_json" if shared else "attachment_json"
+VENDOR_REQUIRED = "Choose a vendor before saving this purchase"
+COST_REQUIRED = "Enter a unit cost for each item"
+ZERO_COST_CONFIRM = "Confirm that a zero unit cost is intentional"
+ZERO_COST_REASON = "Enter a reason for the zero unit cost"
+
+
+def purchase_is_final(data: dict) -> bool:
+    """A draft may stay incomplete. Ordering, receiving, or restocking may not."""
+    if data.get("receive_now"):
+        return True
+    status = str(data.get("status") or "").strip().upper()
+    return status != "DRAFT"
+
+
+def purchase_has_vendor(data: dict) -> bool:
+    vendor_id = data.get("vendor_id")
+    if vendor_id not in (None, "", 0, "0"):
+        return True
+    return bool(str(data.get("vendor_name") or "").strip())
+
+
+def require_purchase_vendor(data: dict) -> None:
+    if purchase_is_final(data) and not purchase_has_vendor(data):
+        raise ValueError(VENDOR_REQUIRED)
+
+
+def resolved_unit_cost(raw: dict, *, finalized: bool) -> Decimal:
+    """Blank is missing. Zero is a free item and needs an explicit reason."""
+    present = "unit_cost" in raw and raw.get("unit_cost") not in (None, "")
+    if not present:
+        if finalized:
+            raise ValueError(COST_REQUIRED)
+        return Decimal("0.00")
+    try:
+        cost = Decimal(str(raw.get("unit_cost"))).quantize(MONEY)
+    except Exception as exc:
+        raise ValueError(COST_REQUIRED) from exc
+    if cost < 0:
+        raise ValueError("Unit cost cannot be negative")
+    if cost == 0 and finalized:
+        confirmed = raw.get("zero_cost_confirmed") or raw.get("confirm_zero_cost")
+        if not confirmed:
+            raise ValueError(ZERO_COST_CONFIRM)
+        reason = str(raw.get("zero_cost_reason") or "").strip()
+        if len(reason) < 3:
+            raise ValueError(ZERO_COST_REASON)
+    return cost
+
+
+def attachment_should_publish(already_shared: bool, shared_flag: bool, internal: bool) -> bool:
+    """Internal files stay on the company record. A shared invoice publishes the rest immediately."""
+    if internal:
+        return False
+    return bool(already_shared or shared_flag)
+
+
+def attach_invoice_file(cursor, org_id: int, order_id: int, meta: dict, *, shared: bool = False, internal: bool = False) -> dict:
     cursor.execute(
-        f"SELECT {column} AS files_json FROM inventory_orders WHERE id = %s AND organization_id = %s",
+        """
+        SELECT attachment_json, shared_attachment_json, rinse_shared
+        FROM inventory_orders WHERE id = %s AND organization_id = %s
+        """,
         (order_id, org_id),
     )
     row = cursor.fetchone()
     if not row:
         raise ValueError("Invoice not found")
+    stored = {**meta, "internal": bool(internal)}
     try:
-        files = json.loads(row.get("files_json") or "[]")
+        files = json.loads(row.get("attachment_json") or "[]")
     except Exception:
         files = []
-    files.append(meta)
+    if not isinstance(files, list):
+        files = []
+    files.append(stored)
     cursor.execute(
-        f"UPDATE inventory_orders SET {column} = %s, updated_at = NOW() WHERE id = %s AND organization_id = %s",
+        "UPDATE inventory_orders SET attachment_json = %s, updated_at = NOW() WHERE id = %s AND organization_id = %s",
         (json.dumps(files), order_id, org_id),
     )
+    if attachment_should_publish(bool(row.get("rinse_shared")), shared, internal):
+        try:
+            shared_files = json.loads(row.get("shared_attachment_json") or "[]")
+        except Exception:
+            shared_files = []
+        if not isinstance(shared_files, list):
+            shared_files = []
+        file_id = Path(str(stored.get("id") or "")).name
+        if file_id and file_id not in {Path(str(item.get("id") or "")).name for item in shared_files if isinstance(item, dict)}:
+            shared_files.append({key: stored[key] for key in ("id", "name", "content_type") if key in stored})
+            cursor.execute(
+                """
+                UPDATE inventory_orders
+                SET shared_attachment_json = %s, updated_at = NOW()
+                WHERE id = %s AND organization_id = %s
+                """,
+                (json.dumps(shared_files), order_id, org_id),
+            )
     return {"files": files}
 
 
@@ -971,6 +1050,8 @@ def save_purchase_document(cursor, org_id: int, data: dict, user_id: int | None,
         if existing:
             return {"id": existing["id"], "status": existing.get("status"), "internal_number": existing.get("internal_number"), "idempotent": True}
 
+    require_purchase_vendor(data)
+    finalized = purchase_is_final(data)
     vendor_invoice = (data.get("vendor_invoice_number") or "").strip() or None
     vendor_id = data.get("vendor_id") or None
     if vendor_invoice and not data.get("allow_duplicate_invoice") and not data.get("id"):
@@ -1031,11 +1112,16 @@ def save_purchase_document(cursor, org_id: int, data: dict, user_id: int | None,
         receiving_org = int(raw.get("receiving_organization_id") or org_id)
         if receiving_org != int(org_id) and not data.get("allow_cross_company"):
             raise ValueError("Cross-company receiving requires an administrator")
+        unit_cost = resolved_unit_cost(raw, finalized=finalized)
+        note = (raw.get("notes") or "").strip()
+        if unit_cost == 0 and finalized:
+            reason = str(raw.get("zero_cost_reason") or "").strip()
+            note = f"[zero cost] {reason}" + (f" — {note}" if note else "")
         prepared.append({
             "item_id": int(item_id),
             "qty_ordered": qty,
             "qty_received": received,
-            "unit_cost": _money(raw.get("unit_cost")),
+            "unit_cost": unit_cost,
             "pack_size": pack,
             "purchase_unit": (raw.get("purchase_unit") or "").strip() or None,
             "receiving_organization_id": receiving_org,
@@ -1043,7 +1129,7 @@ def save_purchase_document(cursor, org_id: int, data: dict, user_id: int | None,
             "claim_amount": _money(raw.get("claim_amount")),
             "is_non_stock": 1 if is_non_stock else 0,
             "expense_label": (raw.get("expense_label") or "").strip() or None,
-            "notes": (raw.get("notes") or "").strip() or None,
+            "notes": note or None,
             "sku": (raw.get("sku") or None),
         })
 
@@ -1467,17 +1553,27 @@ def _refresh_rinse_status(cursor, org_id: int, order_id: int) -> None:
     )
 
 
+def _stored_attachments(raw) -> list[dict]:
+    try:
+        files = json.loads(raw or "[]")
+    except Exception:
+        files = []
+    return [item for item in files if isinstance(item, dict) and item.get("id")] if isinstance(files, list) else []
+
+
 def merge_shared_invoice_files(private_raw, shared_raw) -> list[dict]:
-    """Publish invoice file ids already stored on the order. Prices and other fields stay out."""
+    """Publish shareable file ids. Internal-only files and prices stay out."""
     shared = []
     seen = set()
     for source in (shared_raw, private_raw):
-        for item in shared_attachment_names(source):
-            file_id = item["id"]
+        for item in _stored_attachments(source):
+            if item.get("internal"):
+                continue
+            file_id = Path(str(item["id"])).name
             if not file_id or file_id in seen:
                 continue
             seen.add(file_id)
-            shared.append(item)
+            shared.append({"id": file_id, "name": str(item.get("name") or "invoice")[:180]})
     return shared
 
 

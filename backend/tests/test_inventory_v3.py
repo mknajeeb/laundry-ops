@@ -6,7 +6,19 @@ import json
 import unittest
 from decimal import Decimal
 
-from backend.inventory_v3 import merge_shared_invoice_files, rinse_may_download_file, rinse_sharing_decision
+from backend.inventory_v3 import (
+    COST_REQUIRED,
+    VENDOR_REQUIRED,
+    ZERO_COST_CONFIRM,
+    ZERO_COST_REASON,
+    attachment_should_publish,
+    merge_shared_invoice_files,
+    purchase_is_final,
+    require_purchase_vendor,
+    resolved_unit_cost,
+    rinse_may_download_file,
+    rinse_sharing_decision,
+)
 from backend.inventory_catalog import (
     CATALOG,
     catalog_presence,
@@ -222,6 +234,49 @@ class RinseInvoiceFileTests(unittest.TestCase):
         published = merge_shared_invoice_files(private, shared)
         self.assertEqual([item["id"] for item in published], ["shared.pdf", "private.pdf"])
         self.assertTrue(rinse_may_download_file(1, json.dumps(published), "private.pdf"))
+
+    def test_internal_file_is_not_published_to_rinse(self):
+        private = '[{"id":"secret.pdf","name":"secret.pdf","internal":true},{"id":"receipt.png","name":"receipt.png"}]'
+        published = merge_shared_invoice_files(private, "[]")
+        self.assertEqual([item["id"] for item in published], ["receipt.png"])
+        self.assertFalse(rinse_may_download_file(1, json.dumps(published), "secret.pdf"))
+
+    def test_a_shared_invoice_publishes_a_new_receipt_without_another_share(self):
+        self.assertTrue(attachment_should_publish(True, False, False))
+        self.assertFalse(attachment_should_publish(True, False, True))
+        self.assertFalse(attachment_should_publish(False, False, False))
+        self.assertTrue(attachment_should_publish(False, True, False))
+
+
+class PurchaseValidationTests(unittest.TestCase):
+    def test_a_draft_may_omit_vendor_and_cost(self):
+        self.assertFalse(purchase_is_final({"status": "DRAFT"}))
+        require_purchase_vendor({"status": "DRAFT"})
+        self.assertEqual(resolved_unit_cost({}, finalized=False), Decimal("0.00"))
+
+    def test_final_purchase_requires_a_vendor_and_a_real_cost(self):
+        self.assertTrue(purchase_is_final({}))
+        self.assertTrue(purchase_is_final({"receive_now": True, "status": "DRAFT"}))
+        with self.assertRaises(ValueError) as missing_vendor:
+            require_purchase_vendor({"status": "ORDERED"})
+        self.assertEqual(str(missing_vendor.exception), VENDOR_REQUIRED)
+        require_purchase_vendor({"status": "ORDERED", "vendor_name": "BJ's"})
+        with self.assertRaises(ValueError) as missing_cost:
+            resolved_unit_cost({}, finalized=True)
+        self.assertEqual(str(missing_cost.exception), COST_REQUIRED)
+        with self.assertRaises(ValueError) as unconfirmed:
+            resolved_unit_cost({"unit_cost": 0}, finalized=True)
+        self.assertEqual(str(unconfirmed.exception), ZERO_COST_CONFIRM)
+        with self.assertRaises(ValueError) as missing_reason:
+            resolved_unit_cost({"unit_cost": "0", "zero_cost_confirmed": True, "zero_cost_reason": "x"}, finalized=True)
+        self.assertEqual(str(missing_reason.exception), ZERO_COST_REASON)
+        free = resolved_unit_cost(
+            {"unit_cost": "0.00", "zero_cost_confirmed": True, "zero_cost_reason": "Vendor sample"},
+            finalized=True,
+        )
+        self.assertEqual(free, Decimal("0.00"))
+        self.assertEqual(resolved_unit_cost({"unit_cost": "1.50"}, finalized=True), Decimal("1.50"))
+        self.assertEqual(Decimal("4") * resolved_unit_cost({"unit_cost": "10"}, finalized=True), Decimal("40.00"))
 
 
 if __name__ == "__main__":

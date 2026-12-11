@@ -513,7 +513,7 @@ export default function OpsFloorStockFlow({
 
         {!loading && !loadError && visibleItems.length === 0 ? (
           <Typography sx={{ fontWeight: 800, textAlign: "center", py: 4, color: OPS_MOBILE.navy }}>
-            {emptyFloorFilterMessage(mode, locale)}
+            {checkType === "QUICK" && mode === "count" ? copy.noQuickItemsFloor : emptyFloorFilterMessage(mode, locale)}
           </Typography>
         ) : null}
 

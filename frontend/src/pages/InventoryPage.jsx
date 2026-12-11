@@ -242,6 +242,8 @@ export default function InventoryPage({ user, onPinHubDone }) {
           }}
           onOpenOrders={() => setTabKey("orders")}
           onOpenInvoices={() => setTabKey("invoices")}
+          allowPurchases={canAccessInventoryTab(roleTier, "orders", hasPerm)}
+          allowInvoices={canAccessInventoryTab(roleTier, "invoices", hasPerm)}
         />
       ) : null}
 
@@ -256,6 +258,7 @@ export default function InventoryPage({ user, onPinHubDone }) {
           onMessage={handleMessage}
           onGoDashboard={() => setTabKey("dashboard")}
           initialType={checkType}
+          canConfigure={canAccessInventoryTab(roleTier, "settings", hasPerm)}
         />
       ) : null}
 

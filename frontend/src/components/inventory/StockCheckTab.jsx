@@ -13,7 +13,7 @@ function lineDone(item, counts, statuses) {
   return counts[item.id] !== "" && counts[item.id] != null;
 }
 
-export default function StockCheckTab({ items, categories, latestCheck, onRefresh, onMessage, initialType = "FULL" }) {
+export default function StockCheckTab({ items, categories, latestCheck, onRefresh, onMessage, initialType = "FULL", canConfigure = false }) {
   const { locale } = useI18n();
   const copy = invCopy(locale);
   const [checkType, setCheckType] = useState(initialType === "QUICK" ? "QUICK" : "FULL");
@@ -171,7 +171,7 @@ export default function StockCheckTab({ items, categories, latestCheck, onRefres
           </Box>
         );
       })}
-      {due.length === 0 ? <Typography variant="body2" color="text.secondary">{checkType === "QUICK" ? copy.noQuickItems : copy.noFullItems}</Typography> : null}
+      {due.length === 0 ? <Typography variant="body2" color="text.secondary">{checkType === "QUICK" ? (canConfigure ? copy.noQuickItemsAdmin : copy.noQuickItemsFloor) : copy.noFullItems}</Typography> : null}
       <Stack direction="row" spacing={1} sx={{ position: "sticky", bottom: 0, py: 1.5, px: 0.5, bgcolor: "background.paper", borderTop: "1px solid", borderColor: "divider", zIndex: 2 }}>
         {categoryIndex >= 0 && categoryIndex < cats.length - 1 ? <Button onClick={nextCategory}>{copy.nextCategory}</Button> : null}
         <Button onClick={save} disabled={busy}>{copy.saveDraft}</Button>
