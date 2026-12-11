@@ -3,7 +3,7 @@ import { DEFAULT_CATEGORY_TABS } from "../components/tasks/taskDashboardLabels";
 import { scheduleRoleCatalog, scheduleRoleLabel } from "../components/weeklySchedule/weeklyScheduleRoles";
 import { DAY_ORDER } from "./plannerModel";
 import { businessTodayYmd } from "../utils/businessTime";
-import { taskScheduleText, plannerDateLabel, taskTimingText } from "./plannerClipboard";
+import { companyDisplayName, taskScheduleText, plannerDateLabel, taskTimingText } from "./plannerClipboard";
 import { formatWeekdayDate, recurrencePayload, recurrencePreview, weekDate } from "./plannerRecurrence";
 import { hiddenTask, sharedTask, taskInPlannerDateScope, taskIsOverdue, taskStatusLabel, visibleTaskTitle } from "./plannerTaskStatus";
 import {
@@ -180,7 +180,7 @@ export default function TaskBoard({
   mode = "week",
   weekStart = "",
   weekLabel = "",
-  orgName = "VeeWash",
+  orgName = companyDisplayName(),
   catalog,
   reviewTasks = [],
   onOpenWeek,

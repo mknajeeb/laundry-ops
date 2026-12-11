@@ -12,7 +12,7 @@ import {
   timelineAxis,
   visibleBreaks,
 } from "./plannerGeometry";
-import { breakScheduleText, formatRange12, plannerDateLabel } from "./plannerClipboard";
+import { companyDisplayName, breakScheduleText, formatRange12, plannerDateLabel } from "./plannerClipboard";
 import CopyScheduleDialog from "./CopyScheduleDialog";
 
 const SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -44,7 +44,7 @@ export default function BreakBoard({
   mode = "week",
   weekStart = "",
   weekLabel = "",
-  orgName = "VeeWash",
+  orgName = companyDisplayName(),
   onCommit,
   onEdit,
   onCopy,

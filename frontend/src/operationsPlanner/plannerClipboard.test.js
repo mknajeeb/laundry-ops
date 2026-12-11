@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { breakScheduleText, taskScheduleText } from "./plannerClipboard";
+import { breakScheduleText, companyDisplayName, taskScheduleText } from "./plannerClipboard";
 
 const employees = [
   { user_id: 1, display_name: "Amna Yousaf" },
@@ -11,6 +11,28 @@ const catalog = [
   { code: "dryer_lint", name: "Dryer Lint Cleaning" },
   { code: "floor_cleaning", name: "Floor Cleaning" },
 ];
+
+describe("company name", () => {
+  it("uses the signed-in company and does not assume VeeWash", () => {
+    expect(companyDisplayName("Washpro")).toBe("Washpro");
+    expect(companyDisplayName("VeeWash")).toBe("VeeWash");
+    expect(companyDisplayName("  ")).toBe("Company");
+    expect(companyDisplayName()).toBe("Company");
+
+    const washpro = taskScheduleText({ orgName: "Washpro", mode: "day", day: 1, tasks: [] });
+    const veewash = taskScheduleText({ orgName: "VeeWash", mode: "day", day: 1, tasks: [] });
+    const unnamed = taskScheduleText({ mode: "day", day: 1, tasks: [] });
+    expect(washpro.startsWith("Washpro — Tasks")).toBe(true);
+    expect(washpro).not.toContain("VeeWash");
+    expect(veewash.startsWith("VeeWash — Tasks")).toBe(true);
+    expect(unnamed.startsWith("Company — Tasks")).toBe(true);
+    expect(unnamed).not.toContain("VeeWash");
+
+    const washproBreaks = breakScheduleText({ orgName: "Washpro", mode: "day", day: 1, entries: [] });
+    expect(washproBreaks.startsWith("Washpro — Breaks")).toBe(true);
+    expect(washproBreaks).not.toContain("VeeWash");
+  });
+});
 
 describe("task schedule clipboard", () => {
   const tasks = [

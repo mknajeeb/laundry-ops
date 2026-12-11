@@ -22,6 +22,7 @@ import {
   taskRollup,
 } from "./plannerModel";
 import { scheduleCsv } from "./scheduleExport";
+import { companyDisplayName } from "./plannerClipboard";
 import { employeeWeekHtml, employeeWeekModel, employeeWeekPdf, employeeWeekSvg, teamScheduleHtml } from "./plannerScheduleDocument";
 import PlannerWorkspace from "./PlannerWorkspace";
 import { asList, draftOperations, operationsWereSaved, relocateShift, shiftKey, splitHalves, storedRoleSegments, untouchedAdd } from "./plannerGeometry";
@@ -991,7 +992,7 @@ export default function OperationsPlannerV2Page() {
   function scheduleFor(employee) {
     return employeeWeekModel({
       employeeName: employee?.display_name || "Employee",
-      orgName: user?.organization_name || "VeeWash",
+      orgName: companyDisplayName(user?.organization_name),
       weekStart: monday,
       status: displayStatus,
       publishedRevision: planner.published_revision,
@@ -1023,7 +1024,7 @@ export default function OperationsPlannerV2Page() {
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2 6.5 4.5 9 10 3" stroke="white" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
           </span>
           <strong>Operations Planner</strong>
-          <em>{user?.organization_name || "VeeWash"}</em>
+          <em>{companyDisplayName(user?.organization_name)}</em>
         </div>
         <div className="when-week">
           <button type="button" aria-label="Previous week" disabled={snapshot} onClick={() => requestWeek(shiftIso(monday, -7))}>‹</button>
@@ -1048,7 +1049,7 @@ export default function OperationsPlannerV2Page() {
             <p className="menu-note">Employee schedule is a visual week. Print week is the whole team. CSV is the data export.</p>
             <button type="button" onClick={() => { setShareEmployee(String(selectedEntry?.user_id || employees[0]?.user_id || "")); setShareOpen(true); }}>Employee schedule</button>
             <button type="button" onClick={() => openPrint(teamScheduleHtml({
-              orgName: user?.organization_name || "VeeWash",
+              orgName: companyDisplayName(user?.organization_name),
               weekStart: monday,
               status: displayStatus,
               publishedRevision: planner.published_revision,
@@ -1177,7 +1178,7 @@ export default function OperationsPlannerV2Page() {
           onMode={setMode}
           onDay={setDay}
           weekLabel={payload?.week_label || period}
-          orgName={user?.organization_name || "VeeWash"}
+          orgName={companyDisplayName(user?.organization_name)}
           reviewTasks={reviewTasks}
           onOpenWeek={(value) => requestWeek(value)}
           onSaveRecurrence={saveRecurrence}

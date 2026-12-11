@@ -58,13 +58,19 @@ function participants(tasks, task) {
   ));
 }
 
+/** Signed-in company name. A missing name stays neutral so neither company is assumed. */
+export function companyDisplayName(name) {
+  const text = String(name ?? "").trim();
+  return text || "Company";
+}
+
 /**
  * Plain-text task summary for the current day or week.
  * Completed rows appear only when Show Completed is on.
  * Deleted and canceled rows are left out.
  */
 export function taskScheduleText({
-  orgName = "VeeWash",
+  orgName = companyDisplayName(),
   weekStart = "",
   mode = "day",
   day = 1,
@@ -145,7 +151,7 @@ function clockMinutesSafe(value) {
  * Plain-text break summary. Timed overlap windows stay separate from untimed breaks.
  */
 export function breakScheduleText({
-  orgName = "VeeWash",
+  orgName = companyDisplayName(),
   weekStart = "",
   mode = "day",
   day = 1,
