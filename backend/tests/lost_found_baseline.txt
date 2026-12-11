@@ -1,0 +1,28 @@
+Lost & Found route failures recorded on feature/notification-infra-v2
+against the same issues-module gate that is already on origin/main.
+These were not changed to make the tests pass.
+
+Pytest: backend/tests/test_lost_found.py
+Result: 5 failed. The rest of that file passed.
+
+1. test_desktop_route_uses_caller_org_and_rejects_other_roles
+   Expected 200, got 403. lost_found_routes._pin calls entitlement_enabled
+   for the issues module. issues is fail-closed, and the test cursor returns
+   no entitlement rows.
+
+2. test_photo_download_returns_the_original_bytes
+   Expected 200, got 403. Same issues-module gate.
+
+3. test_pin_report_requires_a_photo
+   Expected 400, got 500. The test connection has no fetchall, so _pin raises
+   AttributeError before the photo validation. The route still requires the
+   issues entitlement read.
+
+4. test_report_submission_is_separate_from_supervisor_review
+   Expected 200, got 403. Same issues-module gate.
+
+5. test_staff_photo_submission_is_saved_and_listed
+   Expected 200, got 403 with code reporting_not_allowed. The account is not
+   allowed to file an issue report. That permission check stays in place.
+
+The notification commits do not remove these gates.

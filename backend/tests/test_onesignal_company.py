@@ -67,4 +67,20 @@ def test_a_mismatched_washpro_app_id_does_not_send(monkeypatch):
     assert note_id is None
     assert ok is False
     assert "WASHPRO" in (err or "")
-    assert push_credentials(3) == ("veewash-app", "veewash-key")
+    assert push_credentials(3) == (None, None)
+
+
+def test_an_unconfigured_company_does_not_inherit_credentials(monkeypatch):
+    monkeypatch.setenv("ONESIGNAL_WASHPRO_ORG_IDS", "1")
+    monkeypatch.setenv("ONESIGNAL_VEEWASH_ORG_IDS", "3")
+    monkeypatch.setenv("ONESIGNAL_APP_ID", "veewash-app")
+    monkeypatch.setenv("ONESIGNAL_REST_API_KEY", "veewash-key")
+    monkeypatch.setenv("ONESIGNAL_APP_ID_WASHPRO", "washpro-app")
+    monkeypatch.setenv("ONESIGNAL_REST_API_KEY_WASHPRO", "washpro-key")
+    monkeypatch.setenv("ONESIGNAL_WASHPRO_DISPATCH", "1")
+
+    assert company_for_organization(9) == ""
+    assert company_for_organization(None) == ""
+    assert push_credentials(9) == (None, None)
+    assert push_credentials(1)[0] == "washpro-app"
+    assert push_credentials(3)[0] == "veewash-app"

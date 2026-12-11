@@ -1,25 +1,53 @@
 """Durable notification events.
 
-The business transaction inserts the row. A later claim sends it. A retry uses
-the same idempotency key, so the provider does not get a second alert.
+The business transaction inserts the row. A later claim sends it. A recipient
+that the provider already accepted is not sent again when another recipient
+fails. Infrastructure clocks are stored as naive UTC and shown in Eastern Time.
 """
 
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta
+import os
+from datetime import datetime, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 BACKOFF_MINUTES = (1, 5, 15, 60, 360)
-MIGRATION_FILE = "backend/sql/notification_outbox_v1.sql"
+CLAIM_STALE_MINUTES = 10
+PUSH_MAX_AGE = timedelta(hours=12)
+MIGRATION_FILE = "backend/sql/notification_infra_v2.sql"
+UTC = ZoneInfo("UTC")
+EASTERN = ZoneInfo("America/New_York")
+
+
+def _lock_conflict(exc: BaseException) -> bool:
+    text = str(exc).lower()
+    return "deadlock" in text or "lock wait timeout" in text
+
+
+def dispatch_enabled() -> bool:
+    """Provider sends stay off until NOTIFICATION_OUTBOX_DISPATCH is turned on."""
+    return (os.getenv("NOTIFICATION_OUTBOX_DISPATCH") or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def worker_enabled() -> bool:
+    """The standalone worker stays off until NOTIFICATION_OUTBOX_WORKER is turned on."""
+    return (os.getenv("NOTIFICATION_OUTBOX_WORKER") or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _now(now: datetime | None = None) -> datetime:
     if now is not None:
-        return now
-    from backend.payroll_identity import eastern_now_naive
+        return now.replace(tzinfo=None) if now.tzinfo is not None else now
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
-    return eastern_now_naive()
+
+def format_utc_as_eastern(value: datetime | None) -> str | None:
+    """Display an infrastructure UTC timestamp in America/New_York."""
+    if not isinstance(value, datetime):
+        return None
+    aware = value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+    return aware.astimezone(EASTERN).strftime("%Y-%m-%d %H:%M:%S ET")
 
 
 def enqueue_event(
@@ -143,17 +171,322 @@ def _payload_users(payload: dict) -> list[int]:
     return users
 
 
+def _recover_abandoned(cursor, now: datetime) -> None:
+    """A crashed worker leaves a claim in dispatching. Put it back on the queue."""
+    cutoff = now - timedelta(minutes=CLAIM_STALE_MINUTES)
+    cursor.execute(
+        """
+        UPDATE notification_outbox
+        SET status='pending', last_error='abandoned_claim', updated_at=%s
+        WHERE status='dispatching' AND updated_at IS NOT NULL AND updated_at < %s
+        """,
+        (now, cutoff),
+    )
+    from backend.ta_helpers import table_exists
+
+    if not table_exists(cursor, "notification_deliveries"):
+        return
+    cursor.execute(
+        """
+        UPDATE notification_deliveries
+        SET status='pending', last_error='abandoned_claim', updated_at=%s
+        WHERE status='sending' AND updated_at IS NOT NULL AND updated_at < %s
+        """,
+        (now, cutoff),
+    )
+
+
+def _persist_recipients(cursor, row_id: int, payload: dict) -> None:
+    cursor.execute(
+        "UPDATE notification_outbox SET payload_json=%s WHERE id=%s",
+        (json.dumps(payload, default=str), int(row_id)),
+    )
+
+
+def _resolve_recipients(cursor, row: dict, payload: dict) -> list[int]:
+    users = _payload_users(payload)
+    if users:
+        return users
+    if row.get("event_key") != "lost_found.item_reported":
+        return []
+    from backend.lost_found import NOTIFY_EVENT_KEY, issue_reviewer_user_ids
+    from backend.notification_assignments import management_dispatch_recipients
+    from backend.notification_catalog import LEGACY_ROUTING
+
+    assigned = management_dispatch_recipients(cursor, int(row["organization_id"]), NOTIFY_EVENT_KEY)
+    if assigned is LEGACY_ROUTING:
+        return [int(uid) for uid in issue_reviewer_user_ids(cursor, int(row["organization_id"]))]
+    return [int(uid) for uid in assigned if int(uid) > 0]
+
+
+def _company_open_url(organization_id: int, open_path: str) -> str | None:
+    from backend.company_origins import (
+        VEEWASH_WEB_ORIGIN,
+        WASHPRO_WEB_ORIGIN,
+        slug_for_organization,
+    )
+
+    path = str(open_path or "")
+    if not path.startswith("/") or path.startswith("//"):
+        return None
+    slug = slug_for_organization(int(organization_id))
+    if slug == "washpro":
+        return WASHPRO_WEB_ORIGIN + path
+    if slug == "veewash":
+        return VEEWASH_WEB_ORIGIN + path
+    return None
+
+
+def _ensure_event_definition(cursor, organization_id: int, event_key: str) -> None:
+    from backend.notification_contracts import OPERATIONAL_EVENTS
+    from backend.ta_helpers import table_exists
+
+    if event_key not in OPERATIONAL_EVENTS or not table_exists(cursor, "notification_event_definitions"):
+        return
+    cursor.execute(
+        """
+        INSERT IGNORE INTO notification_event_definitions
+          (organization_id, event_key, display_name, description, is_active)
+        VALUES (%s,%s,%s,%s,1)
+        """,
+        (
+            int(organization_id),
+            event_key,
+            event_key,
+            "Operational notification. Recipients come from the event payload.",
+        ),
+    )
+
+
+def _deliver_recipient(cursor, row: dict, user_id: int) -> dict:
+    """Send one recipient through the shared notification service."""
+    from backend.notification_service import dispatch_notification_event
+
+    payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
+    _ensure_event_definition(cursor, int(row["organization_id"]), str(row.get("event_key") or ""))
+    open_path = str(payload.get("open_path") or "")
+    result = dispatch_notification_event(
+        cursor,
+        organization_id=int(row["organization_id"]),
+        event_key=str(row.get("event_key") or ""),
+        title=str(row.get("title") or ""),
+        body=str(row.get("body") or ""),
+        data={"type": row.get("event_key"), "open_path": open_path, "outbox_id": row.get("id")},
+        channels=["push"],
+        url=_company_open_url(int(row["organization_id"]), open_path),
+        idempotency_prefix=str(row.get("idempotency_key") or "")[:48],
+        recipient_user_ids=[int(user_id)],
+    )
+    return result or {}
+
+
+def _mark_delivery(
+    cursor,
+    delivery_id: int,
+    *,
+    status: str,
+    error: str | None,
+    when: datetime,
+    provider_id: str | None = None,
+    accepted: bool = False,
+) -> None:
+    cursor.execute(
+        """
+        UPDATE notification_deliveries
+        SET status=%s, last_error=%s, next_attempt_at=%s, updated_at=%s,
+            provider_notification_id=COALESCE(%s, provider_notification_id),
+            accepted_at=CASE WHEN %s=1 THEN %s ELSE accepted_at END
+        WHERE id=%s
+        """,
+        (
+            status,
+            (error or "")[:500] or None,
+            when,
+            when,
+            provider_id,
+            1 if accepted else 0,
+            when,
+            int(delivery_id),
+        ),
+    )
+
+
+def _delivery_outcome(result: dict) -> tuple[str, str | None, str | None]:
+    if result.get("error") == "unknown_or_inactive_event":
+        return "retry", "unknown_or_inactive_event", None
+    errors = [str(item) for item in (result.get("errors") or [])]
+    sent = int((result.get("sent") or {}).get("push") or 0)
+    provider_ids = [str(item) for item in (result.get("provider_notification_ids") or []) if item]
+    if sent and not errors:
+        return "accepted", None, provider_ids[0] if provider_ids else None
+    if errors and all(("no_subscribed" in item) or ("no_registered" in item) for item in errors):
+        return "no_subscription", errors[0], None
+    if not sent and not errors:
+        return "no_subscription", "no_subscribed_devices", None
+    return "retry", errors[0] if errors else "notify_failed", None
+
+
+def _rollup_outbox(cursor, row_id: int, now: datetime) -> None:
+    cursor.execute(
+        """
+        SELECT status, next_attempt_at, last_error
+        FROM notification_deliveries
+        WHERE outbox_id=%s
+        """,
+        (int(row_id),),
+    )
+    rows = [dict(item) for item in cursor.fetchall() or []]
+    if not rows:
+        _finish(cursor, row_id, status="failed", error="no_recipients", when=now)
+        return
+    pending = [item for item in rows if item.get("status") in {"pending", "sending"}]
+    if pending:
+        upcoming = [item.get("next_attempt_at") for item in pending if item.get("next_attempt_at")]
+        error = next((item.get("last_error") for item in pending if item.get("last_error")), None)
+        _finish(cursor, row_id, status="pending", error=error, when=min(upcoming) if upcoming else now)
+        return
+    dead = [item for item in rows if item.get("status") == "dead"]
+    accepted = [item for item in rows if item.get("status") == "accepted"]
+    if dead and accepted:
+        _finish(cursor, row_id, status="partial", error="recipient_failed", when=now)
+    elif dead and not accepted:
+        _finish(cursor, row_id, status="dead", error="recipient_failed", when=now)
+    else:
+        _finish(cursor, row_id, status="accepted", error=None, when=now)
+
+
+def _process_recipient_events(cursor, rows: list[dict], now: datetime) -> int:
+    processed = 0
+    for raw in rows:
+        row = dict(raw)
+        if not _claim(cursor, int(row["id"]), now):
+            continue
+        row["attempt_count"] = int(row.get("attempt_count") or 0) + 1
+        row["payload"] = _load_payload(row.get("payload_json"))
+        try:
+            recipients = _resolve_recipients(cursor, row, row["payload"])
+            row["payload"]["recipient_user_ids"] = recipients
+            _persist_recipients(cursor, int(row["id"]), row["payload"])
+            created = row.get("created_at") if isinstance(row.get("created_at"), datetime) else now
+            too_old = now - created > PUSH_MAX_AGE
+            for uid in recipients:
+                cursor.execute(
+                    """
+                    INSERT IGNORE INTO notification_deliveries (
+                      organization_id, outbox_id, user_id, status, attempt_count,
+                      next_attempt_at, created_at
+                    ) VALUES (%s,%s,%s,'pending',0,%s,%s)
+                    """,
+                    (int(row["organization_id"]), int(row["id"]), int(uid), now, now),
+                )
+            _write_inbox(cursor, row, recipients, now)
+            cursor.execute(
+                """
+                SELECT id, user_id, status, attempt_count, last_error, next_attempt_at
+                FROM notification_deliveries
+                WHERE outbox_id=%s AND status='pending' AND next_attempt_at<=%s
+                """,
+                (int(row["id"]), now),
+            )
+            for delivery in [dict(item) for item in cursor.fetchall() or []]:
+                if too_old and str(delivery.get("last_error") or "") != "manual_retry":
+                    _mark_delivery(
+                        cursor,
+                        int(delivery["id"]),
+                        status="expired",
+                        error="push_expired_inbox_kept",
+                        when=now,
+                    )
+                    continue
+                cursor.execute(
+                    """
+                    UPDATE notification_deliveries
+                    SET status='sending', attempt_count=attempt_count+1, updated_at=%s
+                    WHERE id=%s AND status='pending'
+                    """,
+                    (now, int(delivery["id"])),
+                )
+                if int(getattr(cursor, "rowcount", 0) or 0) != 1:
+                    continue
+                attempt = int(delivery.get("attempt_count") or 0) + 1
+                try:
+                    outcome, error, provider_id = _delivery_outcome(
+                        _deliver_recipient(cursor, row, int(delivery["user_id"]))
+                    )
+                except Exception as exc:
+                    outcome, error, provider_id = "retry", str(exc), None
+                if outcome == "accepted":
+                    _mark_delivery(
+                        cursor,
+                        int(delivery["id"]),
+                        status="accepted",
+                        error=None,
+                        when=now,
+                        provider_id=provider_id,
+                        accepted=True,
+                    )
+                elif outcome == "no_subscription":
+                    _mark_delivery(
+                        cursor,
+                        int(delivery["id"]),
+                        status="no_subscription",
+                        error=error,
+                        when=now,
+                    )
+                elif attempt > len(BACKOFF_MINUTES):
+                    _mark_delivery(cursor, int(delivery["id"]), status="dead", error=error, when=now)
+                else:
+                    delay = BACKOFF_MINUTES[attempt - 1]
+                    _mark_delivery(
+                        cursor,
+                        int(delivery["id"]),
+                        status="pending",
+                        error=error,
+                        when=now + timedelta(minutes=delay),
+                    )
+            _rollup_outbox(cursor, int(row["id"]), now)
+        except Exception as exc:
+            attempt = int(row["attempt_count"])
+            if attempt > len(BACKOFF_MINUTES):
+                _finish(cursor, int(row["id"]), status="dead", error=str(exc), when=now)
+            else:
+                delay = BACKOFF_MINUTES[attempt - 1]
+                _finish(
+                    cursor,
+                    int(row["id"]),
+                    status="pending",
+                    error=str(exc),
+                    when=now + timedelta(minutes=delay),
+                )
+        processed += 1
+    return processed
+
+
 def process_due_events(cursor, *, limit: int = 20, now: datetime | None = None) -> dict:
     """Claim and send due rows. The caller commits."""
     from backend.ta_helpers import table_exists
 
     if not table_exists(cursor, "notification_outbox"):
         return {"ready": False, "processed": 0}
+    if not dispatch_enabled():
+        return {"ready": True, "processed": 0, "dispatch": "disabled"}
+    try:
+        return _process_due_events(cursor, limit=limit, now=now)
+    except Exception as exc:
+        if _lock_conflict(exc):
+            return {"ready": True, "processed": 0, "lock_conflict": True}
+        raise
+
+
+def _process_due_events(cursor, *, limit: int, now: datetime | None) -> dict:
+    from backend.ta_helpers import table_exists
+
     stamp = _now(now)
+    _recover_abandoned(cursor, stamp)
     cursor.execute(
         """
         SELECT id, organization_id, module_key, event_key, idempotency_key, title, body,
-               payload_json, status, attempt_count
+               payload_json, status, attempt_count, created_at
         FROM notification_outbox
         WHERE status='pending' AND next_attempt_at<=%s
         ORDER BY id
@@ -161,7 +494,10 @@ def process_due_events(cursor, *, limit: int = 20, now: datetime | None = None) 
         """,
         (stamp, int(limit)),
     )
-    rows = cursor.fetchall() or []
+    rows = [dict(item) for item in cursor.fetchall() or []]
+    if table_exists(cursor, "notification_deliveries"):
+        processed = _process_recipient_events(cursor, rows, stamp)
+        return {"ready": True, "processed": processed}
     processed = 0
     for raw in rows:
         row = dict(raw)
@@ -221,10 +557,85 @@ def list_recent_events(cursor, organization_id: int, limit: int = 50) -> dict:
     events = []
     for row in cursor.fetchall() or []:
         item = dict(row)
-        item["provider_acceptance"] = "recorded on the delivery log"
+        item["created_at_et"] = format_utc_as_eastern(item.get("created_at"))
+        item["next_attempt_at_et"] = format_utc_as_eastern(item.get("next_attempt_at"))
+        item["provider_acceptance"] = "not_accepted"
+        item["provider_notification_id"] = None
         item["device_delivery"] = "unconfirmed"
         events.append(item)
-    return {"ready": True, "events": events}
+    providers: dict[int, str] = {}
+    if table_exists(cursor, "notification_deliveries") and events:
+        cursor.execute(
+            """
+            SELECT outbox_id, provider_notification_id
+            FROM notification_deliveries
+            WHERE organization_id=%s AND provider_notification_id IS NOT NULL
+            ORDER BY id
+            """,
+            (int(organization_id),),
+        )
+        for row in cursor.fetchall() or []:
+            item = dict(row)
+            if item.get("provider_notification_id") and item.get("outbox_id") is not None:
+                providers[int(item["outbox_id"])] = str(item["provider_notification_id"])
+    for item in events:
+        provider_id = providers.get(int(item["id"]))
+        if provider_id:
+            item["provider_notification_id"] = provider_id
+            item["provider_acceptance"] = "accepted"
+    return {
+        "ready": True,
+        "dispatch": "enabled" if dispatch_enabled() else "disabled",
+        "health": _queue_health(cursor, organization_id),
+        "events": events,
+    }
+
+
+def _queue_health(cursor, organization_id: int) -> dict:
+    cursor.execute(
+        """
+        SELECT status, COUNT(*) AS total
+        FROM notification_outbox
+        WHERE organization_id=%s
+        GROUP BY status
+        """,
+        (int(organization_id),),
+    )
+    health = {}
+    for row in cursor.fetchall() or []:
+        item = dict(row)
+        if "total" not in item or item.get("status") is None:
+            continue
+        health[str(item["status"])] = int(item["total"])
+    return health
+
+
+def requeue_failed_recipients(cursor, organization_id: int, outbox_id: int, now: datetime | None = None) -> dict:
+    """Put dead or expired recipients back on the queue. Accepted recipients stay accepted."""
+    from backend.ta_helpers import table_exists
+
+    if not table_exists(cursor, "notification_deliveries"):
+        return {"ok": False, "error": "not_installed", "requeued": 0}
+    stamp = _now(now)
+    cursor.execute(
+        """
+        UPDATE notification_deliveries
+        SET status='pending', next_attempt_at=%s, last_error='manual_retry', updated_at=%s
+        WHERE organization_id=%s AND outbox_id=%s AND status IN ('dead', 'expired')
+        """,
+        (stamp, stamp, int(organization_id), int(outbox_id)),
+    )
+    moved = int(getattr(cursor, "rowcount", 0) or 0)
+    if moved:
+        cursor.execute(
+            """
+            UPDATE notification_outbox
+            SET status='pending', next_attempt_at=%s, updated_at=%s
+            WHERE id=%s AND organization_id=%s
+            """,
+            (stamp, stamp, int(outbox_id), int(organization_id)),
+        )
+    return {"ok": True, "requeued": moved}
 
 
 def inbox_for_user(cursor, organization_id: int, user_id: int, limit: int = 30) -> dict:

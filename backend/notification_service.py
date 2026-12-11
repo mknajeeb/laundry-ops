@@ -228,6 +228,7 @@ def dispatch_notification_event(
     want = set(channels or ["push", "email", "sms", "whatsapp"])
     sent = {"push": 0, "email": 0, "sms": 0, "whatsapp": 0}
     errors: list[str] = []
+    provider_notification_ids: list[str] = []
 
     for uid in sorted(user_ids):
         prefs = get_user_channel_prefs(cursor, uid)
@@ -308,6 +309,8 @@ def dispatch_notification_event(
                     ok, err = False, plan.get("detail") or "no_subscribed_devices"
             if ok:
                 sent["push"] += 1
+                if note_id:
+                    provider_notification_ids.append(str(note_id))
                 status = "sent"
                 detail = (
                     f"provider_accepted:{note_id};receipt=unconfirmed" if note_id else None
@@ -383,6 +386,7 @@ def dispatch_notification_event(
         "recipient_user_ids": sorted(user_ids),
         "sent": sent,
         "errors": errors[:20],
+        "provider_notification_ids": provider_notification_ids,
     }
 
 

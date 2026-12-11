@@ -291,6 +291,8 @@ export const testPinPushDevice = (body) =>
   });
 export const getNotificationOutbox = () =>
   axios.get(`${API_BASE}/auth/notifications/management/outbox`);
+export const retryNotificationOutbox = (outboxId) =>
+  axios.post(`${API_BASE}/auth/notifications/management/outbox/${outboxId}/retry`, {});
 export const getNotificationDevices = () =>
   axios.get(`${API_BASE}/auth/notifications/management/devices`);
 export const putNotificationDeviceRouting = (body) =>

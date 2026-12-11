@@ -74,7 +74,11 @@ def test_enqueue_uses_one_idempotency_key(monkeypatch):
 
 
 def test_provider_failure_retries_then_stops(monkeypatch):
-    monkeypatch.setattr("backend.ta_helpers.table_exists", lambda *_args, **_kwargs: True)
+    monkeypatch.setenv("NOTIFICATION_OUTBOX_DISPATCH", "1")
+    monkeypatch.setattr(
+        "backend.ta_helpers.table_exists",
+        lambda _cursor, name: name == "notification_outbox",
+    )
 
     def fail(_cursor, _row, _now):
         raise RuntimeError("provider down")
@@ -106,6 +110,37 @@ def test_provider_failure_retries_then_stops(monkeypatch):
     process_due_events(cursor, now=NOW)
     dead = [params for sql, params in cursor.writes if "SET status=%s" in sql][-1]
     assert dead[0] == "dead"
+
+
+def test_rollback_file_does_not_drop_notification_history():
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[2] / "backend" / "sql" / "notification_infra_v2_rollback.sql").read_text().lower()
+    assert "drop table" not in text
+    assert "notification_outbox_dispatch=0" in text
+
+
+def test_company_notification_links_do_not_cross_origins():
+    from backend.notification_outbox import _company_open_url
+
+    assert _company_open_url(1, "/pin").startswith("https://brave-ground-0020c3210.8.azurestaticapps.net/pin")
+    assert _company_open_url(3, "/pin").startswith("https://zealous-bay-0fb502610.4.azurestaticapps.net/pin")
+    assert _company_open_url(9, "/pin") is None
+
+
+def test_dispatch_and_worker_stay_off_until_configured(monkeypatch):
+    from backend.notification_outbox import dispatch_enabled, worker_enabled
+    from backend.scripts.notification_outbox_worker import main
+
+    monkeypatch.delenv("NOTIFICATION_OUTBOX_DISPATCH", raising=False)
+    monkeypatch.delenv("NOTIFICATION_OUTBOX_WORKER", raising=False)
+    assert dispatch_enabled() is False
+    assert worker_enabled() is False
+    monkeypatch.setattr("backend.ta_helpers.table_exists", lambda *_args, **_kwargs: True)
+    cursor = MemoryCursor([{"id": 1, "status": "pending"}])
+    assert process_due_events(cursor, now=NOW)["dispatch"] == "disabled"
+    assert cursor.writes == []
+    main()
 
 
 def test_authenticated_inbox_and_management_diagnostics(monkeypatch):

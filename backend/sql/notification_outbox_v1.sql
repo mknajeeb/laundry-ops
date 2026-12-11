@@ -1,7 +1,8 @@
 -- Durable notification events and the in-app inbox.
--- Timestamps are America/New_York wall time.
+-- Superseded by backend/sql/notification_infra_v2.sql for new installs.
+-- Datetime values written by the application are naive UTC.
 -- Creating these tables does not start the worker and does not send a broadcast.
--- Safe to re-run the CREATE statements. Add the device class column once.
+-- Do not drop these tables to roll back. Turn NOTIFICATION_OUTBOX_DISPATCH off.
 
 CREATE TABLE IF NOT EXISTS notification_outbox (
   id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,

@@ -599,6 +599,30 @@ def register_notification_routes(app):
             cursor.close()
             conn.close()
 
+    @app.route("/auth/notifications/management/outbox/<int:outbox_id>/retry", methods=["POST"])
+    def notif_management_outbox_retry(outbox_id: int):
+        from backend.app import get_db, require_admin
+        from backend.notification_outbox import requeue_failed_recipients
+
+        conn = get_db()
+        cursor = conn.cursor(dictionary=True)
+        try:
+            me, err, st = require_admin(cursor)
+            if err is not None:
+                return err, st
+            oid, oerr, ost = _notification_org_id(me)
+            if oerr is not None:
+                return oerr, ost
+            result = requeue_failed_recipients(cursor, oid, int(outbox_id))
+            conn.commit()
+            return jsonify(result)
+        except Exception as e:
+            conn.rollback()
+            return jsonify({"error": str(e)}), 500
+        finally:
+            cursor.close()
+            conn.close()
+
     @app.route("/auth/notifications/management/users", methods=["GET"])
     def notif_management_users():
         from backend.app import get_db, require_admin

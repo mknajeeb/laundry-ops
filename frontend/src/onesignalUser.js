@@ -349,6 +349,10 @@ export async function awaitSubscriptionId({
 
 export function registrationFromServer(body, local) {
   const data = body && typeof body === "object" ? body : {};
+  if (NOTIFICATION_DEVICE_CLASSES.includes(data.device_class)) {
+    saveDeviceClass(data.device_class);
+  }
+  if (data.owner_user_id) saveNotificationOwner(data.owner_user_id);
   const preserved = ["blocked", "credential_reset", "held", "permission", "suspended"];
   return {
     status: preserved.includes(data.status) ? data.status : "ready",
@@ -359,7 +363,7 @@ export function registrationFromServer(body, local) {
     employeeName: data.employee_name || "",
     deviceClass: data.device_class || readDeviceClass(),
     lastVerifiedAt: data.last_verified_at || "",
-    ownerUserId: data.owner_user_id || null,
+    ownerUserId: data.owner_user_id || readNotificationOwner() || null,
     localOptedIn: local?.notificationsOn === true || data.notifications_enabled === true,
     receipt: "unconfirmed",
     sync: local?.sync || null,
