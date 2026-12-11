@@ -639,7 +639,9 @@ def recurrence_audit_events(
             "new": after,
         })
 
-    if next_mode == "recurring" and prev_mode != "recurring":
+    if prev and not prev.get("active", True) and nxt.get("active", True) and next_mode == "recurring":
+        add("recurrence_restored", next_people)
+    elif next_mode == "recurring" and prev_mode != "recurring":
         add("recurrence_created", next_people)
     elif before != after:
         add("recurrence_modified", next_people)

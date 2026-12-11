@@ -211,9 +211,10 @@ def test_recurrence_changes_record_actor_fields_without_writing():
     assert "series_deactivated" in [item["action"] for item in retired]
     restored = normalize_recurrence({**stopped, "assignee_user_ids": [38, 63], "active": True})
     restoration = recurrence_audit_events(stopped, restored, task_code="agroup_washer_and_floor_cleaning")
-    assert restoration[0]["action"] == "recurrence_modified"
+    assert restoration[0]["action"] == "recurrence_restored"
     assert restoration[0]["previous"]["active"] is False
     assert restoration[0]["new"]["active"] is True
+    assert restoration[0]["employees"] == [38, 63]
 
 
 def test_a_save_cannot_clear_assignees_or_deactivate_a_live_series():
