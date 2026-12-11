@@ -193,7 +193,7 @@ def assign_short_codes(catalog: Sequence[Mapping[str, Any]]) -> list[dict[str, A
     return out
 
 
-def _role_record(base: Mapping[str, Any], *, builtin: bool) -> dict[str, Any]:
+def _role_record(base: Mapping[str, Any], *, builtin: bool, company_defined: bool = False) -> dict[str, Any]:
     code = str(base["code"])
     timed = bool(base.get("uses_time_slots", True))
     return {
@@ -208,6 +208,7 @@ def _role_record(base: Mapping[str, Any], *, builtin: bool) -> dict[str, Any]:
         # Tasks always carry instructions.
         "remarks_enabled": bool(base.get("remarks_enabled", False)) or not timed,
         "builtin": builtin,
+        "company_defined": bool(company_defined),
         "hour_tracked": code in HOUR_TRACKED_ROLES,
     }
 
@@ -412,7 +413,7 @@ def list_role_catalog(cursor, organization_id: int) -> list[dict[str, Any]]:
         uses_time_slots = bool(row.get("uses_time_slots", True))
         if not builtin and not code.startswith(CUSTOM_ROLE_PREFIX) and uses_time_slots:
             continue
-        by_code[code] = _role_record({**row, "code": code}, builtin=builtin)
+        by_code[code] = _role_record({**row, "code": code}, builtin=builtin, company_defined=True)
     ordered = sorted(by_code.values(), key=lambda r: (r["display_order"], r["name"].casefold()))
     return assign_short_codes(ordered)
 

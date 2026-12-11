@@ -1,7 +1,7 @@
 """Washpro employees stay schedulable without VeeWash payroll or role tracking."""
 
 from backend.operations_planner_v2_store import access_from_row, flags_from_row
-from backend.payroll_schedule import operational_employee_can_be_scheduled
+from backend.payroll_schedule import operational_employee_can_be_scheduled, planner_adds_unconfigured_worker
 
 
 def test_missing_planner_flags_leave_the_manager_week_available():
@@ -36,6 +36,39 @@ def test_unset_washpro_affiliation_still_schedules_an_active_employee():
         role_codes=["CHECKOUT"],
         profile_present=False,
     )
+
+
+def test_administrator_alone_is_not_a_schedulable_employee():
+    assert operational_employee_can_be_scheduled(
+        business_entity=None,
+        role_codes=["ADMIN", "SUPER_ADMIN", "PLATFORM_ADMIN"],
+    ) is False
+    assert operational_employee_can_be_scheduled(
+        business_entity=None,
+        role_codes=["OPS"],
+    ) is False
+    assert operational_employee_can_be_scheduled(
+        business_entity=None,
+        role_codes=["ADMIN", "EMPLOYEE"],
+    ) is True
+
+
+def test_company_affiliation_rule_stays_in_place_when_the_company_uses_it():
+    assert planner_adds_unconfigured_worker(
+        eligible=True,
+        has_profile=False,
+        company_uses_explicit_affiliation=True,
+    ) is True
+    assert planner_adds_unconfigured_worker(
+        eligible=True,
+        has_profile=True,
+        company_uses_explicit_affiliation=True,
+    ) is False
+    assert planner_adds_unconfigured_worker(
+        eligible=True,
+        has_profile=True,
+        company_uses_explicit_affiliation=False,
+    ) is True
 
 
 def test_explicit_none_and_non_operational_roles_stay_off_the_roster():

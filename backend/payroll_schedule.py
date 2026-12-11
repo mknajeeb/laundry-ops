@@ -454,8 +454,8 @@ def _blank_flags_are_not_permission(worker: dict[str, Any]) -> dict[str, Any]:
     return worker
 
 
-# Floor and front-desk work. Role/category tracking is not one of these.
-PLANNER_OPERATIONAL_ROLES = frozenset({"CLOCK", "CHECKOUT", "OPS", "EMPLOYEE", "ADMIN"})
+# Floor and front-desk work. An administrator or operations login is not enough.
+PLANNER_OPERATIONAL_ROLES = frozenset({"CLOCK", "CHECKOUT", "EMPLOYEE"})
 
 
 def operational_employee_can_be_scheduled(
@@ -486,6 +486,20 @@ def operational_employee_can_be_scheduled(
             if code:
                 codes.add(code)
     return bool(codes & PLANNER_OPERATIONAL_ROLES)
+
+
+def planner_adds_unconfigured_worker(
+    *,
+    eligible: bool,
+    has_profile: bool,
+    company_uses_explicit_affiliation: bool,
+) -> bool:
+    """Missing payroll setup can still be scheduled. A company that already stores affiliation keeps that rule."""
+    if not eligible:
+        return False
+    if has_profile and company_uses_explicit_affiliation:
+        return False
+    return True
 
 
 def list_schedule_workers_for_grid(conn, organization_id: int) -> list[dict[str, Any]]:
@@ -550,18 +564,36 @@ def list_schedule_workers_for_grid(conn, organization_id: int) -> list[dict[str,
     return out
 
 
-def _unconfigured_operational_workers(conn, organization_id: int, *, skip: set[int] | None = None) -> list[dict[str, Any]]:
-    """Active CLOCK/CHECKOUT/OPS/EMPLOYEE/ADMIN people the payroll grid omitted.
+def _company_uses_explicit_affiliation(cursor, organization_id: int) -> bool:
+    """True when this company already stores a business entity on any worker profile."""
+    if table_exists(cursor, "payroll_worker_profiles") is not True:
+        return False
+    cursor.execute(
+        """
+        SELECT 1
+        FROM payroll_worker_profiles
+        WHERE organization_id=%s
+          AND business_entity IS NOT NULL
+          AND TRIM(business_entity) <> ''
+        LIMIT 1
+        """,
+        (int(organization_id),),
+    )
+    return cursor.fetchone() is not None
 
-    The payroll grid drops a worker whose stream flags are all off and whose
-    business entity was never set. Washpro employees are stored that way, and
-    several have no payroll worker profile at all. Explicit entity ``none``
-    stays omitted.
+
+def _unconfigured_operational_workers(conn, organization_id: int, *, skip: set[int] | None = None) -> list[dict[str, Any]]:
+    """Operational employees the payroll grid omitted.
+
+    A missing profile, or a company that has never stored affiliation, does not
+    hide CLOCK, CHECKOUT, or EMPLOYEE users. A company that does store
+    affiliation keeps that rule, including explicit ``none``. Administrator,
+    service, and portal accounts are not added here.
     """
     from backend.business_entity import default_entity_for_org
     from backend.business_time import business_today
     from backend.payroll_employer_affiliation import _organization_slug
-    from backend.portal_system_users import is_portal_system_user
+    from backend.portal_system_users import is_portal_system_user, user_is_reporting_service_account
 
     c = _cursor(conn)
     if table_exists(c, "users") is not True or table_exists(c, "roles") is not True or table_exists(c, "user_roles") is not True:
@@ -622,6 +654,7 @@ def _unconfigured_operational_workers(conn, organization_id: int, *, skip: set[i
         fetched = list(fetched)
     if not isinstance(fetched, list):
         return []
+    uses_explicit_affiliation = _company_uses_explicit_affiliation(c, oid)
     grouped: dict[int, dict[str, Any]] = {}
     for row in fetched:
         if not isinstance(row, dict) or not int(row.get("user_id") or 0):
@@ -643,17 +676,22 @@ def _unconfigured_operational_workers(conn, organization_id: int, *, skip: set[i
         profile_id = row.get("worker_profile_id")
         raw_active = row.get("profile_active")
         profile_active = True if raw_active is None else bool(int(raw_active or 0))
-        if not operational_employee_can_be_scheduled(
+        eligible = operational_employee_can_be_scheduled(
             business_entity=row.get("business_entity"),
             role_codes=row.get("role_codes") or [],
             user_active=True,
             profile_present=profile_id is not None,
             profile_active=profile_active,
             terminated=False,
+        )
+        if not planner_adds_unconfigured_worker(
+            eligible=eligible,
+            has_profile=profile_id is not None,
+            company_uses_explicit_affiliation=uses_explicit_affiliation,
         ):
             continue
         try:
-            if is_portal_system_user(conn, uid):
+            if is_portal_system_user(conn, uid) or user_is_reporting_service_account(conn, uid):
                 continue
         except Exception:
             pass

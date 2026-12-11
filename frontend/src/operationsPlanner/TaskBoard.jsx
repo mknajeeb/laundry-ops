@@ -1091,6 +1091,7 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
   const choices = (catalog || []).filter((item) => (
     item.uses_time_slots === false
     && item.active !== false
+    && item.company_defined === true
     && `${item.name || ""} ${item.code || ""}`.toLowerCase().includes(query.trim().toLowerCase())
   ));
 

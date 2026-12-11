@@ -579,7 +579,8 @@ export default function OperationsPlannerV2Page() {
 
   function addShift(userId, dayOfWeek) {
     const id = `draft-${Date.now()}`;
-    const chosen = Number(userId) || employees[0]?.user_id;
+    const schedulable = employees.filter((employee) => employee.assignable !== false);
+    const chosen = Number(userId) || schedulable[0]?.user_id;
     const chosenDay = Number.isFinite(Number(dayOfWeek)) ? Number(dayOfWeek) : day;
     if (!chosen) {
       setError("Choose an employee before adding a shift.");
@@ -1299,7 +1300,7 @@ export default function OperationsPlannerV2Page() {
             {copyJob.kind !== "week" && copyJob.kind !== "day" ? (
               <label>Employee
                 <select aria-label="Copy target employee" value={String(copyJob.kind === "employee-week" ? copyJob.toUser : copyJob.userId)} onChange={(event) => setCopyJob({ ...copyJob, userId: Number(event.target.value), toUser: Number(event.target.value) })}>
-                  {employees.map((employee) => <option key={employee.user_id} value={employee.user_id}>{employee.display_name}</option>)}
+                  {employees.filter((employee) => employee.assignable !== false).map((employee) => <option key={employee.user_id} value={employee.user_id}>{employee.display_name}</option>)}
                 </select>
               </label>
             ) : null}

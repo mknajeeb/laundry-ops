@@ -78,7 +78,7 @@ function staffingRoles() {
 }
 
 function taskRoles() {
-  return scheduleRoleCatalog().filter((role) => role.active !== false && role.uses_time_slots === false);
+  return scheduleRoleCatalog().filter((role) => role.active !== false && role.uses_time_slots === false && role.company_defined === true);
 }
 
 function hm(value) {
@@ -523,7 +523,7 @@ function Drawer({ entry, employees, tasks, dayLabel, dirty, saving, canUndo, can
         <div className="sec">
           <h3>Assignment</h3>
           <select aria-label="Employee" value={String(entry.user_id)} onChange={(event) => patch({ user_id: Number(event.target.value) }, "Proposed a different employee. Not saved.")}>
-            {employees.map((employee) => <option key={employee.user_id} value={employee.user_id}>{employee.display_name}</option>)}
+            {employees.filter((employee) => employee.assignable !== false || Number(employee.user_id) === Number(entry.user_id)).map((employee) => <option key={employee.user_id} value={employee.user_id}>{employee.display_name}</option>)}
           </select>
           <select aria-label="Day" value={String(entry.day_of_week)} onChange={(event) => patch(relocateShift(entry, entry.start_time, Number(event.target.value)), "Proposed a different day. Not saved.")}>
             {DAY_ORDER.map((value) => <option key={value} value={value}>{DAY_NAMES[value]}</option>)}
@@ -1603,7 +1603,7 @@ export default function PlannerWorkspace({
             <label>Task
               <select aria-label="Task to assign" value={assignTask} onChange={(event) => setAssignTask(event.target.value)}>
                 <option value="">No task</option>
-                {(catalog && catalog.length ? catalog : scheduleRoleCatalog()).filter((item) => item.uses_time_slots === false && item.active !== false).map((item) => (
+                {(catalog && catalog.length ? catalog : scheduleRoleCatalog()).filter((item) => item.uses_time_slots === false && item.active !== false && item.company_defined === true).map((item) => (
                   <option key={item.code} value={item.code}>{String(item.code).startsWith("agroup_") ? "Activity · " : ""}{item.name || scheduleRoleLabel(item.code)}</option>
                 ))}
               </select>
