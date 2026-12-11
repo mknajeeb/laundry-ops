@@ -129,6 +129,24 @@ def _loads(raw: Any) -> Any:
     return raw
 
 
+def flags_from_row(row: Any) -> dict[str, bool]:
+    """A missing pilot row does not turn the planner off.
+
+    An explicit 0 still does. Paystubs stay off until that flag is stored.
+    """
+    if not isinstance(row, dict) or not row:
+        return {
+            "manager_pilot": True,
+            "employee_pilot": True,
+            "paystub_access": False,
+        }
+    return {
+        "manager_pilot": bool(row.get("manager_pilot")),
+        "employee_pilot": bool(row.get("employee_pilot")),
+        "paystub_access": bool(row.get("paystub_access")),
+    }
+
+
 def load_flags(cursor, organization_id: int) -> dict[str, bool]:
     require_schema(cursor)
     cursor.execute(
@@ -138,14 +156,8 @@ def load_flags(cursor, organization_id: int) -> dict[str, bool]:
         """,
         (int(organization_id),),
     )
-    row = cursor.fetchone() or {}
-    if not isinstance(row, dict):
-        row = {}
-    return {
-        "manager_pilot": bool(row.get("manager_pilot")),
-        "employee_pilot": bool(row.get("employee_pilot")),
-        "paystub_access": bool(row.get("paystub_access")),
-    }
+    row = cursor.fetchone()
+    return flags_from_row(row)
 
 
 class PaystubSecurityHold(RuntimeError):
@@ -822,6 +834,21 @@ def list_access(cursor, organization_id: int) -> list[dict[str, Any]]:
     return rows
 
 
+def access_from_row(row: Any) -> dict[str, bool]:
+    """A missing access row can open the published schedule. Hours and paystubs stay off."""
+    if not isinstance(row, dict) or not row:
+        return {
+            "schedule_enabled": True,
+            "hours_enabled": False,
+            "paystub_enabled": False,
+        }
+    return {
+        "schedule_enabled": bool(row.get("schedule_enabled")),
+        "hours_enabled": bool(row.get("hours_enabled")),
+        "paystub_enabled": bool(row.get("paystub_enabled")),
+    }
+
+
 def load_access(cursor, organization_id: int, user_id: int) -> dict[str, bool]:
     require_schema(cursor)
     cursor.execute(
@@ -831,14 +858,7 @@ def load_access(cursor, organization_id: int, user_id: int) -> dict[str, bool]:
         """,
         (int(organization_id), int(user_id)),
     )
-    row = cursor.fetchone() or {}
-    if not isinstance(row, dict):
-        row = {}
-    return {
-        "schedule_enabled": bool(row.get("schedule_enabled")),
-        "hours_enabled": bool(row.get("hours_enabled")),
-        "paystub_enabled": bool(row.get("paystub_enabled")),
-    }
+    return access_from_row(cursor.fetchone())
 
 
 def save_access(cursor, organization_id: int, user_id: int, access: Mapping[str, Any], actor_id: int | None) -> dict[str, bool]:

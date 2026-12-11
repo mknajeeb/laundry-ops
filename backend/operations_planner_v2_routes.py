@@ -328,6 +328,10 @@ def register_operations_planner_v2_routes(
             payload["daily_responsibilities"] = attach_role_names(
                 cursor, org, payload.get("daily_responsibilities") or []
             )
+            sunday = monday + timedelta(days=6)
+            payload["week_label"] = (
+                f"{monday.strftime('%b')} {monday.day} – {sunday.strftime('%b')} {sunday.day}, {sunday.year}"
+            )
             payload["planner"] = {
                 "week_monday": monday.isoformat(),
                 "status": status.get("status") or "draft",

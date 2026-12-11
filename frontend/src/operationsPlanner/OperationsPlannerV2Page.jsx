@@ -195,6 +195,7 @@ export default function OperationsPlannerV2Page() {
       setFlags(status.data.flags);
       if (!status.data.flags?.manager_pilot) {
         setPayload(null);
+        setError("Operations Planner is turned off for this company.");
         return;
       }
     }

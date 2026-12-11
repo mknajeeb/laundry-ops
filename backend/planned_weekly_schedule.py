@@ -2492,7 +2492,11 @@ def build_week_payload(
         exclusion_week = mon_sat_storage
 
     org_slug = _organization_slug(conn, organization_id)
-    workers = _load_workers(conn, organization_id)
+    from backend.payroll_schedule import _unconfigured_operational_workers
+
+    workers = list(_load_workers(conn, organization_id))
+    seen = {int(row.get("user_id") or 0) for row in workers}
+    workers.extend(_unconfigured_operational_workers(conn, organization_id, skip=seen))
     workers_by_uid = _workers_index(workers)
     schedulable_uids = schedulable_worker_user_ids(conn, organization_id, workers)
     loaded_entries: list[dict[str, Any]] = []

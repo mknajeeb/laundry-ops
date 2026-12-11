@@ -454,6 +454,40 @@ def _blank_flags_are_not_permission(worker: dict[str, Any]) -> dict[str, Any]:
     return worker
 
 
+# Floor and front-desk work. Role/category tracking is not one of these.
+PLANNER_OPERATIONAL_ROLES = frozenset({"CLOCK", "CHECKOUT", "OPS", "EMPLOYEE", "ADMIN"})
+
+
+def operational_employee_can_be_scheduled(
+    *,
+    business_entity: Any,
+    role_codes: Any,
+    user_active: bool = True,
+    profile_present: bool = False,
+    profile_active: bool = True,
+    terminated: bool = False,
+) -> bool:
+    """An active employee can be scheduled before payroll affiliation is filled in.
+
+    Explicit ``business_entity='none'`` stays off the roster. A missing worker
+    profile, a null entity, and all-zero stream flags do not. Scoreboard,
+    Production, Finance, and category-role tracking are not required.
+    """
+    if not user_active or terminated:
+        return False
+    if profile_present and not profile_active:
+        return False
+    if str(business_entity or "").strip().lower() == "none":
+        return False
+    codes: set[str] = set()
+    for raw in role_codes or []:
+        for part in str(raw or "").split(","):
+            code = part.strip().upper()
+            if code:
+                codes.add(code)
+    return bool(codes & PLANNER_OPERATIONAL_ROLES)
+
+
 def list_schedule_workers_for_grid(conn, organization_id: int) -> list[dict[str, Any]]:
     """Active operational workers. A missing profile does not make someone assignable."""
     from backend.business_entity import ensure_business_entity_column
@@ -514,6 +548,135 @@ def list_schedule_workers_for_grid(conn, organization_id: int) -> list[dict[str,
         prof["worker_name"] = prof.get("display_name")
         out.append(json_safe(prof))
     return out
+
+
+def _unconfigured_operational_workers(conn, organization_id: int, *, skip: set[int] | None = None) -> list[dict[str, Any]]:
+    """Active CLOCK/CHECKOUT/OPS/EMPLOYEE/ADMIN people the payroll grid omitted.
+
+    The payroll grid drops a worker whose stream flags are all off and whose
+    business entity was never set. Washpro employees are stored that way, and
+    several have no payroll worker profile at all. Explicit entity ``none``
+    stays omitted.
+    """
+    from backend.business_entity import default_entity_for_org
+    from backend.business_time import business_today
+    from backend.payroll_employer_affiliation import _organization_slug
+    from backend.portal_system_users import is_portal_system_user
+
+    c = _cursor(conn)
+    if table_exists(c, "users") is not True or table_exists(c, "roles") is not True or table_exists(c, "user_roles") is not True:
+        return []
+    oid = int(organization_id)
+    display_expr = _schedule_grid_display_name_expr(c)
+    clauses = ["u.organization_id = %s"]
+    params: list[Any] = [oid]
+    if table_has_column(c, "users", "active"):
+        clauses.append("COALESCE(u.active, 1) = 1")
+    if table_exists(c, "payroll_worker_profiles"):
+        clauses.append("(pwp.id IS NULL OR COALESCE(pwp.active, 1) = 1)")
+    if table_exists(c, "payroll_profiles") and table_has_column(c, "payroll_profiles", "active"):
+        clauses.append("(pp.user_id IS NULL OR COALESCE(pp.active, 1) = 1)")
+    if table_exists(c, "payroll_profiles") and table_has_column(c, "payroll_profiles", "termination_date"):
+        clauses.append("(pp.termination_date IS NULL OR pp.termination_date > %s)")
+        params.append(business_today())
+    profile_join = ""
+    profile_cols = "NULL AS worker_profile_id, NULL AS default_hourly_rate, NULL AS business_entity, NULL AS can_work_rinse, NULL AS can_work_drop_off, NULL AS can_work_both, NULL AS profile_active"
+    if table_exists(c, "payroll_worker_profiles"):
+        profile_join = """
+        LEFT JOIN payroll_worker_profiles pwp
+               ON pwp.organization_id = u.organization_id AND pwp.user_id = u.id
+        """
+        profile_cols = """
+               pwp.id AS worker_profile_id,
+               pwp.default_hourly_rate,
+               pwp.business_entity,
+               pwp.can_work_rinse,
+               pwp.can_work_drop_off,
+               pwp.can_work_both,
+               pwp.active AS profile_active
+        """
+    payroll_join = ""
+    if table_exists(c, "payroll_profiles"):
+        payroll_join = "LEFT JOIN payroll_profiles pp ON pp.user_id = u.id"
+    c.execute(
+        f"""
+        SELECT u.id AS user_id,
+               {display_expr} AS display_name,
+               {profile_cols},
+               r.code AS role_code
+        FROM users u
+        {profile_join}
+        {payroll_join}
+        LEFT JOIN user_roles ur ON ur.user_id = u.id
+        LEFT JOIN roles r ON r.id = ur.role_id
+        WHERE {' AND '.join(clauses)}
+        """,
+        tuple(params),
+    )
+    try:
+        slug = _organization_slug(conn, oid)
+    except Exception:
+        slug = None
+    fetched = c.fetchall()
+    if isinstance(fetched, tuple):
+        fetched = list(fetched)
+    if not isinstance(fetched, list):
+        return []
+    grouped: dict[int, dict[str, Any]] = {}
+    for row in fetched:
+        if not isinstance(row, dict) or not int(row.get("user_id") or 0):
+            continue
+        uid = int(row["user_id"])
+        bucket = grouped.get(uid)
+        if bucket is None:
+            bucket = dict(row)
+            bucket["role_codes"] = []
+            grouped[uid] = bucket
+        code = row.get("role_code")
+        if code:
+            bucket["role_codes"].append(code)
+    skipped = skip or set()
+    out: list[dict[str, Any]] = []
+    for uid, row in grouped.items():
+        if uid in skipped:
+            continue
+        profile_id = row.get("worker_profile_id")
+        raw_active = row.get("profile_active")
+        profile_active = True if raw_active is None else bool(int(raw_active or 0))
+        if not operational_employee_can_be_scheduled(
+            business_entity=row.get("business_entity"),
+            role_codes=row.get("role_codes") or [],
+            user_active=True,
+            profile_present=profile_id is not None,
+            profile_active=profile_active,
+            terminated=False,
+        ):
+            continue
+        try:
+            if is_portal_system_user(conn, uid):
+                continue
+        except Exception:
+            pass
+        prof = _blank_flags_are_not_permission(dict(row))
+        if not str(prof.get("business_entity") or "").strip():
+            prof["business_entity"] = default_entity_for_org(slug)
+        prof["user_id"] = uid
+        prof["active"] = 1
+        prof["worker_name"] = prof.get("display_name")
+        prof.pop("role_code", None)
+        prof.pop("role_codes", None)
+        prof.pop("profile_active", None)
+        out.append(json_safe(prof))
+    out.sort(key=lambda item: (str(item.get("display_name") or "").casefold(), int(item.get("user_id") or 0)))
+    return out
+
+
+def list_planner_roster(conn, organization_id: int) -> list[dict[str, Any]]:
+    """Payroll-grid workers plus active employees whose affiliation was never set."""
+    roster = list_schedule_workers_for_grid(conn, organization_id)
+    seen = {int(row["user_id"]) for row in roster if row.get("user_id")}
+    roster.extend(_unconfigured_operational_workers(conn, organization_id, skip=seen))
+    return roster
 
 
 _worker_by_id_lock = threading.Lock()
@@ -627,13 +790,13 @@ def worker_exists_in_schedule_grid(conn, organization_id: int, user_id: int) -> 
         (oid, uid, *employment_params),
     )
     row = c.fetchone()
-    if not row:
-        return False
     try:
         if is_portal_system_user(conn, uid):
             return False
     except Exception:
         pass
+    if not row:
+        return any(int(item.get("user_id") or 0) == uid for item in _unconfigured_operational_workers(conn, oid))
     worker = _blank_flags_are_not_permission(dict(row))
     from backend.payroll_employer_affiliation import (
         EMPLOYER_AFFILIATION_NONE,
@@ -645,7 +808,12 @@ def worker_exists_in_schedule_grid(conn, organization_id: int, user_id: int) -> 
         slug = _organization_slug(conn, oid)
     except Exception:
         slug = None
-    return employer_affiliation_from_flags(worker, organization_slug=slug) != EMPLOYER_AFFILIATION_NONE
+    entity = str(worker.get("business_entity") or "").strip().lower()
+    if entity == "none":
+        return False
+    if employer_affiliation_from_flags(worker, organization_slug=slug) != EMPLOYER_AFFILIATION_NONE:
+        return True
+    return any(int(item.get("user_id") or 0) == uid for item in _unconfigured_operational_workers(conn, oid))
 
 
 def user_display_names(conn, organization_id: int, user_ids: Any) -> dict[int, str]:
