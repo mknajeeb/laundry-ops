@@ -84,6 +84,26 @@ ENFORCED_EMPLOYEE_MOBILE_PIN_MODULES = frozenset(
     }
 )
 
+# A verified hub session may open these modules for an administrator when the
+# saved Mobile PIN grant allows them. A blank module still cannot mint a session.
+ADMIN_PIN_SESSION_MODULES = frozenset(
+    {
+        "checklist",
+        "inventory",
+        "revenue_cost",
+        "team_status",
+        "cleaning_tasks",
+        "cleaning_task_review",
+        "checkout",
+        "rush_checkout",
+        "machines",
+        "issues",
+        "ops_dashboard",
+        "scan_chronology",
+        "payroll",
+    }
+)
+
 # Stay off in the pre-marker missing-row fallback and in legacy backfill inserts.
 DEFAULT_OFF_EVEN_WHEN_UNMARKED = frozenset({"checkout", "rush_checkout"})
 
@@ -754,6 +774,11 @@ def employee_allows_module(
         return False
     access = resolve_employee_mobile_pin_access(cursor, organization_id, user_id)
     return bool(access.get(key))
+
+
+def admin_may_open_pin_module(pin_hub_module: Any) -> bool:
+    """Administrators open a named hub module. They do not get a general PIN session."""
+    return str(pin_hub_module or "").strip() in ADMIN_PIN_SESSION_MODULES
 
 
 def employee_module_enforced(module_key: str) -> bool:

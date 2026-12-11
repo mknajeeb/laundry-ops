@@ -5264,7 +5264,11 @@ def attendance_pin_unlock():
     """
     Unlock a short Washpro session with org slug + employee payroll PIN
     (non-admin users only), or reuse a verified PIN Hub hub_token to skip a
-    second bcrypt scan when opening Inventory / Revenue & Cost from the hub.
+    second PIN entry when opening a module the hub already granted.
+
+    An administrator who already signed in on the mobile PIN launcher may open
+    that granted module. A raw PIN, without the hub token, still cannot mint
+    an administrator session.
     """
     data = request.json or {}
     org_slug = (data.get("organization_slug") or data.get("organization") or "").strip().lower()
@@ -5348,7 +5352,10 @@ def attendance_pin_unlock():
             elif str(pin_hub_module or "") == "machines":
                 pass
             elif rs & {"ADMIN", "SUPER_ADMIN", "PLATFORM_ADMIN"}:
-                return jsonify({"error": "Invalid PIN"}), 401
+                from backend.employee_mobile_pin_access import admin_may_open_pin_module
+
+                if not admin_may_open_pin_module(pin_hub_module):
+                    return jsonify({"error": "Invalid PIN"}), 401
         else:
             cursor.execute(
                 f"""
