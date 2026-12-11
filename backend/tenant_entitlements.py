@@ -108,6 +108,7 @@ MODULE_PATH_GATES: tuple[tuple[str, str], ...] = (
     ("/upload_batches", "upload"),
     ("/upload_conflicts", "upload"),
     ("/issues", "issues"),
+    ("/inventory", "inventory"),
     ("/checkout", "checkout"),
     ("/checkout_bulk", "checkout"),
     ("/checkout_log", "checkout"),

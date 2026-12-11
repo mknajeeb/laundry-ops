@@ -1,3 +1,5 @@
+import { businessTodayYmd } from "./businessTime";
+
 export function formatCurrency(amount) {
   const n = Number(amount);
   if (!Number.isFinite(n)) return "$0.00";
@@ -24,9 +26,15 @@ export function formatDateTime(value) {
 
 export function formatDate(value) {
   if (!value) return "—";
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return String(value).slice(0, 10);
-  return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+  const raw = String(value);
+  const match = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (match) {
+    const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+    return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+  }
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return raw.slice(0, 10);
+  return d.toLocaleDateString("en-US", { timeZone: "America/New_York", year: "numeric", month: "short", day: "numeric" });
 }
 
 export function parseQtyInput(val) {
@@ -91,7 +99,7 @@ export function groupItemsByCategory(items, categories) {
     const catName = item.category_name || catMap[cid]?.name || "Other";
     const sort = catMap[cid]?.sort_order ?? 999;
     if (!groups[cid]) {
-      groups[cid] = { id: cid, name: catName, sort_order: sort, items: [] };
+      groups[cid] = { id: cid, name: catName, short_label: catMap[cid]?.short_label || "", sort_order: sort, items: [] };
     }
     groups[cid].items.push(item);
   });
@@ -112,7 +120,7 @@ export function emptyItemForm() {
     pack_size: 1,
     sku: "",
     tracking_mode: "QUANTITY",
-    status_level: "OK",
+    status_level: "",
     track_weekly_check: true,
     track_retail_sale: false,
     is_active: true,
@@ -124,7 +132,7 @@ export function emptyOrderForm() {
   return {
     vendor_id: "",
     vendor_name: "",
-    order_date: new Date().toISOString().slice(0, 10),
+    order_date: businessTodayYmd(),
     expected_date: "",
     status: "ORDERED",
     tax: "",

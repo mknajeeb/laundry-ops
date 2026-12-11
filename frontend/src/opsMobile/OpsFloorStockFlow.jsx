@@ -36,7 +36,9 @@ import {
   stockCheckProgress,
 } from "../utils/inventoryFloorHelpers";
 import { groupItemsByCategory } from "../utils/inventoryHelpers";
+import { businessTodayYmd } from "../utils/businessTime";
 import { useI18n } from "../i18n/I18nContext";
+import { fill, invCopy } from "../components/inventory/inventoryCopy";
 
 const MODES = [
   { key: "count", label: "Count" },
@@ -58,12 +60,15 @@ export default function OpsFloorStockFlow({
   onLock,
   onDone,
 }) {
-  const { t } = useI18n();
-  const displayName = user?.display_name || user?.username || "Unknown";
+  const { locale, t } = useI18n();
+  const copy = invCopy(locale);
+  const displayName = user?.display_name || user?.username || copy.unknownUser;
   const [phase, setPhase] = useState("counting"); // counting | completed
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [mode, setMode] = useState("count");
+  const [checkType, setCheckType] = useState("FULL");
+  const [categoryId, setCategoryId] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [counts, setCounts] = useState({});
@@ -83,12 +88,12 @@ export default function OpsFloorStockFlow({
   const submitRef = useRef(null);
   const searchInputRef = useRef(null);
 
-  stateRef.current = { counts, notes, varianceReasons, statuses, recounts, items };
+  stateRef.current = { counts, notes, varianceReasons, statuses, recounts, items, checkType };
 
   const buildLines = useCallback(() => {
-    const { counts: c, notes: n, varianceReasons: vr, statuses: st, recounts: rc, items: all } =
+    const { counts: c, notes: n, varianceReasons: vr, statuses: st, recounts: rc, items: all, checkType: kind } =
       stateRef.current;
-    const weekly = stockCheckDueItems(all);
+    const weekly = stockCheckDueItems(all, kind || "FULL");
     return weekly
       .map((i) => {
         const isStatus = String(i.tracking_mode || "QUANTITY").toUpperCase() === "STATUS";
@@ -98,7 +103,7 @@ export default function OpsFloorStockFlow({
           if (!status && !needsRecount) return null;
           return {
             item_id: i.id,
-            status_level: status || i.status_level || "OK",
+            status_level: status || null,
             counted_qty: null,
             note: n[i.id] || null,
             variance_reason: null,
@@ -134,7 +139,7 @@ export default function OpsFloorStockFlow({
       isBlocked: () => phase !== "counting" || submitting,
       saveDraft: async ({ lines, notes: meta }) => {
         setSaveState("saving");
-        await saveInventoryStockCheckDraft({ lines, notes: meta });
+        await saveInventoryStockCheckDraft({ lines, notes: meta, check_type: stateRef.current.checkType || "FULL" });
       },
       onSaved: () => {
         setSaveState("saved");
@@ -143,7 +148,7 @@ export default function OpsFloorStockFlow({
       },
       onError: (msg) => {
         setSaveState("error");
-        setError(msg || "Couldn’t save. Try again.");
+        setError(locale === "es" && msg === "Couldn’t save. Try again." ? copy.saveFailedShort : (msg || copy.saveFailedShort));
       },
     });
     submitRef.current = createStockSubmitController({
@@ -153,7 +158,8 @@ export default function OpsFloorStockFlow({
         const res = await submitInventoryStockCheck({
           lines,
           oneshot: true,
-          notes: `Weekly check ${new Date().toISOString().slice(0, 10)}`,
+          check_type: stateRef.current.checkType || "FULL",
+          notes: `Stock check ${businessTodayYmd()}`,
         });
         return res;
       },
@@ -161,6 +167,10 @@ export default function OpsFloorStockFlow({
         const submitted = res?.data?.lines_submitted;
         setSubmitSummary({
           lines: submitted ?? buildLines().length,
+          low: res?.data?.items_low || 0,
+          out: res?.data?.items_out || 0,
+          toOrder: res?.data?.items_to_order || 0,
+          suggestions: res?.data?.reorder_suggestions || [],
         });
         setCounts({});
         setNotes({});
@@ -171,16 +181,16 @@ export default function OpsFloorStockFlow({
         setError("");
         onRefresh?.();
       },
-      onError: (msg) => setError(msg || "Couldn’t submit. Try again."),
+      onError: (msg) => setError(locale === "es" && msg === "Couldn’t submit. Try again." ? copy.submitFailedShort : (msg || copy.submitFailedShort)),
     });
     return () => autosaveRef.current?.dispose();
-  }, [buildLines, displayName, phase, submitting, onRefresh]);
+  }, [buildLines, copy, displayName, locale, phase, submitting, onRefresh]);
 
   const loadDraft = useCallback(async () => {
     try {
       setLoading(true);
       setLoadError("");
-      const res = await getInventoryStockCheckDraft();
+      const res = await getInventoryStockCheckDraft({ check_type: checkType });
       setThreshold(res?.data?.variance_threshold ?? varianceThreshold ?? 5);
       const draft = res?.data?.draft;
       if (draft?.lines) {
@@ -202,17 +212,6 @@ export default function OpsFloorStockFlow({
         setStatuses(nextStatuses);
         setRecounts(nextRecounts);
       }
-      // Auto-seed status items (existing start semantics) without Start gate.
-      // Surface unresolved item.needs_recount flags in draft recount map.
-      setStatuses((prev) => {
-        const next = { ...prev };
-        stockCheckDueItems(items).forEach((i) => {
-          if (String(i.tracking_mode || "QUANTITY").toUpperCase() !== "STATUS") return;
-          if (next[i.id]) return;
-          next[i.id] = i.status_level || "OK";
-        });
-        return next;
-      });
       setRecounts((prev) => {
         const next = { ...prev };
         (items || []).forEach((i) => {
@@ -222,11 +221,11 @@ export default function OpsFloorStockFlow({
       });
       setPhase("counting");
     } catch {
-      setLoadError("Couldn’t load. Try again.");
+      setLoadError(copy.loadFailedShort);
     } finally {
       setLoading(false);
     }
-  }, [varianceThreshold, items]);
+  }, [varianceThreshold, items, checkType, copy]);
 
   useEffect(() => {
     loadDraft();
@@ -247,8 +246,8 @@ export default function OpsFloorStockFlow({
   };
 
   const visibleItems = useMemo(
-    () => filterFloorStockItems(items, mode, { search, draftRecounts: recounts }),
-    [items, mode, search, recounts],
+    () => filterFloorStockItems(items, mode, { search, draftRecounts: recounts, checkType }),
+    [items, mode, search, recounts, checkType],
   );
 
   const grouped = useMemo(
@@ -256,7 +255,7 @@ export default function OpsFloorStockFlow({
     [visibleItems, categories],
   );
 
-  const progress = stockCheckProgress(items, counts, statuses, recounts);
+  const progress = stockCheckProgress(items, counts, statuses, recounts, checkType);
   void pendingTick;
 
   const handleSubmit = async () => {
@@ -282,18 +281,45 @@ export default function OpsFloorStockFlow({
             boxShadow: `0 8px 28px -16px ${alpha(OPS_MOBILE.navy, 0.35)}`,
           }}
         >
-          <MobilePinHeader title={t("inventory.stock")} onBack={onBack} backLabel="Home" onLock={onLock} />
+          <MobilePinHeader title={copy.pinStock} onBack={onBack} backLabel={t("nav.home")} onLock={onLock} identity={displayName} />
           <Stack direction="row" spacing={1} alignItems="center" sx={{ py: 2 }}>
             <CheckCircleOutlineIcon sx={{ color: OPS_MOBILE.success, fontSize: 28 }} />
             <Box>
-              <Typography sx={{ fontWeight: 900, color: OPS_MOBILE.navy }}>Stock check submitted</Typography>
+              <Typography sx={{ fontWeight: 900, color: OPS_MOBILE.navy }}>{copy.submittedTitle}</Typography>
               {submitSummary?.lines != null ? (
                 <Typography sx={{ fontWeight: 700, color: OPS_MOBILE.muted, fontSize: "0.9rem" }}>
-                  {submitSummary.lines} item{submitSummary.lines === 1 ? "" : "s"}
+                  {fill(submitSummary.lines === 1 ? copy.floorSummaryOne : copy.floorSummaryMany, {
+                    checked: submitSummary.lines,
+                    low: submitSummary.low || 0,
+                    out: submitSummary.out || 0,
+                    toOrder: submitSummary.toOrder || 0,
+                  })}
                 </Typography>
               ) : null}
             </Box>
           </Stack>
+        </Box>
+        <Box sx={{ px: 0.5 }}>
+          <Typography sx={{ fontWeight: 900, color: OPS_MOBILE.navy, mb: 1 }}>{copy.itemsToOrder}</Typography>
+          {(submitSummary?.suggestions || []).length === 0 ? (
+            <Typography sx={{ color: OPS_MOBILE.muted, fontWeight: 700 }}>{copy.nothingToOrder}</Typography>
+          ) : (submitSummary.suggestions || []).map((row) => (
+            <Typography key={row.id || row.item_id} sx={{ fontWeight: 700, py: 0.4 }}>
+              {row.vendor_name || row.vendor || copy.vendor} · {row.name || row.item_name}: {row.suggested_qty ?? copy.setTarget} {row.purchase_unit || row.unit || ""}
+            </Typography>
+          ))}
+          <Button
+            sx={{ mt: 1, textTransform: "none", fontWeight: 800 }}
+            onClick={async () => {
+              const text = (submitSummary?.suggestions || []).map((row) => `${row.vendor_name || copy.vendor} — ${row.name || row.item_name}: ${row.suggested_qty ?? ""}`).join("\n");
+              try {
+                if (navigator.share) await navigator.share({ title: copy.itemsToOrder, text: text || copy.nothingToOrder });
+                else await navigator.clipboard.writeText(text || copy.nothingToOrder);
+              } catch { /* share may be cancelled */ }
+            }}
+          >
+            {copy.copyList}
+          </Button>
         </Box>
         <OpsStickyActionBar
           sx={{
@@ -319,7 +345,7 @@ export default function OpsFloorStockFlow({
               bgcolor: OPS_MOBILE.navy,
             }}
           >
-            Done
+            {copy.done}
           </Button>
         </OpsStickyActionBar>
       </OpsMobileShell>
@@ -340,12 +366,12 @@ export default function OpsFloorStockFlow({
           gap: 1.25,
         }}
       >
-        <MobilePinHeader title={t("inventory.stock")} onBack={onBack} backLabel="Home" onLock={onLock} />
+        <MobilePinHeader title={copy.pinStock} onBack={onBack} backLabel={t("nav.home")} onLock={onLock} identity={displayName} />
 
         <Stack direction="row" alignItems="center" spacing={1}>
           {mode === "count" ? (
             <Typography sx={{ fontWeight: 800, color: OPS_MOBILE.navy, flexShrink: 0 }}>
-              {progress.done} of {progress.total}
+              {fill(copy.progressCount, { done: progress.done, total: progress.total })}
             </Typography>
           ) : (
             <Typography sx={{ fontWeight: 800, color: OPS_MOBILE.muted, flexShrink: 0 }}>
@@ -354,13 +380,13 @@ export default function OpsFloorStockFlow({
           )}
           <Box sx={{ flex: 1 }} />
           {saveState === "saving" ? (
-            <Typography sx={{ fontWeight: 700, fontSize: "0.8rem", color: OPS_MOBILE.muted }}>Saving…</Typography>
+            <Typography sx={{ fontWeight: 700, fontSize: "0.8rem", color: OPS_MOBILE.muted }}>{copy.saving}</Typography>
           ) : null}
           {saveState === "saved" ? (
-            <Typography sx={{ fontWeight: 700, fontSize: "0.8rem", color: OPS_MOBILE.success }}>Saved</Typography>
+            <Typography sx={{ fontWeight: 700, fontSize: "0.8rem", color: OPS_MOBILE.success }}>{copy.saved}</Typography>
           ) : null}
           <IconButton
-            aria-label="Search"
+            aria-label={copy.searchAria}
             onClick={() => {
               setSearchOpen((v) => {
                 if (v) setSearch("");
@@ -413,7 +439,7 @@ export default function OpsFloorStockFlow({
                   color: OPS_MOBILE.navy,
                 }}
               >
-                {m.label}
+                {m.key === "count" ? copy.count : m.key === "low" ? copy.low : m.key === "out" ? copy.out : copy.recount}
               </Button>
             );
           })}
@@ -424,7 +450,7 @@ export default function OpsFloorStockFlow({
             inputRef={searchInputRef}
             fullWidth
             size="small"
-            placeholder="Name, SKU, barcode…"
+            placeholder={copy.searchPlaceholder}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             InputProps={{
@@ -435,7 +461,7 @@ export default function OpsFloorStockFlow({
               ),
               endAdornment: search ? (
                 <InputAdornment position="end">
-                  <IconButton size="small" aria-label="Clear search" onClick={() => setSearch("")}>
+                  <IconButton size="small" aria-label={copy.clearSearch} onClick={() => setSearch("")}>
                     <CloseIcon fontSize="small" />
                   </IconButton>
                 </InputAdornment>
@@ -450,7 +476,7 @@ export default function OpsFloorStockFlow({
             action={
               saveState === "error" ? (
                 <Button color="inherit" size="small" onClick={() => autosaveRef.current?.flushNow()}>
-                  Retry
+                  {copy.retry}
                 </Button>
               ) : null
             }
@@ -465,7 +491,7 @@ export default function OpsFloorStockFlow({
           <Stack spacing={1.5} sx={{ py: 3, alignItems: "center" }}>
             <Typography sx={{ fontWeight: 800 }}>{loadError}</Typography>
             <Button onClick={loadDraft} sx={{ fontWeight: 800, textTransform: "none", minHeight: 48 }}>
-              Retry
+              {copy.retry}
             </Button>
           </Stack>
         ) : null}
@@ -487,12 +513,35 @@ export default function OpsFloorStockFlow({
 
         {!loading && !loadError && visibleItems.length === 0 ? (
           <Typography sx={{ fontWeight: 800, textAlign: "center", py: 4, color: OPS_MOBILE.navy }}>
-            {emptyFloorFilterMessage(mode)}
+            {emptyFloorFilterMessage(mode, locale)}
           </Typography>
         ) : null}
 
+        <Box sx={{ display: "flex", gap: 0.75, overflowX: "auto", pb: 0.25 }}>
+          <Button onClick={() => setCheckType("FULL")} sx={{ flexShrink: 0, minHeight: 40, borderRadius: 999, textTransform: "none", fontWeight: 800, bgcolor: checkType === "FULL" ? alpha(OPS_MOBILE.cobalt, 0.18) : alpha(OPS_MOBILE.navy, 0.04), color: OPS_MOBILE.navy }}>{copy.full}</Button>
+          <Button onClick={() => setCheckType("QUICK")} sx={{ flexShrink: 0, minHeight: 40, borderRadius: 999, textTransform: "none", fontWeight: 800, bgcolor: checkType === "QUICK" ? alpha(OPS_MOBILE.cobalt, 0.18) : alpha(OPS_MOBILE.navy, 0.04), color: OPS_MOBILE.navy }}>{copy.quick}</Button>
+          {grouped.map((cat) => (
+            <Button key={cat.id} onClick={() => setCategoryId(String(cat.id))} sx={{ flexShrink: 0, minHeight: 40, borderRadius: 999, textTransform: "none", fontWeight: 800, bgcolor: String(categoryId || grouped[0]?.id) === String(cat.id) ? alpha(OPS_MOBILE.cobalt, 0.18) : "transparent", color: OPS_MOBILE.navy }}>
+              {cat.short_label || cat.name}
+            </Button>
+          ))}
+        </Box>
+        {grouped.length > 1 ? (
+          <Button
+            onClick={() => {
+              const ids = grouped.map((cat) => String(cat.id));
+              const current = String(categoryId || ids[0] || "");
+              const index = ids.indexOf(current);
+              setCategoryId(ids[(index + 1) % ids.length]);
+            }}
+            sx={{ textTransform: "none", fontWeight: 800, alignSelf: "flex-start" }}
+          >
+            {copy.next}
+          </Button>
+        ) : null}
+
         {!loading && !loadError
-          ? grouped.map((cat) => (
+          ? grouped.filter((cat) => String(cat.id) === String(categoryId || grouped[0]?.id || "")).map((cat) => (
               <Box key={cat.id} sx={{ display: "flex", flexDirection: "column", gap: 1.25 }}>
                 <Typography
                   sx={{
@@ -514,7 +563,7 @@ export default function OpsFloorStockFlow({
                     noteValue={notes[item.id] ?? ""}
                     varianceReason={varianceReasons[item.id] ?? ""}
                     varianceThreshold={threshold}
-                    statusValue={statuses[item.id] ?? item.status_level ?? "OK"}
+                    statusValue={statuses[item.id] ?? ""}
                     needsRecount={Boolean(recounts[item.id])}
                     onCountChange={(v) => {
                       setCounts((p) => ({ ...p, [item.id]: v }));
@@ -571,7 +620,7 @@ export default function OpsFloorStockFlow({
               bgcolor: OPS_MOBILE.cobalt,
             }}
           >
-            {submitting ? "Submitting…" : "Submit Stock Check"}
+            {submitting ? copy.submitting : copy.submitCheck}
           </Button>
         </OpsStickyActionBar>
       ) : null}

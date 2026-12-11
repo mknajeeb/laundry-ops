@@ -1,13 +1,45 @@
-/** Inventory role tiers + tab-level permission helpers. */
+/** Inventory role tiers + tab-level permission helpers.
 
-export const INVENTORY_TAB_KEYS = ["dashboard", "check", "orders", "reports", "settings"];
+The role tier is the access an existing role already has when it holds no
+legacy Inventory allow-list grant. New invoice and Rinse permissions add a
+capability. They do not replace the tier. A legacy allow-list grant does:
+tabs it does not name stay closed. The backend inventory_access module is
+authoritative for the same actions.
+*/
+
+export const INVENTORY_TAB_KEYS = ["dashboard", "check", "orders", "invoices", "settings", "reports", "rinse"];
 
 export const INVENTORY_TAB_VIEW_PERMS = {
   dashboard: "inventory.dashboard.view",
   check: "inventory.check.view",
   orders: "inventory.orders.view",
+  invoices: "inventory.invoices.view",
   reports: "inventory.reports.view",
   settings: "inventory.settings.view",
+  rinse: "inventory.rinse.view",
+};
+
+export const LEGACY_INVENTORY_ALLOWLIST = [
+  "inventory.dashboard.view",
+  "inventory.check.view",
+  "inventory.check.create",
+  "inventory.orders.view",
+  "inventory.orders.create",
+  "inventory.orders.update",
+  "inventory.reports.view",
+  "inventory.settings.view",
+  "inventory.settings.manage",
+  "inventory.view",
+  "inventory.create",
+  "inventory.update",
+  "inventory.delete",
+];
+
+const TIER_TABS = {
+  floor: ["dashboard", "check"],
+  supervisor: ["dashboard", "check", "orders", "invoices", "reports"],
+  admin: ["dashboard", "check", "orders", "invoices", "reports", "settings"],
+  rinse: ["rinse"],
 };
 
 export function getInventoryRoleTier(user) {
@@ -18,38 +50,43 @@ export function getInventoryRoleTier(user) {
   if (roles.has("OPS")) {
     return "supervisor";
   }
+  if (roles.has("RINSE") && !roles.has("FRONT_DESK")) {
+    return "rinse";
+  }
   return "floor";
 }
 
-function _hasAnyInventoryTabPerm(hasPerm) {
-  if (typeof hasPerm !== "function") return false;
-  if (hasPerm("inventory.settings.manage")) return true;
-  return INVENTORY_TAB_KEYS.some((key) => hasPerm(INVENTORY_TAB_VIEW_PERMS[key]));
+function asPerm(hasPerm) {
+  return typeof hasPerm === "function" ? hasPerm : () => false;
 }
 
-/** Prefer explicit tab permissions when present; otherwise fall back to Washpro role tiers. */
-export function canAccessInventoryTab(tier, tabKey, hasPerm) {
-  const viewPerm = INVENTORY_TAB_VIEW_PERMS[tabKey];
-  if (typeof hasPerm === "function" && viewPerm) {
-    if (hasPerm(viewPerm)) return true;
-    if (tabKey === "settings" && hasPerm("inventory.settings.manage")) return true;
-    if (_hasAnyInventoryTabPerm(hasPerm)) return false;
-  }
+function onLegacyAllowList(hasPerm) {
+  return LEGACY_INVENTORY_ALLOWLIST.some((key) => hasPerm(key));
+}
 
-  const floor = ["dashboard", "check"];
-  const supervisor = [...floor, "orders", "reports"];
-  const admin = [...supervisor, "settings"];
-  if (tier === "admin") return admin.includes(tabKey);
-  if (tier === "supervisor") return supervisor.includes(tabKey);
-  return floor.includes(tabKey);
+function explicitTabGrant(tabKey, hasPerm) {
+  const viewPerm = INVENTORY_TAB_VIEW_PERMS[tabKey];
+  if (viewPerm && hasPerm(viewPerm)) return true;
+  if (tabKey === "settings" && hasPerm("inventory.settings.manage")) return true;
+  if (tabKey === "invoices" && (hasPerm("inventory.orders.view") || hasPerm("inventory.invoices.manage"))) return true;
+  if (tabKey === "orders" && (hasPerm("inventory.orders.create") || hasPerm("inventory.orders.update"))) return true;
+  if (tabKey === "check" && hasPerm("inventory.check.create")) return true;
+  if (tabKey === "rinse" && hasPerm("inventory.rinse.manage")) return true;
+  return false;
+}
+
+/** Role tier, plus any explicit grant. A partial invoice grant does not hide the tier. */
+export function canAccessInventoryTab(tier, tabKey, hasPerm) {
+  const perm = asPerm(hasPerm);
+  if (explicitTabGrant(tabKey, perm)) return true;
+  if (onLegacyAllowList(perm)) return false;
+  return (TIER_TABS[tier] || TIER_TABS.floor).includes(tabKey);
 }
 
 export function canManageInventorySettings(tier, hasPerm) {
-  if (typeof hasPerm === "function") {
-    if (hasPerm("inventory.settings.manage")) return true;
-    if (hasPerm("inventory.create") || hasPerm("inventory.update")) return true;
-    if (_hasAnyInventoryTabPerm(hasPerm)) return false;
-  }
+  const perm = asPerm(hasPerm);
+  if (perm("inventory.settings.manage") || perm("inventory.create") || perm("inventory.update")) return true;
+  if (onLegacyAllowList(perm)) return false;
   return tier === "admin";
 }
 

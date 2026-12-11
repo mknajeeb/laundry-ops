@@ -21,6 +21,8 @@ uploads/
 
 # scheduled Rinse scrape audit output (local / ACA volume)
 data/rinse-scrape/
+data/inventory_files/
+backend/data/inventory_files/
 
 # OS
 .DS_Store

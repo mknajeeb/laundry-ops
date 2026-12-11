@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+
+from backend.business_time import business_today
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
@@ -42,6 +44,10 @@ MONEY_Q = Decimal("0.01")
 
 class StockCheckConflictError(ValueError):
     """Stock check submit conflicts with current draft/submitted state (HTTP 409)."""
+
+    def __init__(self, message: str = "Stock check conflict", conflicts: list | None = None):
+        super().__init__(message)
+        self.conflicts = conflicts or []
 
 
 def _d(val: Any) -> Decimal:
@@ -97,11 +103,24 @@ def _column_exists(cursor, table: str, column: str) -> bool:
 
 
 def ensure_inventory_tables(cursor) -> None:
-    """Create v2 inventory tables and extend legacy inventory_items. Idempotent."""
+    """Request path. Confirms the explicit migration already ran and changes nothing."""
+    from backend.inventory_v3 import require_inventory_v3_schema
+
+    require_inventory_v3_schema(cursor)
+
+
+def apply_inventory_schema(cursor) -> None:
+    """Explicit migration. Creates missing inventory tables, then adds V2 columns.
+
+    Does not grant permissions, apply the catalog, change balances, or edit entitlements.
+    """
     if not table_exists(cursor, "inventory_categories"):
         _create_inventory_core_tables(cursor)
     _ensure_item_extensions(cursor)
     _ensure_v2_5_extensions(cursor)
+    from backend.inventory_v3 import apply_inventory_v3_schema
+
+    apply_inventory_v3_schema(cursor)
 
 
 def _create_inventory_core_tables(cursor) -> None:
@@ -260,6 +279,18 @@ def _create_inventory_core_tables(cursor) -> None:
 
 def _ensure_v2_5_extensions(cursor) -> None:
     """v2.5 operational columns — safe to run on every request."""
+    from backend.ta_helpers import invalidate_table_schema
+
+    for name in (
+        "inventory_items",
+        "inventory_vendors",
+        "inventory_stock_check_lines",
+        "inventory_adjustments",
+        "inventory_categories",
+        "inventory_orders",
+        "inventory_order_lines",
+    ):
+        invalidate_table_schema(name)
     if table_exists(cursor, "inventory_items"):
         item_cols = [
             ("sku", "VARCHAR(80) NULL"),
@@ -601,6 +632,28 @@ def _normalize_status_level(raw: Any) -> str | None:
     return level if level in STATUS_LEVELS else None
 
 
+def _stock_status(row: dict, on_hand: float, tracking_mode: str, status_level: str | None) -> str:
+    """Distinguish a confirmed zero from a balance that has never been counted."""
+    from backend.inventory_catalog import STOCK_LOW, STOCK_NOT_COUNTED, STOCK_OK, STOCK_OUT
+
+    confirmed = row.get("balance_confirmed")
+    has_count = bool(row.get("last_count_at") or row.get("last_count_date") or row.get("last_count_at_derived"))
+    if confirmed is None:
+        known = has_count or on_hand != 0
+    else:
+        known = bool(int(confirmed))
+    if tracking_mode == TRACKING_STATUS:
+        return status_level or STOCK_NOT_COUNTED
+    if not known:
+        return STOCK_NOT_COUNTED
+    reorder = _float(row.get("reorder_threshold"))
+    if on_hand <= 0:
+        return STOCK_OUT
+    if reorder > 0 and on_hand <= reorder:
+        return STOCK_LOW
+    return STOCK_OK
+
+
 def _item_needs_reorder(item: dict) -> bool:
     if _normalize_tracking_mode(item.get("tracking_mode")) == TRACKING_STATUS:
         return _normalize_status_level(item.get("status_level")) in (STATUS_LOW, STATUS_OUT)
@@ -625,9 +678,8 @@ def _item_row(row: dict | None, *, usage: dict | None = None) -> dict | None:
     lca = row.get("last_count_at") or row.get("last_count_at_derived")
     tracking_mode = _normalize_tracking_mode(row.get("tracking_mode"))
     status_level = _normalize_status_level(row.get("status_level"))
-    if tracking_mode == TRACKING_STATUS and not status_level:
-        status_level = STATUS_OK
     last_counted_by = row.get("last_counted_by") or row.get("last_counted_by_derived")
+    stock_status = _stock_status(row, on_hand, tracking_mode, status_level)
     return {
         "id": row["id"],
         "name": row.get("item_name"),
@@ -655,6 +707,19 @@ def _item_row(row: dict | None, *, usage: dict | None = None) -> dict | None:
         "on_hand_qty": on_hand,
         "tracking_mode": tracking_mode,
         "status_level": status_level,
+        "stock_status": stock_status,
+        "inventory_type": (row.get("inventory_type") or "CONSUMABLE"),
+        "purchase_unit": row.get("purchase_unit") or row.get("unit_label") or "unit",
+        "stock_unit": row.get("stock_unit") or row.get("unit_label") or "unit",
+        "include_quick_check": bool(row.get("include_quick_check", 0)),
+        "rinse_eligible": bool(row.get("rinse_eligible", 0)),
+        "status_low_qty": _float(row.get("status_low_qty")),
+        "status_out_qty": _float(row.get("status_out_qty")),
+        "allow_partial": bool(row.get("allow_partial", 0)),
+        "catalog_status": row.get("catalog_status") or "ACTIVE",
+        "proposed_vendor": row.get("proposed_vendor"),
+        "balance_confirmed": None if row.get("balance_confirmed") is None else bool(int(row.get("balance_confirmed") or 0)),
+        "company_scope": row.get("company_scope"),
         "needs_recount": bool(row.get("needs_recount", 0)),
         "track_weekly_check": bool(row.get("track_weekly_check", 1)),
         "track_inventory": bool(row.get("track_weekly_check", 1)),
@@ -721,8 +786,9 @@ def _items_base_sql() -> str:
 def list_categories(cursor, org_id: int, *, active_only: bool = False) -> list[dict]:
     ensure_inventory_tables(cursor)
     migrate_legacy_inventory(cursor, org_id)
-    sql = """
-        SELECT id, organization_id, name, sort_order, is_active, created_at, updated_at
+    short = ", short_label" if _column_exists(cursor, "inventory_categories", "short_label") else ""
+    sql = f"""
+        SELECT id, organization_id, name, sort_order, is_active, created_at, updated_at{short}
         FROM inventory_categories
         WHERE organization_id = %s
     """
@@ -877,7 +943,7 @@ def save_vendor(cursor, org_id: int, data: dict) -> dict:
     return {"id": cursor.lastrowid, "status": "created"}
 
 
-def list_items(cursor, org_id: int, *, active_only: bool = False, weekly_check_only: bool = False, search: str | None = None) -> list[dict]:
+def list_items(cursor, org_id: int, *, active_only: bool = False, weekly_check_only: bool = False, quick_check_only: bool = False, search: str | None = None, include_vendors: bool = False) -> list[dict]:
     ensure_inventory_tables(cursor)
     migrate_legacy_inventory(cursor, org_id)
     usage_map = _compute_item_usage_map(cursor, org_id)
@@ -887,13 +953,20 @@ def list_items(cursor, org_id: int, *, active_only: bool = False, weekly_check_o
         sql += " AND i.active = TRUE"
     if weekly_check_only:
         sql += " AND i.track_weekly_check = 1"
+    if quick_check_only:
+        sql += " AND i.include_quick_check = 1"
     if search:
         sql += " AND (i.item_name LIKE %s OR i.sku LIKE %s OR c.name LIKE %s)"
         q = f"%{search.strip()}%"
         params.extend([q, q, q])
     sql += " ORDER BY COALESCE(c.sort_order, 999), c.name, i.item_name"
     cursor.execute(sql, tuple(params))
-    return [_item_row(r, usage=usage_map.get(r["id"], {})) for r in (cursor.fetchall() or [])]
+    rows = [_item_row(r, usage=usage_map.get(r["id"], {})) for r in (cursor.fetchall() or [])]
+    if include_vendors:
+        from backend.inventory_v3 import attach_item_vendors
+
+        attach_item_vendors(cursor, org_id, rows)
+    return rows
 
 
 def get_item(cursor, org_id: int, item_id: int) -> dict | None:
@@ -931,7 +1004,6 @@ def save_item(cursor, org_id: int, data: dict) -> dict:
     tracking_mode = _normalize_tracking_mode(data.get("tracking_mode"))
     status_level = _normalize_status_level(data.get("status_level"))
     if tracking_mode == TRACKING_STATUS:
-        status_level = status_level or STATUS_OK
         if not item_id:
             current_on_hand = 0.0
     else:
@@ -939,6 +1011,12 @@ def save_item(cursor, org_id: int, data: dict) -> dict:
 
     legacy_category = "BAG" if track_retail_sale else "SUPPLY"
     if item_id:
+        cursor.execute(
+            "SELECT id, on_hand_qty FROM inventory_items WHERE id = %s AND organization_id = %s FOR UPDATE",
+            (int(item_id), org_id),
+        )
+        if not cursor.fetchone():
+            raise ValueError("Item not found")
         cursor.execute(
             """
             UPDATE inventory_items
@@ -958,6 +1036,7 @@ def save_item(cursor, org_id: int, data: dict) -> dict:
                 is_active, notes, int(item_id), org_id,
             ),
         )
+        _persist_item_profile(cursor, org_id, int(item_id), data)
         return {"id": int(item_id), "status": "updated"}
     cursor.execute(
         """
@@ -985,7 +1064,101 @@ def save_item(cursor, org_id: int, data: dict) -> dict:
             """,
             (org_id, new_id, ADJUSTMENT_MANUAL, current_on_hand, "Initial on-hand", "CORRECTION"),
         )
+        cursor.execute(
+            "UPDATE inventory_items SET balance_confirmed = 1 WHERE id = %s AND organization_id = %s",
+            (new_id, org_id),
+        )
+    _persist_item_profile(cursor, org_id, int(new_id), data)
     return {"id": new_id, "status": "created"}
+
+
+def _persist_item_profile(cursor, org_id: int, item_id: int, data: dict) -> None:
+    """Optional v3 item fields. Missing columns are ignored."""
+    if not _column_exists(cursor, "inventory_items", "inventory_type"):
+        return
+    inventory_type = str(data.get("inventory_type") or "CONSUMABLE").upper()
+    if inventory_type not in ("CONSUMABLE", "REUSABLE", "DURABLE"):
+        inventory_type = "CONSUMABLE"
+    purchase_unit = (data.get("purchase_unit") or "").strip() or None
+    stock_unit = (data.get("stock_unit") or data.get("unit") or "").strip() or None
+    def _flag(key: str, column: str) -> tuple[str, list]:
+        if key not in data or data.get(key) is None:
+            return column, []
+        return "%s", [1 if _bool(data.get(key), False) else 0]
+
+    quick_sql, quick_params = _flag("include_quick_check", "include_quick_check")
+    rinse_sql, rinse_params = _flag("rinse_eligible", "rinse_eligible")
+    partial_sql, partial_params = _flag("allow_partial", "allow_partial")
+    cursor.execute(
+        f"""
+        UPDATE inventory_items
+        SET inventory_type = %s, purchase_unit = COALESCE(%s, purchase_unit),
+            stock_unit = COALESCE(%s, stock_unit),
+            include_quick_check = {quick_sql}, rinse_eligible = {rinse_sql},
+            status_low_qty = %s, status_out_qty = %s, allow_partial = {partial_sql},
+            proposed_vendor = COALESCE(%s, proposed_vendor),
+            company_scope = COALESCE(%s, company_scope),
+            catalog_status = COALESCE(%s, catalog_status)
+        WHERE id = %s AND organization_id = %s
+        """,
+        (
+            inventory_type, purchase_unit, stock_unit, *quick_params, *rinse_params,
+            _float(data.get("status_low_qty")), _float(data.get("status_out_qty")), *partial_params,
+            (data.get("proposed_vendor") or "").strip() or None,
+            (data.get("company_scope") or "").strip() or None,
+            (str(data.get("catalog_status")).strip().upper() if data.get("catalog_status") else None),
+            item_id, org_id,
+        ),
+    )
+    raw_default = data.get("default_vendor_id") or None
+    try:
+        default_vendor_id = int(raw_default) if raw_default else None
+    except (TypeError, ValueError):
+        default_vendor_id = None
+    alt_ids = data.get("alternate_vendor_ids")
+    if isinstance(alt_ids, list) and table_exists(cursor, "inventory_item_vendors"):
+        cursor.execute("DELETE FROM inventory_item_vendors WHERE item_id = %s AND organization_id = %s", (item_id, org_id))
+        for raw_id in alt_ids:
+            try:
+                vendor_id = int(raw_id)
+            except (TypeError, ValueError):
+                continue
+            if default_vendor_id and vendor_id == int(default_vendor_id):
+                continue
+            cursor.execute(
+                """
+                INSERT IGNORE INTO inventory_item_vendors
+                (organization_id, item_id, vendor_id, is_default, purchase_unit, pack_size, unit_cost)
+                VALUES (%s, %s, %s, 0, NULL, NULL, NULL)
+                """,
+                (org_id, item_id, vendor_id),
+            )
+    options = data.get("vendor_options")
+    if isinstance(options, list) and table_exists(cursor, "inventory_item_vendors"):
+        cursor.execute("DELETE FROM inventory_item_vendors WHERE item_id = %s AND organization_id = %s", (item_id, org_id))
+        default_id = int(default_vendor_id) if default_vendor_id else None
+        for opt in options:
+            if not isinstance(opt, dict):
+                continue
+            try:
+                vendor_id = int(opt.get("vendor_id"))
+            except (TypeError, ValueError):
+                continue
+            if default_id and vendor_id == default_id:
+                continue
+            cursor.execute(
+                """
+                INSERT INTO inventory_item_vendors
+                (organization_id, item_id, vendor_id, is_default, purchase_unit, pack_size, unit_cost)
+                VALUES (%s, %s, %s, 0, %s, %s, %s)
+                """,
+                (
+                    org_id, item_id, vendor_id,
+                    (opt.get("purchase_unit") or "").strip() or None,
+                    _float(opt.get("pack_size")) or None,
+                    _money(opt.get("unit_cost")) if opt.get("unit_cost") not in (None, "") else None,
+                ),
+            )
 
 
 def deactivate_item(cursor, org_id: int, item_id: int) -> dict:
@@ -1056,33 +1229,35 @@ def save_bag_price(cursor, org_id: int, price: float, updated_by: str) -> dict:
     return {"status": "updated", "bag_default_price": round(price, 2)}
 
 
-def get_latest_stock_check(cursor, org_id: int) -> dict | None:
+def get_latest_stock_check(cursor, org_id: int, check_type: str | None = None) -> dict | None:
     ensure_inventory_tables(cursor)
-    cursor.execute(
-        """
+    sql = """
         SELECT id, checked_by_name, check_date, status, notes, created_at, submitted_at
         FROM inventory_stock_checks
         WHERE organization_id = %s AND status = %s
-        ORDER BY submitted_at DESC
-        LIMIT 1
-        """,
-        (org_id, STOCK_CHECK_SUBMITTED),
-    )
+    """
+    params: list[Any] = [org_id, STOCK_CHECK_SUBMITTED]
+    if check_type and _column_exists(cursor, "inventory_stock_checks", "check_type"):
+        sql += " AND check_type = %s"
+        params.append(check_type)
+    sql += " ORDER BY submitted_at DESC LIMIT 1"
+    cursor.execute(sql, tuple(params))
     return cursor.fetchone()
 
 
-def get_draft_stock_check(cursor, org_id: int) -> dict | None:
+def get_draft_stock_check(cursor, org_id: int, check_type: str | None = None) -> dict | None:
     ensure_inventory_tables(cursor)
-    cursor.execute(
-        """
+    sql = """
         SELECT id, checked_by_name, check_date, status, notes, created_at, submitted_at
         FROM inventory_stock_checks
         WHERE organization_id = %s AND status = %s
-        ORDER BY created_at DESC
-        LIMIT 1
-        """,
-        (org_id, STOCK_CHECK_DRAFT),
-    )
+    """
+    params: list[Any] = [org_id, STOCK_CHECK_DRAFT]
+    if check_type and _column_exists(cursor, "inventory_stock_checks", "check_type"):
+        sql += " AND check_type = %s"
+        params.append(check_type)
+    sql += " ORDER BY created_at DESC LIMIT 1"
+    cursor.execute(sql, tuple(params))
     check = cursor.fetchone()
     if not check:
         return None
@@ -1108,35 +1283,66 @@ def save_stock_check_draft(cursor, org_id: int, data: dict, user_id: int | None,
     ensure_inventory_tables(cursor)
     lines = data.get("lines") or []
     notes = (data.get("notes") or "").strip() or None
-    check_date = data.get("check_date") or date.today().isoformat()
+    check_date = data.get("check_date") or business_today().isoformat()
+    check_type = str(data.get("check_type") or "FULL").upper()
+    if check_type not in ("FULL", "QUICK"):
+        check_type = "FULL"
 
+    type_sql = ""
+    type_params: list[Any] = [org_id, STOCK_CHECK_DRAFT]
+    if _column_exists(cursor, "inventory_stock_checks", "check_type"):
+        type_sql = " AND check_type = %s"
+        type_params.append(check_type)
     cursor.execute(
-        """
+        f"""
         SELECT id FROM inventory_stock_checks
-        WHERE organization_id = %s AND status = %s
+        WHERE organization_id = %s AND status = %s{type_sql}
         ORDER BY created_at DESC
         LIMIT 1
         FOR UPDATE
         """,
-        (org_id, STOCK_CHECK_DRAFT),
+        tuple(type_params),
     )
     row = cursor.fetchone()
+    existing_prev: dict[int, Any] = {}
     if row:
         check_id = row["id"]
         cursor.execute(
-            "UPDATE inventory_stock_checks SET notes = %s, check_date = %s WHERE id = %s",
-            (notes, check_date, check_id),
+            "SELECT item_id, previous_on_hand FROM inventory_stock_check_lines WHERE stock_check_id = %s",
+            (check_id,),
         )
+        for prev_row in cursor.fetchall() or []:
+            existing_prev[int(prev_row["item_id"])] = prev_row.get("previous_on_hand")
+        if _column_exists(cursor, "inventory_stock_checks", "check_type"):
+            cursor.execute(
+                "UPDATE inventory_stock_checks SET notes = %s, check_date = %s, check_type = %s WHERE id = %s",
+                (notes, check_date, check_type, check_id),
+            )
+        else:
+            cursor.execute(
+                "UPDATE inventory_stock_checks SET notes = %s, check_date = %s WHERE id = %s",
+                (notes, check_date, check_id),
+            )
         cursor.execute("DELETE FROM inventory_stock_check_lines WHERE stock_check_id = %s", (check_id,))
     else:
-        cursor.execute(
-            """
-            INSERT INTO inventory_stock_checks
-            (organization_id, checked_by_user_id, checked_by_name, check_date, status, notes, created_at)
-            VALUES (%s, %s, %s, %s, %s, %s, NOW())
-            """,
-            (org_id, user_id, user_name, check_date, STOCK_CHECK_DRAFT, notes),
-        )
+        if _column_exists(cursor, "inventory_stock_checks", "check_type"):
+            cursor.execute(
+                """
+                INSERT INTO inventory_stock_checks
+                (organization_id, checked_by_user_id, checked_by_name, check_date, status, notes, check_type, created_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
+                """,
+                (org_id, user_id, user_name, check_date, STOCK_CHECK_DRAFT, notes, check_type),
+            )
+        else:
+            cursor.execute(
+                """
+                INSERT INTO inventory_stock_checks
+                (organization_id, checked_by_user_id, checked_by_name, check_date, status, notes, created_at)
+                VALUES (%s, %s, %s, %s, %s, %s, NOW())
+                """,
+                (org_id, user_id, user_name, check_date, STOCK_CHECK_DRAFT, notes),
+            )
         check_id = cursor.lastrowid
 
     for line in lines:
@@ -1153,8 +1359,8 @@ def save_stock_check_draft(cursor, org_id: int, data: dict, user_id: int | None,
         needs_recount = 1 if _bool(line.get("needs_recount"), False) else 0
         if item.get("tracking_mode") == TRACKING_STATUS:
             counted_qty = None
-            status_level = status_level or _normalize_status_level(item.get("status_level")) or STATUS_OK
-        prev = item["current_on_hand"]
+        raw_prev = existing_prev.get(int(item_id))
+        prev = _float(item["current_on_hand"] if raw_prev is None else raw_prev)
         variance_qty = None
         if counted_qty is not None:
             variance_qty = counted_qty - prev
@@ -1242,15 +1448,19 @@ def submit_stock_check(cursor, org_id: int, data: dict, user_id: int | None, use
                     f"Variance reason required for {item['name']} (difference {diff:.0f}, threshold {threshold:.0f})"
                 )
 
-    draft = get_draft_stock_check(cursor, org_id)
+    requested_type = str(data.get("check_type") or "").strip().upper() or None
+    if requested_type not in ("FULL", "QUICK"):
+        requested_type = None
+
+    draft = get_draft_stock_check(cursor, org_id, check_type=requested_type)
     if draft:
         if lines_in:
             save_stock_check_draft(cursor, org_id, data, user_id, user_name)
-            draft = get_draft_stock_check(cursor, org_id)
+            draft = get_draft_stock_check(cursor, org_id, check_type=requested_type)
     elif lines_in and data.get("oneshot"):
-        if not get_draft_stock_check(cursor, org_id):
+        if not get_draft_stock_check(cursor, org_id, check_type=requested_type):
             save_stock_check_draft(cursor, org_id, data, user_id, user_name)
-        draft = get_draft_stock_check(cursor, org_id)
+        draft = get_draft_stock_check(cursor, org_id, check_type=requested_type)
     else:
         raise StockCheckConflictError("No draft stock check to submit")
 
@@ -1263,8 +1473,33 @@ def submit_stock_check(cursor, org_id: int, data: dict, user_id: int | None, use
         raise StockCheckConflictError("Stock check already submitted")
 
     lines = list((draft.get("lines") or {}).values())
+    if requested_type and not data.get("acknowledge_conflicts"):
+        conflicts = []
+        for line in lines:
+            if line.get("previous_on_hand") is None or line.get("counted_qty") is None:
+                continue
+            item = get_item(cursor, org_id, int(line["item_id"]))
+            if not item:
+                continue
+            if abs(_float(line.get("previous_on_hand")) - _float(item.get("current_on_hand"))) > 0.001:
+                conflicts.append({
+                    "item_id": item["id"],
+                    "name": item.get("name"),
+                    "counted_against": _float(line.get("previous_on_hand")),
+                    "current_on_hand": _float(item.get("current_on_hand")),
+                })
+        if conflicts:
+            raise StockCheckConflictError(
+                "Stock changed after counting started. Review those items and submit again if the count is still right.",
+                conflicts=conflicts,
+            )
+    if requested_type == "FULL" and not data.get("allow_incomplete"):
+        _require_complete_stock_check(cursor, org_id, lines, quick=False)
+    balance_sql = ", balance_confirmed = 1" if _column_exists(cursor, "inventory_items", "balance_confirmed") else ""
     submitted = 0
     recount_flagged = 0
+    low_n = 0
+    out_n = 0
     for line in lines:
         item_id = int(line["item_id"])
         item = get_item(cursor, org_id, item_id)
@@ -1323,15 +1558,39 @@ def submit_stock_check(cursor, org_id: int, data: dict, user_id: int | None, use
                 ),
             )
             submitted += 1
+            if status_level == "OUT":
+                out_n += 1
+            elif status_level == "LOW":
+                low_n += 1
             continue
 
         if line.get("counted_qty") is None:
             continue
         counted_qty = _float(line["counted_qty"])
-        prev = _float(item["current_on_hand"])
+        cursor.execute(
+            "SELECT on_hand_qty FROM inventory_items WHERE id = %s AND organization_id = %s FOR UPDATE",
+            (item_id, org_id),
+        )
+        locked_on_hand = _float((cursor.fetchone() or {}).get("on_hand_qty"))
+        if (
+            requested_type
+            and line.get("previous_on_hand") is not None
+            and not data.get("acknowledge_conflicts")
+            and abs(_float(line.get("previous_on_hand")) - locked_on_hand) > 0.001
+        ):
+            raise StockCheckConflictError(
+                "Stock changed after counting started. Review those items and submit again if the count is still right.",
+                conflicts=[{
+                    "item_id": item_id,
+                    "name": item.get("name"),
+                    "counted_against": _float(line.get("previous_on_hand")),
+                    "current_on_hand": locked_on_hand,
+                }],
+            )
+        prev = locked_on_hand
         cursor.execute(
             "UPDATE inventory_items SET on_hand_qty = %s, last_count_date = CURDATE(), last_count_at = NOW(), "
-            "last_counted_by = %s, needs_recount = 0, updated_at = NOW() "
+            f"last_counted_by = %s, needs_recount = 0{balance_sql}, updated_at = NOW() "
             "WHERE id = %s AND organization_id = %s",
             (counted_qty, user_name, item_id, org_id),
         )
@@ -1349,6 +1608,11 @@ def submit_stock_check(cursor, org_id: int, data: dict, user_id: int | None, use
             ),
         )
         submitted += 1
+        reorder_level = _float(item.get("reorder_level"))
+        if counted_qty <= 0:
+            out_n += 1
+        elif reorder_level > 0 and counted_qty <= reorder_level:
+            low_n += 1
 
     cursor.execute(
         """
@@ -1362,38 +1626,76 @@ def submit_stock_check(cursor, org_id: int, data: dict, user_id: int | None, use
         raise StockCheckConflictError("Stock check already submitted")
 
     reorder_suggestions = list_reorder_suggestions(cursor, org_id)
+    if requested_type:
+        try:
+            cursor.execute(
+                """
+                UPDATE inventory_stock_checks
+                SET check_type = %s, items_checked = %s, items_low = %s, items_out = %s, items_to_order = %s
+                WHERE id = %s
+                """,
+                (requested_type, submitted, low_n, out_n, len(reorder_suggestions or []), check_id),
+            )
+        except Exception:
+            pass
+        try:
+            from backend.inventory_v3 import notify_inventory_event
+
+            kind = "Quick" if requested_type == "QUICK" else "Full"
+            event_key = "inventory.stock_check.quick" if requested_type == "QUICK" else "inventory.stock_check.full"
+            notify_inventory_event(
+                cursor,
+                org_id,
+                event_key,
+                f"{kind} stock check completed",
+                f"{submitted} items checked. {low_n} low stock. {out_n} out of stock. {len(reorder_suggestions or [])} items require purchasing.",
+            )
+        except Exception:
+            pass
     return {
         "id": check_id,
         "status": "submitted",
         "lines_submitted": submitted,
         "recount_flagged": recount_flagged,
+        "items_low": low_n,
+        "items_out": out_n,
+        "items_to_order": len(reorder_suggestions or []),
         "reorder_suggestions": reorder_suggestions,
+        "check_type": requested_type or "FULL",
     }
 
 
-def list_reorder_suggestions(cursor, org_id: int) -> list[dict]:
-    items = list_items(cursor, org_id, active_only=True, weekly_check_only=True)
-    out = []
-    for item in items:
-        if not _item_needs_reorder(item):
+def _require_complete_stock_check(cursor, org_id: int, lines: list, *, quick: bool) -> None:
+    counted = set()
+    for line in lines:
+        if line.get("needs_recount"):
+            counted.add(int(line["item_id"]))
             continue
-        if item.get("tracking_mode") == TRACKING_STATUS:
-            suggested = _float(item["suggested_order_qty"]) or 1
-        else:
-            on_hand = _float(item["current_on_hand"])
-            reorder = _float(item["reorder_level"])
-            suggested = _float(item["suggested_order_qty"]) or max(reorder - on_hand, 1)
-        out.append({
-            **item,
-            "suggested_qty": suggested,
-            "estimated_total": _money(_d(suggested) * _d(item["default_unit_cost"])),
-        })
-    return out
+        if line.get("counted_qty") not in (None, "") or line.get("status_level"):
+            counted.add(int(line["item_id"]))
+    required = list_items(
+        cursor,
+        org_id,
+        active_only=True,
+        quick_check_only=quick,
+        weekly_check_only=not quick,
+    )
+    missing = [item.get("name") for item in required if int(item["id"]) not in counted]
+    if missing:
+        preview = ", ".join(missing[:8])
+        extra = f" and {len(missing) - 8} more" if len(missing) > 8 else ""
+        raise ValueError(f"Full stock check is incomplete ({len(missing)} items): {preview}{extra}")
+
+
+def list_reorder_suggestions(cursor, org_id: int) -> list[dict]:
+    from backend.inventory_v3 import build_shopping_list
+
+    return build_shopping_list(cursor, org_id).get("flat") or []
 
 
 def get_orders_summary(cursor, org_id: int) -> dict:
     ensure_inventory_tables(cursor)
-    today = date.today()
+    today = business_today()
     week_start = today - timedelta(days=today.weekday())
     last_week_start = week_start - timedelta(days=7)
     last_week_end = week_start - timedelta(days=1)
@@ -1541,7 +1843,7 @@ def save_order(cursor, org_id: int, data: dict, user_id: int | None, user_name: 
     if status not in {ORDER_DRAFT, ORDER_ORDERED, ORDER_PARTIALLY_RECEIVED, ORDER_RECEIVED, ORDER_CANCELLED}:
         raise ValueError("Invalid order status")
 
-    order_date = data.get("order_date") or date.today().isoformat()
+    order_date = data.get("order_date") or business_today().isoformat()
     expected_date = data.get("expected_date") or None
     notes = (data.get("notes") or "").strip() or None
 
@@ -1627,7 +1929,7 @@ def save_order(cursor, org_id: int, data: dict, user_id: int | None, user_name: 
 def receive_order(cursor, org_id: int, order_id: int, data: dict, user_id: int | None, user_name: str) -> dict:
     ensure_inventory_tables(cursor)
     cursor.execute(
-        "SELECT * FROM inventory_orders WHERE id = %s AND organization_id = %s LIMIT 1",
+        "SELECT * FROM inventory_orders WHERE id = %s AND organization_id = %s LIMIT 1 FOR UPDATE",
         (int(order_id), org_id),
     )
     order = cursor.fetchone()
@@ -1638,10 +1940,10 @@ def receive_order(cursor, org_id: int, order_id: int, data: dict, user_id: int |
     if order.get("status") == ORDER_RECEIVED:
         raise ValueError("Order already fully received")
 
-    received_date = data.get("received_date") or date.today().isoformat()
+    received_date = data.get("received_date") or business_today().isoformat()
     lines_in = {int(ln["line_id"]): ln for ln in (data.get("lines") or []) if ln.get("line_id")}
 
-    cursor.execute("SELECT * FROM inventory_order_lines WHERE order_id = %s", (int(order_id),))
+    cursor.execute("SELECT * FROM inventory_order_lines WHERE order_id = %s FOR UPDATE", (int(order_id),))
     db_lines = cursor.fetchall() or []
     total_received_delta = 0
     all_complete = True
@@ -1668,10 +1970,18 @@ def receive_order(cursor, org_id: int, order_id: int, data: dict, user_id: int |
             any_received = True
         if delta <= 0:
             continue
+        if ln.get("is_non_stock"):
+            continue
         item_id = ln["item_id"]
-        item = get_item(cursor, org_id, item_id)
-        if item:
-            new_qty = _float(item["current_on_hand"]) + delta
+        cursor.execute(
+            "SELECT on_hand_qty FROM inventory_items WHERE id = %s AND organization_id = %s FOR UPDATE",
+            (item_id, org_id),
+        )
+        locked_item = cursor.fetchone()
+        pack = _float(ln.get("pack_size"), 1.0) or 1.0
+        stock_delta = delta * pack
+        if locked_item:
+            new_qty = _float(locked_item.get("on_hand_qty")) + stock_delta
             cursor.execute(
                 "UPDATE inventory_items SET on_hand_qty = %s, last_purchase_date = %s, updated_at = NOW() WHERE id = %s",
                 (new_qty, received_date, item_id),
@@ -1685,7 +1995,7 @@ def receive_order(cursor, org_id: int, order_id: int, data: dict, user_id: int |
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
                 """,
                 (
-                    org_id, item_id, ADJUSTMENT_ORDER_RECEIVE, delta,
+                    org_id, item_id, ADJUSTMENT_ORDER_RECEIVE, stock_delta,
                     f"Received order #{order_id}", "CORRECTION",
                     "order", int(order_id), user_id, user_name,
                 ),
@@ -1733,7 +2043,7 @@ def duplicate_order(cursor, org_id: int, order_id: int, user_id: int | None, use
     return save_order(cursor, org_id, {
         "vendor_id": src.get("vendor_id"),
         "vendor_name": src.get("vendor_name"),
-        "order_date": date.today().isoformat(),
+        "order_date": business_today().isoformat(),
         "expected_date": src.get("expected_date").isoformat() if src.get("expected_date") else None,
         "status": ORDER_DRAFT,
         "tax": src.get("tax"),
@@ -1849,7 +2159,7 @@ def list_bag_sales(cursor, limit: int = 500) -> list[dict]:
 
 
 def create_bag_sale(cursor, org_id: int, data: dict) -> dict:
-    sale_date = data.get("sale_date") or date.today().isoformat()
+    sale_date = data.get("sale_date") or business_today().isoformat()
     customer_name = (data.get("customer_name") or "").strip()
     sale_type = (data.get("sale_type") or "DROP_OFF").strip().upper()
     qty = int(data.get("qty") or 0)

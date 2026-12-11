@@ -3,19 +3,21 @@ import { Box, Tab, Tabs, Typography } from "@mui/material";
 import DashboardIcon from "@mui/icons-material/Dashboard";
 import FactCheckIcon from "@mui/icons-material/FactCheck";
 import LocalShippingIcon from "@mui/icons-material/LocalShipping";
-import AssessmentIcon from "@mui/icons-material/Assessment";
+import ReceiptLongIcon from "@mui/icons-material/ReceiptLong";
 import SettingsIcon from "@mui/icons-material/Settings";
-import { authLogout, clearAuthSession, getInventoryBootstrap, getInventoryBagPrice } from "../api";
+import { authLogout, clearAuthSession, getInventoryBootstrap, getInventoryBagPrice, getInventoryOrders } from "../api";
 import DashboardTab from "../components/inventory/DashboardTab";
 import StockCheckTab from "../components/inventory/StockCheckTab";
 import PurchaseOrdersTab from "../components/inventory/OrdersTab";
-import ReportsTab from "../components/inventory/ReportsTab";
+import InvoicesTab, { RinseSharedView } from "../components/inventory/InvoicesTab";
 import SettingsTab from "../components/inventory/SettingsTab";
 import { LoadingBlock, StatusAlert } from "../components/inventory/InventoryShared";
 import OpsFloorStockFlow from "../opsMobile/OpsFloorStockFlow";
 import { INV_NAV_SX } from "../utils/inventoryHelpers";
 import { isFloorInventoryWorkflow } from "../utils/inventoryFloorHelpers";
 import { canAccessInventoryTab, getInventoryRoleTier } from "../utils/inventoryRoleHelpers";
+import { useI18n } from "../i18n/I18nContext";
+import { invCopy } from "../components/inventory/inventoryCopy";
 import { useAuth } from "../context/AuthContext";
 import {
   clearPinHubSession,
@@ -23,15 +25,18 @@ import {
 } from "../utils/pinHubSession";
 
 const ALL_TABS = [
-  { key: "dashboard", label: "Dashboard", icon: DashboardIcon },
-  { key: "check", label: "Stock Check", icon: FactCheckIcon },
-  { key: "orders", label: "Purchase Orders", icon: LocalShippingIcon },
-  { key: "reports", label: "Reports", icon: AssessmentIcon },
-  { key: "settings", label: "Settings", icon: SettingsIcon },
+  { key: "dashboard", labelKey: "dashboard", icon: DashboardIcon },
+  { key: "check", labelKey: "check", icon: FactCheckIcon },
+  { key: "orders", labelKey: "purchases", icon: LocalShippingIcon },
+  { key: "invoices", labelKey: "invoices", icon: ReceiptLongIcon },
+  { key: "settings", labelKey: "settings", icon: SettingsIcon },
+  { key: "rinse", labelKey: "shared", icon: ReceiptLongIcon },
 ];
 
 export default function InventoryPage({ user, onPinHubDone }) {
   const { hasPerm } = useAuth();
+  const { locale } = useI18n();
+  const copy = invCopy(locale);
   const pinHubApp = useMemo(() => loadPinHubAppSession(), []);
   const floorWorkflow = useMemo(
     () => isFloorInventoryWorkflow({ pinHubApp }),
@@ -44,6 +49,8 @@ export default function InventoryPage({ user, onPinHubDone }) {
   );
 
   const [tabKey, setTabKey] = useState("dashboard");
+  const [checkType, setCheckType] = useState("FULL");
+  const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState({ type: "", text: "" });
 
@@ -57,6 +64,10 @@ export default function InventoryPage({ user, onPinHubDone }) {
   const [varianceThreshold, setVarianceThreshold] = useState(5);
 
   const load = useCallback(async () => {
+    if (roleTier === "rinse") {
+      setLoading(false);
+      return;
+    }
     try {
       setLoading(true);
       const [bootRes, priceRes] = await Promise.all([
@@ -80,7 +91,7 @@ export default function InventoryPage({ user, onPinHubDone }) {
       );
       setVarianceThreshold(boot.dashboard?.kpis?.variance_threshold ?? 5);
       setBagPrice(Number(priceRes?.data?.bag_default_price || 0));
-      if (roleTier !== "floor" && !floorWorkflow) {
+      if (roleTier !== "floor" && roleTier !== "rinse" && !floorWorkflow) {
         const { getInventoryVendors, getInventoryReorderSuggestions } = await import("../api");
         const [vRes, sRes] = await Promise.all([
           getInventoryVendors({ with_stats: roleTier === "admin" ? "1" : "0" }).catch(() => ({ data: [] })),
@@ -88,10 +99,12 @@ export default function InventoryPage({ user, onPinHubDone }) {
         ]);
         setVendors(vRes?.data || []);
         setSuggestions(sRes?.data || []);
+        const ordersRes = await getInventoryOrders().catch(() => ({ data: [] }));
+        setOrders(ordersRes?.data || []);
       }
     } catch (e) {
       console.error(e);
-      setMessage({ type: "error", text: "Inventory load failed." });
+      setMessage({ type: "error", text: copy.loadFailed });
     } finally {
       setLoading(false);
     }
@@ -151,7 +164,7 @@ export default function InventoryPage({ user, onPinHubDone }) {
 
   if (loading && !dashboard && !items.length) {
     return (
-      <Box className="page" sx={{ maxWidth: 960, mx: "auto", width: "100%" }}>
+      <Box className="page" sx={{ width: "100%", px: { xs: 1.5, md: 3 } }}>
         <LoadingBlock />
       </Box>
     );
@@ -173,12 +186,12 @@ export default function InventoryPage({ user, onPinHubDone }) {
   }
 
   return (
-    <Box className="page" sx={{ maxWidth: 960, mx: "auto", width: "100%", px: { xs: 1.5, sm: 2 }, pb: { xs: 2, md: 0 } }}>
+    <Box className="page" sx={{ width: "100%", maxWidth: "100%", px: { xs: 1.5, md: 3 }, pb: { xs: 2, md: 3 }, boxSizing: "border-box" }}>
       <Typography variant="h5" fontWeight={800} sx={{ mb: 0.5, fontSize: { xs: "1.35rem", sm: "1.5rem" } }}>
-        Inventory
+        {copy.title || "Inventory"}
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        What you have, what to buy, and full purchase history.
+        {copy.subtitle}
       </Typography>
 
       <StatusAlert message={message} onClose={() => setMessage({ type: "", text: "" })} />
@@ -207,7 +220,7 @@ export default function InventoryPage({ user, onPinHubDone }) {
                 key={t.key}
                 icon={<Icon sx={{ fontSize: { xs: 18, sm: 20 } }} />}
                 iconPosition="start"
-                label={t.label}
+                label={copy[t.labelKey] || t.labelKey}
               />
             );
           })}
@@ -217,9 +230,18 @@ export default function InventoryPage({ user, onPinHubDone }) {
       {tabKey === "dashboard" ? (
         <DashboardTab
           dashboard={dashboard}
-          roleTier={roleTier}
-          onCreatePO={() => setTabKey("orders")}
-          onGoCheck={() => setTabKey("check")}
+          items={items}
+          suggestions={suggestions}
+          orders={orders}
+          latestCheck={latestCheck}
+          loading={loading}
+          onRefresh={load}
+          onOpenCheck={(type) => {
+            setCheckType(type || "FULL");
+            setTabKey("check");
+          }}
+          onOpenOrders={() => setTabKey("orders")}
+          onOpenInvoices={() => setTabKey("invoices")}
         />
       ) : null}
 
@@ -233,6 +255,7 @@ export default function InventoryPage({ user, onPinHubDone }) {
           onRefresh={load}
           onMessage={handleMessage}
           onGoDashboard={() => setTabKey("dashboard")}
+          initialType={checkType}
         />
       ) : null}
 
@@ -247,7 +270,9 @@ export default function InventoryPage({ user, onPinHubDone }) {
         />
       ) : null}
 
-      {tabKey === "reports" ? <ReportsTab /> : null}
+      {tabKey === "invoices" ? <InvoicesTab onMessage={handleMessage} /> : null}
+
+      {tabKey === "rinse" ? <RinseSharedView /> : null}
 
       {tabKey === "settings" ? (
         <SettingsTab
