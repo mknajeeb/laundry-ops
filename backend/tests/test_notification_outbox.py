@@ -176,6 +176,7 @@ def test_dispatch_and_worker_stay_off_until_configured(monkeypatch):
 
     monkeypatch.delenv("NOTIFICATION_OUTBOX_DISPATCH", raising=False)
     monkeypatch.delenv("NOTIFICATION_OUTBOX_WORKER", raising=False)
+    monkeypatch.delenv("NOTIFICATION_WORKER_HTTP", raising=False)
     assert dispatch_enabled() is False
     assert worker_enabled() is False
     monkeypatch.setattr("backend.ta_helpers.table_exists", lambda *_args, **_kwargs: True)

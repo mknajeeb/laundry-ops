@@ -7,14 +7,14 @@ Nothing in this module enables them.
 from __future__ import annotations
 
 ACTIVATION_SEQUENCE = (
-    "Deploy the API with NOTIFICATION_OUTBOX_DISPATCH and NOTIFICATION_OUTBOX_WORKER unset.",
+    "Back up the database. Deploy the API with NOTIFICATION_OUTBOX_DISPATCH unset. Do not change ONESIGNAL_WASHPRO_DISPATCH.",
     "Apply backend/sql/notification_infra_v2.sql. Running it again is safe and does not drop history.",
-    "Confirm new events are stored and the immediate sender does not also send them.",
-    "Start the dedicated worker App Service with NOTIFICATION_OUTBOX_WORKER=1 and NOTIFICATION_OUTBOX_DISPATCH=0.",
-    "Confirm /health/live returns alive and the heartbeat row updates while no provider call is made.",
-    "Set NOTIFICATION_OUTBOX_DISPATCH=1 on the worker only after the queue looks right.",
-    "Leave ONESIGNAL_WASHPRO_DISPATCH unset until the Washpro OneSignal pair is confirmed.",
-    "Do not enable broadcast dispatch.",
+    "Confirm a new event is stored once and the immediate sender does not also send it.",
+    "Start the worker App Service with NOTIFICATION_WORKER_HTTP=1, NOTIFICATION_OUTBOX_WORKER=0, and NOTIFICATION_OUTBOX_DISPATCH=0. Confirm GET /health/live returns 200 and no MySQL connection is opened.",
+    "Set NOTIFICATION_OUTBOX_WORKER=1. Confirm the heartbeat updates and still no provider call is made.",
+    "Set NOTIFICATION_OUTBOX_DISPATCH=1 on the worker only after a controlled test event looks right.",
+    "Keep the Washpro and VeeWash OneSignal applications, recipient assignments, entitlements, and administrator mobile permissions as they are. An organization without its own credentials still sends nothing.",
+    "Do not enable broadcast dispatch. Do not activate Planner or Inventory events from this rollout.",
 )
 
 ROLLBACK_SEQUENCE = (

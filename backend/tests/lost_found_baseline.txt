@@ -1,29 +1,38 @@
-Lost & Found route failures reconfirmed after merging origin/main
-7c38af5eb23432a250a644ebca150d3f2587b2d4 into feature/notification-infra-v2.
-The same five tests fail. The issues-module gate and reporting permission
-were not loosened. Track 1 owns any change to those access checks.
+Lost & Found failures reviewed for the Notifications V2 release.
 
-Pytest: backend/tests/test_lost_found.py
-Result: 5 failed. The rest of that file passed.
+The issues-module gate and the reporting permission were not changed.
+A company with no issues entitlement row still receives 403.
+test_issues_module_stays_closed_without_an_entitlement_row covers that.
+
+Classification of the five failures at commit 8971532e:
 
 1. test_desktop_route_uses_caller_org_and_rejects_other_roles
-   Expected 200, got 403. lost_found_routes._pin calls entitlement_enabled
-   for the issues module. issues is fail-closed, and the test cursor returns
-   no entitlement rows.
+   Invalid fixture. The cursor returned no tenant_entitlements rows, so the
+   fail-closed issues module rejected an OPS caller before the role check.
+   The fixture now returns issues enabled. RINSE still receives 403.
 
 2. test_photo_download_returns_the_original_bytes
-   Expected 200, got 403. Same issues-module gate.
+   Invalid fixture. The connection had no entitlement query, so the same
+   fail-closed gate returned 403. The fixture now returns issues enabled.
 
 3. test_pin_report_requires_a_photo
-   Expected 400, got 500. The test connection has no fetchall, so _pin raises
-   AttributeError before the photo validation. The route still requires the
-   issues entitlement read.
+   Missing mock method. The connection had no fetchall, so the entitlement
+   read raised AttributeError and the route returned 500 before photo
+   validation. The fixture now answers the entitlement query. A missing
+   photo still returns 400 photo_required.
 
 4. test_report_submission_is_separate_from_supervisor_review
-   Expected 200, got 403. Same issues-module gate.
+   Invalid fixture. Empty entitlement rows made the issues module look off.
+   The fixture now returns issues enabled. The test still checks that filing
+   a report does not perform supervisor review.
 
 5. test_staff_photo_submission_is_saved_and_listed
-   Expected 200, got 403 with code reporting_not_allowed. The account is not
-   allowed to file an issue report. That permission check stays in place.
+   Same invalid fixture. The 403 code reporting_not_allowed came from
+   floor_issue_report_allowed because the issues module was fail-closed,
+   not because this FOLDER account is a service account. The fixture now
+   returns issues enabled. A reporting service account is still rejected.
+   An explicit deny still rejects the employee. Those checks were not removed.
 
-The notification commits do not remove these gates.
+Pytest after the fixture correction: the five tests pass, and the closed
+company test passes. No remaining Lost & Found failure is accepted as a
+product defect for this release.

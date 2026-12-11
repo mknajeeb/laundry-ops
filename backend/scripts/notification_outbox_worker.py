@@ -6,8 +6,8 @@ Azure App Service hosting, separate from the gunicorn API:
     Health check path: /health/live
     Always On: true
 
-NOTIFICATION_OUTBOX_WORKER=1 keeps the process alive.
-NOTIFICATION_OUTBOX_DISPATCH=1 allows provider sends.
+NOTIFICATION_WORKER_HTTP=1 answers /health/live without opening MySQL.
+NOTIFICATION_OUTBOX_WORKER=1 reads the queue. NOTIFICATION_OUTBOX_DISPATCH=1 sends.
 Stopping the process leaves pending rows in notification_outbox.
 """
 
@@ -139,14 +139,29 @@ def start_health_server() -> ThreadingHTTPServer | None:
     return server
 
 
+def _wait_until_stop() -> None:
+    while not worker_stop_requested():
+        threading.Event().wait(1)
+
+
 def main() -> None:
-    if not worker_enabled():
-        print("notification outbox worker disabled")
-        return
-    _STARTED.set()
-    start_health_server()
+    """Stay up for Azure health checks. Drain the queue only when the worker flag is on.
+
+    NOTIFICATION_WORKER_HTTP=1 binds PORT and answers /health/live without opening MySQL.
+    NOTIFICATION_OUTBOX_WORKER=1 starts the drain loop. Dispatch stays a separate switch.
+    """
+    health = start_health_server()
     signal.signal(signal.SIGTERM, lambda *_args: request_worker_stop())
     signal.signal(signal.SIGINT, lambda *_args: request_worker_stop())
+    if not worker_enabled():
+        if health is None:
+            print("notification outbox worker disabled")
+            return
+        print("notification outbox worker idle; /health/live is up and the queue is not being read")
+        _wait_until_stop()
+        print("notification outbox worker stopped")
+        return
+    _STARTED.set()
     run_loop()
 
 

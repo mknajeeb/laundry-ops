@@ -181,6 +181,18 @@ OPERATIONAL_EVENTS = {
     key: value["module_key"] for key, value in EVENT_CONTRACTS.items()
 }
 
+# These keys already exist in notification_catalog. This rollout does not rename
+# them and does not move them onto a new sender.
+LIVE_PRODUCTION_EVENTS = (
+    "lost_found.item_reported",
+    "finance.drc.mobile_section.submitted",
+    "finance.drc.mobile_section.returned",
+    "maintenance.checklist.submitted",
+    "clock_in_reminder",
+    "geofence_outside",
+    "document_compliance",
+)
+
 
 def enqueue_operational_event(
     cursor,

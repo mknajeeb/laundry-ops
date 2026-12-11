@@ -913,6 +913,76 @@ def test_photo_storage_is_private_and_org_scoped(tmp_path, monkeypatch):
         save_found_item_image(3, b"%PDF", "note.pdf")
 
 
+def _issues_enabled_conn(*, organization_name=None):
+    """Company fixture with the issues module on. Other queries stay empty.
+
+    This does not turn the module on in production. The route still rejects a
+    company whose entitlement rows do not enable issues.
+    """
+
+    class Conn:
+        def __init__(self):
+            self.sql = ""
+
+        def cursor(self, dictionary=True):
+            return self
+
+        def execute(self, sql, *_args, **_kwargs):
+            self.sql = " ".join(str(sql).split())
+
+        def fetchall(self):
+            if "tenant_entitlements" in self.sql:
+                return [{"module_key": "issues", "enabled": 1}]
+            return []
+
+        def fetchone(self):
+            if organization_name and "FROM organizations" in self.sql:
+                return {"display_name": organization_name}
+            return None
+
+        def close(self):
+            return None
+
+        def commit(self):
+            return None
+
+        def rollback(self):
+            return None
+
+    return Conn()
+
+
+def test_issues_module_stays_closed_without_an_entitlement_row(monkeypatch):
+    app = Flask(__name__)
+    register_lost_found_routes(
+        app,
+        require_user=lambda _cursor: ({"user_id": 9, "roles": ["OPS"], "display_name": "Sam"}, None, None),
+        user_org_id=lambda _me: 4,
+        fetch_user_roles=lambda *_a, **_k: [],
+        get_request_ip=lambda: "127.0.0.1",
+    )
+
+    class Closed:
+        def cursor(self, dictionary=True):
+            return self
+
+        def execute(self, *_args, **_kwargs):
+            return None
+
+        def fetchall(self):
+            return []
+
+        def fetchone(self):
+            return None
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr("backend.db.get_db", lambda: Closed())
+    res = app.test_client().get("/api/lost-found")
+    assert res.status_code == 403
+
+
 def test_desktop_route_uses_caller_org_and_rejects_other_roles(monkeypatch):
     app = Flask(__name__)
     state = {"org": None, "roles": ["OPS"]}
@@ -931,29 +1001,7 @@ def test_desktop_route_uses_caller_org_and_rejects_other_roles(monkeypatch):
         get_request_ip=lambda: "127.0.0.1",
     )
 
-    class Conn:
-        def cursor(self, dictionary=True):
-            return self
-
-        def execute(self, *_a, **_k):
-            return None
-
-        def fetchone(self):
-            return None
-
-        def fetchall(self):
-            return []
-
-        def close(self):
-            return None
-
-        def commit(self):
-            return None
-
-        def rollback(self):
-            return None
-
-    monkeypatch.setattr("backend.db.get_db", lambda: Conn())
+    monkeypatch.setattr("backend.db.get_db", _issues_enabled_conn)
 
     def fake_search(_cursor, organization_id, **_kwargs):
         state["org"] = organization_id
@@ -984,14 +1032,7 @@ def test_photo_download_returns_the_original_bytes(monkeypatch):
         get_request_ip=lambda: "127.0.0.1",
     )
 
-    class Conn:
-        def cursor(self, dictionary=True):
-            return self
-
-        def close(self):
-            return None
-
-    monkeypatch.setattr("backend.db.get_db", lambda: Conn())
+    monkeypatch.setattr("backend.db.get_db", _issues_enabled_conn)
     monkeypatch.setattr(
         "backend.lost_found_routes.get_photo_row",
         lambda _cursor, org_id, photo_id: {"id": photo_id, "blob_name": "org/photo.jpg", "organization_id": org_id},
@@ -1019,29 +1060,7 @@ def test_pin_report_requires_a_photo(monkeypatch):
         get_request_ip=lambda: "127.0.0.1",
     )
 
-    class Conn:
-        def cursor(self, dictionary=True):
-            return self
-
-        def execute(self, *_a, **_k):
-            return None
-
-        def fetchone(self):
-            return {"display_name": "VeeWash"}
-
-        def fetchall(self):
-            return [{"module_key": "issues", "enabled": 1}]
-
-        def close(self):
-            return None
-
-        def rollback(self):
-            return None
-
-        def commit(self):
-            return None
-
-    monkeypatch.setattr("backend.db.get_db", lambda: Conn())
+    monkeypatch.setattr("backend.db.get_db", lambda: _issues_enabled_conn(organization_name="VeeWash"))
     monkeypatch.setattr("backend.lost_found.table_exists", lambda *_a, **_k: True)
     monkeypatch.setattr(
         "backend.lost_found_routes._gate_common",
@@ -1194,29 +1213,7 @@ def test_report_submission_is_separate_from_supervisor_review(monkeypatch):
         get_request_ip=lambda: "127.0.0.1",
     )
 
-    class Conn:
-        def cursor(self, dictionary=True):
-            return self
-
-        def execute(self, *_a, **_k):
-            return None
-
-        def fetchone(self):
-            return None
-
-        def fetchall(self):
-            return [{"module_key": "issues", "enabled": 1}]
-
-        def close(self):
-            return None
-
-        def commit(self):
-            return None
-
-        def rollback(self):
-            return None
-
-    monkeypatch.setattr("backend.db.get_db", lambda: Conn())
+    monkeypatch.setattr("backend.db.get_db", _issues_enabled_conn)
     flags = {"system": False}
     monkeypatch.setattr("backend.lost_found_routes._gate_common", gate)
     monkeypatch.setattr("backend.management_pin_access.floor_issue_report_allowed", lambda *_a, **_k: True)
@@ -1306,29 +1303,7 @@ def test_staff_photo_submission_is_saved_and_listed(monkeypatch, tmp_path):
         get_request_ip=lambda: "127.0.0.1",
     )
 
-    class Conn:
-        def cursor(self, dictionary=True):
-            return self
-
-        def execute(self, *_a, **_k):
-            return None
-
-        def fetchone(self):
-            return None
-
-        def fetchall(self):
-            return []
-
-        def close(self):
-            return None
-
-        def commit(self):
-            return None
-
-        def rollback(self):
-            return None
-
-    monkeypatch.setattr("backend.db.get_db", lambda: Conn())
+    monkeypatch.setattr("backend.db.get_db", _issues_enabled_conn)
     monkeypatch.setattr("backend.portal_system_users.user_is_reporting_service_account", lambda *_a, **_k: False)
 
     def _record(*_a, **kwargs):

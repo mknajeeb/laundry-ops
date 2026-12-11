@@ -13,6 +13,8 @@
     "NOTIFICATION_WORKER_ID": "notification-worker-prod",
     "WEBSITE_HEALTHCHECK_MAXPINGFAILURES": "10"
   },
+  "idle_behavior": "WORKER=0 and HTTP=1 keeps the process listening. GET /health/live returns 200 and does not open MySQL. Azure restarts the process when that check fails. Do not set ONESIGNAL_WASHPRO_DISPATCH here. Track 1 already enabled it on the API.",
+  "plan": "Linux Basic B1. One core, 1.75 GB RAM, Always On. One instance.",
   "do_not": [
     "Add this process to startup.sh",
     "Run one worker inside each gunicorn process",
