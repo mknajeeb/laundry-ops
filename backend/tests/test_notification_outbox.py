@@ -128,6 +128,48 @@ def test_company_notification_links_do_not_cross_origins():
     assert _company_open_url(9, "/pin") is None
 
 
+def test_a_stored_event_is_not_also_sent_immediately(monkeypatch):
+    from backend.app import app
+    from backend.lost_found import schedule_found_item_notification
+
+    calls = []
+    monkeypatch.setattr(
+        "backend.notification_outbox.process_due_events",
+        lambda *_args, **_kwargs: calls.append("outbox"),
+    )
+    monkeypatch.setattr(
+        "backend.lost_found.notify_found_item",
+        lambda *_args, **_kwargs: calls.append("immediate"),
+    )
+
+    class ImmediateThread:
+        def __init__(self, target=None, **_kwargs):
+            self.target = target
+
+        def start(self):
+            self.target()
+
+    class Conn:
+        def cursor(self, dictionary=True):
+            return object()
+
+        def commit(self):
+            return None
+
+        def rollback(self):
+            return None
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr("backend.lost_found.threading.Thread", ImmediateThread)
+    monkeypatch.setattr("backend.db.get_db", lambda: Conn())
+    with app.app_context():
+        schedule_found_item_notification(1, {"id": 4, "outbox_enqueued": True})
+        schedule_found_item_notification(1, {"id": 5, "outbox_enqueued": False})
+    assert calls == ["outbox", "immediate"]
+
+
 def test_dispatch_and_worker_stay_off_until_configured(monkeypatch):
     from backend.notification_outbox import dispatch_enabled, worker_enabled
     from backend.scripts.notification_outbox_worker import main

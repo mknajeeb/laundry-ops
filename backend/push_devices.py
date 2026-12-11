@@ -178,10 +178,11 @@ def apply_registration(existing: dict | None, command: dict) -> dict:
     if (
         existing
         and not same_account
-        and existing_class in PERSONAL_DEVICE_CLASSES
+        and existing_class != SHARED_DEVICE_CLASS
         and source in ("pin_login", "reconnect", "reopen", "refresh", "check")
     ):
-        # A personal phone stays with its owner during another employee's PIN session.
+        # A personal phone, and an existing phone with no class yet, stays with
+        # its owner. Only a shared operational phone moves to the next employee.
         return {
             "row": existing,
             "event": None,
@@ -220,6 +221,7 @@ def apply_registration(existing: dict | None, command: dict) -> dict:
             "revoked_at": None,
             "revocation_reason": None,
             "updated_at": now,
+            "detail_suppressed": 0,
         }
     )
     requested_class = str(command.get("device_class") or "")
@@ -491,6 +493,7 @@ class CursorDeviceStore:
         saved = dict(row)
         saved["id"] = getattr(self.cursor, "lastrowid", None)
         self._store_device_class(saved)
+        self._store_detail_suppressed(saved)
         return saved
 
     def update(self, row: dict) -> dict:
@@ -522,6 +525,7 @@ class CursorDeviceStore:
             ),
         )
         self._store_device_class(row)
+        self._store_detail_suppressed(row)
         return row
 
     def _store_device_class(self, row: dict) -> None:
@@ -535,6 +539,18 @@ class CursorDeviceStore:
         self.cursor.execute(
             "UPDATE push_device_registrations SET device_class=%s WHERE subscription_id=%s",
             (kind, row["subscription_id"]),
+        )
+
+    def _store_detail_suppressed(self, row: dict) -> None:
+        if "detail_suppressed" not in row:
+            return
+        from backend.ta_helpers import table_has_column
+
+        if not table_has_column(self.cursor, "push_device_registrations", "detail_suppressed"):
+            return
+        self.cursor.execute(
+            "UPDATE push_device_registrations SET detail_suppressed=%s WHERE subscription_id=%s",
+            (1 if row.get("detail_suppressed") else 0, row["subscription_id"]),
         )
 
     def add_event(self, event: dict) -> None:
@@ -709,10 +725,15 @@ def register_device(store, command: dict, *, employee_name: str) -> dict:
         return view
     decision = apply_registration(existing, prepared)
     if decision.get("held"):
-        view = public_registration(decision.get("row"), employee_name=employee_name)
+        held_row = dict(decision.get("row") or {})
+        held_row["detail_suppressed"] = 1
+        if held_row.get("subscription_id"):
+            store.update(held_row)
+        view = public_registration(held_row, employee_name=employee_name)
         view["status"] = "held"
         view["linked"] = False
-        view["owner_user_id"] = int((decision.get("row") or {}).get("user_id") or 0)
+        view["owner_user_id"] = int(held_row.get("user_id") or 0)
+        view["push_text"] = "generic_until_owner_returns"
         return view
     if decision.get("blocked"):
         view = public_registration(decision.get("row"), employee_name=employee_name, blocked=True)

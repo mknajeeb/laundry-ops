@@ -47,6 +47,9 @@ CREATE TABLE IF NOT EXISTS notification_deliveries (
   status VARCHAR(32) NOT NULL DEFAULT 'pending',
   attempt_count INT NOT NULL DEFAULT 0,
   provider_notification_id VARCHAR(64) NULL,
+  idempotency_key VARCHAR(128) NULL,
+  claim_owner VARCHAR(64) NULL,
+  claimed_at DATETIME NULL,
   last_error VARCHAR(500) NULL,
   next_attempt_at DATETIME NOT NULL,
   accepted_at DATETIME NULL,
@@ -56,6 +59,17 @@ CREATE TABLE IF NOT EXISTS notification_deliveries (
   KEY idx_notification_delivery_due (status, next_attempt_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- device_class is added by backend/notification_schema.py when
--- push_device_registrations already exists. A second run does not add it again.
--- Existing registration rows keep a NULL class until the phone registers again.
+CREATE TABLE IF NOT EXISTS notification_worker_heartbeats (
+  worker_id VARCHAR(64) NOT NULL PRIMARY KEY,
+  hostname VARCHAR(128) NULL,
+  pid INT NULL,
+  status VARCHAR(16) NOT NULL,
+  started_at DATETIME NOT NULL,
+  last_heartbeat_at DATETIME NOT NULL,
+  last_error VARCHAR(500) NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- device_class and detail_suppressed are added by backend/notification_schema.py
+-- when push_device_registrations already exists. A second run does not add them again.
+-- A NULL device_class stays with its current owner until that owner or an
+-- administrator classifies it. It is not treated as a shared phone.

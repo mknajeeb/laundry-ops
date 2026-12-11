@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -16,6 +17,9 @@ from zoneinfo import ZoneInfo
 BACKOFF_MINUTES = (1, 5, 15, 60, 360)
 CLAIM_STALE_MINUTES = 10
 PUSH_MAX_AGE = timedelta(hours=12)
+GENERIC_PUSH_TITLE = "Notification"
+GENERIC_PUSH_BODY = "Open the app while signed in to read this."
+_STOP = threading.Event()
 MIGRATION_FILE = "backend/sql/notification_infra_v2.sql"
 UTC = ZoneInfo("UTC")
 EASTERN = ZoneInfo("America/New_York")
@@ -29,6 +33,19 @@ def _lock_conflict(exc: BaseException) -> bool:
 def dispatch_enabled() -> bool:
     """Provider sends stay off until NOTIFICATION_OUTBOX_DISPATCH is turned on."""
     return (os.getenv("NOTIFICATION_OUTBOX_DISPATCH") or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def request_worker_stop() -> None:
+    """Ask the worker to finish the current event and leave the rest pending."""
+    _STOP.set()
+
+
+def worker_stop_requested() -> bool:
+    return _STOP.is_set()
+
+
+def clear_worker_stop() -> None:
+    _STOP.clear()
 
 
 def worker_enabled() -> bool:
@@ -258,6 +275,57 @@ def _ensure_event_definition(cursor, organization_id: int, event_key: str) -> No
     )
 
 
+def recipient_idempotency_key(row: dict, user_id: int) -> str:
+    """Stable provider key. A retry after a crash uses this same value."""
+    prefix = str(row.get("idempotency_key") or "")[:48]
+    return f"{prefix}:{int(user_id)}"[:64]
+
+
+def _privacy_copy(cursor, organization_id: int, user_id: int, title: str, body: str) -> tuple[str, str]:
+    """Shared, unclassified, and held phones get generic lock-screen text.
+
+    The inbox keeps the original text and only the signed-in recipient can read it.
+    A phone that is personal and not held keeps the operational text.
+    """
+    from backend.ta_helpers import table_exists, table_has_column
+
+    if not table_exists(cursor, "push_device_registrations"):
+        return title, body
+    if not table_has_column(cursor, "push_device_registrations", "device_class"):
+        return title, body
+    suppressed_sql = (
+        "COALESCE(detail_suppressed, 0) AS detail_suppressed"
+        if table_has_column(cursor, "push_device_registrations", "detail_suppressed")
+        else "0 AS detail_suppressed"
+    )
+    cursor.execute(
+        f"""
+        SELECT device_class, status, {suppressed_sql}
+        FROM push_device_registrations
+        WHERE organization_id=%s AND user_id=%s AND status='active'
+        """,
+        (int(organization_id), int(user_id)),
+    )
+    rows = [dict(item) for item in cursor.fetchall() or []]
+    if not rows:
+        return title, body
+    personal_clear = [
+        item
+        for item in rows
+        if str(item.get("device_class") or "") in {"personal_employee", "personal_management"}
+        and not int(item.get("detail_suppressed") or 0)
+    ]
+    exposed = [
+        item
+        for item in rows
+        if str(item.get("device_class") or "") in {"", "shared_operational"}
+        or int(item.get("detail_suppressed") or 0)
+    ]
+    if exposed or not personal_clear:
+        return GENERIC_PUSH_TITLE, GENERIC_PUSH_BODY
+    return title, body
+
+
 def _deliver_recipient(cursor, row: dict, user_id: int) -> dict:
     """Send one recipient through the shared notification service."""
     from backend.notification_service import dispatch_notification_event
@@ -265,12 +333,19 @@ def _deliver_recipient(cursor, row: dict, user_id: int) -> dict:
     payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
     _ensure_event_definition(cursor, int(row["organization_id"]), str(row.get("event_key") or ""))
     open_path = str(payload.get("open_path") or "")
+    title, body = _privacy_copy(
+        cursor,
+        int(row["organization_id"]),
+        int(user_id),
+        str(row.get("title") or ""),
+        str(row.get("body") or ""),
+    )
     result = dispatch_notification_event(
         cursor,
         organization_id=int(row["organization_id"]),
         event_key=str(row.get("event_key") or ""),
-        title=str(row.get("title") or ""),
-        body=str(row.get("body") or ""),
+        title=title,
+        body=body,
         data={"type": row.get("event_key"), "open_path": open_path, "outbox_id": row.get("id")},
         channels=["push"],
         url=_company_open_url(int(row["organization_id"]), open_path),
@@ -355,10 +430,52 @@ def _rollup_outbox(cursor, row_id: int, now: datetime) -> None:
         _finish(cursor, row_id, status="accepted", error=None, when=now)
 
 
-def _process_recipient_events(cursor, rows: list[dict], now: datetime) -> int:
+def _claim_delivery(cursor, delivery: dict, row: dict, now: datetime, worker_id: str) -> bool:
+    """One worker owns the recipient. A second update matches zero rows."""
+    from backend.ta_helpers import table_has_column
+
+    key = str(delivery.get("idempotency_key") or "") or recipient_idempotency_key(row, int(delivery["user_id"]))
+    assignments = ["status='sending'", "attempt_count=attempt_count+1", "updated_at=%s"]
+    params: list = [now]
+    if table_has_column(cursor, "notification_deliveries", "claim_owner"):
+        assignments.append("claim_owner=%s")
+        params.append(str(worker_id)[:64])
+    if table_has_column(cursor, "notification_deliveries", "claimed_at"):
+        assignments.append("claimed_at=%s")
+        params.append(now)
+    if table_has_column(cursor, "notification_deliveries", "idempotency_key"):
+        assignments.append("idempotency_key=%s")
+        params.append(key)
+    params.append(int(delivery["id"]))
+    cursor.execute(
+        f"""
+        UPDATE notification_deliveries
+        SET {", ".join(assignments)}
+        WHERE id=%s AND status='pending'
+        """,
+        tuple(params),
+    )
+    return int(getattr(cursor, "rowcount", 0) or 0) == 1
+
+
+def _process_recipient_events(cursor, rows: list[dict], now: datetime, worker_id: str = "api") -> int:
+    from backend.tenant_entitlements import organization_module_enabled
+
     processed = 0
     for raw in rows:
+        if worker_stop_requested():
+            break
         row = dict(raw)
+        if not organization_module_enabled(cursor, int(row["organization_id"]), "notifications"):
+            cursor.execute(
+                """
+                UPDATE notification_outbox
+                SET next_attempt_at=%s, last_error='module_disabled', updated_at=%s
+                WHERE id=%s AND status='pending'
+                """,
+                (now + timedelta(minutes=15), now, int(row["id"])),
+            )
+            continue
         if not _claim(cursor, int(row["id"]), now):
             continue
         row["attempt_count"] = int(row.get("attempt_count") or 0) + 1
@@ -398,15 +515,7 @@ def _process_recipient_events(cursor, rows: list[dict], now: datetime) -> int:
                         when=now,
                     )
                     continue
-                cursor.execute(
-                    """
-                    UPDATE notification_deliveries
-                    SET status='sending', attempt_count=attempt_count+1, updated_at=%s
-                    WHERE id=%s AND status='pending'
-                    """,
-                    (now, int(delivery["id"])),
-                )
-                if int(getattr(cursor, "rowcount", 0) or 0) != 1:
+                if not _claim_delivery(cursor, delivery, row, now, worker_id):
                     continue
                 attempt = int(delivery.get("attempt_count") or 0) + 1
                 try:
@@ -462,7 +571,7 @@ def _process_recipient_events(cursor, rows: list[dict], now: datetime) -> int:
     return processed
 
 
-def process_due_events(cursor, *, limit: int = 20, now: datetime | None = None) -> dict:
+def process_due_events(cursor, *, limit: int = 20, now: datetime | None = None, worker_id: str = "api") -> dict:
     """Claim and send due rows. The caller commits."""
     from backend.ta_helpers import table_exists
 
@@ -471,14 +580,14 @@ def process_due_events(cursor, *, limit: int = 20, now: datetime | None = None) 
     if not dispatch_enabled():
         return {"ready": True, "processed": 0, "dispatch": "disabled"}
     try:
-        return _process_due_events(cursor, limit=limit, now=now)
+        return _process_due_events(cursor, limit=limit, now=now, worker_id=worker_id)
     except Exception as exc:
         if _lock_conflict(exc):
             return {"ready": True, "processed": 0, "lock_conflict": True}
         raise
 
 
-def _process_due_events(cursor, *, limit: int, now: datetime | None) -> dict:
+def _process_due_events(cursor, *, limit: int, now: datetime | None, worker_id: str) -> dict:
     from backend.ta_helpers import table_exists
 
     stamp = _now(now)
@@ -496,7 +605,7 @@ def _process_due_events(cursor, *, limit: int, now: datetime | None) -> dict:
     )
     rows = [dict(item) for item in cursor.fetchall() or []]
     if table_exists(cursor, "notification_deliveries"):
-        processed = _process_recipient_events(cursor, rows, stamp)
+        processed = _process_recipient_events(cursor, rows, stamp, worker_id)
         return {"ready": True, "processed": processed}
     processed = 0
     for raw in rows:
@@ -607,7 +716,69 @@ def _queue_health(cursor, organization_id: int) -> dict:
         if "total" not in item or item.get("status") is None:
             continue
         health[str(item["status"])] = int(item["total"])
+    oldest = _oldest_pending_age(cursor, organization_id)
+    if oldest is not None:
+        health["oldest_pending_age_seconds"] = oldest
+    health["dead"] = int(health.get("dead") or 0)
     return health
+
+
+def _oldest_pending_age(cursor, organization_id: int) -> int | None:
+    cursor.execute(
+        """
+        SELECT MIN(created_at) AS oldest
+        FROM notification_outbox
+        WHERE organization_id=%s AND status='pending'
+        """,
+        (int(organization_id),),
+    )
+    row = cursor.fetchone() or {}
+    if not isinstance(row, dict):
+        return None
+    oldest = row.get("oldest")
+    if not isinstance(oldest, datetime):
+        return None
+    return max(0, int((_now() - oldest).total_seconds()))
+
+
+def record_worker_heartbeat(
+    cursor,
+    *,
+    worker_id: str,
+    status: str,
+    now: datetime | None = None,
+    error: str | None = None,
+) -> bool:
+    from backend.ta_helpers import table_exists
+
+    if not table_exists(cursor, "notification_worker_heartbeats"):
+        return False
+    stamp = _now(now)
+    import socket
+
+    cursor.execute(
+        """
+        INSERT INTO notification_worker_heartbeats (
+          worker_id, hostname, pid, status, started_at, last_heartbeat_at, last_error
+        ) VALUES (%s,%s,%s,%s,%s,%s,%s)
+        ON DUPLICATE KEY UPDATE
+          hostname=VALUES(hostname),
+          pid=VALUES(pid),
+          status=VALUES(status),
+          last_heartbeat_at=VALUES(last_heartbeat_at),
+          last_error=VALUES(last_error)
+        """,
+        (
+            str(worker_id)[:64],
+            socket.gethostname()[:128],
+            os.getpid(),
+            str(status)[:16],
+            stamp,
+            stamp,
+            (error or "")[:500] or None,
+        ),
+    )
+    return True
 
 
 def requeue_failed_recipients(cursor, organization_id: int, outbox_id: int, now: datetime | None = None) -> dict:

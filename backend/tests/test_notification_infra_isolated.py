@@ -37,6 +37,7 @@ TABLES = (
     "notification_deliveries",
     "notification_inbox",
     "notification_outbox",
+    "notification_worker_heartbeats",
     "notification_test_business",
     "push_device_registration_events",
     "push_device_registrations",
@@ -182,6 +183,9 @@ def _schema():
 
 @pytest.fixture
 def db():
+    from backend.notification_outbox import clear_worker_stop
+
+    clear_worker_stop()
     conn = _connect()
     cursor = conn.cursor(dictionary=True)
     for name in TABLES:
@@ -623,3 +627,217 @@ def test_real_dispatch_records_provider_acceptance_without_calling_onesignal(db,
     listed = list_recent_events(cursor, 1)
     assert listed["events"][0]["provider_notification_id"] == "provider-77"
     assert listed["events"][0]["device_delivery"] == "unconfirmed"
+
+
+def test_stopping_the_worker_leaves_the_remaining_event_pending(db, monkeypatch):
+    from backend.notification_outbox import clear_worker_stop, request_worker_stop
+
+    conn, cursor = db
+    monkeypatch.setenv("NOTIFICATION_OUTBOX_DISPATCH", "1")
+    sent = {"count": 0}
+
+    def deliver(*_args):
+        sent["count"] += 1
+        request_worker_stop()
+        return {"sent": {"push": 1}, "errors": [], "provider_notification_ids": ["os-stop"]}
+
+    monkeypatch.setattr("backend.notification_outbox._deliver_recipient", deliver)
+    _enqueue(cursor, key="stop-1", users=(10,))
+    _enqueue(cursor, key="stop-2", users=(10,))
+    conn.commit()
+    process_due_events(cursor, now=NOW)
+    conn.commit()
+    cursor.execute(
+        "SELECT idempotency_key, status FROM notification_outbox WHERE idempotency_key IN ('stop-1','stop-2')"
+    )
+    statuses = {row["idempotency_key"]: row["status"] for row in cursor.fetchall()}
+    assert statuses["stop-1"] == "accepted"
+    assert statuses["stop-2"] == "pending"
+    assert sent["count"] == 1
+    clear_worker_stop()
+    process_due_events(cursor, now=NOW)
+    conn.commit()
+    cursor.execute("SELECT status FROM notification_outbox WHERE idempotency_key='stop-2'")
+    assert cursor.fetchone()["status"] == "accepted"
+
+
+def test_a_crash_after_acceptance_retries_with_the_same_provider_key(db, monkeypatch):
+    from backend.notification_outbox import recipient_idempotency_key
+
+    conn, cursor = db
+    monkeypatch.setenv("NOTIFICATION_OUTBOX_DISPATCH", "1")
+    seen = {}
+
+    def deliver(_cursor, row, user_id):
+        key = recipient_idempotency_key(row, int(user_id))
+        if key in seen:
+            return seen[key]
+        seen[key] = {"sent": {"push": 1}, "errors": [], "provider_notification_ids": ["os-once"]}
+        return seen[key]
+
+    monkeypatch.setattr("backend.notification_outbox._deliver_recipient", deliver)
+    _enqueue(cursor, key="crash-key", users=(10,))
+    conn.commit()
+    process_due_events(cursor, now=NOW)
+    conn.rollback()
+    process_due_events(cursor, now=NOW)
+    conn.commit()
+    assert list(seen) == ["crash-key:10"]
+    cursor.execute(
+        """
+        SELECT d.idempotency_key, d.provider_notification_id
+        FROM notification_deliveries d
+        JOIN notification_outbox o ON o.id = d.outbox_id
+        WHERE o.idempotency_key='crash-key'
+        """
+    )
+    row = cursor.fetchone()
+    assert row["idempotency_key"] == "crash-key:10"
+    assert row["provider_notification_id"] == "os-once"
+
+
+def test_many_workers_dispatch_each_recipient_once(db, monkeypatch):
+    conn, cursor = db
+    monkeypatch.setenv("NOTIFICATION_OUTBOX_DISPATCH", "1")
+    inflight = set()
+    alerts = {}
+    lock = threading.Lock()
+
+    def deliver(_cursor, row, user_id):
+        key = f"{row['idempotency_key']}:{int(user_id)}"
+        with lock:
+            assert key not in inflight
+            inflight.add(key)
+        try:
+            threading.Event().wait(0.02)
+            with lock:
+                alerts.setdefault(key, f"os-{len(alerts) + 1}")
+                note = alerts[key]
+            return {"sent": {"push": 1}, "errors": [], "provider_notification_ids": [note]}
+        finally:
+            with lock:
+                inflight.discard(key)
+
+    monkeypatch.setattr("backend.notification_outbox._deliver_recipient", deliver)
+    for index in range(8):
+        _enqueue(cursor, key=f"stress-{index}", users=(10, 11))
+    conn.commit()
+    barrier = threading.Barrier(4)
+    errors = []
+
+    def worker():
+        local = _connect()
+        local_cursor = local.cursor(dictionary=True)
+        try:
+            barrier.wait(timeout=5)
+            result = process_due_events(local_cursor, limit=20, now=NOW)
+            if result.get("lock_conflict"):
+                local.rollback()
+            else:
+                local.commit()
+        except Exception as exc:
+            errors.append(exc)
+            local.rollback()
+        finally:
+            local.close()
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=20)
+    assert errors == []
+    for _ in range(4):
+        result = process_due_events(cursor, limit=20, now=NOW)
+        if result.get("lock_conflict"):
+            conn.rollback()
+        else:
+            conn.commit()
+    assert len(alerts) == 16
+    cursor.execute(
+        """
+        SELECT COUNT(*) AS total
+        FROM notification_deliveries
+        WHERE status='accepted' AND provider_notification_id IS NOT NULL
+        """
+    )
+    assert int(cursor.fetchone()["total"]) == 16
+
+
+def test_a_fresh_claim_is_not_stolen_and_a_disabled_company_is_not_sent(db, monkeypatch):
+    conn, cursor = db
+    monkeypatch.setenv("NOTIFICATION_OUTBOX_DISPATCH", "1")
+    calls = []
+    monkeypatch.setattr(
+        "backend.notification_outbox._deliver_recipient",
+        lambda *_args: calls.append("sent") or {"sent": {"push": 1}, "errors": [], "provider_notification_ids": ["os"]},
+    )
+    _enqueue(cursor, key="owned-1", users=(10,))
+    conn.commit()
+    cursor.execute("SELECT id FROM notification_outbox WHERE idempotency_key='owned-1'")
+    outbox_id = int(cursor.fetchone()["id"])
+    cursor.execute(
+        """
+        INSERT INTO notification_deliveries (
+          organization_id, outbox_id, user_id, status, attempt_count, claim_owner,
+          next_attempt_at, created_at, updated_at
+        ) VALUES (1,%s,10,'sending',1,'worker-a',%s,%s,%s)
+        """,
+        (outbox_id, NOW, NOW, NOW),
+    )
+    process_due_events(cursor, now=NOW, worker_id="worker-b")
+    conn.commit()
+    assert calls == []
+    cursor.execute("UPDATE tenant_entitlements SET enabled=0 WHERE organization_id=1 AND module_key='notifications'")
+    _enqueue(cursor, key="paused-1", users=(12,))
+    process_due_events(cursor, now=NOW)
+    conn.commit()
+    cursor.execute("SELECT status, last_error FROM notification_outbox WHERE idempotency_key='paused-1'")
+    paused = cursor.fetchone()
+    assert paused["status"] == "pending"
+    assert paused["last_error"] == "module_disabled"
+    assert calls == []
+    cursor.execute("UPDATE tenant_entitlements SET enabled=1 WHERE organization_id=1 AND module_key='notifications'")
+    conn.commit()
+
+
+def test_shared_and_unclassified_phones_get_generic_push_text(db):
+    from backend.notification_outbox import GENERIC_PUSH_BODY, _privacy_copy
+
+    conn, cursor = db
+    cursor.execute(
+        """
+        INSERT INTO push_device_registrations (
+          organization_id, user_id, external_id, subscription_id, platform, opted_in,
+          provider_sync, status, relink_blocked, device_class, detail_suppressed, updated_at
+        ) VALUES
+          (1,10,'lo-1-10','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa10','ios',1,'confirmed','active',0,'shared_operational',0,%s),
+          (1,11,'lo-1-11','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa11','ios',1,'confirmed','active',0,'personal_employee',0,%s),
+          (1,12,'lo-1-12','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa12','ios',1,'confirmed','active',0,NULL,0,%s)
+        """,
+        (NOW, NOW, NOW),
+    )
+    conn.commit()
+    assert _privacy_copy(cursor, 1, 10, "Bag 79 is missing", "Ticket photo")[1] == GENERIC_PUSH_BODY
+    assert _privacy_copy(cursor, 1, 11, "Bag 79 is missing", "Ticket photo") == ("Bag 79 is missing", "Ticket photo")
+    assert _privacy_copy(cursor, 1, 12, "Bag 79 is missing", "Ticket photo")[0] == "Notification"
+
+
+def test_migration_can_be_applied_twice_and_the_worker_can_heartbeat(db):
+    from backend.notification_outbox import record_worker_heartbeat
+    from backend.notification_schema import apply_notification_schema
+
+    conn, cursor = db
+    first = apply_notification_schema(cursor)
+    second = apply_notification_schema(cursor)
+    conn.commit()
+    assert first["device_class_added"] is False
+    assert second["device_class_added"] is False
+    assert record_worker_heartbeat(cursor, worker_id="worker-test", status="running", now=NOW)
+    conn.commit()
+    cursor.execute("SELECT status FROM notification_worker_heartbeats WHERE worker_id='worker-test'")
+    assert cursor.fetchone()["status"] == "running"
+    record_worker_heartbeat(cursor, worker_id="worker-test", status="stopped", now=NOW)
+    conn.commit()
+    cursor.execute("SELECT status FROM notification_worker_heartbeats WHERE worker_id='worker-test'")
+    assert cursor.fetchone()["status"] == "stopped"

@@ -1,6 +1,7 @@
-Lost & Found route failures recorded on feature/notification-infra-v2
-against the same issues-module gate that is already on origin/main.
-These were not changed to make the tests pass.
+Lost & Found route failures reconfirmed after merging origin/main
+7c38af5eb23432a250a644ebca150d3f2587b2d4 into feature/notification-infra-v2.
+The same five tests fail. The issues-module gate and reporting permission
+were not loosened. Track 1 owns any change to those access checks.
 
 Pytest: backend/tests/test_lost_found.py
 Result: 5 failed. The rest of that file passed.

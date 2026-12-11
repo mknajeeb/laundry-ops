@@ -1,0 +1,22 @@
+{
+  "name": "laundryops-notification-worker",
+  "separate_from": "the gunicorn API App Service",
+  "startup_command": "python -m backend.scripts.notification_outbox_worker",
+  "always_on": true,
+  "health_check_path": "/health/live",
+  "health_check_restarts_the_process": true,
+  "graceful_shutdown": "SIGTERM sets the stop flag. The current batch finishes. Pending rows stay in notification_outbox.",
+  "app_settings": {
+    "NOTIFICATION_OUTBOX_WORKER": "0",
+    "NOTIFICATION_OUTBOX_DISPATCH": "0",
+    "NOTIFICATION_WORKER_HTTP": "1",
+    "NOTIFICATION_WORKER_ID": "notification-worker-prod",
+    "WEBSITE_HEALTHCHECK_MAXPINGFAILURES": "10"
+  },
+  "do_not": [
+    "Add this process to startup.sh",
+    "Run one worker inside each gunicorn process",
+    "Apply this file to production from the notification track"
+  ],
+  "rollback": "Set NOTIFICATION_OUTBOX_DISPATCH=0 and stop this App Service. Do not drop the notification tables."
+}
