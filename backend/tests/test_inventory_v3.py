@@ -6,7 +6,7 @@ import json
 import unittest
 from decimal import Decimal
 
-from backend.inventory_v3 import merge_shared_invoice_files, rinse_may_download_file
+from backend.inventory_v3 import merge_shared_invoice_files, rinse_may_download_file, rinse_sharing_decision
 from backend.inventory_catalog import (
     CATALOG,
     catalog_presence,
@@ -202,6 +202,15 @@ class RinseInvoiceFileTests(unittest.TestCase):
         private = '[{"id":"abc.pdf","name":"Tide.pdf","unit_cost":12.5}]'
         shared = merge_shared_invoice_files(private, "[]")
         self.assertEqual(shared, [{"id": "abc.pdf", "name": "Tide.pdf"}])
+
+    def test_rinse_sharing_keeps_veewash_and_blocks_everyone_else(self):
+        self.assertTrue(rinse_sharing_decision("veewash", None))
+        self.assertFalse(rinse_sharing_decision("washpro", None))
+        self.assertFalse(rinse_sharing_decision("washpro", "1"))
+        self.assertFalse(rinse_sharing_decision("future-plant", None))
+        self.assertFalse(rinse_sharing_decision(None, None))
+        self.assertTrue(rinse_sharing_decision("future-plant", "1"))
+        self.assertFalse(rinse_sharing_decision("veewash", "0"))
 
     def test_private_file_stays_closed_until_it_is_shared(self):
         private = '[{"id":"private.pdf","name":"private.pdf"}]'

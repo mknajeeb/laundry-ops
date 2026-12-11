@@ -116,11 +116,29 @@ def apply_inventory_schema(cursor) -> None:
     """
     if not table_exists(cursor, "inventory_categories"):
         _create_inventory_core_tables(cursor)
+    _ensure_settings_table(cursor)
     _ensure_item_extensions(cursor)
     _ensure_v2_5_extensions(cursor)
     from backend.inventory_v3 import apply_inventory_v3_schema
 
     apply_inventory_v3_schema(cursor)
+
+
+def _ensure_settings_table(cursor) -> None:
+    """Settings rows are per company. Creating the empty table does not grant access."""
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS inventory_settings (
+          organization_id INT NOT NULL DEFAULT 1,
+          setting_key VARCHAR(100) NOT NULL,
+          setting_value VARCHAR(255) NULL,
+          updated_by VARCHAR(100) NULL,
+          updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (organization_id, setting_key)
+        ) ENGINE=InnoDB
+        """
+    )
+    _ensure_settings_org_column(cursor)
 
 
 def _create_inventory_core_tables(cursor) -> None:

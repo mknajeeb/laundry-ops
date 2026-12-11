@@ -345,16 +345,38 @@ def notify_inventory_event(cursor, org_id: int, event_key: str, title: str, body
         return
 
 
-def rinse_sharing_allowed(slug: str | None) -> bool:
-    """Whether this company's invoices may be shared with Rinse.
+RINSE_SHARING_SETTING = "inventory.rinse_sharing"
 
-    The approved rule is a slug check: Washpro stays closed, and every other
-    resolved company keeps the ability it already had. A later organization
-    setting, ``inventory.rinse_sharing``, can replace this without a second
-    inventory implementation. Do not turn that setting on for Washpro, and do
-    not give an unknown company another company's invoices, without approval.
+
+def rinse_sharing_decision(slug: str | None, setting: str | None) -> bool:
+    """Company rule for Rinse invoice sharing.
+
+    Washpro stays closed even when the setting is on. VeeWash stays open when
+    the setting has not been stored. Any other company, including an unknown
+    slug, stays closed until ``inventory.rinse_sharing`` is explicitly on.
+    The setting does not grant Rinse access to stock, purchases, or costs.
     """
-    return (slug or "") != "washpro"
+    if (slug or "") == "washpro":
+        return False
+    text = str(setting or "").strip().lower()
+    if text in {"1", "true", "yes", "on"}:
+        return True
+    if text in {"0", "false", "no", "off"}:
+        return False
+    return (slug or "") == "veewash"
+
+
+def rinse_sharing_allowed(cursor, org_id: int) -> bool:
+    """Read ``inventory.rinse_sharing`` for one organization. Does not write it."""
+    slug = org_slug(cursor, org_id)
+    setting = None
+    try:
+        from backend.inventory_module import get_org_setting
+
+        setting = get_org_setting(cursor, int(org_id), RINSE_SHARING_SETTING, None)
+    except Exception:
+        setting = None
+    return rinse_sharing_decision(slug, setting)
 
 
 def org_slug(cursor, org_id: int) -> str | None:
@@ -1493,8 +1515,7 @@ def publish_shared_invoice_files(cursor, org_id: int, order_id: int) -> list[dic
 
 
 def share_invoice_with_rinse(cursor, org_id: int, order_id: int, user_name: str, *, claim_amount: float | None = None) -> dict:
-    slug = org_slug(cursor, org_id)
-    if not rinse_sharing_allowed(slug):
+    if not rinse_sharing_allowed(cursor, org_id):
         raise ValueError("Washpro invoices are not shared with Rinse")
     cursor.execute(
         "SELECT id, rinse_claim_amount FROM inventory_orders WHERE id = %s AND organization_id = %s",
@@ -1520,7 +1541,7 @@ def share_invoice_with_rinse(cursor, org_id: int, order_id: int, user_name: str,
 
 def create_rinse_submission(cursor, org_id: int, data: dict, user_id: int | None, user_name: str) -> dict:
     ensure_v3_schema(cursor)
-    if not rinse_sharing_allowed(org_slug(cursor, org_id)):
+    if not rinse_sharing_allowed(cursor, org_id):
         raise ValueError("Washpro invoices are not submitted to Rinse")
     invoice_ids = [int(i) for i in (data.get("invoice_ids") or data.get("order_ids") or [])]
     if not invoice_ids:
@@ -1708,7 +1729,7 @@ def shared_attachment_names(raw) -> list[dict]:
 
 def rinse_shared_view(cursor, org_id: int) -> dict:
     """Restricted payload for a Rinse user. No settings, stock, unit cost, or Washpro invoices."""
-    if not rinse_sharing_allowed(org_slug(cursor, org_id)):
+    if not rinse_sharing_allowed(cursor, org_id):
         return {"invoices": [], "summary": _empty_rinse_summary()}
     invoices = list_invoices(cursor, org_id, shared_only=True, limit=300)
     cursor.execute(

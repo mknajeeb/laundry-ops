@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import os
+
 import mysql.connector
 from flask import Flask, jsonify, request
 
@@ -13,9 +15,12 @@ PORT = 3307
 DATABASE = "inventory_v2_test"
 
 PEOPLE = {
-    "admin": {"id": 1, "name": "Manager Quinn", "roles": ["ADMIN"], "organization_id": 1, "organization_slug": "washpro"},
-    "veewash": {"id": 2, "name": "Manager Quinn", "roles": ["ADMIN"], "organization_id": 3, "organization_slug": "veewash"},
-    "floor": {"id": 3, "name": "Floor Ana", "roles": ["FRONT_DESK"], "organization_id": 1, "organization_slug": "washpro"},
+    "admin": {"id": 1, "name": "Quinn Washpro", "roles": ["ADMIN"], "organization_id": 1, "organization_slug": "washpro"},
+    "washpro-supervisor": {"id": 5, "name": "Sam Washpro", "roles": ["OPS"], "organization_id": 1, "organization_slug": "washpro"},
+    "floor": {"id": 3, "name": "Ana Washpro", "roles": ["FRONT_DESK"], "organization_id": 1, "organization_slug": "washpro"},
+    "veewash": {"id": 2, "name": "Quinn VeeWash", "roles": ["ADMIN"], "organization_id": 3, "organization_slug": "veewash"},
+    "veewash-supervisor": {"id": 6, "name": "Sam VeeWash", "roles": ["OPS"], "organization_id": 3, "organization_slug": "veewash"},
+    "veewash-floor": {"id": 7, "name": "Ana VeeWash", "roles": ["FRONT_DESK"], "organization_id": 3, "organization_slug": "veewash"},
     "rinse": {"id": 4, "name": "Rinse Reviewer", "roles": ["RINSE"], "organization_id": 3, "organization_slug": "veewash"},
 }
 
@@ -24,6 +29,21 @@ def local_db():
     if DATABASE in ("laundryapp", "ops_planner_test"):
         raise RuntimeError("refusing a protected database")
     return mysql.connector.connect(host=HOST, port=PORT, user="root", database=DATABASE)
+
+
+def public_user(user: dict) -> dict:
+    slug = user["organization_slug"]
+    logo = "/icons/washpro-icon-192-v3.png" if slug == "washpro" else ""
+    return {
+        **user,
+        "user_id": user["id"],
+        "display_name": user["name"],
+        "username": user["name"],
+        "email": f"{user['id']}@lab.test",
+        "organization_name": "Washpro" if slug == "washpro" else "VeeWash",
+        "organization_logo_url": logo,
+        "tenant_modules": {"inventory": True, "home": True, "dashboard": True, "notifications": True},
+    }
 
 
 def _permissions(user: dict) -> list[str]:
@@ -53,7 +73,7 @@ def main() -> None:
     current = {"user": PEOPLE["admin"]}
 
     def require_user(_cursor):
-        return current["user"], None, None
+        return public_user(current["user"]), None, None
 
     def require_admin(_cursor):
         roles = set(current["user"]["roles"])
@@ -79,26 +99,26 @@ def main() -> None:
         parse_date_value=lambda value: value,
     )
 
-    @app.post("/auth/login")
-    def login():
-        body = request.get_json(silent=True) or {}
-        key = str(body.get("username") or "admin").strip().lower()
+    def _select(body: dict) -> dict:
+        raw = str(body.get("username") or body.get("email") or "admin").strip().lower()
+        key = raw.split("@", 1)[0]
         current["user"] = dict(PEOPLE.get(key, PEOPLE["admin"]))
-        user = dict(current["user"])
-        user["email"] = f"{key}@lab.test"
-        return jsonify({"token": "lab-token", "user": user})
+        return public_user(current["user"])
+
+    @app.post("/auth/login")
+    @app.post("/api/ta/auth/login")
+    def login():
+        user = _select(request.get_json(silent=True) or {})
+        return jsonify({"token": f"lab-{user['organization_slug']}-{user['id']}", "user": user})
 
     @app.get("/api/ta/bootstrap")
     def bootstrap():
-        user = dict(current["user"])
-        user["email"] = f"{user['name'].split()[0].lower()}@lab.test"
+        user = public_user(current["user"])
         return jsonify({"user": user, "permissions": _permissions(user), "ops_ui": {}})
 
     @app.get("/auth/me")
     def me():
-        user = dict(current["user"])
-        user["email"] = f"{user['name'].split()[0].lower()}@lab.test"
-        return jsonify(user)
+        return jsonify(public_user(current["user"]))
 
     @app.get("/health")
     def health():
@@ -108,7 +128,8 @@ def main() -> None:
     def other(path):
         return jsonify([])
 
-    app.run(host="127.0.0.1", port=8091, debug=False)
+    port = int(os.environ.get("INVENTORY_LAB_PORT", "8095"))
+    app.run(host="127.0.0.1", port=port, debug=False)
 
 
 if __name__ == "__main__":
