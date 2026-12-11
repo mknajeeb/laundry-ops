@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import { getWashproApiBase } from "../api";
-import { loadPinHubSession } from "../utils/pinHubSession";
+import MobilePinHeader from "../opsMobile/MobilePinHeader";
+import { clearPinHubSession, loadPinHubSession, pinHubMenuPath } from "../utils/pinHubSession";
+import { companyDisplayName } from "./plannerClipboard";
 import { employeeWeekHtml, employeeWeekModel } from "./plannerScheduleDocument";
 import "./operationsPlanner.css";
 
@@ -10,7 +13,10 @@ function client() {
 }
 
 export default function EmployeeSelfServicePage({ section }) {
+  const navigate = useNavigate();
   const session = loadPinHubSession();
+  const slug = session?.organization_slug || "";
+  const companyName = companyDisplayName(session?.organization_name || slug);
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [pin, setPin] = useState("");
@@ -70,18 +76,22 @@ export default function EmployeeSelfServicePage({ section }) {
 
   return (
     <div className="ops-planner">
-      <header>
-        <div>
-          <h1>{title}</h1>
-          <p>Your records only</p>
-        </div>
-      </header>
+      <MobilePinHeader
+        title={title}
+        identity={session?.employee_name || ""}
+        onBack={() => navigate(pinHubMenuPath(slug), { replace: true })}
+        onLock={() => {
+          clearPinHubSession();
+          navigate(`/pin/${encodeURIComponent(slug)}`, { replace: true });
+        }}
+        backLabel="Home"
+      />
       <div className="ops-main" style={{ gridTemplateColumns: "1fr" }}>
         {!session?.token ? <p>Enter your PIN on the employee menu first.</p> : null}
         {error ? <p className="ops-warn">{error}</p> : null}
         {data && data.visible === false ? <p>This section is not available on your PIN.</p> : null}
         {section === "schedule" && schedule ? (
-          <PublishedWeek schedule={schedule} employeeName={session?.employee_name || "My schedule"} />
+          <PublishedWeek schedule={schedule} employeeName={session?.employee_name || "My schedule"} orgName={companyName} />
         ) : null}
         {section === "hours" && data?.visible ? (
           <section className="ops-board">
@@ -114,10 +124,10 @@ export default function EmployeeSelfServicePage({ section }) {
   );
 }
 
-function PublishedWeek({ schedule, employeeName }) {
+function PublishedWeek({ schedule, employeeName, orgName }) {
   const model = employeeWeekModel({
     employeeName,
-    orgName: "Published schedule",
+    orgName: companyDisplayName(orgName),
     weekStart: schedule.week_start,
     status: "published",
     publishedRevision: schedule.published_revision,

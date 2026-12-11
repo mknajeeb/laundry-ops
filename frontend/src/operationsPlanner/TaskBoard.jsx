@@ -1012,6 +1012,9 @@ function RemovalDialog({ task, tasks, employees, weekStart, onClose, onRemoveDra
   const serverNote = preview
     ? ` ${preview.remove_count} open assignment${preview.remove_count === 1 ? "" : "s"} can be removed. ${preview.protected_count} protected record${preview.protected_count === 1 ? "" : "s"} stay.`
     : "";
+  const retireNote = preview && preview.rule_active_after === false
+    ? " This is the last employee on the series. Removing them stops the repeating rule, and later weeks are not generated."
+    : "";
 
   return (
     <div className="ops-dialog-back">
@@ -1051,7 +1054,7 @@ function RemovalDialog({ task, tasks, employees, weekStart, onClose, onRemoveDra
             ))}
           </div>
         ) : null}
-        <p>{localCopy[scope]}{serverNote}</p>
+        <p>{localCopy[scope]}{serverNote}{retireNote}</p>
         {error ? <p className="ops-warn">{error}</p> : null}
         <div className="dialog-actions">
           <button type="button" className="btn" onClick={onClose}>Cancel</button>

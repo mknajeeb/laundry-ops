@@ -13,7 +13,9 @@ from backend.task_recurrence import (
     materialized_assignment_dates,
     machine_codes_from_completion,
     machine_week_targets,
+    assert_removal_matches_rows,
     normalize_recurrence,
+    recurrence_retirement_block,
     occurrence_key,
     plan_slots,
     reconcile_open_slots,
@@ -178,6 +180,36 @@ def test_materialized_dates_match_the_weeks_generation_writes():
         date(2026, 12, 7),
     )
     assert dates == ["2026-12-07", "2026-12-09", "2026-12-11", "2026-12-14", "2026-12-16", "2026-12-18"]
+
+
+def test_a_save_cannot_clear_assignees_or_deactivate_a_live_series():
+    live = normalize_recurrence({
+        "mode": "recurring",
+        "weekdays": [1],
+        "assignee_user_ids": [38, 63],
+        "time_window": {"start": "09:30", "end": "10:00"},
+        "effective_start": "2026-12-07",
+        "active": True,
+    })
+    cleared = {**live, "assignee_user_ids": [], "active": False}
+    assert "removal action" in recurrence_retirement_block(live, cleared)
+    assert recurrence_retirement_block(live, {**live, "assignee_user_ids": [63]}) is None
+    assert recurrence_retirement_block(live, {**live, "active": True}) is None
+
+
+def test_series_removal_without_a_matching_row_leaves_the_rule():
+    try:
+        assert_removal_matches_rows({
+            "scope": "series",
+            "remove_ids": [],
+            "protected_ids": [],
+        })
+    except ValueError as exc:
+        assert "left unchanged" in str(exc)
+    else:
+        raise AssertionError("empty series removal was accepted")
+    assert_removal_matches_rows({"scope": "series", "remove_ids": [1], "protected_ids": []})
+    assert_removal_matches_rows({"scope": "this", "remove_ids": [], "protected_ids": []})
 
 
 def test_removal_keeps_other_employees_and_completed_work():

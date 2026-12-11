@@ -594,7 +594,44 @@ def _week_date(raw: Any) -> date | None:
         return None
 
 
-def save_task_recurrence(cursor, organization_id: int, task_code: str, raw: Any) -> dict[str, Any]:
+def recurrence_retirement_block(
+    existing: Mapping[str, Any] | None,
+    proposed: Mapping[str, Any],
+) -> str | None:
+    """A normal save may not clear every assignee or turn a live series off.
+
+    Those two outcomes belong to the removal action, after it has matched an
+    open assignment. Washpro and VeeWash use the same check.
+    """
+    if not existing or str(existing.get("mode") or "") != "recurring":
+        return None
+    if existing.get("assignee_user_ids") and not proposed.get("assignee_user_ids"):
+        return "Removing every assignee requires the removal action."
+    if existing.get("active", True) and not proposed.get("active", True):
+        return "Deactivating a recurring task requires the removal action."
+    return None
+
+
+def assert_removal_matches_rows(plan: Mapping[str, Any]) -> None:
+    """A future or series removal with no matching row must leave the rule alone."""
+    scope = str(plan.get("scope") or "")
+    if scope not in ("future", "series"):
+        return
+    if plan.get("remove_ids") or plan.get("protected_ids"):
+        return
+    raise ValueError(
+        "No open recurring assignment was found for this employee. The series was left unchanged."
+    )
+
+
+def save_task_recurrence(
+    cursor,
+    organization_id: int,
+    task_code: str,
+    raw: Any,
+    *,
+    allow_retirement: bool = False,
+) -> dict[str, Any]:
     """Store recurrence on one existing task definition. Other definitions stay manual."""
     rule = normalize_recurrence(raw)
     code = str(task_code or "").strip()
@@ -603,6 +640,22 @@ def save_task_recurrence(cursor, organization_id: int, task_code: str, raw: Any)
     if rule["mode"] == "recurring" and not rule["weekdays"]:
         raise ValueError("Choose the days this task repeats.")
     cursor.execute(
+        "SELECT recurrence_json FROM weekly_schedule_roles WHERE organization_id=%s AND code=%s",
+        (int(organization_id), code),
+    )
+    found = cursor.fetchone()
+    if not found:
+        raise ValueError("That task definition was not found. Existing tasks were left unchanged.")
+    current = found.get("recurrence_json") if isinstance(found, dict) else None
+    existing = None
+    if current not in (None, ""):
+        stored = current if isinstance(current, dict) else json.loads(current or "{}")
+        existing = normalize_recurrence(stored)
+    if not allow_retirement:
+        blocked = recurrence_retirement_block(existing, rule)
+        if blocked:
+            raise ValueError(blocked)
+    cursor.execute(
         """
         UPDATE weekly_schedule_roles
            SET recurrence_json = %s
@@ -610,12 +663,6 @@ def save_task_recurrence(cursor, organization_id: int, task_code: str, raw: Any)
         """,
         (json.dumps(rule), int(organization_id), code),
     )
-    cursor.execute(
-        "SELECT code FROM weekly_schedule_roles WHERE organization_id=%s AND code=%s",
-        (int(organization_id), code),
-    )
-    if not cursor.fetchone():
-        raise ValueError("That task definition was not found. Existing tasks were left unchanged.")
     return rule
 
 
@@ -1107,6 +1154,7 @@ def apply_task_removal(cursor, organization_id: int, plan: Mapping[str, Any]) ->
     """Remove only the open rows in the plan. Completed rows are not deleted."""
     if not plan.get("ok"):
         raise ValueError(plan.get("error") or "This removal cannot be saved.")
+    assert_removal_matches_rows(plan)
     scope = str(plan.get("scope") or "")
     code = str(plan.get("task_code") or "")
     user_ids = [int(item) for item in plan.get("user_ids") or []]
@@ -1130,7 +1178,7 @@ def apply_task_removal(cursor, organization_id: int, plan: Mapping[str, Any]) ->
         if not rule["assignee_user_ids"]:
             rule["active"] = False
         rule["mode"] = "recurring"
-        save_task_recurrence(cursor, int(organization_id), code, rule)
+        save_task_recurrence(cursor, int(organization_id), code, rule, allow_retirement=True)
         if not rule["assignee_user_ids"]:
             if scope == "series":
                 cursor.execute(

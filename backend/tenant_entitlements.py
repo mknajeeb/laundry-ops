@@ -111,6 +111,43 @@ MODULE_PATH_GATES: tuple[tuple[str, str], ...] = (
 )
 
 
+# Independent company switches. A missing row keeps the module that already
+# grants the workflow, so a migration cannot turn a live company off.
+# Track 1 owns adding these keys to the session catalog. Do not insert rows
+# until that review approves the migration.
+PLANNER_ENTITLEMENT_FALLBACK = {
+    "operations_planner": "dashboard",
+    "tasks": "dashboard",
+    "task_review": "dashboard",
+}
+
+
+def explicit_entitlement(rows: Sequence[Mapping[str, Any]] | None, module_key: str) -> bool | None:
+    """The stored on/off value, or None when this company has no row for the key."""
+    key = str(module_key or "").strip()
+    for row in rows or []:
+        if str(row.get("module_key") or "").strip() == key:
+            return bool(row.get("enabled"))
+    return None
+
+
+def effective_company_module(rows: Sequence[Mapping[str, Any]] | None, module_key: str) -> bool:
+    """Company configuration for Planner, Tasks, and Task Review.
+
+    An explicit row wins for either company. A missing new key follows the
+    legacy module, which is dashboard on the current production line. Scoreboard
+    is not required.
+    """
+    key = str(module_key or "").strip()
+    explicit = explicit_entitlement(rows, key)
+    if explicit is not None:
+        return explicit
+    legacy = PLANNER_ENTITLEMENT_FALLBACK.get(key)
+    if legacy:
+        return entitlement_enabled(rows, legacy)
+    return entitlement_enabled(rows, key)
+
+
 def entitlement_enabled(rows: Sequence[Mapping[str, Any]] | None, module_key: str) -> bool:
     """Plant, finance, and issues require an explicit enabled row.
 
