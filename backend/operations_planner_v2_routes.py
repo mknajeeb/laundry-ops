@@ -301,9 +301,14 @@ def register_operations_planner_v2_routes(
                             org,
                             _actor_id(me),
                             json.dumps({
-                                "action": "materialize_week",
-                                "week": monday.isoformat(),
-                                "slots": created_slots,
+                                "action": "materialized",
+                                "task_code": None,
+                                "employees": [],
+                                "dates": [monday.isoformat()],
+                                "previous": None,
+                                "new": {"slots": created_slots, "week": monday.isoformat()},
+                                "scope": "automatic",
+                                "recurrence_key": None,
                             }),
                         ),
                     )
@@ -799,6 +804,7 @@ def register_operations_planner_v2_routes(
                 org,
                 code,
                 body.get("recurrence") or {},
+                actor_id=_actor_id(me),
             )
             monday = _monday_arg(body.get("week_start"))
             created = 0
@@ -851,7 +857,7 @@ def register_operations_planner_v2_routes(
                 if body.get("preview"):
                     conn.rollback()
                     return jsonify(plan)
-                apply_task_removal(cursor, org, plan)
+                apply_task_removal(cursor, org, plan, actor_id=_actor_id(me))
                 monday = _monday_arg(body.get("week_start"))
                 if monday is not None:
                     materialize_schedule_weeks(cursor, org, monday)
@@ -868,7 +874,7 @@ def register_operations_planner_v2_routes(
                 if body.get("preview"):
                     conn.rollback()
                     return jsonify(plan)
-                apply_task_timing(cursor, org, plan)
+                apply_task_timing(cursor, org, plan, actor_id=_actor_id(me))
                 conn.commit()
                 return jsonify({"ok": True, **{key: plan[key] for key in plan if key != "timing"}})
             if action not in ("this", "future", "end") or not code:
@@ -905,7 +911,7 @@ def register_operations_planner_v2_routes(
                 else:
                     stored.update(body.get("recurrence") or {})
                     stored["mode"] = "recurring"
-                save_task_recurrence(cursor, org, code, stored)
+                save_task_recurrence(cursor, org, code, stored, actor_id=_actor_id(me))
             monday = _monday_arg(body.get("week_start"))
             if monday is not None:
                 materialize_schedule_weeks(cursor, org, monday)

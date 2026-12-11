@@ -15,6 +15,7 @@ from backend.task_recurrence import (
     machine_week_targets,
     assert_removal_matches_rows,
     normalize_recurrence,
+    recurrence_audit_events,
     recurrence_retirement_block,
     occurrence_key,
     plan_slots,
@@ -180,6 +181,39 @@ def test_materialized_dates_match_the_weeks_generation_writes():
         date(2026, 12, 7),
     )
     assert dates == ["2026-12-07", "2026-12-09", "2026-12-11", "2026-12-14", "2026-12-16", "2026-12-18"]
+
+
+def test_recurrence_changes_record_actor_fields_without_writing():
+    previous = normalize_recurrence({
+        "mode": "recurring",
+        "weekdays": [1],
+        "assignee_user_ids": [38, 63],
+        "time_window": {"start": "09:30", "end": "10:00"},
+        "effective_start": "2026-12-07",
+        "active": True,
+        "execution_mode": "shared",
+    })
+    created = recurrence_audit_events(None, previous, task_code="agroup_washer_and_floor_cleaning")
+    assert [item["action"] for item in created] == ["recurrence_created", "assignee_added"]
+    assert created[0]["employees"] == [38, 63]
+    assert created[0]["dates"] == ["2026-12-07"]
+    edited = normalize_recurrence({**previous, "time_window": {"start": "09:45", "end": "10:15"}})
+    modified = recurrence_audit_events(previous, edited, task_code="agroup_washer_and_floor_cleaning")
+    assert modified[0]["action"] == "recurrence_modified"
+    assert modified[0]["previous"]["time_window"]["start"] == "09:30"
+    assert modified[0]["new"]["time_window"]["start"] == "09:45"
+    one_left = normalize_recurrence({**previous, "assignee_user_ids": [63]})
+    removed = recurrence_audit_events(previous, one_left, task_code="agroup_washer_and_floor_cleaning")
+    assert "assignee_removed" in [item["action"] for item in removed]
+    assert next(item for item in removed if item["action"] == "assignee_removed")["employees"] == [38]
+    stopped = normalize_recurrence({**previous, "assignee_user_ids": [], "active": False})
+    retired = recurrence_audit_events(previous, stopped, task_code="agroup_washer_and_floor_cleaning")
+    assert "series_deactivated" in [item["action"] for item in retired]
+    restored = normalize_recurrence({**stopped, "assignee_user_ids": [38, 63], "active": True})
+    restoration = recurrence_audit_events(stopped, restored, task_code="agroup_washer_and_floor_cleaning")
+    assert restoration[0]["action"] == "recurrence_modified"
+    assert restoration[0]["previous"]["active"] is False
+    assert restoration[0]["new"]["active"] is True
 
 
 def test_a_save_cannot_clear_assignees_or_deactivate_a_live_series():

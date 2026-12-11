@@ -3,7 +3,7 @@
 The proposal is not applied to production. These checks cover both companies.
 """
 
-from backend.tenant_entitlements import effective_company_module
+from backend.tenant_entitlements import effective_company_module, module_key_for_path, with_planner_entitlements
 
 VEEWASH = [
     {"module_key": "dashboard", "enabled": 1},
@@ -36,3 +36,19 @@ def test_an_explicit_row_is_independent_of_dashboard_and_scoreboard():
     assert effective_company_module(veewash_tasks_off, "operations_planner") is True
     assert effective_company_module(review_on_without_scoreboard, "task_review") is True
     assert effective_company_module(review_on_without_scoreboard, "operations_planner") is False
+
+
+def test_one_company_off_does_not_change_the_other_company_map():
+    veewash = with_planner_entitlements(VEEWASH, {"dashboard": True, "scoreboard": True})
+    washpro = with_planner_entitlements(
+        WASHPRO + [{"module_key": "tasks", "enabled": 0}],
+        {"dashboard": True, "scoreboard": False, "production": False, "finance": False},
+    )
+    assert veewash["tasks"] is True
+    assert washpro["tasks"] is False
+    assert washpro["operations_planner"] is True
+    assert washpro["scoreboard"] is False
+    assert module_key_for_path("/operations-planner/v2/week") == "operations_planner"
+    assert module_key_for_path("/api/management/task-dashboard") == "task_review"
+    assert module_key_for_path("/api/public/attendance/pin-cleaning-tasks/review") == "task_review"
+    assert module_key_for_path("/api/public/attendance/pin-cleaning-tasks") == "tasks"

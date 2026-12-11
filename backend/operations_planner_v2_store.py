@@ -38,6 +38,30 @@ STAFFING = "ops_planner_staffing_requirements"
 RESPONSIBILITIES = "planned_weekly_schedule_responsibilities"
 ACTIVITIES = "cleaning_task_activities"
 PLANNER_TABLES = (FLAGS, PATTERNS, EXCEPTIONS, WEEKS, AUDIT, ACCESS, ROLES, HOURS, CODES, LINKS)
+
+
+def write_planner_audit(cursor, organization_id: int, actor_id: int | None, event: Mapping[str, Any]) -> None:
+    """Append one planner audit row. A missing audit table does not change the schedule."""
+    if not table_exists(cursor, AUDIT):
+        return
+    body = {
+        "action": str(event.get("action") or ""),
+        "task_code": event.get("task_code"),
+        "employees": [int(item) for item in (event.get("employees") or [])],
+        "dates": [str(item) for item in (event.get("dates") or []) if item],
+        "previous": event.get("previous"),
+        "new": event.get("new"),
+        "scope": event.get("scope"),
+        "recurrence_key": event.get("recurrence_key"),
+    }
+    cursor.execute(
+        f"INSERT INTO {AUDIT} (organization_id, actor_id, detail_json) VALUES (%s, %s, %s)",
+        (
+            int(organization_id),
+            int(actor_id) if actor_id else None,
+            json.dumps(body, default=str),
+        ),
+    )
 SCHEMA_VERSION = "operations_planner_v2.2"
 
 

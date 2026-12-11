@@ -79,6 +79,11 @@ def automatic_ingestion_allowed(
 # API prefixes that belong to a module. Checked before the handler runs.
 # Longer prefixes come first so /api/management/rinse-wf is not treated as finance.
 MODULE_PATH_GATES: tuple[tuple[str, str], ...] = (
+    ("/api/public/attendance/pin-cleaning-tasks/review", "task_review"),
+    ("/api/public/attendance/pin-cleaning-tasks", "tasks"),
+    ("/api/management/task-dashboard", "task_review"),
+    ("/api/public/attendance/pin-planner", "operations_planner"),
+    ("/operations-planner", "operations_planner"),
     ("/api/management/rinse-wf", "scoreboard"),
     ("/api/management/rinse-hd", "scoreboard"),
     ("/api/management/performance/wf-folder", "scoreboard"),
@@ -129,6 +134,25 @@ def explicit_entitlement(rows: Sequence[Mapping[str, Any]] | None, module_key: s
         if str(row.get("module_key") or "").strip() == key:
             return bool(row.get("enabled"))
     return None
+
+
+def with_planner_entitlements(
+    rows: Sequence[Mapping[str, Any]] | None,
+    modules: Mapping[str, Any],
+) -> dict[str, bool]:
+    """Add the three planner keys to a session map.
+
+    A missing row copies the legacy dashboard value. An explicit row replaces it,
+    including when dashboard and scoreboard are both off.
+    """
+    out = {str(key): bool(value) for key, value in (modules or {}).items()}
+    for key, legacy in PLANNER_ENTITLEMENT_FALLBACK.items():
+        explicit = explicit_entitlement(rows, key)
+        if explicit is None:
+            out[key] = bool(out.get(legacy))
+        else:
+            out[key] = explicit
+    return out
 
 
 def effective_company_module(rows: Sequence[Mapping[str, Any]] | None, module_key: str) -> bool:

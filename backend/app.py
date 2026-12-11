@@ -1655,16 +1655,16 @@ def load_tenant_modules_map(cursor, org_id):
     Zero entitlement rows keep every module on. Once any row exists, a missing
     key is off so a new module cannot turn itself on.
     """
-    from backend.tenant_entitlements import resolve_tenant_modules
+    from backend.tenant_entitlements import resolve_tenant_modules, with_planner_entitlements
 
     if not table_exists(cursor, "tenant_entitlements"):
-        return _default_tenant_modules()
+        return with_planner_entitlements([], _default_tenant_modules())
     cursor.execute(
         "SELECT module_key, enabled FROM tenant_entitlements WHERE organization_id = %s",
         (int(org_id),),
     )
     rows = cursor.fetchall() or []
-    return resolve_tenant_modules(rows, TENANT_MODULE_KEYS)
+    return with_planner_entitlements(rows, resolve_tenant_modules(rows, TENANT_MODULE_KEYS))
 
 
 def _organizations_public_columns_sql(cursor):
@@ -1717,7 +1717,7 @@ def enforce_disabled_tenant_module():
         me = current_user_from_token(cursor)
         if not me:
             return None
-        from backend.tenant_entitlements import entitlement_enabled
+        from backend.tenant_entitlements import effective_company_module
 
         rows = []
         if table_exists(cursor, "tenant_entitlements"):
@@ -1726,7 +1726,7 @@ def enforce_disabled_tenant_module():
                 (int(user_org_id(me)),),
             )
             rows = cursor.fetchall() or []
-        if not entitlement_enabled(rows, module_key):
+        if not effective_company_module(rows, module_key):
             return jsonify({"error": "Module is not enabled for this organization"}), 403
         return None
     finally:
@@ -7019,10 +7019,17 @@ def auth_platform_organizations_create():
         requested_modules = data.get("modules")
         if requested_modules is not None and not isinstance(requested_modules, dict):
             return jsonify({"error": "modules object required"}), 400
-        from backend.tenant_entitlements import merge_company_modules
+        from backend.tenant_entitlements import PLANNER_ENTITLEMENT_FALLBACK, merge_company_modules
 
+        planner_choice = {}
+        selected_modules = requested_modules
+        if isinstance(requested_modules, dict):
+            selected_modules = dict(requested_modules)
+            for key in PLANNER_ENTITLEMENT_FALLBACK:
+                if key in selected_modules:
+                    planner_choice[key] = bool(selected_modules.pop(key))
         try:
-            module_map = merge_company_modules(TENANT_MODULE_KEYS, requested_modules)
+            module_map = merge_company_modules(TENANT_MODULE_KEYS, selected_modules)
         except ValueError as exc:
             return jsonify({"error": f"Unknown module_key: {exc}"}), 400
         cursor.execute(
@@ -7046,7 +7053,7 @@ def auth_platform_organizations_create():
         if requested_modules:
             from backend.org_provisioning import write_module_map
 
-            write_module_map(cursor, int(new_id), module_map)
+            write_module_map(cursor, int(new_id), {**module_map, **planner_choice})
             conn.commit()
         sel = _organizations_public_columns_sql(cursor)
         cursor.execute(f"SELECT {sel} FROM organizations WHERE id = %s LIMIT 1", (int(new_id),))
@@ -7286,7 +7293,9 @@ def auth_platform_entitlements_put(org_id):
             return jsonify({"error": "modules object required"}), 400
         for key, val in modules.items():
             k = str(key or "").strip()
-            if k not in TENANT_MODULE_KEYS:
+            from backend.tenant_entitlements import PLANNER_ENTITLEMENT_FALLBACK
+
+            if k not in TENANT_MODULE_KEYS and k not in PLANNER_ENTITLEMENT_FALLBACK:
                 return jsonify({"error": f"Unknown module_key: {k}"}), 400
             en = 1 if bool(val) else 0
             cursor.execute(

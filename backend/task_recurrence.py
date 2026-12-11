@@ -594,6 +594,66 @@ def _week_date(raw: Any) -> date | None:
         return None
 
 
+def _rule_snapshot(rule: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    if not rule:
+        return None
+    return {
+        "mode": rule.get("mode"),
+        "active": rule.get("active", True),
+        "paused": rule.get("paused", False),
+        "weekdays": list(rule.get("weekdays") or []),
+        "assignee_user_ids": [int(item) for item in (rule.get("assignee_user_ids") or [])],
+        "time_window": rule.get("time_window"),
+        "effective_start": rule.get("effective_start"),
+        "effective_end": rule.get("effective_end"),
+        "execution_mode": rule.get("execution_mode"),
+        "allocated_minutes": rule.get("allocated_minutes"),
+    }
+
+
+def recurrence_audit_events(
+    previous: Mapping[str, Any] | None,
+    proposed: Mapping[str, Any],
+    *,
+    task_code: str,
+) -> list[dict[str, Any]]:
+    """Describe creation, edits, assignee changes, and deactivation. This does not write."""
+    prev = previous if isinstance(previous, Mapping) else None
+    nxt = proposed if isinstance(proposed, Mapping) else {}
+    prev_mode = str((prev or {}).get("mode") or "manual")
+    next_mode = str(nxt.get("mode") or "manual")
+    prev_people = [int(item) for item in ((prev or {}).get("assignee_user_ids") or [])]
+    next_people = [int(item) for item in (nxt.get("assignee_user_ids") or [])]
+    dates = [item for item in (nxt.get("effective_start"), nxt.get("effective_end")) if item]
+    before = _rule_snapshot(prev)
+    after = _rule_snapshot(nxt)
+    events: list[dict[str, Any]] = []
+
+    def add(action: str, employees: list[int]) -> None:
+        events.append({
+            "action": action,
+            "task_code": task_code,
+            "employees": employees,
+            "dates": dates,
+            "previous": before,
+            "new": after,
+        })
+
+    if next_mode == "recurring" and prev_mode != "recurring":
+        add("recurrence_created", next_people)
+    elif before != after:
+        add("recurrence_modified", next_people)
+    added = [uid for uid in next_people if uid not in prev_people]
+    removed = [uid for uid in prev_people if uid not in next_people]
+    if added:
+        add("assignee_added", added)
+    if removed:
+        add("assignee_removed", removed)
+    if prev and prev.get("active", True) and not nxt.get("active", True):
+        add("series_deactivated", prev_people)
+    return events
+
+
 def recurrence_retirement_block(
     existing: Mapping[str, Any] | None,
     proposed: Mapping[str, Any],
@@ -631,6 +691,7 @@ def save_task_recurrence(
     raw: Any,
     *,
     allow_retirement: bool = False,
+    actor_id: int | None = None,
 ) -> dict[str, Any]:
     """Store recurrence on one existing task definition. Other definitions stay manual."""
     rule = normalize_recurrence(raw)
@@ -663,6 +724,10 @@ def save_task_recurrence(
         """,
         (json.dumps(rule), int(organization_id), code),
     )
+    from backend.operations_planner_v2_store import write_planner_audit
+
+    for event in recurrence_audit_events(existing, rule, task_code=code):
+        write_planner_audit(cursor, int(organization_id), actor_id, event)
     return rule
 
 
@@ -1150,7 +1215,13 @@ def plan_task_removal(cursor, organization_id: int, body: Mapping[str, Any]) -> 
     }
 
 
-def apply_task_removal(cursor, organization_id: int, plan: Mapping[str, Any]) -> dict[str, Any]:
+def apply_task_removal(
+    cursor,
+    organization_id: int,
+    plan: Mapping[str, Any],
+    *,
+    actor_id: int | None = None,
+) -> dict[str, Any]:
     """Remove only the open rows in the plan. Completed rows are not deleted."""
     if not plan.get("ok"):
         raise ValueError(plan.get("error") or "This removal cannot be saved.")
@@ -1178,7 +1249,14 @@ def apply_task_removal(cursor, organization_id: int, plan: Mapping[str, Any]) ->
         if not rule["assignee_user_ids"]:
             rule["active"] = False
         rule["mode"] = "recurring"
-        save_task_recurrence(cursor, int(organization_id), code, rule, allow_retirement=True)
+        save_task_recurrence(
+            cursor,
+            int(organization_id),
+            code,
+            rule,
+            allow_retirement=True,
+            actor_id=actor_id,
+        )
         if not rule["assignee_user_ids"]:
             if scope == "series":
                 cursor.execute(
@@ -1210,6 +1288,26 @@ def apply_task_removal(cursor, organization_id: int, plan: Mapping[str, Any]) ->
         except ValueError:
             continue
         removed.append(int(row_id))
+    from backend.operations_planner_v2_store import write_planner_audit
+
+    scope_action = {
+        "this": "occurrence_removed",
+        "future": "future_removed",
+        "series": "series_removed",
+    }.get(scope, "occurrence_removed")
+    write_planner_audit(cursor, int(organization_id), actor_id, {
+        "action": scope_action,
+        "task_code": code,
+        "employees": user_ids,
+        "dates": [plan.get("anchor")] if plan.get("anchor") else [],
+        "previous": {
+            "remove_ids": list(plan.get("remove_ids") or []),
+            "protected_ids": list(plan.get("protected_ids") or []),
+        },
+        "new": {"removed": removed},
+        "scope": scope,
+        "recurrence_key": plan.get("recurrence_key"),
+    })
     key = str(plan.get("recurrence_key") or "")
     if scope == "this" and key and plan.get("remove_ids"):
         cursor.execute(
@@ -1359,7 +1457,13 @@ def _upsert_override(rule: dict[str, Any], user_id: int, effective_start: str, t
     rule["assignee_overrides"] = kept
 
 
-def apply_task_timing(cursor, organization_id: int, plan: Mapping[str, Any]) -> dict[str, Any]:
+def apply_task_timing(
+    cursor,
+    organization_id: int,
+    plan: Mapping[str, Any],
+    *,
+    actor_id: int | None = None,
+) -> dict[str, Any]:
     """Update the series clock and open rows. Completed rows and moved dates stay."""
     if not plan.get("ok"):
         raise ValueError(plan.get("error") or "This timing change cannot be saved.")
@@ -1381,7 +1485,7 @@ def apply_task_timing(cursor, organization_id: int, plan: Mapping[str, Any]) -> 
                 item for item in rule.get("assignee_overrides") or []
                 if int(item.get("user_id") or 0) not in wanted
             ]
-    save_task_recurrence(cursor, int(organization_id), code, rule)
+    save_task_recurrence(cursor, int(organization_id), code, rule, actor_id=actor_id)
     changed = []
     for row_id in plan.get("change_ids") or []:
         cursor.execute(

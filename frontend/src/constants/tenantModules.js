@@ -2,6 +2,9 @@
 export const TENANT_MODULES = [
   { key: "home", labelKey: "nav.home", path: "/" },
   { key: "dashboard", labelKey: "nav.dashboard", path: "/dashboard" },
+  { key: "operations_planner", labelKey: "nav.operationsPlanner", path: "/performance/operations-planner" },
+  { key: "tasks", labelKey: "nav.taskLibrary", path: "/management/task-library" },
+  { key: "task_review", labelKey: "nav.taskReview", path: "/management/tasks" },
   { key: "checkout", labelKey: "nav.checkout", path: "/checkout" },
   { key: "upload", labelKey: "nav.upload", path: "/upload" },
   { key: "discrepancies", labelKey: "nav.discrepancies", path: "/discrepancies" },
@@ -24,6 +27,9 @@ export const TENANT_MODULE_KEY_SET = new Set(TENANT_MODULES.map((m) => m.key));
 export const NEW_COMPANY_MODULE_KEYS = new Set([
   "home",
   "dashboard",
+  "operations_planner",
+  "tasks",
+  "task_review",
   "orders",
   "checkout",
   "clock",

@@ -199,4 +199,26 @@ describe("Washpro manager without the scoreboard", () => {
     expect(visible).not.toContain("/finance/daily-revenue-cost");
     expect(visible).not.toContain("/issues");
   });
+
+  it("hides the planner only for the company whose own row is off", () => {
+    const washproWithoutPlanner = {
+      ...washproManager,
+      tenant_modules: { ...washproManager.tenant_modules, operations_planner: false, tasks: true, task_review: true },
+    };
+    const veewashWithPlanner = {
+      id: 3,
+      organization_slug: "veewash",
+      roles: ["OPS"],
+      tenant_modules: { dashboard: false, scoreboard: false, operations_planner: true, tasks: true, task_review: true },
+    };
+    const washproVisible = TENANT_NAV_ITEMS.filter((item) =>
+      tenantNavItemVisible(washproWithoutPlanner, item),
+    ).map((item) => item.to);
+    const veewashVisible = TENANT_NAV_ITEMS.filter((item) =>
+      tenantNavItemVisible(veewashWithPlanner, item),
+    ).map((item) => item.to);
+    expect(washproVisible).not.toContain("/performance/operations-planner");
+    expect(veewashVisible).toContain("/performance/operations-planner");
+    expect(veewashVisible).not.toContain("/scoreboard");
+  });
 });

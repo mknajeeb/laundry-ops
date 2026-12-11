@@ -1,0 +1,49 @@
+-- Proposal only. Do not apply, and do not run this against production.
+-- Track 3 prepared this for approval. It does not run on startup or deploy.
+--
+-- Series: Washer and Floor Cleaning
+--   code: agroup_washer_and_floor_cleaning
+--   organization_id: 3 (VeeWash)
+--   employees: 38 Amna, 63 Aselisa
+--   weekday: Monday (stored day_of_week 1 on a Sunday week_start)
+--   time: 09:30-10:00 America/New_York
+--   effective_start: 2026-12-07
+--   effective_end: none
+--   execution: shared, because both employees are on the same slot
+--
+-- Affected Mondays already materialized, all cancelled with
+-- skip_reason 'Removed from series' (they do not come back on their own):
+--   week_start 2026-12-06 -> Monday 2026-12-07
+--   week_start 2026-12-13 -> Monday 2026-12-14
+--   week_start 2026-12-20 -> Monday 2026-12-21
+-- Later Mondays are created when that week is opened, after the rule is active.
+--
+-- Handling of the cancelled rows:
+--   Set those three occurrence rows back to status 'scheduled' and clear
+--   skip_reason. Insert responsibility rows for users 38 and 63 only when
+--   that employee has no row already for that week, role, and Monday.
+--   Do not delete or rewrite Aselisa's Wednesday and Friday one-off rows,
+--   or any other remarks that are not this Monday series.
+--
+-- The UPDATE below is the rule change. The occurrence and responsibility
+-- statements are the cancelled-week repair. Running either without the
+-- other leaves the week and the rule out of agreement.
+-- After approval, the acting user and the before/after JSON must be written
+-- to ops_planner_audit with action 'recurrence_restored'.
+
+-- UPDATE weekly_schedule_roles
+--    SET recurrence_json = JSON_SET(
+--          recurrence_json,
+--          '$.mode', 'recurring',
+--          '$.active', true,
+--          '$.paused', false,
+--          '$.weekdays', JSON_ARRAY(1),
+--          '$.weekly_frequency', 1,
+--          '$.time_window', JSON_OBJECT('start', '09:30', 'end', '10:00'),
+--          '$.effective_start', '2026-12-07',
+--          '$.effective_end', NULL,
+--          '$.assignee_user_ids', JSON_ARRAY(38, 63),
+--          '$.execution_mode', 'shared'
+--        )
+--  WHERE organization_id = 3
+--    AND code = 'agroup_washer_and_floor_cleaning';

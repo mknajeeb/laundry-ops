@@ -113,7 +113,7 @@ export const TENANT_NAV_ITEMS = [
     label: "Operations Planner",
     labelKey: "nav.operationsPlanner",
     roles: ["ADMIN", "OPS"],
-    moduleKey: "dashboard",
+    moduleKey: "operations_planner",
   },
   {
     to: "/performance/settings",
@@ -178,7 +178,12 @@ export const ROUTE_MODULE_GATES = [
   { prefix: "/rinse", moduleKey: "scoreboard" },
   { prefix: "/performance/scan-chronology", moduleKey: "scoreboard" },
   { prefix: "/performance/operations-timeline", moduleKey: "scoreboard" },
-  { prefix: "/performance/operations-planner", moduleKey: "dashboard" },
+  { prefix: "/performance/operations-planner", moduleKey: "operations_planner" },
+  { prefix: "/management/task-library", moduleKey: "tasks" },
+  { prefix: "/management/tasks", moduleKey: "task_review" },
+  { prefix: "/attendance/cleaning-tasks/review", moduleKey: "task_review" },
+  { prefix: "/attendance/cleaning-tasks", moduleKey: "tasks" },
+  { prefix: "/pin/me/schedule", moduleKey: "operations_planner" },
 ];
 
 export function routeModuleGate(pathname) {
