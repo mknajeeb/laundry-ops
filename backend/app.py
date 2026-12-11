@@ -1701,6 +1701,45 @@ def user_org_id(me):
     return int(me.get("organization_id") or 1)
 
 
+def _pin_entitlement_org_id(cursor):
+    """Organization for a PIN request that has no user bearer token.
+
+    The slug or hub token decides the company. A missing identity stays with
+    the route, which already rejects it. This does not grant access.
+    """
+    data = request.get_json(silent=True) or {}
+    slug = str(
+        data.get("organization_slug")
+        or data.get("organization")
+        or request.args.get("organization_slug")
+        or ""
+    ).strip().lower()
+    if slug and table_exists(cursor, "organizations"):
+        cursor.execute(
+            "SELECT id FROM organizations WHERE slug = %s LIMIT 1",
+            (slug,),
+        )
+        row = cursor.fetchone()
+        if row and row.get("id"):
+            return int(row["id"])
+    token = (
+        request.headers.get("X-Pin-Hub-Token")
+        or request.args.get("hub_token")
+        or data.get("hub_token")
+        or ""
+    )
+    if not token:
+        return None
+    try:
+        from backend.employee_pin_hub import verify_hub_session_token
+
+        identity = verify_hub_session_token(str(token))
+    except Exception:
+        return None
+    org_id = identity.get("organization_id") if isinstance(identity, dict) else None
+    return int(org_id) if org_id else None
+
+
 @app.before_request
 def enforce_disabled_tenant_module():
     """Authenticated callers cannot use an API whose module is off for their organization."""
@@ -1715,15 +1754,19 @@ def enforce_disabled_tenant_module():
     cursor = conn.cursor(dictionary=True)
     try:
         me = current_user_from_token(cursor)
-        if not me:
-            return None
+        if me:
+            org_id = int(user_org_id(me))
+        else:
+            org_id = _pin_entitlement_org_id(cursor)
+            if not org_id:
+                return None
         from backend.tenant_entitlements import effective_company_module
 
         rows = []
         if table_exists(cursor, "tenant_entitlements"):
             cursor.execute(
                 "SELECT module_key, enabled FROM tenant_entitlements WHERE organization_id = %s",
-                (int(user_org_id(me)),),
+                (org_id,),
             )
             rows = cursor.fetchall() or []
         if not effective_company_module(rows, module_key):

@@ -30,6 +30,11 @@
 -- other leaves the week and the rule out of agreement.
 -- After approval, the acting user and the before/after JSON must be written
 -- to ops_planner_audit with action 'recurrence_restored'.
+-- If that audit insert fails, roll the rule and occurrence changes back.
+-- Do not leave a restored series without the audit row.
+
+-- OPTION A — restore the original series, including the three cancelled Mondays.
+-- December 7, December 14, and December 21 all return to scheduled.
 
 -- UPDATE weekly_schedule_roles
 --    SET recurrence_json = JSON_SET(
@@ -41,6 +46,41 @@
 --          '$.weekly_frequency', 1,
 --          '$.time_window', JSON_OBJECT('start', '09:30', 'end', '10:00'),
 --          '$.effective_start', '2026-12-07',
+--          '$.effective_end', NULL,
+--          '$.assignee_user_ids', JSON_ARRAY(38, 63),
+--          '$.execution_mode', 'shared'
+--        )
+--  WHERE organization_id = 3
+--    AND code = 'agroup_washer_and_floor_cleaning';
+--
+-- OPTION A then sets these occurrence ids back to scheduled and clears
+-- skip_reason: 1 (Monday 2026-12-07), 2 (Monday 2026-12-14), 3 (Monday 2026-12-21).
+-- It inserts Monday responsibility rows for users 38 and 63 on week_start
+-- 2026-12-06, 2026-12-13, and 2026-12-20 only when that employee has no row
+-- for that week, role, and day_of_week 1.
+
+-- OPTION B — prospective restoration from Monday, December 14, 2026.
+-- Leave occurrence id 1 (Monday 2026-12-07, week_start 2026-12-06) cancelled
+-- with skip_reason 'Removed from series'. Do not insert a December 7
+-- responsibility row. Do not change any Wednesday or Friday row for user 63.
+--
+-- The rule starts on 2026-12-14, so later weeks generate from that Monday.
+-- Repair only the already cancelled weeks that fall on or after that date:
+--   occurrence id 2, week_start 2026-12-13, Monday 2026-12-14
+--   occurrence id 3, week_start 2026-12-20, Monday 2026-12-21
+-- Set those two back to scheduled, clear skip_reason, and insert missing
+-- Monday rows for users 38 and 63 on those two week_start values only.
+
+-- UPDATE weekly_schedule_roles
+--    SET recurrence_json = JSON_SET(
+--          recurrence_json,
+--          '$.mode', 'recurring',
+--          '$.active', true,
+--          '$.paused', false,
+--          '$.weekdays', JSON_ARRAY(1),
+--          '$.weekly_frequency', 1,
+--          '$.time_window', JSON_OBJECT('start', '09:30', 'end', '10:00'),
+--          '$.effective_start', '2026-12-14',
 --          '$.effective_end', NULL,
 --          '$.assignee_user_ids', JSON_ARRAY(38, 63),
 --          '$.execution_mode', 'shared'

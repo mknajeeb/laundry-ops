@@ -234,6 +234,34 @@ def _tenant_module_enabled(conn, org_id: int, module_key: str) -> bool:
     return bool(_tenant_modules_enabled(conn, org_id, (str(module_key),)).get(str(module_key), True))
 
 
+def _planner_module_flags(conn, org_id: int) -> dict[str, bool]:
+    """Planner keys follow the company dashboard until an explicit row exists."""
+    from backend.ta_helpers import table_exists
+    from backend.tenant_entitlements import effective_company_module
+
+    cursor = conn.cursor(dictionary=True)
+    try:
+        rows = []
+        if table_exists(cursor, "tenant_entitlements"):
+            cursor.execute(
+                "SELECT module_key, enabled FROM tenant_entitlements WHERE organization_id = %s",
+                (int(org_id),),
+            )
+            rows = cursor.fetchall() or []
+        return {
+            key: bool(effective_company_module(rows, key))
+            for key in ("operations_planner", "tasks", "task_review")
+        }
+    finally:
+        cursor.close()
+
+
+def _planner_module_on(tenant_modules, module_key: str) -> bool:
+    if not isinstance(tenant_modules, dict) or module_key not in tenant_modules:
+        return True
+    return bool(tenant_modules.get(module_key))
+
+
 def _permission_keys(conn, user_id: int, effective_keys_fn: Optional[Callable]) -> set[str]:
     # Kept for tests/callers; PIN Hub feature tiles no longer depend on Washpro
     # role permission keys (Mobile PIN Access is the employee source).
@@ -589,12 +617,20 @@ def _user_may_use_feature(
         # Manager/supervisor roster — gated only by Mobile PIN Access grant.
         return True
 
-    if feature_id in ("cleaning_tasks", "cleaning_task_review", "machines"):
+    if feature_id == "machines":
         return True
+
+    if feature_id == "cleaning_tasks":
+        return _planner_module_on(tenant_modules, "tasks")
+
+    if feature_id == "cleaning_task_review":
+        return _planner_module_on(tenant_modules, "task_review")
 
     if feature_id in ("my_schedule", "my_hours", "my_paystubs"):
         from backend.operations_planner_v2_store import employee_pin_feature_allowed
 
+        if not _planner_module_on(tenant_modules, "operations_planner"):
+            return False
         if employee_id <= 0:
             return False
         try:
@@ -644,6 +680,7 @@ def resolve_hub_features(
     tenant_modules = _tenant_modules_enabled(
         conn, org_id, ("inventory", "finance", "checkout", "issues", "scoreboard", "payroll")
     )
+    tenant_modules.update(_planner_module_flags(conn, org_id))
     # Task Review is the supervisor grant already stored on the employee.
     supervisor_grant = bool(isinstance(emp_access, dict) and emp_access.get("cleaning_task_review"))
 

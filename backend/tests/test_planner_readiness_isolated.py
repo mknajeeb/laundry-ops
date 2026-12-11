@@ -452,7 +452,7 @@ def test_one_employee_future_clock_survives_weeks_opened_later():
         assert plan["ok"] is True
         assert plan["personal_override"] is True
         assert plan["definition_changes"] is False
-        apply_task_timing(cursor, ORG, plan)
+        apply_task_timing(cursor, ORG, plan, actor_id=1)
         saved = _reload(cursor, code)
         assert saved["recurrence"]["time_window"]["start"] == "09:00"
         assert saved["recurrence"]["assignee_overrides"][0]["user_id"] == 7
@@ -475,7 +475,7 @@ def test_one_employee_future_clock_survives_weeks_opened_later():
             "start": "11:00",
             "end": "12:00",
         })
-        apply_task_timing(cursor, ORG, series)
+        apply_task_timing(cursor, ORG, series, actor_id=1)
         cleared = _reload(cursor, code)
         assert cleared["recurrence"]["time_window"]["start"] == "11:00"
         assert cleared["recurrence"]["assignee_overrides"] == []
@@ -518,7 +518,7 @@ def test_removed_employee_and_deleted_series_do_not_return():
             "calendar_date": "2028-06-08",
         })
         assert removal["ok"] is True
-        apply_task_removal(cursor, ORG, removal)
+        apply_task_removal(cursor, ORG, removal, actor_id=1)
         saved = _reload(cursor, code)
         assert saved["recurrence"]["assignee_user_ids"] == [8]
         assert saved["recurrence"]["assignee_overrides"] == []
@@ -533,7 +533,7 @@ def test_removed_employee_and_deleted_series_do_not_return():
             "user_ids": [8],
             "calendar_date": "2028-06-08",
         })
-        apply_task_removal(cursor, ORG, end)
+        apply_task_removal(cursor, ORG, end, actor_id=1)
         stopped = _reload(cursor, code)
         assert stopped["recurrence"]["active"] is False
         before = len(_clocks(cursor, code))

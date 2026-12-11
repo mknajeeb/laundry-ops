@@ -46,6 +46,7 @@ from backend.operations_planner_v2_store import (
     materialize_plans,
     materialize_shift_set,
     PaystubSecurityHold,
+    PlannerAuditError,
     PlannerSchemaNotApplied,
     release_lock,
     remove_unlocked_assignment,
@@ -104,6 +105,8 @@ def _step_serializer():
 
 
 def _error_response(exc, *, rolled_back: bool = False):
+    if isinstance(exc, PlannerAuditError):
+        return jsonify({"code": "audit_required", "error": str(exc), "rolled_back": rolled_back}), 409
     if isinstance(exc, PlannerSchemaNotApplied):
         return (
             jsonify(
@@ -292,28 +295,18 @@ def register_operations_planner_v2_routes(
             )
             created_slots = int(payload.pop("_materialized_slots", 0) or 0)
             if created_slots:
-                try:
-                    from backend.operations_planner_v2_store import AUDIT
+                from backend.operations_planner_v2_store import write_planner_audit
 
-                    cursor.execute(
-                        f"INSERT INTO {AUDIT} (organization_id, actor_id, detail_json) VALUES (%s,%s,%s)",
-                        (
-                            org,
-                            _actor_id(me),
-                            json.dumps({
-                                "action": "materialized",
-                                "task_code": None,
-                                "employees": [],
-                                "dates": [monday.isoformat()],
-                                "previous": None,
-                                "new": {"slots": created_slots, "week": monday.isoformat()},
-                                "scope": "automatic",
-                                "recurrence_key": None,
-                            }),
-                        ),
-                    )
-                except Exception:
-                    pass
+                write_planner_audit(cursor, org, _actor_id(me), {
+                    "action": "materialized",
+                    "task_code": None,
+                    "employees": [],
+                    "dates": [monday.isoformat()],
+                    "previous": None,
+                    "new": {"slots": created_slots, "week": monday.isoformat()},
+                    "scope": "automatic",
+                    "recurrence_key": None,
+                })
             conn.commit()
             state = load_state(cursor, org)
             status = state["weeks"].get(monday.isoformat()) or {
@@ -350,7 +343,8 @@ def register_operations_planner_v2_routes(
             }
             return jsonify(payload)
         except Exception as exc:
-            return _error_response(exc)
+            conn.rollback()
+            return _error_response(exc, rolled_back=True)
         finally:
             cursor.close()
             conn.close()

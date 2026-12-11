@@ -41,9 +41,21 @@ PLANNER_TABLES = (FLAGS, PATTERNS, EXCEPTIONS, WEEKS, AUDIT, ACCESS, ROLES, HOUR
 
 
 def write_planner_audit(cursor, organization_id: int, actor_id: int | None, event: Mapping[str, Any]) -> None:
-    """Append one planner audit row. A missing audit table does not change the schedule."""
+    """Append one planner audit row in the same transaction as the schedule change.
+
+    A missing table or a failed insert raises. The caller rolls back, so the
+    series and the audit row stay together. Opening the planner does not
+    create this table.
+    """
     if not table_exists(cursor, AUDIT):
-        return
+        raise PlannerAuditError(
+            "Apply backend/sql/operations_planner_v2.sql before changing a recurring series. "
+            "The change was not kept because ops_planner_audit is not available."
+        )
+    if not actor_id:
+        raise PlannerAuditError(
+            "The recurring change was not kept because the acting user was not recorded."
+        )
     body = {
         "action": str(event.get("action") or ""),
         "task_code": event.get("task_code"),
@@ -54,14 +66,20 @@ def write_planner_audit(cursor, organization_id: int, actor_id: int | None, even
         "scope": event.get("scope"),
         "recurrence_key": event.get("recurrence_key"),
     }
-    cursor.execute(
-        f"INSERT INTO {AUDIT} (organization_id, actor_id, detail_json) VALUES (%s, %s, %s)",
-        (
-            int(organization_id),
-            int(actor_id) if actor_id else None,
-            json.dumps(body, default=str),
-        ),
-    )
+    try:
+        cursor.execute(
+            f"INSERT INTO {AUDIT} (organization_id, actor_id, detail_json) VALUES (%s, %s, %s)",
+            (
+                int(organization_id),
+                int(actor_id),
+                json.dumps(body, default=str),
+            ),
+        )
+    except Exception as exc:
+        raise PlannerAuditError(
+            "The recurring change was not kept because the audit record could not be written. "
+            "Retry after the audit table is writable."
+        ) from exc
 SCHEMA_VERSION = "operations_planner_v2.2"
 
 
@@ -73,6 +91,10 @@ class PlannerSchemaNotApplied(RuntimeError):
     def __init__(self, missing: list[str]):
         self.missing = missing
         super().__init__("operations planner migration has not been applied")
+
+
+class PlannerAuditError(RuntimeError):
+    """A recurring change cannot be kept without its audit row."""
 
 
 def schema_status(cursor) -> dict[str, Any]:

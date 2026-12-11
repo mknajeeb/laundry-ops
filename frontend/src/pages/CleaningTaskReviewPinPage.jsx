@@ -19,6 +19,7 @@ import { formatDashboardTime } from "../components/tasks/taskDashboardFormat";
 import { OpsMobileShell, OpsStatusChip, OPS_MOBILE } from "../opsMobile";
 import MobilePinHeader from "../opsMobile/MobilePinHeader";
 import { useI18n } from "../i18n/I18nContext";
+import { easternIsoDate } from "../utils/foldingEasternDate";
 import {
   clearPinHubSession,
   loadPinHubSession,
@@ -128,7 +129,7 @@ export default function CleaningTaskReviewPinPage() {
   const [error, setError] = useState("");
   const [queue, setQueue] = useState(null);
   const [notice, setNotice] = useState("");
-  const [progressDate, setProgressDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [progressDate, setProgressDate] = useState(() => easternIsoDate());
 
   const goHub = useCallback(() => {
     navigate(pinHubMenuPath(slug || hub?.organization_slug || ""), { replace: true });
