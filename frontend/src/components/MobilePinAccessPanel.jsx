@@ -27,11 +27,10 @@ export const MOBILE_PIN_ACCESS_MODULES = [
   { key: "team_status", label: "Team Status" },
   { key: "checkout", label: "Checkout" },
   { key: "rush_checkout", label: "Rush Checkout" },
-  { key: "machines", label: "Machines" },
 ];
 
 export const ISSUES_ACCESS_CHOICES = [
-  { value: "inherited", label: "Inherited — management role" },
+  { value: "inherited", label: "Inherited — role or Task Review" },
   { value: "allow", label: "Allow" },
   { value: "deny", label: "Deny" },
 ];
@@ -46,10 +45,10 @@ export function issuesAccessHelp(mode, effective) {
   if (mode === "allow") return "Explicit allow. This employee can open Issues.";
   if (mode === "deny") return "Explicit deny. The Issues tile stays hidden.";
   if (effective === true) {
-    return "Inherited. A management role currently allows Issues. Saving other tiles keeps this inherited.";
+    return "Inherited. Role or Task Review currently allows Issues. Saving other tiles keeps this inherited.";
   }
   if (effective === false) {
-    return "Inherited. A management role currently hides Issues. Saving other tiles keeps this inherited.";
+    return "Inherited. Role or Task Review currently hides Issues. Saving other tiles keeps this inherited.";
   }
   return "Inherited until an administrator chooses Allow or Deny.";
 }
@@ -66,7 +65,6 @@ export function normalizeMobilePinAccess(data = {}) {
     team_status: !!data.team_status,
     checkout: !!data.checkout,
     rush_checkout: !!data.rush_checkout,
-    machines: !!data.machines,
     issues_access: issuesAccessFromPayload(data),
     issues_effective:
       data.issues_effective === undefined || data.issues_effective === null
@@ -87,7 +85,6 @@ export function mobilePinAccessSaveBody(values = {}) {
     team_status: !!values.team_status,
     checkout: !!values.checkout,
     rush_checkout: !!values.rush_checkout,
-    machines: !!values.machines,
   };
   if (values.issues_access === "allow") body.issues = true;
   else if (values.issues_access === "deny") body.issues = false;

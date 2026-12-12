@@ -20,7 +20,6 @@ describe("MobilePinAccessPanel contracts", () => {
       "team_status",
       "checkout",
       "rush_checkout",
-      "machines",
     ]);
     expect(MOBILE_PIN_ACCESS_MODULES.map((m) => m.label)).toEqual([
       "Role",
@@ -33,7 +32,6 @@ describe("MobilePinAccessPanel contracts", () => {
       "Team Status",
       "Checkout",
       "Rush Checkout",
-      "Machines",
     ]);
     expect(ISSUES_ACCESS_CHOICES.map((choice) => choice.value)).toEqual([
       "inherited",
@@ -70,7 +68,6 @@ describe("MobilePinAccessPanel contracts", () => {
       team_status: true,
       checkout: false,
       rush_checkout: false,
-      machines: false,
       issues_access: "inherited",
       issues_effective: true,
     });
@@ -94,7 +91,6 @@ describe("MobilePinAccessPanel contracts", () => {
       team_status: false,
       checkout: false,
       rush_checkout: false,
-      machines: false,
     });
     expect(
       mobilePinAccessSaveBody({

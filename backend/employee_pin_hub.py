@@ -618,11 +618,7 @@ def _user_may_use_feature(
         return True
 
     if feature_id == "machines":
-        if isinstance(tenant_modules, dict) and tenant_modules.get("maintenance") is False:
-            return False
-        from backend.management_pin_access import holds_pin_management_role
-
-        return holds_pin_management_role(held_roles)
+        return True
 
     if feature_id == "cleaning_tasks":
         return _planner_module_on(tenant_modules, "tasks")
@@ -682,9 +678,7 @@ def resolve_hub_features(
                 pass
 
     tenant_modules = _tenant_modules_enabled(
-        conn,
-        org_id,
-        ("inventory", "finance", "checkout", "issues", "scoreboard", "payroll", "maintenance"),
+        conn, org_id, ("inventory", "finance", "checkout", "issues", "scoreboard", "payroll")
     )
     tenant_modules.update(_planner_module_flags(conn, org_id))
     # Task Review is its own grant. It does not open Dashboard, Scan Chronology,
@@ -721,14 +715,6 @@ def resolve_hub_features(
                 else False
             )
         )
-        if fid == "machines":
-            grant = bool(emp_access.get("machines")) if isinstance(emp_access, dict) else False
-            from backend.management_pin_access import holds_pin_management_role
-
-            management = holds_pin_management_role(roles)
-            company_on = tenant_modules.get("maintenance") is not False
-            emp_on = grant or management
-            user_ok = bool(org_on and company_on and emp_on)
         issues_closed = fid == "issues" and tenant_modules.get("issues") is False
         if issues_closed:
             user_ok = False
