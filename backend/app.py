@@ -7071,6 +7071,8 @@ def auth_platform_organizations_create():
             for key in PLANNER_ENTITLEMENT_FALLBACK:
                 if key in selected_modules:
                     planner_choice[key] = bool(selected_modules.pop(key))
+                else:
+                    planner_choice[key] = False
         try:
             module_map = merge_company_modules(TENANT_MODULE_KEYS, selected_modules)
         except ValueError as exc:
@@ -7093,11 +7095,17 @@ def auth_platform_organizations_create():
         from backend.org_provisioning import provision_organization
 
         provision_organization(cursor, conn, int(new_id), slug, display_name, TENANT_MODULE_KEYS)
-        if requested_modules:
-            from backend.org_provisioning import write_module_map
+        from backend.org_provisioning import write_module_map
 
+        if requested_modules:
             write_module_map(cursor, int(new_id), {**module_map, **planner_choice})
-            conn.commit()
+        else:
+            write_module_map(
+                cursor,
+                int(new_id),
+                {key: False for key in PLANNER_ENTITLEMENT_FALLBACK},
+            )
+        conn.commit()
         sel = _organizations_public_columns_sql(cursor)
         cursor.execute(f"SELECT {sel} FROM organizations WHERE id = %s LIMIT 1", (int(new_id),))
         row = cursor.fetchone()

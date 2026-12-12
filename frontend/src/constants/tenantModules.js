@@ -27,9 +27,6 @@ export const TENANT_MODULE_KEY_SET = new Set(TENANT_MODULES.map((m) => m.key));
 export const NEW_COMPANY_MODULE_KEYS = new Set([
   "home",
   "dashboard",
-  "operations_planner",
-  "tasks",
-  "task_review",
   "orders",
   "checkout",
   "clock",

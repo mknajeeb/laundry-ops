@@ -142,12 +142,18 @@ def with_planner_entitlements(
 ) -> dict[str, bool]:
     """Add the three planner keys to a session map.
 
-    A missing row copies the legacy dashboard value. An explicit row replaces it,
-    including when dashboard and scoreboard are both off.
+    A company with no entitlement rows stays off for Planner, Tasks, and Task
+    Review. A company that already has rows keeps a missing key aligned with
+    dashboard until an explicit row replaces it.
     """
     out = {str(key): bool(value) for key, value in (modules or {}).items()}
+    present = list(rows or [])
+    if not present:
+        for key in PLANNER_ENTITLEMENT_FALLBACK:
+            out[key] = False
+        return out
     for key, legacy in PLANNER_ENTITLEMENT_FALLBACK.items():
-        explicit = explicit_entitlement(rows, key)
+        explicit = explicit_entitlement(present, key)
         if explicit is None:
             out[key] = bool(out.get(legacy))
         else:
@@ -158,12 +164,15 @@ def with_planner_entitlements(
 def effective_company_module(rows: Sequence[Mapping[str, Any]] | None, module_key: str) -> bool:
     """Company configuration for Planner, Tasks, and Task Review.
 
-    An explicit row wins for either company. A missing new key follows the
-    legacy module, which is dashboard on the current production line. Scoreboard
-    is not required.
+    An explicit row wins for either company. A company with no entitlement rows
+    keeps Planner, Tasks, and Task Review off. A missing key on a company that
+    already has rows follows dashboard. Scoreboard is not required.
     """
     key = str(module_key or "").strip()
-    explicit = explicit_entitlement(rows, key)
+    present = list(rows or [])
+    if not present and key in PLANNER_ENTITLEMENT_FALLBACK:
+        return False
+    explicit = explicit_entitlement(present, key)
     if explicit is not None:
         return explicit
     legacy = PLANNER_ENTITLEMENT_FALLBACK.get(key)

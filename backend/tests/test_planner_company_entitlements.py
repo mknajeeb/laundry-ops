@@ -15,6 +15,18 @@ WASHPRO = [
 ]
 
 
+def test_a_company_with_no_entitlement_rows_does_not_receive_planner_modules():
+    assert effective_company_module([], "operations_planner") is False
+    assert effective_company_module(None, "tasks") is False
+    assert effective_company_module([], "task_review") is False
+    session = with_planner_entitlements([], {"dashboard": True, "payroll": True, "people": True})
+    assert session["operations_planner"] is False
+    assert session["tasks"] is False
+    assert session["task_review"] is False
+    assert session["dashboard"] is True
+    assert session["payroll"] is True
+
+
 def test_missing_planner_keys_follow_dashboard_for_both_companies():
     for rows in (VEEWASH, WASHPRO):
         assert effective_company_module(rows, "operations_planner") is True
