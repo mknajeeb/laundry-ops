@@ -327,6 +327,12 @@ def test_times_per_week_is_one_open_requirement():
     })
     assert rule["weekdays"] == []
     assert rule["weekly_frequency"] == 3
+    higher = normalize_recurrence({
+        "mode": "recurring",
+        "cadence": "times_per_week",
+        "weekly_frequency": 20,
+    })
+    assert higher["weekly_frequency"] == 20
     slots = plan_slots(rule, WEEK)
     assert slots == [{
         "day_of_week": None,

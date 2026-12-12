@@ -322,6 +322,46 @@ describe("switchRoleFlowHelpers", () => {
     expect(card.workTypes[0].combo.roleLabel).toBe("Wash-Dry");
   });
 
+  it("keeps Washpro roles separate when those roles offer customers", () => {
+    const customers = [
+      { id: 1, name: "YWCA" },
+      { id: 2, name: "DHS" },
+      { id: 3, name: "DropOff/PD" },
+    ];
+    const tree = [
+      {
+        id: 10,
+        name: "Rinse Wash & Fold",
+        code: "RINSE",
+        roles: [
+          { role_id: 1, role_name: "Operator", role_code: "OPERATOR" },
+          { role_id: 2, role_name: "Folder", role_code: "FOLDER" },
+        ],
+      },
+      {
+        id: 20,
+        name: "Washpro",
+        code: "WASHPRO",
+        roles: [
+          { role_id: 1, role_name: "Operator", role_code: "OPERATOR", customers },
+          { role_id: 2, role_name: "Folder", role_code: "FOLDER", customers },
+        ],
+      },
+    ];
+    const families = groupCombosByFamily(flattenRoleCombos(tree));
+    expect(families.map((family) => family.familyLabel)).toEqual(["Rinse", "Non-Rinse"]);
+    expect(families[0].roleGroups.map((group) => group.roleLabel)).toEqual(["Wash-Dry", "Fold"]);
+    expect(families[1].roleGroups.map((group) => group.roleLabel)).toEqual(["Wash-Dry", "Fold"]);
+    expect(families[1].roleGroups.some((group) => group.roleLabel === "Wash-Dry-Fold")).toBe(false);
+    for (const group of families[1].roleGroups) {
+      expect(group.workTypes[0].combo.customers.map((customer) => customer.name)).toEqual([
+        "YWCA",
+        "DHS",
+        "DropOff/PD",
+      ]);
+    }
+  });
+
   it("prefers Drop Off when switching into Non-Rinse with no current Non-Rinse category", () => {
     const treeWithDrop = [
       ...multiCatTree,

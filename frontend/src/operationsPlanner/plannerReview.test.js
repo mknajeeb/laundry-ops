@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { affectedShiftCount, explainSaveError, incompleteShiftLines, interpretSaveResponse, patternCells, taskChanges } from "./plannerReview";
+import { affectedShiftCount, draftIsUnchanged, dropPersistedTasks, explainSaveError, incompleteShiftLines, interpretSaveResponse, patternCells, recurrenceSavedNotice, removedTaskIds, taskChanges, withoutRemovedTasks } from "./plannerReview";
 
 describe("interpretSaveResponse", () => {
   it("treats a committed save as the only success", () => {
@@ -49,7 +49,7 @@ describe("interpretSaveResponse", () => {
     expect(cells).toHaveLength(1);
     expect(cells[0].shifts.map((shift) => shift.id)).toEqual([11]);
     expect(incompleteShiftLines(after, employees)).toEqual([
-      { employee: "Amna", day: "Monday", detail: "Needs a start and end" },
+      { employee: "Amna", day: "Monday", detail: "Needs a start and end", flexible_end: false },
     ]);
     expect(affectedShiftCount({
       scope: "this_and_future",
@@ -80,5 +80,49 @@ describe("taskChanges", () => {
   it("leaves an unchanged anytime task out of the save", () => {
     const task = { id: 8, user_id: 7, day_of_week: 5, role: "lint_cleaning", timing_mode: "anytime", estimated_minutes: null };
     expect(taskChanges([task], [{ ...task, changed: true }])).toEqual([]);
+  });
+});
+
+describe("a saved series removal", () => {
+  const kept = { id: 4, user_id: 9, day_of_week: 2, role: "fold", timing_mode: "anytime", start_time: "06:00", end_time: "06:00", flexible_end: true };
+  const series = { id: 9, user_id: 7, day_of_week: 1, role: "dryer_lint", timing_mode: "anytime", remarks: "recurring:dryer:2026-12-07:slot:1" };
+  const shift = { id: 3, user_id: 9, day_of_week: 2, start_time: "06:00", end_time: "10:00", role: "fold", flexible_end: false };
+
+  it("drops the saved rows and clears a draft that has nothing else to save", () => {
+    const gone = removedTaskIds(
+      [series, kept, { id: "draft-task-1", draft: true, user_id: 9, day_of_week: 3, role: "fold" }],
+      [kept],
+      [9, 4],
+    );
+    expect([...gone]).toEqual(["9"]);
+    const draft = dropPersistedTasks({
+      entries: [shift],
+      requirements: [],
+      tasks: [series, { ...kept, changed: true }],
+    }, gone);
+    expect(withoutRemovedTasks(draft.tasks, gone).map((task) => task.id)).toEqual([4]);
+    expect(draftIsUnchanged({ entries: [shift], requirements: [], tasks: [kept] }, draft)).toBe(true);
+    expect(recurrenceSavedNotice("remove_series")).toContain("already saved");
+  });
+
+  it("keeps an unrelated shift edit after the series rows are dropped", () => {
+    const gone = removedTaskIds([series], [], [9]);
+    const edited = { ...shift, end_time: "14:00" };
+    const draft = dropPersistedTasks({
+      entries: [edited],
+      requirements: [],
+      tasks: [series, kept],
+    }, gone);
+    expect(draft.tasks.map((task) => task.id)).toEqual([4]);
+    expect(draftIsUnchanged({ entries: [shift], requirements: [], tasks: [kept] }, draft)).toBe(false);
+    expect(draft.entries[0].end_time).toBe("14:00");
+  });
+
+  it("keeps Undo from restoring a series that was already saved", () => {
+    const gone = removedTaskIds([series], [], [9]);
+    const history = [null, { entries: [shift], requirements: [], tasks: [series, kept] }];
+    const stripped = history.map((item) => dropPersistedTasks(item, gone));
+    expect(stripped[0]).toBeNull();
+    expect(stripped[1].tasks.map((task) => task.id)).toEqual([4]);
   });
 });

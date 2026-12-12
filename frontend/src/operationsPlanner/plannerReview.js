@@ -99,7 +99,10 @@ function clockLabel(entry) {
   const breakText = timed.length ? `break ${timed.join(", ")}` : (Number(entry.break_minutes) > 0 ? `break ${entry.break_minutes} min, no clock time` : "no break");
   const segments = storedRoleSegments(entry).map((segment) => `${roleText(segment.role)} ${String(segment.start_time).slice(0, 5)}–${String(segment.end_time).slice(0, 5)}`);
   const roles = segments.length ? segments.join(", ") : roleText(entry.role);
-  return `${String(entry.start_time || "").slice(0, 5)}–${String(entry.end_time || "").slice(0, 5)} · ${roles} · ${breakText}`;
+  const when = entry.flexible_end || !entry.end_time
+    ? `${String(entry.start_time || "").slice(0, 5)} onwards`
+    : `${String(entry.start_time || "").slice(0, 5)}–${String(entry.end_time || "").slice(0, 5)}`;
+  return `${when} · ${roles} · ${breakText}`;
 }
 
 /** A failed save keeps the draft. The message says what to change. */
@@ -156,7 +159,8 @@ export function incompleteShiftLines(entries, employees = []) {
   return (entries || []).filter(incompleteNewShift).map((entry) => ({
     employee: nameOf(entry.user_id),
     day: DAY_NAMES[entry.day_of_week] || "",
-    detail: "Needs a start and end",
+    detail: entry.flexible_end ? "Needs a start time" : "Needs a start and end",
+    flexible_end: Boolean(entry.flexible_end),
   }));
 }
 
@@ -183,6 +187,54 @@ function taskDetail(task) {
   const minutes = Number(task.estimated_minutes || 0);
   const timing = minutes > 0 ? ` · ${Math.round(minutes)} min` : " · anytime";
   return `${roleText(task.role)} · ${DAY_NAMES[task.day_of_week] || ""}${timing}`;
+}
+
+export function removedTaskIds(before, after, explicitIds = []) {
+  const still = new Set((after || []).filter((task) => task?.id != null).map((task) => String(task.id)));
+  const gone = new Set();
+  const remember = (id) => {
+    const text = String(id ?? "");
+    if (!/^\d+$/.test(text) || still.has(text)) return;
+    gone.add(text);
+  };
+  for (const id of explicitIds || []) remember(id);
+  for (const task of before || []) {
+    if (task?.draft) continue;
+    remember(task?.id);
+  }
+  return gone;
+}
+
+export function withoutRemovedTasks(tasks, removedIds) {
+  const gone = removedIds instanceof Set ? removedIds : new Set([...(removedIds || [])].map((id) => String(id)));
+  return (tasks || []).filter((task) => task?.id == null || !gone.has(String(task.id)));
+}
+
+export function dropPersistedTasks(bundle, removedIds) {
+  if (!bundle) return bundle;
+  return { ...bundle, tasks: withoutRemovedTasks(bundle.tasks, removedIds) };
+}
+
+/** True when Save Draft would write nothing. A `changed` flag with the same details does not count. */
+export function draftIsUnchanged(baseline, draft) {
+  const operations = draftOperations(baseline?.entries || [], draft?.entries || []);
+  const tasks = taskChanges(baseline?.tasks || [], draft?.tasks || []);
+  const staffing = staffingChanges(baseline?.requirements || [], draft?.requirements || []);
+  const incomplete = incompleteShiftLines(draft?.entries || []);
+  return !operations.length && !tasks.length && !staffing.length && !incomplete.length;
+}
+
+export function recurrenceSavedNotice(action) {
+  if (action === "remove_series") {
+    return "Removed the repeating series. Completed work stays in history. This is already saved.";
+  }
+  if (action === "remove_future") {
+    return "Removed this date and later dates. Completed work stays in history. This is already saved.";
+  }
+  if (action === "remove_occurrence") {
+    return "Removed this date only. Later dates stay. Completed work stays in history. This is already saved.";
+  }
+  return "";
 }
 
 export function taskChanges(before, after) {

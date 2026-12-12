@@ -11,6 +11,7 @@ import {
 } from "@mui/material";
 import {
   getAttendanceRoleCustomers,
+  getTaskTrackingCategories,
   getTaskTrackingRoles,
   patchAttendanceRoleCustomer,
   postAttendanceRoleCustomer,
@@ -23,6 +24,7 @@ import {
 export default function AttendanceCustomersPanel() {
   const [customers, setCustomers] = useState([]);
   const [roles, setRoles] = useState([]);
+  const [categories, setCategories] = useState([]);
   const [draft, setDraft] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -31,12 +33,14 @@ export default function AttendanceCustomersPanel() {
     setLoading(true);
     setError("");
     try {
-      const [customerRes, roleRes] = await Promise.all([
+      const [customerRes, roleRes, categoryRes] = await Promise.all([
         getAttendanceRoleCustomers({ include_inactive: "1" }),
         getTaskTrackingRoles({ include_inactive: "1" }),
+        getTaskTrackingCategories({ include_inactive: "1" }),
       ]);
       setCustomers(Array.isArray(customerRes.data) ? customerRes.data : []);
       setRoles(Array.isArray(roleRes.data) ? roleRes.data : []);
+      setCategories(Array.isArray(categoryRes.data) ? categoryRes.data : []);
     } catch (err) {
       setError(err?.response?.data?.error || err?.message || "Could not load customers");
     } finally {
@@ -60,6 +64,7 @@ export default function AttendanceCustomersPanel() {
       active: draft.active !== false,
       display_order: Number(draft.display_order) || 0,
       role_ids: draft.role_ids || [],
+      category_ids: draft.category_ids || [],
     };
     try {
       if (draft.id) await patchAttendanceRoleCustomer(draft.id, body);
@@ -75,7 +80,7 @@ export default function AttendanceCustomersPanel() {
     <Paper variant="outlined" sx={{ p: 2, mt: 2, borderRadius: 2 }}>
       <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
         <Typography fontWeight={800}>Customers</Typography>
-        <Button size="small" onClick={() => setDraft({ name: "", logo_url: "", active: true, display_order: customers.length, role_ids: [] })}>
+        <Button size="small" onClick={() => setDraft({ name: "", logo_url: "", active: true, display_order: customers.length, role_ids: [], category_ids: [] })}>
           Add
         </Button>
       </Stack>
@@ -89,7 +94,7 @@ export default function AttendanceCustomersPanel() {
           <Stack key={customer.id} direction="row" spacing={1} alignItems="center">
             <Typography sx={{ flex: 1 }} fontWeight={700}>{customer.name}</Typography>
             <Chip size="small" label={customer.active ? "Active" : "Inactive"} color={customer.active ? "success" : "default"} />
-            <Button size="small" onClick={() => setDraft({ ...customer, role_ids: customer.role_ids || [] })}>Edit</Button>
+            <Button size="small" onClick={() => setDraft({ ...customer, role_ids: customer.role_ids || [], category_ids: customer.category_ids || [] })}>Edit</Button>
           </Stack>
         ))}
       </Stack>
@@ -101,6 +106,30 @@ export default function AttendanceCustomersPanel() {
           <Stack direction="row" alignItems="center" spacing={1}>
             <Switch checked={draft.active !== false} onChange={(event) => setDraft({ ...draft, active: event.target.checked })} />
             <Typography>Active</Typography>
+          </Stack>
+          <Typography variant="caption" color="text.secondary">
+            Work types. Leave none selected to offer this customer under the linked roles in every work type.
+          </Typography>
+          <Stack direction="row" useFlexGap flexWrap="wrap" spacing={0.5}>
+            {categories.filter((category) => category.active !== false).map((category) => {
+              const selected = (draft.category_ids || []).some((id) => Number(id) === Number(category.id));
+              return (
+                <Chip
+                  key={category.id}
+                  label={category.name}
+                  color={selected ? "primary" : "default"}
+                  onClick={() => {
+                    const ids = draft.category_ids || [];
+                    setDraft({
+                      ...draft,
+                      category_ids: selected
+                        ? ids.filter((id) => Number(id) !== Number(category.id))
+                        : [...ids, category.id],
+                    });
+                  }}
+                />
+              );
+            })}
           </Stack>
           <Typography variant="caption" color="text.secondary">Roles that offer this customer</Typography>
           <Stack direction="row" useFlexGap flexWrap="wrap" spacing={0.5}>

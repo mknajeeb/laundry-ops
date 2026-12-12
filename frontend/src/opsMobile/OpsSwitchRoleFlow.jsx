@@ -15,6 +15,7 @@ import { OPS_MOBILE } from "./tokens";
  */
 export default function OpsSwitchRoleFlow({
   employeeName = "",
+  organizationSlug = "",
   selectionTree = [],
   currentCategoryId = null,
   currentRoleId = null,
@@ -54,6 +55,7 @@ export default function OpsSwitchRoleFlow({
     >
       <MobilePinHeader
         title={title || t("mobileOps.changeRole")}
+        organizationSlug={organizationSlug}
         identity=""
         onBack={success ? null : onBack}
         backLabel={t("mobileOps.backPin")}
@@ -179,6 +181,7 @@ export default function OpsSwitchRoleFlow({
 
           <OpsRoleFirstSelector
             selectionTree={selectionTree}
+            organizationSlug={organizationSlug}
             currentCategoryId={currentCategoryId}
             currentRoleId={currentRoleId}
             markCurrent

@@ -463,11 +463,18 @@ def _segment_pairs(raw: Any) -> list[tuple]:
     return pairs
 
 
+def _end_matches(stored: Mapping[str, Any], body: Mapping[str, Any]) -> bool:
+    """A shift with no fixed end is stored with the start clock in the required end column."""
+    if body.get("flexible_end") in (True, 1, "1", "true", "True"):
+        return _same_clock(stored.get("end_time"), body.get("start_time"))
+    return _same_clock(stored.get("end_time"), body.get("end_time"))
+
+
 def shift_already_stored(stored: Mapping[str, Any], body: Mapping[str, Any]) -> bool:
     """True when a rewrite would store the same clocks, role, breaks, and segments."""
     if not _same_clock(stored.get("start_time"), body.get("start_time")):
         return False
-    if not _same_clock(stored.get("end_time"), body.get("end_time")):
+    if not _end_matches(stored, body):
         return False
     if str(stored.get("role") or "") != str(body.get("role") or ""):
         return False
@@ -537,7 +544,7 @@ def materialize_shift_set(
             if (
                 row is None
                 or not _same_clock(row.get("start_time"), shift.get("start_time"))
-                or not _same_clock(row.get("end_time"), shift.get("end_time"))
+                or not _end_matches(row, shift)
             ):
                 raise ValueError(f"shift {entry_id} was not saved")
             updated.append(entry_id)
@@ -553,7 +560,7 @@ def materialize_shift_set(
             or int(row.get("user_id") or 0) != user_id
             or _day_index(row.get("day_of_week")) != day
             or not _same_clock(row.get("start_time"), shift.get("start_time"))
-            or not _same_clock(row.get("end_time"), shift.get("end_time"))
+            or not _end_matches(row, shift)
         ):
             raise ValueError("the new shift was not saved")
         created.append(entry_id)

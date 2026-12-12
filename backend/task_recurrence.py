@@ -32,7 +32,7 @@ def normalize_recurrence(raw: Any) -> dict[str, Any]:
         frequency = int(data.get("weekly_frequency") or 1)
     except (TypeError, ValueError):
         frequency = 1
-    frequency = min(14, max(1, frequency))
+    frequency = max(1, frequency)
     cadence = str(data.get("cadence") or "weekdays").strip().lower()
     if cadence not in ("weekdays", "daily", "times_per_week", "ongoing"):
         cadence = "weekdays"

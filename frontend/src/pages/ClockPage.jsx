@@ -390,6 +390,7 @@ function ClockPage({ user: washproUser }) {
           />
           <OpsRoleFirstSelector
             selectionTree={selectionTree}
+            organizationSlug={taUser?.organization_slug || washproUser?.organization_slug || ""}
             currentCategoryId={
               pickMode === "switch" ? taskTracking?.current_category_id ?? null : null
             }

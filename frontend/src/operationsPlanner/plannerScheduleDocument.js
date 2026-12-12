@@ -71,22 +71,40 @@ export function employeeWeekModel({
       : [];
     let gross = 0;
     let net = 0;
+    let open = 0;
     shifts.forEach((shift) => {
+      if (shift.flexible_end) {
+        open += 1;
+        return;
+      }
       const hours = shiftHours(shift);
       gross += hours.gross;
       net += hours.net;
     });
+    const hoursCaption = open && !gross
+      ? "Hours not set"
+      : open
+        ? `${hoursText(net)} net confirmed`
+        : `${hoursText(net)} net / ${hoursText(gross)} gross`;
     return {
       dow,
       name: DAY_NAMES[dow],
       date: weekDate(weekStart, dow),
       off: shifts.length === 0 && dayTasks.length === 0,
-      shifts: shifts.map((shift) => ({
-        start: clock(shift.start_time),
-        end: clock(shift.end_time),
-        role: roleText(shift),
-        breaks: includeBreaks ? breakText(shift) : "",
-      })),
+      open,
+      hoursCaption,
+      shifts: shifts.map((shift) => {
+        const openShift = Boolean(shift.flexible_end);
+        const start = clock(shift.start_time);
+        const end = openShift ? "" : clock(shift.end_time);
+        return {
+          start,
+          end,
+          when: openShift ? `${start} onwards` : `${start} – ${end}`,
+          role: roleText(shift),
+          breaks: includeBreaks ? breakText(shift) : "",
+        };
+      }),
       tasks: dayTasks.map((task) => ({
         name: taskName(task),
         when: task.timing_mode === "specific_time" && task.start_time
@@ -109,6 +127,9 @@ export function employeeWeekModel({
     days,
     gross: days.reduce((sum, day) => sum + day.gross, 0),
     net: days.reduce((sum, day) => sum + day.net, 0),
+    hoursCaption: days.some((day) => day.open) && !days.reduce((sum, day) => sum + day.gross, 0)
+      ? "Hours not set"
+      : `Week ${hoursText(days.reduce((sum, day) => sum + day.net, 0))} net hours · ${hoursText(days.reduce((sum, day) => sum + day.gross, 0))} gross hours`,
   };
 }
 
@@ -123,7 +144,7 @@ export function employeeWeekSvg(model) {
       lines.push(`<text x="${x + 74}" y="${y}" text-anchor="middle" font-size="15" fill="#667085">Day off</text>`);
     }
     day.shifts.forEach((shift) => {
-      lines.push(`<text x="${x + 10}" y="${y}" font-size="14" font-weight="700" fill="#122033">${escapeXml(`${shift.start} – ${shift.end}`)}</text>`);
+      lines.push(`<text x="${x + 10}" y="${y}" font-size="14" font-weight="700" fill="#122033">${escapeXml(shift.when || `${shift.start} – ${shift.end}`)}</text>`);
       y += 22;
       if (shift.role) {
         lines.push(`<text x="${x + 10}" y="${y}" font-size="13" fill="#175cd3">${escapeXml(shift.role)}</text>`);
@@ -141,7 +162,7 @@ export function employeeWeekSvg(model) {
       lines.push(`<text x="${x + 10}" y="${y}" font-size="11" fill="#667085">${escapeXml(task.when)}</text>`);
       y += 20;
     });
-    lines.push(`<text x="${x + 10}" y="760" font-size="12" fill="#344054">${escapeXml(`${hoursText(day.net)} net / ${hoursText(day.gross)} gross`)}</text>`);
+    lines.push(`<text x="${x + 10}" y="760" font-size="12" fill="#344054">${escapeXml(day.hoursCaption || `${hoursText(day.net)} net / ${hoursText(day.gross)} gross`)}</text>`);
     const dateLabel = day.date ? day.date.slice(5).replace("-", "/") : "";
     return `<g>
       <clipPath id="day-clip-${index}"><rect x="${x + 6}" y="172" width="140" height="560"/></clipPath>
@@ -161,7 +182,7 @@ export function employeeWeekSvg(model) {
   <text x="1164" y="40" text-anchor="end" font-family="Georgia, serif" font-size="14" fill="#ffffff">${escapeXml(model.weekLabel)}</text>
   <text x="1164" y="64" text-anchor="end" font-family="Georgia, serif" font-size="13" fill="#d5dde6">${escapeXml(statusCaption(model))}</text>
   ${columns}
-  <text x="36" y="802" font-family="Georgia, serif" font-size="14" fill="#122033">Week ${escapeXml(hoursText(model.net))} net hours · ${escapeXml(hoursText(model.gross))} gross hours</text>
+  <text x="36" y="802" font-family="Georgia, serif" font-size="14" fill="#122033">${escapeXml(model.hoursCaption || `Week ${hoursText(model.net)} net hours · ${hoursText(model.gross)} gross hours`)}</text>
 </svg>`;
 }
 
@@ -170,7 +191,7 @@ function dayCards(model) {
     const body = day.off
       ? `<p class="off">Day off</p>`
       : day.shifts.map((shift) => `
-          <p class="when">${escapeXml(shift.start)} – ${escapeXml(shift.end)}</p>
+          <p class="when">${escapeXml(shift.when || `${shift.start} – ${shift.end}`)}</p>
           ${shift.role ? `<p class="role">${escapeXml(shift.role)}</p>` : ""}
           ${shift.breaks ? `<p class="break">Break ${escapeXml(shift.breaks)}</p>` : ""}
         `).join("")
@@ -179,7 +200,7 @@ function dayCards(model) {
     return `<article class="${day.off ? "off-day" : ""}">
       <header><strong>${escapeXml(day.name)}</strong><span>${escapeXml(dateLabel)}</span></header>
       ${body}
-      <footer>${escapeXml(hoursText(day.net))} net · ${escapeXml(hoursText(day.gross))} gross</footer>
+      <footer>${escapeXml(day.open ? (day.hoursCaption || "Hours not set") : `${hoursText(day.net)} net · ${hoursText(day.gross)} gross`)}</footer>
     </article>`;
   }).join("");
 }
@@ -212,7 +233,7 @@ export function employeeWeekHtml(model) {
       <div class="meta"><p>${escapeXml(model.weekLabel)}</p><p>${escapeXml(statusCaption(model))}</p></div>
     </header>
     <section class="grid">${dayCards(model)}</section>
-    <p class="totals">Week ${escapeXml(hoursText(model.net))} net hours · ${escapeXml(hoursText(model.gross))} gross hours</p>
+    <p class="totals">${escapeXml(model.hoursCaption || `Week ${hoursText(model.net)} net hours · ${hoursText(model.gross)} gross hours`)}</p>
     </body></html>`;
 }
 
@@ -280,7 +301,7 @@ export function employeeWeekPdf(model) {
     commands.push("0.82 0.84 0.87 RG", `${x} 32 100 486 re S`);
     commands.push(`BT /F1 10 Tf 0.07 0.13 0.2 rg ${x + 8} 500 Td (${pdfEscape(day.name.slice(0, 3))}) Tj ET`);
     let y = 482;
-    const bits = day.off ? ["Day off"] : day.shifts.flatMap((shift) => [(`${shift.start}-${shift.end}`).trim(), shift.role, shift.breaks ? `Break ${shift.breaks}` : ""].filter(Boolean));
+    const bits = day.off ? ["Day off"] : day.shifts.flatMap((shift) => [(shift.when || `${shift.start}-${shift.end}`).trim(), shift.role, shift.breaks ? `Break ${shift.breaks}` : ""].filter(Boolean));
     day.tasks.forEach((task) => bits.push(task.name, task.when));
     const wrapped = bits.flatMap((line) => {
       const words = String(line || "").split(/\s+/).filter(Boolean);
@@ -304,9 +325,9 @@ export function employeeWeekPdf(model) {
       commands.push(`BT /F1 8 Tf 0.07 0.13 0.2 rg ${x + 6} ${y} Td (${pdfEscape(line)}) Tj ET`);
       y -= 12;
     });
-    commands.push(`BT /F1 7 Tf 0.2 0.25 0.33 rg ${x + 6} 52 Td (${pdfEscape(`${hoursText(day.net)} net / ${hoursText(day.gross)} gross`)}) Tj ET`);
+    commands.push(`BT /F1 7 Tf 0.2 0.25 0.33 rg ${x + 6} 52 Td (${pdfEscape(day.hoursCaption || `${hoursText(day.net)} net / ${hoursText(day.gross)} gross`)}) Tj ET`);
   });
-  commands.push(`BT /F1 11 Tf 0.07 0.13 0.2 rg 24 28 Td (${pdfEscape(`Week ${hoursText(model.net)} net hours, ${hoursText(model.gross)} gross hours`)}) Tj ET`);
+  commands.push(`BT /F1 11 Tf 0.07 0.13 0.2 rg 24 28 Td (${pdfEscape(model.hoursCaption === "Hours not set" ? "Hours not set" : `Week ${hoursText(model.net)} net hours, ${hoursText(model.gross)} gross hours`)}) Tj ET`);
   const stream = commands.join("\n");
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",

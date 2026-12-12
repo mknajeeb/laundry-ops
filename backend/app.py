@@ -5627,6 +5627,7 @@ def public_attendance_pin_punch():
             get_request_ip(),
             category_id=data.get("category_id"),
             role_id=data.get("role_id"),
+            customer_id=data.get("customer_id"),
             requested_organization_id=data.get("organization_id"),
             confirm_clock_out=str(data.get("confirm_clock_out") or "").strip().lower()
             in {"1", "true", "yes"}

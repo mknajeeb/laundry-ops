@@ -38,7 +38,7 @@ function formatDuration(sec) {
 }
 
 function TimeClockPage() {
-  const { hasPerm } = useAuth();
+  const { hasPerm, user } = useAuth();
   const { t } = useI18n();
   const [session, setSession] = useState(null);
   const [operational, setOperational] = useState(null);
@@ -346,6 +346,7 @@ function TimeClockPage() {
           />
           <OpsRoleFirstSelector
             selectionTree={resumeTree}
+            organizationSlug={user?.organization_slug || ""}
             markCurrent={false}
             pending={busy}
             onSelectCombo={(combo) => {

@@ -47,6 +47,7 @@ import {
 } from "../utils/pinHubSession";
 import { resolveOrgLogoUrl } from "../utils/resolveOrgLogoUrl";
 import { VEEWASH_LOGO_URL } from "../theme/veewashBrand";
+import { WASHPRO_LOGO_SX, washproCompanyLogoSrc } from "../opsMobile/companyLogos";
 import TenantLogo from "../components/TenantLogo";
 
 const PIN_LEN = 4;
@@ -69,11 +70,7 @@ function attendanceLogoSrc(orgSlug, brandingLogoUrl) {
   const slug = sanitizeSlug(orgSlug);
   if (slug === "veewash") return VEEWASH_LOGO_URL;
   if (slug === "washpro") {
-    const stored =
-      brandingLogoUrl != null && String(brandingLogoUrl).trim()
-        ? resolveOrgLogoUrl(String(brandingLogoUrl).trim())
-        : "";
-    return stored || "/icons/washpro-icon-192.png";
+    return washproCompanyLogoSrc(brandingLogoUrl, resolveOrgLogoUrl);
   }
   const trimmed =
     brandingLogoUrl != null && String(brandingLogoUrl).trim()
@@ -502,8 +499,25 @@ export default function AttendanceRoleSwitchPage() {
                 color: OPS_MOBILE.navy,
                 bgcolor: "#fff",
                 border: `1px solid ${OPS_MOBILE.border}`,
+                gap: 1.25,
               }}
             >
+              {customer.logo_url ? (
+                <Box
+                  component="img"
+                  src={resolveOrgLogoUrl(customer.logo_url)}
+                  alt=""
+                  sx={{
+                    height: 36,
+                    width: "auto",
+                    maxWidth: 72,
+                    objectFit: "contain",
+                    objectPosition: "left center",
+                    backgroundColor: "transparent",
+                    flexShrink: 0,
+                  }}
+                />
+              ) : null}
               {customer.name}
             </Button>
           ))}
@@ -516,6 +530,7 @@ export default function AttendanceRoleSwitchPage() {
     return (
       <OpsSwitchRoleFlow
         employeeName={firstName}
+        organizationSlug={slug}
         title={resumeFromBreak ? t("mobileOps.tile.resumeWork") : t("mobileOps.changeRole")}
         selectionTree={selectionTree}
         onSelectCombo={(combo) => {
@@ -568,9 +583,15 @@ export default function AttendanceRoleSwitchPage() {
             <Box
               component="img"
               src={logoSrc}
-              alt=""
-              sx={{ height: 40, width: "auto", maxWidth: "60%", objectFit: "contain" }}
+              alt={slug === "washpro" ? "Washpro" : slug === "veewash" ? "VeeWash" : ""}
+              sx={
+                slug === "washpro"
+                  ? WASHPRO_LOGO_SX
+                  : { height: 40, width: "auto", maxWidth: "60%", objectFit: "contain" }
+              }
             />
+          ) : slug === "washpro" ? (
+            <Box component="img" src={washproCompanyLogoSrc(null)} alt="Washpro" sx={WASHPRO_LOGO_SX} />
           ) : (
             <TenantLogo size={40} />
           )}

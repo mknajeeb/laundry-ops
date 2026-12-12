@@ -211,8 +211,9 @@ export function shiftHasUserInput(entry) {
   return false;
 }
 
-/** A new shift with both clock times can be saved. A stored row stays in the queue even when its times are cleared. */
+/** A new shift with both clock times can be saved. No fixed end needs only a start. A stored row stays in the queue. */
 export function saveableShift(entry) {
+  if (entry?.flexible_end) return clockFilled(entry?.start_time);
   if (persistentId(entry)) return true;
   return clockFilled(entry?.start_time) && clockFilled(entry?.end_time);
 }
@@ -232,7 +233,8 @@ function stamp(entry) {
     user_id: Number(entry?.user_id),
     day_of_week: Number(entry?.day_of_week),
     start_time: String(entry?.start_time || "").slice(0, 5),
-    end_time: String(entry?.end_time || "").slice(0, 5),
+    end_time: entry?.flexible_end ? "" : String(entry?.end_time || "").slice(0, 5),
+    flexible_end: Boolean(entry?.flexible_end),
     role: entry?.role || "",
     break_minutes: Number(entry?.break_minutes || 0),
     break_slots: asList(entry?.break_slots),
@@ -566,7 +568,11 @@ export function staffingFigures(entries) {
   let totalMin = 0;
   let breakMin = 0;
   let review = false;
+  let openShifts = 0;
   groups.forEach((group) => {
+    group.forEach((entry) => {
+      if (entry?.flexible_end || (clockMinutes(entry?.start_time) != null && clockMinutes(entry?.end_time) == null)) openShifts += 1;
+    });
     const spans = group.map((entry) => clockRange(entry?.start_time, entry?.end_time)).filter(Boolean);
     const roles = group.flatMap((entry) => allocatedRanges(entry));
     const total = rangeMinutes(spans);
@@ -603,6 +609,7 @@ export function staffingFigures(entries) {
     total: round(totalMin),
     net: round(Math.max(0, totalMin - breakMin)),
     review,
+    open: openShifts,
   };
 }
 
@@ -631,6 +638,10 @@ export function applyRoleEdits(entry, segments, mode) {
       end_time: String(segment.end_time).slice(0, 5),
     })),
   };
+  if (entry?.flexible_end) {
+    const start = entry.start_time || (needStart != null ? minutesToClock(needStart) : "");
+    return { entry: { ...draft, flexible_end: true, start_time: start, end_time: "" } };
+  }
   if (!stored && needStart != null) {
     return { entry: { ...draft, start_time: minutesToClock(needStart), end_time: minutesToClock(needEnd) } };
   }
@@ -932,6 +943,7 @@ export function resizeEdge(entry, edge, minutes) {
   const clock = minutesToClock(minutes);
   if (!clock) return entry;
   const next = { ...entry, [edge === "end" ? "end_time" : "start_time"]: clock };
+  if (edge === "end") next.flexible_end = false;
   const segments = storedSegments(entry);
   if (segments.length) {
     if (edge === "start") segments[0] = { ...segments[0], start_time: clock };

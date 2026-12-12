@@ -1,4 +1,4 @@
--- Attendance customers are organization data.
+-- Superseded by backend/sql/attendance_role_customers_v1.sql.
 -- This file is a proposal. It is not applied.
 -- Do not run it, and do not enable Washpro Category & Role Tracking, without approval.
 --
@@ -17,11 +17,13 @@
 -- Intended Washpro tree, entered later through Category & Role Maintenance
 -- or an approved data load. These names are not hardcoded in the attendance screen.
 --
+-- Accepted hierarchy, stored through Category & Role Maintenance, not hardcoded:
 -- Work type Rinse
---   roles: Wash-Dry, Fold, No Sort
+--   roles: Wash-Dry, Fold
 -- Work type Washpro
 --   roles: Wash-Dry, Fold
 --   customers on each Washpro role: YWCA, DHS, DropOff/PD
+-- There is no Sort, No Sort, or combined Wash-Dry-Fold role for Washpro.
 --
 -- The kiosk logo for Washpro is the organization logo, or the bundled Washpro mark
 -- when the organization has not stored one. It is not the VeeWash mark.

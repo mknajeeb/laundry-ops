@@ -970,6 +970,9 @@ def perform_pin_hub_open(
         tree_c = conn.cursor(dictionary=True)
         try:
             selection_tree = list_active_selection_tree(tree_c, org_id)
+            from backend.attendance_role_customers import attach_customers_to_tree
+
+            selection_tree = attach_customers_to_tree(tree_c, org_id, selection_tree)
         finally:
             try:
                 tree_c.close()

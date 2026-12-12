@@ -66,6 +66,16 @@ def test_effective_view_admin_sees_cost_by_default():
     assert view["schedule_end_time_enabled"] is True
 
 
+def test_shift_end_default_stays_fixed_until_a_manager_changes_it():
+    cursor = _FakeCursor()
+    with patch("backend.weekly_schedule_display_settings.table_exists", return_value=True):
+        loaded = get_weekly_schedule_display_settings(cursor, 1)
+        assert loaded["planner_shift_end_default"] == "fixed"
+        saved = save_weekly_schedule_display_settings(cursor, 1, {"planner_shift_end_default": "flexible"})
+    assert saved["planner_shift_end_default"] == "flexible"
+    assert saved["schedule_end_time_enabled"] is True
+
+
 def test_save_display_settings_round_trip():
     cursor = _FakeCursor()
     with patch("backend.weekly_schedule_display_settings.table_exists", return_value=True):

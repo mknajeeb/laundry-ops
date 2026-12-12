@@ -29,7 +29,9 @@ import OpsLocaleToggle from "../opsMobile/OpsLocaleToggle";
 import OpsMobileShell from "../opsMobile/OpsMobileShell";
 import OpsRoleFirstSelector from "../opsMobile/OpsRoleFirstSelector";
 import OpsTopBar from "../opsMobile/OpsTopBar";
+import { OPS_MOBILE } from "../opsMobile";
 import { VEEWASH_LOGO_URL } from "../theme/veewashBrand";
+import { WASHPRO_LOGO_SX, washproCompanyLogoSrc } from "../opsMobile/companyLogos";
 import { dedicatedEmployeeSlug } from "../companyOrigins";
 import { applyAppIconFromOrganizationLogo } from "../utils/appIcon";
 import { resolveOrgLogoUrl } from "../utils/resolveOrgLogoUrl";
@@ -55,6 +57,7 @@ const VW = {
 function attendanceLogoSrc(orgSlug, brandingLogoUrl) {
   const slug = sanitizeSlug(orgSlug);
   if (slug === "veewash") return VEEWASH_ATTENDANCE_LOGO;
+  if (slug === "washpro") return washproCompanyLogoSrc(brandingLogoUrl, resolveOrgLogoUrl);
   const trimmed =
     brandingLogoUrl != null && String(brandingLogoUrl).trim()
       ? String(brandingLogoUrl).trim()
@@ -267,7 +270,8 @@ export default function AttendancePinPage() {
   const [pin, setPin] = useState("");
   const [pendingPin, setPendingPin] = useState("");
   const [selectionTree, setSelectionTree] = useState([]);
-  const [pickStep, setPickStep] = useState(null); // null | "select"
+  const [pickStep, setPickStep] = useState(null);
+  const [customerPrompt, setCustomerPrompt] = useState(null);
   const [pendingCategoryId, setPendingCategoryId] = useState(null);
   const [pendingRoleId, setPendingRoleId] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -409,6 +413,7 @@ export default function AttendancePinPage() {
         const opts = {};
         if (assignment?.category_id != null) opts.category_id = assignment.category_id;
         if (assignment?.role_id != null) opts.role_id = assignment.role_id;
+        if (assignment?.customer_id != null) opts.customer_id = assignment.customer_id;
         let res = await attendancePinPunch(slug, clean, opts);
         const first = res?.data && typeof res.data === "object" ? res.data : {};
         if (first.needs_clock_out_confirmation && !opts.confirm_clock_out) {
@@ -505,27 +510,35 @@ export default function AttendancePinPage() {
 
   const clearRolePick = () => {
     setPickStep(null);
+    setCustomerPrompt(null);
     setPendingPin("");
     setSelectionTree([]);
     setPendingCategoryId(null);
     setPendingRoleId(null);
   };
 
-  const confirmCategoryRolePunch = (categoryId, roleId) => {
+  const confirmCategoryRolePunch = (categoryId, roleId, customerId = null) => {
     const catId = categoryId ?? pendingCategoryId;
     const rId = roleId ?? pendingRoleId;
     if (!pendingPin || !catId || !rId) return;
     setPendingCategoryId(catId);
     setPendingRoleId(rId);
+    setCustomerPrompt(null);
     setPickStep(null);
     void performPunch(pendingPin, {
       category_id: catId,
       role_id: rId,
+      ...(customerId != null ? { customer_id: customerId } : {}),
     });
   };
 
   const onSelectPunchCombo = (combo) => {
     if (!combo) return;
+    const customers = Array.isArray(combo.customers) ? combo.customers : [];
+    if (customers.length) {
+      setCustomerPrompt(combo);
+      return;
+    }
     confirmCategoryRolePunch(combo.categoryId, combo.roleId);
   };
 
@@ -620,20 +633,25 @@ export default function AttendancePinPage() {
             <Box
               component="img"
               src={logoSrc}
-              alt="VeeWash"
-              sx={{
-                width: isVeeWash ? "min(200px, 58vw)" : "min(240px, 78vw)",
-                height: "auto",
-                maxHeight: isVeeWash ? 112 : 100,
-                objectFit: "contain",
-                display: "block",
-                mt: isVeeWash ? 0.5 : 0,
-                backgroundColor: "transparent",
-                // Hide any residual white plate in the PNG against the card.
-                mixBlendMode: isVeeWash ? "multiply" : "normal",
-                filter: "none",
-              }}
+              alt={isVeeWash ? "VeeWash" : slug === "washpro" ? "Washpro" : tenantTitle || ""}
+              sx={
+                slug === "washpro"
+                  ? { ...WASHPRO_LOGO_SX, mt: 0 }
+                  : {
+                      width: isVeeWash ? "min(200px, 58vw)" : "min(240px, 78vw)",
+                      height: "auto",
+                      maxHeight: isVeeWash ? 112 : 100,
+                      objectFit: "contain",
+                      display: "block",
+                      mt: isVeeWash ? 0.5 : 0,
+                      backgroundColor: "transparent",
+                      mixBlendMode: isVeeWash ? "multiply" : "normal",
+                      filter: "none",
+                    }
+              }
             />
+          ) : slug === "washpro" ? (
+            <Box component="img" src={washproCompanyLogoSrc(null)} alt="Washpro" sx={WASHPRO_LOGO_SX} />
           ) : (
             <TenantLogo logoUrl={branding?.logo_url} sx={{ width: 96, height: 96 }} />
           )}
@@ -828,13 +846,68 @@ export default function AttendancePinPage() {
             contentSx={{ gap: { xs: 1.5, sm: 2 } }}
           >
             <OpsTopBar
-              title={t("mobileOps.selectRole")}
-              onBack={loading ? undefined : clearRolePick}
-              backLabel={t("mobileOps.backPin")}
+              title={customerPrompt ? customerPrompt.roleLabel || t("mobileOps.selectRole") : t("mobileOps.selectRole")}
+              onBack={
+                loading
+                  ? undefined
+                  : customerPrompt
+                    ? () => setCustomerPrompt(null)
+                    : clearRolePick
+              }
+              backLabel={customerPrompt ? t("mobileOps.back") : t("mobileOps.backPin")}
               sticky
             />
+            {customerPrompt ? (
+              <Stack spacing={1.25}>
+                <Typography variant="body2" color="text.secondary">
+                  Choose the customer for this role.
+                </Typography>
+                {(customerPrompt.customers || []).map((customer) => (
+                  <Button
+                    key={customer.id}
+                    fullWidth
+                    onClick={() =>
+                      confirmCategoryRolePunch(
+                        customerPrompt.categoryId,
+                        customerPrompt.roleId,
+                        customer.id,
+                      )
+                    }
+                    sx={{
+                      minHeight: 64,
+                      justifyContent: "flex-start",
+                      textTransform: "none",
+                      fontWeight: 800,
+                      color: OPS_MOBILE.navy,
+                      bgcolor: "#fff",
+                      border: `1px solid ${OPS_MOBILE.border}`,
+                      gap: 1.25,
+                    }}
+                  >
+                    {customer.logo_url ? (
+                      <Box
+                        component="img"
+                        src={resolveOrgLogoUrl(customer.logo_url)}
+                        alt=""
+                        sx={{
+                          height: 36,
+                          width: "auto",
+                          maxWidth: 72,
+                          objectFit: "contain",
+                          objectPosition: "left center",
+                          backgroundColor: "transparent",
+                          flexShrink: 0,
+                        }}
+                      />
+                    ) : null}
+                    {customer.name}
+                  </Button>
+                ))}
+              </Stack>
+            ) : (
             <OpsRoleFirstSelector
               selectionTree={selectionTree}
+              organizationSlug={slug}
               markCurrent={false}
               pending={loading}
               pendingCategoryId={pendingCategoryId}
@@ -844,6 +917,7 @@ export default function AttendancePinPage() {
               singleWorkTypeHint={t("mobileOps.tapToClockIn")}
               multiWorkTypeHint={t("mobileOps.tapToChooseWork")}
             />
+            )}
           </OpsMobileShell>
         </Box>
       ) : null}

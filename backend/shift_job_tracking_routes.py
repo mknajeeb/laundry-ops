@@ -108,6 +108,9 @@ def job_tracking_selection_tree():
         _ensure_seeded(conn)
         c = conn.cursor(dictionary=True)
         tree = list_active_selection_tree(c, _tenant_id())
+        from backend.attendance_role_customers import attach_customers_to_tree
+
+        tree = attach_customers_to_tree(c, _tenant_id(), tree)
         return jsonify(tree)
     finally:
         conn.close()
@@ -575,6 +578,20 @@ def job_tracking_switch_job():
             change_source=change_source,
             idempotency_key=idempotency_key,
         )
+        if data.get("customer_id") not in (None, ""):
+            from backend.attendance_role_customers import record_customer_choice
+
+            try:
+                record_customer_choice(
+                    c,
+                    _tenant_id(),
+                    seg.get("id") or seg.get("segment_id"),
+                    int(data.get("customer_id")),
+                    int(role_id),
+                    category_id=int(category_id),
+                )
+            except (TypeError, ValueError):
+                pass
         # Build response payload before commit so the HTTP response does not wait
         # on post-commit reads. Commit is the last DB step before return.
         tracking = enrich_session_job_tracking(conn, sess, g.ta_user["id"])

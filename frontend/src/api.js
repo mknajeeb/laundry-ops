@@ -353,6 +353,7 @@ export const attendancePinPunch = (organization_slug, pin, options = {}) =>
       pin: String(pin || "").trim(),
       ...(options.category_id != null ? { category_id: options.category_id } : {}),
       ...(options.role_id != null ? { role_id: options.role_id } : {}),
+      ...(options.customer_id != null ? { customer_id: options.customer_id } : {}),
       ...(options.confirm_clock_out ? { confirm_clock_out: true } : {}),
     },
     {

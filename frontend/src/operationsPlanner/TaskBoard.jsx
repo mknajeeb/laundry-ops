@@ -5,6 +5,7 @@ import { DAY_ORDER } from "./plannerModel";
 import { businessTodayYmd } from "../utils/businessTime";
 import { companyDisplayName, taskScheduleText, plannerDateLabel, taskTimingText } from "./plannerClipboard";
 import { formatWeekdayDate, recurrencePayload, recurrencePreview, weekDate } from "./plannerRecurrence";
+import { taskChanges } from "./plannerReview";
 import { hiddenTask, sharedTask, taskInPlannerDateScope, taskIsOverdue, taskStatusLabel, visibleTaskTitle } from "./plannerTaskStatus";
 import {
   buildAssignmentDrafts,
@@ -483,7 +484,14 @@ export default function TaskBoard({
           onEdit={() => { setDetail(menu.task); setMenu(null); }}
           onMove={() => { setDetail({ ...menu.task, intent: "move" }); setMenu(null); }}
           onCopy={() => { setDetail({ ...menu.task, intent: "copy" }); setMenu(null); }}
-          onDelete={() => removeTask(menu.task)}
+          onDelete={() => {
+            if (menu.task?.recurring) {
+              setDetail({ ...menu.task, startRemoval: true });
+              setMenu(null);
+              return;
+            }
+            removeTask(menu.task);
+          }}
         />
       ) : null}
       {tip && !drag && !detail ? (
@@ -502,6 +510,7 @@ export default function TaskBoard({
         <TaskDetail
           task={activeTask}
           intent={detail.intent}
+          startRemoval={Boolean(detail.startRemoval)}
           tasks={tasks}
           roster={library}
           employees={employees}
@@ -782,7 +791,7 @@ function PeoplePicker({ label, employees, selected, onChange }) {
   );
 }
 
-function TaskDetail({ task, intent, tasks, roster, employees, entries, weekStart, onClose, onApply, onRemove, onSaveRecurrence }) {
+function TaskDetail({ task, intent, startRemoval = false, tasks, roster, employees, entries, weekStart, onClose, onApply, onRemove, onSaveRecurrence }) {
   const locked = Boolean(protectionReason(task));
   const otherWeek = Boolean(task.display_week && task.display_week !== weekStart);
   const shared = sharedTask(task);
@@ -798,7 +807,7 @@ function TaskDetail({ task, intent, tasks, roster, employees, entries, weekStart
   const [moveUser, setMoveUser] = useState(String(task.user_id));
   const [moveDay, setMoveDay] = useState(String(task.day_of_week));
   const [participants, setParticipants] = useState(people.map((item) => String(item.user_id)));
-  const [removalOpen, setRemovalOpen] = useState(false);
+  const [removalOpen, setRemovalOpen] = useState(Boolean(startRemoval));
   const [editScope, setEditScope] = useState("this");
   const draftTask = {
     ...task,
@@ -847,6 +856,10 @@ function TaskDetail({ task, intent, tasks, roster, employees, entries, weekStart
     next = result.tasks || next;
     if (intent === "move") result = dropTaskAssignment(next, task, shared ? task.user_id : Number(moveUser), Number(moveDay));
     if (!locked && !shared && intent === "copy") result = copyIndividual(result.tasks || next, task, copyPeople.map(Number), copyDays.map(Number));
+    if (!taskChanges(tasks, result.tasks || next).length) {
+      if (close) onClose();
+      return;
+    }
     onApply?.(result);
     if (close) onClose();
   }
@@ -952,6 +965,7 @@ function TaskDetail({ task, intent, tasks, roster, employees, entries, weekStart
           weekStart={weekStart}
           onClose={() => setRemovalOpen(false)}
           onRemoveDraft={() => { onRemove(); setRemovalOpen(false); }}
+          onRemoved={() => { setRemovalOpen(false); onClose(); }}
           onSaveRecurrence={onSaveRecurrence}
         />
       ) : null}
@@ -959,7 +973,7 @@ function TaskDetail({ task, intent, tasks, roster, employees, entries, weekStart
   );
 }
 
-function RemovalDialog({ task, tasks, employees, weekStart, onClose, onRemoveDraft, onSaveRecurrence }) {
+function RemovalDialog({ task, tasks, employees, weekStart, onClose, onRemoveDraft, onRemoved, onSaveRecurrence }) {
   const [scope, setScope] = useState(task.recurring ? "remove_occurrence" : "draft");
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState("");
@@ -1037,7 +1051,8 @@ function RemovalDialog({ task, tasks, employees, weekStart, onClose, onRemoveDra
           setError(result?.error || "The assignment was not removed.");
           return;
         }
-        onClose();
+        if (onRemoved) onRemoved();
+        else onClose();
       }}>
         <h2>{task.recurring ? "Remove a repeating assignment" : "Delete this assignment?"}</h2>
         {task.recurring ? (
@@ -1132,7 +1147,7 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
       setError("Choose at least one weekday.");
       return;
     }
-    const weeklyCount = Math.min(14, Math.max(1, Number(timesPerWeek) || 1));
+    const weeklyCount = Math.max(1, Math.round(Number(timesPerWeek) || 1));
     if (frequency === "times_per_week" && !Number.isInteger(weeklyCount)) {
       setError("Choose how many times this task is required each week.");
       return;
@@ -1263,7 +1278,6 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
                   aria-label="Times per week"
                   type="number"
                   min="1"
-                  max="14"
                   step="1"
                   value={timesPerWeek}
                   onChange={(event) => setTimesPerWeek(event.target.value)}

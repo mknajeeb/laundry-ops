@@ -2,9 +2,10 @@
 
 Customers, logos, and which operational roles offer them are stored per
 organization. The shared attendance screen reads those rows. It does not
-contain company names. Creating the tables happens on the settings save
-path. Clock-in and the selection tree only read, and they return nothing
-when the tables are absent.
+contain company names. Tables come from
+backend/sql/attendance_role_customers_v1.sql. Clock-in, the selection tree,
+and a settings save do not create them. A missing table returns no customers
+on the clock path and refuses a save until the migration is applied.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from __future__ import annotations
 import re
 from typing import Any, Mapping, Sequence
 
-from backend.ta_helpers import table_exists
+from backend.ta_helpers import table_exists, table_has_column
 
 CUSTOMERS = "attendance_role_customers"
 LINKS = "attendance_role_customer_roles"
@@ -27,50 +28,21 @@ def _code(name: str, explicit: str | None = None) -> str:
     return cleaned or "customer"
 
 
-def ensure_customer_tables(cursor) -> None:
-    cursor.execute(
-        f"""
-        CREATE TABLE IF NOT EXISTS {CUSTOMERS} (
-          id INT NOT NULL AUTO_INCREMENT,
-          organization_id INT NOT NULL,
-          code VARCHAR(40) NOT NULL,
-          name VARCHAR(80) NOT NULL,
-          logo_url VARCHAR(255) NULL,
-          active TINYINT NOT NULL DEFAULT 1,
-          display_order INT NOT NULL DEFAULT 0,
-          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-          PRIMARY KEY (id),
-          UNIQUE KEY uq_att_customer_org_code (organization_id, code)
-        )
-        """
+def customer_tables_ready(cursor) -> bool:
+    return (
+        table_exists(cursor, CUSTOMERS)
+        and table_exists(cursor, LINKS)
+        and table_exists(cursor, CHOICES)
+        and table_has_column(cursor, LINKS, "category_id")
     )
-    cursor.execute(
-        f"""
-        CREATE TABLE IF NOT EXISTS {LINKS} (
-          id INT NOT NULL AUTO_INCREMENT,
-          organization_id INT NOT NULL,
-          customer_id INT NOT NULL,
-          role_id INT NOT NULL,
-          active TINYINT NOT NULL DEFAULT 1,
-          display_order INT NOT NULL DEFAULT 0,
-          PRIMARY KEY (id),
-          UNIQUE KEY uq_att_customer_role (organization_id, customer_id, role_id)
-        )
-        """
-    )
-    cursor.execute(
-        f"""
-        CREATE TABLE IF NOT EXISTS {CHOICES} (
-          id INT NOT NULL AUTO_INCREMENT,
-          organization_id INT NOT NULL,
-          segment_id INT NOT NULL,
-          customer_id INT NOT NULL,
-          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          PRIMARY KEY (id),
-          KEY idx_att_choice_segment (organization_id, segment_id)
-        )
-        """
+
+
+def require_customer_tables(cursor) -> None:
+    if customer_tables_ready(cursor):
+        return
+    raise ValueError(
+        "Attendance customer tables are not installed. "
+        "Apply backend/sql/attendance_role_customers_v1.sql."
     )
 
 
@@ -86,12 +58,14 @@ def list_customers(cursor, organization_id: int, *, include_inactive: bool = Fal
     if not rows or not table_exists(cursor, LINKS):
         for row in rows:
             row["role_ids"] = []
+            row["category_ids"] = []
         return rows
     ids = [int(row["id"]) for row in rows]
     placeholders = ", ".join(["%s"] * len(ids))
+    category_sql = ", category_id" if table_has_column(cursor, LINKS, "category_id") else ""
     cursor.execute(
         f"""
-        SELECT customer_id, role_id
+        SELECT customer_id, role_id{category_sql}
         FROM {LINKS}
         WHERE organization_id=%s AND customer_id IN ({placeholders}) AND active=1
         ORDER BY display_order, id
@@ -99,18 +73,28 @@ def list_customers(cursor, organization_id: int, *, include_inactive: bool = Fal
         (int(organization_id), *ids),
     )
     by_customer: dict[int, list[int]] = {}
+    categories: dict[int, list[int]] = {}
     for link in cursor.fetchall() or []:
         if not isinstance(link, dict):
             continue
-        by_customer.setdefault(int(link["customer_id"]), []).append(int(link["role_id"]))
+        customer_key = int(link["customer_id"])
+        role_id = int(link["role_id"])
+        if role_id not in by_customer.setdefault(customer_key, []):
+            by_customer[customer_key].append(role_id)
+        category_id = link.get("category_id")
+        if category_id not in (None, ""):
+            category_key = int(category_id)
+            if category_key not in categories.setdefault(customer_key, []):
+                categories[customer_key].append(category_key)
     for row in rows:
         row["role_ids"] = by_customer.get(int(row["id"]), [])
+        row["category_ids"] = categories.get(int(row["id"]), [])
         row["active"] = bool(row.get("active"))
     return rows
 
 
 def save_customer(cursor, organization_id: int, payload: Mapping[str, Any], customer_id: int | None = None) -> dict[str, Any]:
-    ensure_customer_tables(cursor)
+    require_customer_tables(cursor)
     name = " ".join(str(payload.get("name") or "").split())[:80]
     if not name:
         raise ValueError("Customer name is required.")
@@ -143,43 +127,73 @@ def save_customer(cursor, organization_id: int, payload: Mapping[str, Any], cust
         saved_id = int(cursor.lastrowid)
     role_ids = payload.get("role_ids")
     if isinstance(role_ids, Sequence) and not isinstance(role_ids, (str, bytes)):
-        _replace_role_links(cursor, oid, saved_id, role_ids)
+        _replace_role_links(cursor, oid, saved_id, role_ids, payload.get("category_ids"))
     found = next((row for row in list_customers(cursor, oid, include_inactive=True) if int(row["id"]) == saved_id), None)
     if not found:
         raise ValueError("Customer was not saved.")
     return found
 
 
-def _replace_role_links(cursor, organization_id: int, customer_id: int, role_ids: Sequence[Any]) -> None:
+def _id_list(values: Sequence[Any] | None) -> list[int]:
     cleaned: list[int] = []
-    for item in role_ids:
+    if not isinstance(values, Sequence) or isinstance(values, (str, bytes)):
+        return cleaned
+    for item in values:
         try:
-            role_id = int(item)
+            value = int(item)
         except (TypeError, ValueError):
             continue
-        if role_id > 0 and role_id not in cleaned:
-            cleaned.append(role_id)
+        if value > 0 and value not in cleaned:
+            cleaned.append(value)
+    return cleaned
+
+
+def _replace_role_links(
+    cursor,
+    organization_id: int,
+    customer_id: int,
+    role_ids: Sequence[Any],
+    category_ids: Sequence[Any] | None = None,
+) -> None:
+    cleaned = _id_list(role_ids)
+    categories = _id_list(category_ids)
+    targets: list[int | None] = categories or [None]
+    has_category = table_has_column(cursor, LINKS, "category_id")
     cursor.execute(
         f"DELETE FROM {LINKS} WHERE organization_id=%s AND customer_id=%s",
         (int(organization_id), int(customer_id)),
     )
-    for index, role_id in enumerate(cleaned):
-        cursor.execute(
-            f"""
-            INSERT INTO {LINKS} (organization_id, customer_id, role_id, active, display_order)
-            VALUES (%s,%s,%s,1,%s)
-            """,
-            (int(organization_id), int(customer_id), role_id, index),
-        )
+    order = 0
+    for role_id in cleaned:
+        for category_id in targets:
+            if has_category:
+                cursor.execute(
+                    f"""
+                    INSERT INTO {LINKS}
+                      (organization_id, customer_id, role_id, category_id, active, display_order)
+                    VALUES (%s,%s,%s,%s,1,%s)
+                    """,
+                    (int(organization_id), int(customer_id), role_id, category_id, order),
+                )
+            else:
+                cursor.execute(
+                    f"""
+                    INSERT INTO {LINKS} (organization_id, customer_id, role_id, active, display_order)
+                    VALUES (%s,%s,%s,1,%s)
+                    """,
+                    (int(organization_id), int(customer_id), role_id, order),
+                )
+            order += 1
 
 
 def customers_by_role(cursor, organization_id: int) -> dict[int, list[dict[str, Any]]]:
     """Read-only. Missing tables return an empty map and do not create anything."""
     if not table_exists(cursor, CUSTOMERS) or not table_exists(cursor, LINKS):
         return {}
+    category_sql = ", l.category_id" if table_has_column(cursor, LINKS, "category_id") else ", NULL AS category_id"
     cursor.execute(
         f"""
-        SELECT c.id, c.name, c.code, c.logo_url, c.display_order, l.role_id
+        SELECT c.id, c.name, c.code, c.logo_url, c.display_order, l.role_id{category_sql}
         FROM {CUSTOMERS} c
         JOIN {LINKS} l ON l.customer_id = c.id AND l.organization_id = c.organization_id
         WHERE c.organization_id=%s AND c.active=1 AND l.active=1
@@ -196,6 +210,7 @@ def customers_by_role(cursor, organization_id: int) -> dict[int, list[dict[str, 
             "name": row.get("name"),
             "code": row.get("code"),
             "logo_url": row.get("logo_url"),
+            "category_id": row.get("category_id"),
         })
     return grouped
 
@@ -205,29 +220,62 @@ def attach_customers_to_tree(cursor, organization_id: int, tree: list[dict[str, 
     if not grouped:
         return tree
     for category in tree:
+        try:
+            category_id = int(category.get("id"))
+        except (TypeError, ValueError):
+            category_id = None
         for role in category.get("roles") or []:
             role_id = role.get("role_id") or role.get("id")
             try:
                 key = int(role_id)
             except (TypeError, ValueError):
                 continue
-            role["customers"] = grouped.get(key, [])
+            seen: set[int] = set()
+            customers = []
+            for customer in grouped.get(key, []):
+                limited = customer.get("category_id")
+                if limited not in (None, "") and category_id is not None and int(limited) != category_id:
+                    continue
+                customer_id = int(customer["id"])
+                if customer_id in seen:
+                    continue
+                seen.add(customer_id)
+                customers.append({
+                    "id": customer_id,
+                    "name": customer.get("name"),
+                    "code": customer.get("code"),
+                    "logo_url": customer.get("logo_url"),
+                })
+            role["customers"] = customers
     return tree
 
 
-def record_customer_choice(cursor, organization_id: int, segment_id: int | None, customer_id: int | None, role_id: int | None) -> None:
+def record_customer_choice(
+    cursor,
+    organization_id: int,
+    segment_id: int | None,
+    customer_id: int | None,
+    role_id: int | None,
+    category_id: int | None = None,
+) -> None:
     """Store the chosen customer beside the segment. Never changes payroll or the segment row."""
     if not segment_id or not customer_id:
         return
     if not table_exists(cursor, CHOICES) or not table_exists(cursor, LINKS):
         return
+    params: list[Any] = [int(organization_id), int(customer_id), int(role_id or 0)]
+    category_sql = ""
+    if category_id and table_has_column(cursor, LINKS, "category_id"):
+        category_sql = " AND (category_id IS NULL OR category_id=%s)"
+        params.append(int(category_id))
     cursor.execute(
         f"""
         SELECT id FROM {LINKS}
         WHERE organization_id=%s AND customer_id=%s AND role_id=%s AND active=1
+        {category_sql}
         LIMIT 1
         """,
-        (int(organization_id), int(customer_id), int(role_id or 0)),
+        tuple(params),
     )
     if not cursor.fetchone():
         return

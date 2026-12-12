@@ -120,16 +120,22 @@ def _overlaps(left: tuple[int, int], right: tuple[int, int]) -> bool:
     return left[0] < right[1] and right[0] < left[1]
 
 
+def _open_end(value: Any) -> bool:
+    return value in (True, 1, "1", "true", "True")
+
+
 def normalize_shift(raw: Mapping[str, Any] | None) -> tuple[dict[str, Any] | None, str | None]:
     if raw is None:
         return None, "shift is required"
+    flexible = _open_end(raw.get("flexible_end"))
     start = _hhmm(raw.get("start_time"))
-    end = _hhmm(raw.get("end_time"))
-    if start is None or end is None:
+    end = None if flexible else _hhmm(raw.get("end_time"))
+    if start is None or (end is None and not flexible):
         return None, "This shift needs a start and end. The saved hours were left unchanged."
-    window = _interval(start, end)
-    if window is None:
+    window = None if flexible else _interval(start, end)
+    if not flexible and window is None:
         return None, "shift must have a duration"
+    origin = clock_minutes(start)
     try:
         break_minutes = int(raw.get("break_minutes") or 0)
     except (TypeError, ValueError):
@@ -153,8 +159,10 @@ def normalize_shift(raw: Mapping[str, Any] | None) -> tuple[dict[str, Any] | Non
                 return None, "each break needs a start and end"
             slots.append({"minutes": minutes})
             continue
-        if piece[0] < window[0] or piece[1] > window[1]:
+        if window is not None and (piece[0] < window[0] or piece[1] > window[1]):
             return None, "breaks must sit inside the shift"
+        if window is None and origin is not None and clock_minutes(slot_start) is not None and clock_minutes(slot_start) < origin:
+            return None, "breaks must start at or after the shift"
         timed = item.get("timed")
         if timed is None:
             timed = True
@@ -176,8 +184,10 @@ def normalize_shift(raw: Mapping[str, Any] | None) -> tuple[dict[str, Any] | Non
         piece = _interval(role_start, role_end) if role and role_start and role_end else None
         if piece is None:
             return None, "each role segment needs a role, start, and end"
-        if piece[0] < window[0] or piece[1] > window[1]:
+        if window is not None and (piece[0] < window[0] or piece[1] > window[1]):
             return None, "role segments must sit inside the shift"
+        if window is None and origin is not None and clock_minutes(role_start) is not None and clock_minutes(role_start) < origin:
+            return None, "role segments must start at or after the shift"
         assignments.append({"role": role, "start_time": role_start, "end_time": role_end})
     for index, item in enumerate(assignments):
         piece = _interval(item["start_time"], item["end_time"])
@@ -219,6 +229,7 @@ def normalize_shift(raw: Mapping[str, Any] | None) -> tuple[dict[str, Any] | Non
         {
             "start_time": start,
             "end_time": end,
+            "flexible_end": flexible,
             "break_minutes": break_minutes,
             "break_slots": slots,
             "role": role,
@@ -710,7 +721,15 @@ def plan_shift_set(operations: Sequence[Mapping[str, Any]] | None) -> dict[str, 
             if not isinstance(shift, Mapping):
                 return {"ok": False, "code": "invalid_shift", "error": "a new shift is required"}
             shift = dict(shift)
-            if _hhmm(shift.get("start_time")) is None or _hhmm(shift.get("end_time")) is None:
+            if _open_end(shift.get("flexible_end")):
+                if _hhmm(shift.get("start_time")) is None:
+                    return {
+                        "ok": False,
+                        "code": "invalid_shift",
+                        "error": "Add a start time before saving this shift.",
+                    }
+                shift["end_time"] = None
+            elif _hhmm(shift.get("start_time")) is None or _hhmm(shift.get("end_time")) is None:
                 bounds = envelope_from_role_intervals(shift)
                 if bounds is None:
                     return {
@@ -1011,6 +1030,8 @@ def hour_coverage(
     scheduled: list[int] = []
     on_break: list[int] = []
     for user_id, shift in shifts:
+        if _open_end(shift.get("flexible_end")):
+            continue
         interval = _interval(shift.get("start_time"), shift.get("end_time"))
         if interval is None or not _overlaps(interval, window):
             continue
@@ -1039,16 +1060,19 @@ def hour_coverage(
 def _describe_shift(shift: Mapping[str, Any] | None) -> dict[str, Any] | None:
     if not shift:
         return None
-    hours = shift_hours(shift)
+    flexible = _open_end(shift.get("flexible_end"))
+    hours = None if flexible else shift_hours(shift)
     return {
         "start_time": shift.get("start_time"),
-        "end_time": shift.get("end_time"),
+        "end_time": None if flexible else shift.get("end_time"),
+        "flexible_end": flexible,
+        "hours_confirmed": not flexible,
         "role": shift.get("role"),
         "roles": [item.get("role") for item in shift.get("role_assignments") or []] or [shift.get("role")],
         "breaks": list(shift.get("break_slots") or []),
         "tasks": list(shift.get("tasks") or []),
-        "gross_hours": hours["gross"],
-        "net_hours": hours["net"],
+        "gross_hours": None if hours is None else hours["gross"],
+        "net_hours": None if hours is None else hours["net"],
     }
 
 

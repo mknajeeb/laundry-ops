@@ -637,3 +637,200 @@ def test_activity_group_recurrence_appears_on_the_opened_monday():
         conn.rollback()
         cursor.close()
         conn.close()
+
+
+def _responsibility_ids(cursor, org, code):
+    cursor.execute(
+        """
+        SELECT id, week_start, user_id
+        FROM planned_weekly_schedule_responsibilities
+        WHERE organization_id=%s AND role=%s
+        ORDER BY week_start, id
+        """,
+        (org, code),
+    )
+    return list(cursor.fetchall() or [])
+
+
+def test_series_removal_stays_stopped_after_later_weeks_open():
+    """Deleting a series is stored immediately. Opening a later week must not recreate it.
+
+    A completed row and its audit record stay. The same rule is used for both companies.
+    """
+    conn = connect(database="ops_planner_browser")
+    cursor = conn.cursor(dictionary=True)
+    try:
+        for org, assignee in ((1, 107), (3, 307)):
+            code = f"custom_series_stop_{org}"
+            first = date(2028, 7, 2)
+            second = date(2028, 7, 9)
+            third = date(2028, 7, 16)
+            upsert_task_definition(cursor, org, code, {
+                "name": "Series stop",
+                "category_code": "intra_day",
+                "recurrence": _rule(
+                    weekdays=[1],
+                    assignee_user_ids=[assignee],
+                    effective_start="2028-07-03",
+                    time_window={"start": "09:00", "end": "09:20"},
+                    allocated_minutes=None,
+                ),
+            })
+            cursor.execute(
+                "SELECT recurrence_json FROM weekly_schedule_roles WHERE organization_id=%s AND code=%s",
+                (org, code),
+            )
+            import json
+            raw = cursor.fetchone()["recurrence_json"]
+            task = {"code": code, "recurrence": raw if isinstance(raw, dict) else json.loads(raw or "{}")}
+            generate_week(cursor, org, first, [task])
+            generate_week(cursor, org, second, [task])
+            rows = _responsibility_ids(cursor, org, code)
+            assert len(rows) >= 2
+            kept = rows[0]
+            cursor.execute(
+                """
+                INSERT INTO cleaning_task_activities (
+                  organization_id, responsibility_id, user_id, business_date, role,
+                  status, started_at, ended_at
+                ) VALUES (%s,%s,%s,%s,%s,'completed',%s,%s)
+                """,
+                (org, kept["id"], assignee, "2028-07-03", code, "2028-07-03 09:00:00", "2028-07-03 09:20:00"),
+            )
+            series = plan_task_removal(cursor, org, {
+                "scope": "series",
+                "task_code": code,
+                "user_ids": [assignee],
+                "calendar_date": "2028-07-03",
+            })
+            assert series["ok"] is True
+            assert kept["id"] in series["protected_ids"]
+            assert kept["id"] not in series["remove_ids"]
+            apply_task_removal(cursor, org, series, actor_id=1)
+            cursor.execute(
+                """
+                SELECT COUNT(*) AS n FROM ops_planner_audit
+                WHERE organization_id=%s
+                  AND JSON_UNQUOTE(JSON_EXTRACT(detail_json, '$.action'))='series_removed'
+                  AND JSON_UNQUOTE(JSON_EXTRACT(detail_json, '$.task_code'))=%s
+                """,
+                (org, code),
+            )
+            audit_count = int(cursor.fetchone()["n"])
+            assert audit_count >= 1
+            materialize_schedule_weeks(cursor, org, third)
+            cursor.execute(
+                "SELECT recurrence_json FROM weekly_schedule_roles WHERE organization_id=%s AND code=%s",
+                (org, code),
+            )
+            stopped_raw = cursor.fetchone()["recurrence_json"]
+            stopped = stopped_raw if isinstance(stopped_raw, dict) else json.loads(stopped_raw or "{}")
+            assert stopped["active"] is False
+            remaining = _responsibility_ids(cursor, org, code)
+            assert [row["id"] for row in remaining] == [kept["id"]]
+            assert generate_week(cursor, org, third, [{"code": code, "recurrence": stopped}]) == []
+            cursor.execute(
+                """
+                SELECT status, skip_reason FROM task_schedule_occurrences
+                WHERE organization_id=%s AND task_code=%s
+                """,
+                (org, code),
+            )
+            occurrences = cursor.fetchall()
+            assert occurrences
+            assert all(row["status"] == "cancelled" for row in occurrences)
+            assert all(row["skip_reason"] == "Removed from series" for row in occurrences)
+            materialize_schedule_weeks(cursor, org, third)
+            assert [row["id"] for row in _responsibility_ids(cursor, org, code)] == [kept["id"]]
+            cursor.execute(
+                """
+                SELECT COUNT(*) AS n FROM ops_planner_audit
+                WHERE organization_id=%s
+                  AND JSON_UNQUOTE(JSON_EXTRACT(detail_json, '$.action'))='series_removed'
+                  AND JSON_UNQUOTE(JSON_EXTRACT(detail_json, '$.task_code'))=%s
+                """,
+                (org, code),
+            )
+            assert int(cursor.fetchone()["n"]) == audit_count
+
+            once = f"custom_occurrence_stop_{org}"
+            upsert_task_definition(cursor, org, once, {
+                "name": "Occurrence stop",
+                "category_code": "intra_day",
+                "recurrence": _rule(weekdays=[1], assignee_user_ids=[assignee], effective_start="2028-07-03"),
+            })
+            cursor.execute(
+                "SELECT recurrence_json FROM weekly_schedule_roles WHERE organization_id=%s AND code=%s",
+                (org, once),
+            )
+            once_raw = cursor.fetchone()["recurrence_json"]
+            once_task = {"code": once, "recurrence": once_raw if isinstance(once_raw, dict) else json.loads(once_raw or "{}")}
+            generate_week(cursor, org, first, [once_task])
+            generate_week(cursor, org, second, [once_task])
+            cursor.execute(
+                """
+                SELECT remarks FROM planned_weekly_schedule_responsibilities
+                WHERE organization_id=%s AND role=%s AND week_start=%s
+                """,
+                (org, once, first),
+            )
+            remarks = cursor.fetchone()["remarks"]
+            key = str(remarks).split(":", 1)[1]
+            one = plan_task_removal(cursor, org, {
+                "scope": "this",
+                "task_code": once,
+                "user_ids": [assignee],
+                "calendar_date": "2028-07-03",
+                "recurrence_key": key,
+            })
+            apply_task_removal(cursor, org, one, actor_id=1)
+            materialize_schedule_weeks(cursor, org, second)
+            cursor.execute(
+                """
+                SELECT week_start FROM planned_weekly_schedule_responsibilities
+                WHERE organization_id=%s AND role=%s
+                ORDER BY week_start
+                """,
+                (org, once),
+            )
+            weeks = [str(row["week_start"]) for row in cursor.fetchall()]
+            assert str(first) not in weeks
+            assert str(second) in weeks
+
+            later = f"custom_future_stop_{org}"
+            upsert_task_definition(cursor, org, later, {
+                "name": "Future stop",
+                "category_code": "intra_day",
+                "recurrence": _rule(weekdays=[1], assignee_user_ids=[assignee], effective_start="2028-07-03"),
+            })
+            cursor.execute(
+                "SELECT recurrence_json FROM weekly_schedule_roles WHERE organization_id=%s AND code=%s",
+                (org, later),
+            )
+            later_raw = cursor.fetchone()["recurrence_json"]
+            later_task = {"code": later, "recurrence": later_raw if isinstance(later_raw, dict) else json.loads(later_raw or "{}")}
+            generate_week(cursor, org, first, [later_task])
+            generate_week(cursor, org, second, [later_task])
+            generate_week(cursor, org, third, [later_task])
+            future = plan_task_removal(cursor, org, {
+                "scope": "future",
+                "task_code": later,
+                "user_ids": [assignee],
+                "calendar_date": "2028-07-10",
+            })
+            apply_task_removal(cursor, org, future, actor_id=1)
+            materialize_schedule_weeks(cursor, org, third)
+            cursor.execute(
+                """
+                SELECT week_start FROM planned_weekly_schedule_responsibilities
+                WHERE organization_id=%s AND role=%s
+                ORDER BY week_start
+                """,
+                (org, later),
+            )
+            future_weeks = [str(row["week_start"]) for row in cursor.fetchall()]
+            assert future_weeks == [str(first)]
+    finally:
+        conn.rollback()
+        cursor.close()
+        conn.close()

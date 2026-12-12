@@ -103,7 +103,7 @@ export function describeRecurrence({
     ? `from ${formatLongDate(start)} through ${formatLongDate(end)}`
     : `from ${formatLongDate(start)}, with no end date`;
   if (frequency === "times_per_week") {
-    const count = Math.min(14, Math.max(1, Number(timesPerWeek) || 1));
+    const count = Math.max(1, Math.round(Number(timesPerWeek) || 1));
     return `${count} ${count === 1 ? "time" : "times"} per week ${range}. Any day counts. The task stays open until that many completions are recorded, then the count starts again the next week.`;
   }
   if (frequency === "ongoing") {
@@ -167,7 +167,7 @@ export function recurrencePayload({
       : frequency === "ongoing"
         ? "ongoing"
         : "weekdays";
-  const count = Math.min(14, Math.max(1, Number(timesPerWeek) || 1));
+  const count = Math.max(1, Math.round(Number(timesPerWeek) || 1));
   return {
     task_code: taskCode,
     week_start: weekStart,

@@ -27,6 +27,9 @@ BOOL_DEFAULTS: dict[str, bool] = {
 }
 
 DEFAULT_HIDDEN_ROLES_FOR_RINSE_VIEWERS = ("non_rinse_folder", "attendant")
+# Absent means every company still requires a fixed end. A stored value never rewrites saved shifts.
+PLANNER_SHIFT_END_FIXED = "fixed"
+PLANNER_SHIFT_END_FLEXIBLE = "flexible"
 
 PRIVILEGED_ROLES = frozenset({"ADMIN", "OPS", "SUPER_ADMIN", "PLATFORM_ADMIN"})
 RINSE_SCHEDULE_VIEWER_ROLES = frozenset({"RINSE"})
@@ -108,11 +111,20 @@ def _set_setting(cursor, organization_id: int, key: str, value: str) -> None:
     )
 
 
+def planner_shift_end_default(value: Any) -> str:
+    """Organization default for a new shift. Missing or unknown stays fixed."""
+    text = str(value or "").strip().lower()
+    if text in {PLANNER_SHIFT_END_FLEXIBLE, "open", "no_fixed_end", "none"}:
+        return PLANNER_SHIFT_END_FLEXIBLE
+    return PLANNER_SHIFT_END_FIXED
+
+
 def _serialize_settings(settings: Mapping[str, Any]) -> str:
     payload = {key: bool(settings[key]) for key in BOOL_DEFAULTS}
     payload["hidden_roles_for_rinse_viewers"] = list(
         normalize_hidden_roles_for_rinse_viewers(settings.get("hidden_roles_for_rinse_viewers"))
     )
+    payload["planner_shift_end_default"] = planner_shift_end_default(settings.get("planner_shift_end_default"))
     return json.dumps(payload)
 
 
@@ -120,6 +132,7 @@ def get_weekly_schedule_display_settings(cursor, organization_id: int) -> dict[s
     raw = _get_setting(cursor, int(organization_id), KEY_WEEKLY_SCHEDULE_DISPLAY)
     out: dict[str, Any] = dict(BOOL_DEFAULTS)
     out["hidden_roles_for_rinse_viewers"] = list(DEFAULT_HIDDEN_ROLES_FOR_RINSE_VIEWERS)
+    out["planner_shift_end_default"] = PLANNER_SHIFT_END_FIXED
     if not raw:
         return out
     try:
@@ -135,6 +148,8 @@ def get_weekly_schedule_display_settings(cursor, organization_id: int) -> dict[s
         out["hidden_roles_for_rinse_viewers"] = normalize_hidden_roles_for_rinse_viewers(
             parsed["hidden_roles_for_rinse_viewers"]
         )
+    if "planner_shift_end_default" in parsed:
+        out["planner_shift_end_default"] = planner_shift_end_default(parsed.get("planner_shift_end_default"))
     return out
 
 
@@ -151,6 +166,8 @@ def save_weekly_schedule_display_settings(
         current["hidden_roles_for_rinse_viewers"] = normalize_hidden_roles_for_rinse_viewers(
             data["hidden_roles_for_rinse_viewers"]
         )
+    if "planner_shift_end_default" in data:
+        current["planner_shift_end_default"] = planner_shift_end_default(data.get("planner_shift_end_default"))
     _set_setting(
         cursor,
         int(organization_id),

@@ -28,7 +28,7 @@ import PlannerWorkspace from "./PlannerWorkspace";
 import { asList, draftOperations, operationsWereSaved, relocateShift, shiftKey, splitHalves, storedRoleSegments, untouchedAdd } from "./plannerGeometry";
 import { copyDay, copyEmployeeDay, copyEmployeeWeek, copyWeekShifts, copiedShift } from "./plannerCopy";
 import { laborComparison } from "./plannerLabor";
-import { affectedShiftCount, explainSaveError, incompleteShiftLines, interpretSaveResponse, patternCells, reviewLines, scopeDecision, staffingChanges, taskChanges } from "./plannerReview";
+import { affectedShiftCount, draftIsUnchanged, dropPersistedTasks, explainSaveError, incompleteShiftLines, interpretSaveResponse, patternCells, recurrenceSavedNotice, removedTaskIds, reviewLines, scopeDecision, staffingChanges, taskChanges } from "./plannerReview";
 import { recordDraft, redoDraftHistory, undoDraftHistory } from "./draftHistory";
 import { setScheduleRoleCatalog } from "../components/weeklySchedule/weeklyScheduleRoles";
 import { useAuth } from "../context/AuthContext";
@@ -523,7 +523,11 @@ export default function OperationsPlannerV2Page() {
     const staffing = staffingChanges(loadedRequirements, requirements);
     const incomplete = incompleteShiftLines(working, employees);
     if (!operations.length && !tasks.length && !staffing.length && !incomplete.length) {
-      setError("Nothing in this draft is different from the saved week.");
+      setDraftBundle(null);
+      setHistory([]);
+      setFuture([]);
+      setError("");
+      setNotice("Nothing in this draft is different from the saved week.");
       return;
     }
     const decision = scopeDecision(loadedEntries, working, planner.recurring_cells || []);
@@ -587,20 +591,38 @@ export default function OperationsPlannerV2Page() {
       return;
     }
     const kept = entries.filter((entry) => !untouchedAdd(entry));
+    const openEnded = payload?.display?.org_settings?.planner_shift_end_default === "flexible";
     applyDraft([...kept, {
       id,
       user_id: chosen,
       day_of_week: chosenDay,
       start_time: "",
       end_time: "",
+      flexible_end: openEnded,
       role: "",
       break_minutes: 0,
       break_slots: [],
       role_assignments: [],
-    }], "Added a draft shift. Not saved.");
+    }], openEnded ? "Added a draft shift with no fixed end. Not saved." : "Added a draft shift. Not saved.");
     setSelectedKey(String(id));
     setDay(chosenDay);
     setEditorOpen(true);
+  }
+
+  async function saveShiftEndDefault(value) {
+    const next = value === "flexible" ? "flexible" : "fixed";
+    try {
+      await api("/rinse/shift-analysis/weekly-schedule/display-settings", {
+        method: "PUT",
+        data: { planner_shift_end_default: next },
+      });
+      setNotice(next === "flexible"
+        ? "New shifts have no fixed end time. Saved schedules were not changed."
+        : "New shifts use a fixed end time. Saved schedules were not changed.");
+      await reloadWeek();
+    } catch (err) {
+      setError(err.response?.data?.error || err.message || "Could not save the shift end default.");
+    }
   }
 
   function copyShift(entry) {
@@ -657,6 +679,35 @@ export default function OperationsPlannerV2Page() {
     load(week);
   }
 
+  function settlePersistedTasks(loaded, removedIds, savedNotice) {
+    const baseline = {
+      entries: (loaded?.entries || []).map(entryShift),
+      requirements: loaded?.planner?.staffing_requirements || [],
+      tasks: loaded?.daily_responsibilities || [],
+    };
+    if (!draftBundle) {
+      setNotice(savedNotice);
+      setError("");
+      return;
+    }
+    const next = dropPersistedTasks(draftBundle, removedIds);
+    const nextHistory = history.map((item) => dropPersistedTasks(item, removedIds));
+    const nextFuture = future.map((item) => dropPersistedTasks(item, removedIds));
+    if (draftIsUnchanged(baseline, next)) {
+      setDraftBundle(null);
+      setHistory([]);
+      setFuture([]);
+      setNotice(savedNotice);
+      setError("");
+      return;
+    }
+    setDraftBundle(next);
+    setHistory(nextHistory);
+    setFuture(nextFuture);
+    setNotice(`${savedNotice} Other unsaved changes are still in this draft.`);
+    setError("");
+  }
+
   async function saveRecurrence(body) {
     const occurrence = Boolean(body?.occurrence);
     const response = await api(occurrence ? "/operations-planner/v2/task-recurrence/occurrence" : "/operations-planner/v2/task-recurrence", {
@@ -669,12 +720,15 @@ export default function OperationsPlannerV2Page() {
       return response.data;
     }
     if (body?.preview) return response.data;
-    const savedNotice = occurrence
-      ? "Updated the recurring assignment. Completed work was left in history."
-      : "Saved the recurring assignment. Other task definitions were left unchanged.";
-    setNotice(savedNotice);
+    const savedNotice = recurrenceSavedNotice(body?.action)
+      || (occurrence
+        ? "Updated the recurring assignment. Completed work was left in history."
+        : "Saved the recurring assignment. Other task definitions were left unchanged.");
+    const beforeTasks = responsibilities;
     try {
-      await load(week);
+      const loaded = await load(week);
+      const removed = removedTaskIds(beforeTasks, loaded?.daily_responsibilities || [], response.data?.remove_ids);
+      settlePersistedTasks(loaded, removed, savedNotice);
     } catch {
       setNotice(`${savedNotice} Reload the page if this week does not show it yet.`);
     }
@@ -716,7 +770,10 @@ export default function OperationsPlannerV2Page() {
       return;
     }
     if ((command.incomplete || []).length) {
-      setError("A new shift still needs a start and an end. It stays in the draft and is not saved.");
+      const open = command.incomplete.some((entry) => entry.flexible_end);
+      setError(open
+        ? "A new shift still needs a start time. It stays in the draft and is not saved."
+        : "A new shift still needs a start and an end. It stays in the draft and is not saved.");
       return;
     }
     if (savingRef.current) return;
@@ -913,7 +970,10 @@ export default function OperationsPlannerV2Page() {
       break_slots: (entry.break_slots || []).map((item) => ({ ...item })),
     };
     if (kind === "shift-start") next.start_time = clock;
-    if (kind === "shift-end") next.end_time = clock;
+    if (kind === "shift-end") {
+      next.end_time = clock;
+      next.flexible_end = false;
+    }
     if (kind === "segment-start" || kind === "segment-end") {
       next.role_assignments = next.role_assignments.map((item, itemIndex) => (
         itemIndex === index ? { ...item, [kind === "segment-start" ? "start_time" : "end_time"]: clock } : item
@@ -1103,6 +1163,18 @@ export default function OperationsPlannerV2Page() {
           <summary>More</summary>
           <div className="menu-panel" onClick={(event) => { if (event.target.closest("button")) event.currentTarget.closest("details")?.removeAttribute("open"); }}>
             <button type="button" onClick={() => setCopyJob({ kind: "week", target: shiftIso(monday, 7), toDay: day, userId: employees[0]?.user_id, toUser: employees[0]?.user_id })}>Copy this week into a draft</button>
+            <label>
+              New shifts
+              <select
+                aria-label="Default shift end"
+                value={payload?.display?.org_settings?.planner_shift_end_default === "flexible" ? "flexible" : "fixed"}
+                onChange={(event) => saveShiftEndDefault(event.target.value)}
+              >
+                <option value="fixed">Fixed end time</option>
+                <option value="flexible">No fixed end time</option>
+              </select>
+            </label>
+            <p className="quiet">Applies to new shifts only. Saved schedules are not changed.</p>
             <button type="button" onClick={() => setPinOpen(true)}>Schedule access</button>
             <button type="button" onClick={toggleFull}>{full ? "Exit full screen" : "Full screen"}</button>
             <label>Week starting <input aria-label="Week starting" type="date" value={monday} disabled={snapshot} onChange={(event) => requestWeek(event.target.value)} /></label>
@@ -1128,6 +1200,7 @@ export default function OperationsPlannerV2Page() {
             <span>{labor.scheduleBreak.toFixed(1)}h breaks</span>
             <span>{scheduledCount} scheduled</span>
             <span>Coverage {coverageLabel}</span>
+            {entries.some((entry) => entry.flexible_end) ? <span>{entries.filter((entry) => entry.flexible_end).length} shifts have no fixed end. Those hours are not included.</span> : null}
             {breakTotals.unscheduledCount ? <span>{breakTotals.unscheduledCount} breaks have no clock time</span> : null}
             {unsplitCount ? <span>{unsplitCount} shifts have no role split</span> : null}
             {labor.overlapHours > 0 ? <span>{labor.overlapHours.toFixed(1)}h overlap</span> : null}
@@ -1181,6 +1254,7 @@ export default function OperationsPlannerV2Page() {
           onDay={setDay}
           weekLabel={payload?.week_label || period}
           orgName={companyDisplayName(user?.organization_name)}
+          onNotice={setNotice}
           reviewTasks={reviewTasks}
           onOpenWeek={(value) => requestWeek(value)}
           onSaveRecurrence={saveRecurrence}
@@ -1255,7 +1329,7 @@ export default function OperationsPlannerV2Page() {
         <div className="ops-dialog-back">
           <form className="ops-dialog" onSubmit={(event) => { event.preventDefault(); removeShift(shiftRemoval); }}>
             <h2>Remove this shift from the draft?</h2>
-            <p>{names(employees, shiftRemoval.user_id)} · {DAY_NAMES[shiftRemoval.day_of_week]} {String(shiftRemoval.start_time || "").slice(0, 5)}–{String(shiftRemoval.end_time || "").slice(0, 5)}. Nothing is written until you save. Saving then asks whether the change is this week only, this week and future weeks, or selected weeks. Completed task history is not deleted.</p>
+            <p>{names(employees, shiftRemoval.user_id)} · {DAY_NAMES[shiftRemoval.day_of_week]} {shiftRemoval.flexible_end ? `${String(shiftRemoval.start_time || "").slice(0, 5)} onwards` : `${String(shiftRemoval.start_time || "").slice(0, 5)}–${String(shiftRemoval.end_time || "").slice(0, 5)}`}. Nothing is written until you save. Saving then asks whether the change is this week only, this week and future weeks, or selected weeks. Completed task history is not deleted.</p>
             <div className="dialog-actions">
               <button type="button" className="btn" onClick={() => setShiftRemoval(null)}>Cancel</button>
               <button type="submit" className="btn danger">Remove from draft</button>
@@ -1349,7 +1423,7 @@ export default function OperationsPlannerV2Page() {
             ) : null}
             {(pending.command.incomplete || []).length ? (
               <p className="ops-warn">
-                {(pending.command.incomplete || []).map((line) => `${line.employee} · ${line.day}`).join("; ")} still {(pending.command.incomplete || []).length === 1 ? "needs" : "need"} a start and end. {((pending.command.incomplete || []).length === 1 ? "That shift stays" : "Those shifts stay")} in the draft and {(pending.command.incomplete || []).length === 1 ? "is" : "are"} not saved.
+                {(pending.command.incomplete || []).map((line) => `${line.employee} · ${line.day}`).join("; ")} still {(pending.command.incomplete || []).every((line) => line.flexible_end) ? ((pending.command.incomplete || []).length === 1 ? "needs a start time" : "need a start time") : ((pending.command.incomplete || []).length === 1 ? "needs a start and end" : "need a start and end")}. {((pending.command.incomplete || []).length === 1 ? "That shift stays" : "Those shifts stay")} in the draft and {(pending.command.incomplete || []).length === 1 ? "is" : "are"} not saved.
               </p>
             ) : null}
             {snapshot ? <p>Confirm is off for this snapshot. Cancel restores the loaded week, including fields this edit did not change.</p> : null}
@@ -1655,10 +1729,12 @@ function pieceStyle(shift, piece) {
 }
 
 function barStyle(start, end) {
+  if (!start) return { left: "0%", width: "0%" };
   const open = 6 * 60;
   const span = 16 * 60;
-  const begin = ((Number(start.slice(0, 2)) * 60 + Number(start.slice(3, 5))) - open) / span;
-  const finish = ((Number(end.slice(0, 2)) * 60 + Number(end.slice(3, 5))) - open) / span;
+  const begin = ((Number(String(start).slice(0, 2)) * 60 + Number(String(start).slice(3, 5))) - open) / span;
+  if (!end) return { left: `${Math.max(0, begin) * 100}%`, width: "8%" };
+  const finish = ((Number(String(end).slice(0, 2)) * 60 + Number(String(end).slice(3, 5))) - open) / span;
   return { left: `${Math.max(0, begin) * 100}%`, width: `${Math.max(2, (finish - begin) * 100)}%` };
 }
 

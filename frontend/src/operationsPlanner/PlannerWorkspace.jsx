@@ -11,6 +11,7 @@ import {
   staffingHours,
 } from "./plannerModel";
 import { copiedShift } from "./plannerCopy";
+import { employeeScheduleText, onwardsLabel } from "./plannerClipboard";
 import {
   asList,
   relocateShift,
@@ -88,10 +89,14 @@ function hm(value) {
 
 function shiftRange(entry) {
   const start = clockMinutes(entry.start_time);
+  if (entry?.flexible_end) {
+    if (start == null) return null;
+    return { start, end: start + 45, flexible: true };
+  }
   let end = clockMinutes(entry.end_time);
   if (start == null || end == null) return null;
   if (end <= start) end += 24 * 60;
-  return { start, end };
+  return { start, end, flexible: false };
 }
 
 function intervalsOverlap(left, right) {
@@ -253,6 +258,7 @@ function coverageBands(role, dow, placed, requirements, axis) {
 }
 
 function breakOutside(entry) {
+  if (entry?.flexible_end) return false;
   const range = shiftRange(entry);
   if (!range) return false;
   return visibleBreaks(entry).some((slot) => {
@@ -272,7 +278,8 @@ function ShiftFace({ entry, axis, lane, bar, stacked, selected, peer, showGrips,
   const split = pieces.length > 1 || pieces.some((piece) => piece.allocated);
   const labelRole = entry.role || pieces[0]?.role || "No role";
   const breakText = untimed(entry) ? `. ${entry.break_minutes} minute break with no clock time` : "";
-  const label = `${nice(labelRole)}. ${hm(entry.start_time)} to ${hm(entry.end_time)}${breakText}`;
+  const when = range.flexible ? onwardsLabel(entry.start_time) : `${hm(entry.start_time)} to ${hm(entry.end_time)}`;
+  const label = `${nice(labelRole)}. ${when}${breakText}`;
   const timed = visibleBreaks(entry).filter((slot) => slot.start_time);
   return (
     <div
@@ -528,7 +535,19 @@ function Drawer({ entry, employees, tasks, dayLabel, dirty, saving, canUndo, can
           <select aria-label="Day" value={String(entry.day_of_week)} onChange={(event) => patch(relocateShift(entry, entry.start_time, Number(event.target.value)), "Proposed a different day. Not saved.")}>
             {DAY_ORDER.map((value) => <option key={value} value={value}>{DAY_NAMES[value]}</option>)}
           </select>
-          <p className="shift-summary">Role {booked.role.toFixed(1)}h · Unallocated {booked.unallocated.toFixed(1)}h · Total {booked.total.toFixed(1)}h · Net {booked.net.toFixed(1)}h</p>
+          <p className="shift-summary">{entry.flexible_end ? "No fixed end time. Confirmed hours are not counted until an end is added." : `Role ${booked.role.toFixed(1)}h · Unallocated ${booked.unallocated.toFixed(1)}h · Total ${booked.total.toFixed(1)}h · Net ${booked.net.toFixed(1)}h`}</p>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={Boolean(entry.flexible_end)}
+              onChange={(event) => patch({ flexible_end: event.target.checked, end_time: event.target.checked ? "" : entry.end_time }, event.target.checked ? "No fixed end time. Not saved." : "Fixed end time. Add an end before saving.")}
+            />
+            No fixed end time
+          </label>
+          <label>Start <input aria-label="Shift start" type="time" step="900" value={hm(entry.start_time)} onChange={(event) => patch({ start_time: event.target.value }, "Changed the start. Not saved.")} /></label>
+          {entry.flexible_end ? <p className="quiet">{hm(entry.start_time) ? onwardsLabel(entry.start_time) : "Add a start time."}</p> : (
+            <label>End <input aria-label="Shift end" type="time" step="900" value={hm(entry.end_time)} onChange={(event) => patch({ end_time: event.target.value, flexible_end: false }, "Changed the end. Not saved.")} /></label>
+          )}
         </div>
         <div className="sec">
           <h3>Roles</h3>
@@ -743,6 +762,7 @@ export default function PlannerWorkspace({
   onDay,
   weekLabel,
   orgName,
+  onNotice,
   reviewTasks,
   onOpenWeek,
   onSaveRecurrence,
@@ -1215,9 +1235,41 @@ export default function PlannerWorkspace({
                   const weekBooked = staffingFigures(weekShifts);
                   const weekNet = weekBooked.net;
                   const weekGross = weekBooked.total;
+                  const weekHours = !weekShifts.length
+                    ? "Not scheduled"
+                    : weekBooked.open && !weekGross
+                      ? "Start time set · hours not determined"
+                      : weekBooked.open
+                        ? `${weekNet.toFixed(1)}h confirmed · ${weekBooked.open} with no fixed end`
+                        : `${weekNet.toFixed(1)}h net · ${weekGross.toFixed(1)}h total`;
+                  const shareSchedule = async (locale) => {
+                    const text = employeeScheduleText({
+                      locale,
+                      orgName,
+                      employeeName: employee.display_name,
+                      userId: employee.user_id,
+                      weekStart,
+                      entries: weekShifts,
+                      tasks: (tasks || []).filter((task) => !task.remove && Number(task.user_id) === Number(employee.user_id)),
+                      catalog,
+                    });
+                    try {
+                      await navigator.clipboard.writeText(text);
+                      onNotice?.(locale === "es" ? `Horario de ${employee.display_name} copiado.` : `Copied ${employee.display_name}'s schedule.`);
+                    } catch {
+                      onNotice?.(text);
+                    }
+                  };
                   return (
                   <div className="week-row" key={employee.user_id}>
-                    <strong>{employee.display_name}<small>{weekShifts.length ? `${weekNet.toFixed(1)}h net · ${weekGross.toFixed(1)}h total` : "Not scheduled"}</small></strong>
+                    <strong>
+                      {employee.display_name}
+                      <small>{weekHours}</small>
+                      <span className="share-schedule">
+                        <button type="button" aria-label={`Copy ${employee.display_name}'s schedule as a message`} onClick={() => shareSchedule("en")}>Copy text</button>
+                        <button type="button" aria-label={`Copiar el horario de ${employee.display_name} en español`} onClick={() => shareSchedule("es")}>Español</button>
+                      </span>
+                    </strong>
                     {days.map((value) => {
                       const shifts = weekShifts.filter((entry) => Number(entry.day_of_week) === Number(value));
                       const dayTasks = (tasks || []).filter((task) => !task.remove && Number(task.user_id) === Number(employee.user_id) && Number(task.day_of_week) === Number(value));
@@ -1263,7 +1315,7 @@ export default function PlannerWorkspace({
                                   <span key={`${row.role}-${row.start_time}-${index}`} className={`card-line${row.unsplit ? " is-unsplit" : ""}`}>
                                     <i style={{ background: row.role ? roleColor(row.role) : "#cbd5e1" }} />
                                     <span className="card-name">{row.role ? scheduleRoleMark(row.role) : "—"}</span>
-                                    <span className="card-time">{row.start_time ? `${hm(row.start_time)}–${hm(row.end_time)}` : "Not split"}</span>
+                                    <span className="card-time">{entry.flexible_end && !row.allocated ? onwardsLabel(entry.start_time) : (row.start_time ? `${hm(row.start_time)}–${hm(row.end_time)}` : "Not split")}</span>
                                   </span>
                                 ))}
                                 {slots.map((slot, index) => (
@@ -1447,7 +1499,7 @@ export default function PlannerWorkspace({
         <div className="ops-dialog-back">
           <div className="ops-dialog" role="dialog" aria-label="Delete shift">
             <h2>Delete this shift?</h2>
-            <p>{personName(employees, deleteAsk.user_id)} · {SHORT[deleteAsk.day_of_week]} · {hm(deleteAsk.start_time)}–{hm(deleteAsk.end_time)}. This removes the shift from the draft. Tasks on this day stay, including completed work.</p>
+            <p>{personName(employees, deleteAsk.user_id)} · {SHORT[deleteAsk.day_of_week]} · {deleteAsk.flexible_end ? onwardsLabel(deleteAsk.start_time) : `${hm(deleteAsk.start_time)}–${hm(deleteAsk.end_time)}`}. This removes the shift from the draft. Tasks on this day stay, including completed work.</p>
             <div className="footer-row">
               <button type="button" className="btn" onClick={() => setDeleteAsk(null)}>Cancel</button>
               <button type="button" className="btn danger" onClick={() => { onRemove(deleteAsk); setDeleteAsk(null); }}>Delete shift</button>

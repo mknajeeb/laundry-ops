@@ -91,9 +91,10 @@ export function hourCoverage(entries, hour) {
   const scheduled = [];
   const onBreak = [];
   for (const entry of entries || []) {
+    if (entry?.flexible_end) continue;
     const start = clockMinutes(entry.start_time);
     let finish = clockMinutes(entry.end_time);
-    if (start == null || finish == null) continue;
+    if (start == null || finish == null || finish === start) continue;
     if (finish <= start) finish += 24 * 60;
     if (start >= end || finish <= begin) continue;
     scheduled.push(entry);
