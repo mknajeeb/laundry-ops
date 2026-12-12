@@ -69,9 +69,12 @@ SET allow_report_issue = 1
 WHERE organization_id = 1
   AND user_id IN (1, 2, 5, 8, 10, 12, 13, 43, 44, 45);
 
+-- Naseema Najeeb (11) has no row. Washpro has no backfill marker, so a missing
+-- row is Role and Take a Break on, and every other enforced module off.
+-- This insert keeps that effective access and adds Report Issue only.
 INSERT INTO employee_mobile_pin_access
   (organization_id, user_id, allow_switch_role, allow_take_break, allow_report_issue)
-SELECT 1, 11, 0, 0, 1
+SELECT 1, 11, 1, 1, 1
 WHERE NOT EXISTS (
   SELECT 1 FROM employee_mobile_pin_access
   WHERE organization_id = 1 AND user_id = 11
@@ -86,6 +89,8 @@ WHERE organization_id = 3
     64, 65, 66, 67, 68, 69, 70
   );
 
+-- Martha (58) has no row. VeeWash is backfilled, so a missing row is all off.
+-- This insert keeps that and adds Report Issue only.
 INSERT INTO employee_mobile_pin_access
   (organization_id, user_id, allow_switch_role, allow_take_break, allow_report_issue)
 SELECT 3, 58, 0, 0, 1
