@@ -715,6 +715,14 @@ def resolve_hub_features(
                 else False
             )
         )
+        if (
+            fid == "scan_chronology"
+            and isinstance(emp_access, dict)
+            and emp_access.get("scan_chronology")
+            and org_on
+            and tenant_modules.get("scoreboard") is not False
+        ):
+            user_ok = True
         issues_closed = fid == "issues" and tenant_modules.get("issues") is False
         if issues_closed:
             user_ok = False

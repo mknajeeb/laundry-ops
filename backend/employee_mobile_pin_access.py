@@ -51,6 +51,7 @@ MODULE_KEYS = (
     "cleaning_task_review",
     "checkout",
     "rush_checkout",
+    "scan_chronology",
 )
 
 # People → Mobile PIN Access checkboxes (and required PUT body fields).
@@ -65,6 +66,7 @@ PEOPLE_MOBILE_PIN_ACCESS_KEYS = (
     "cleaning_task_review",
     "checkout",
     "rush_checkout",
+    "scan_chronology",
 )
 
 # Hub / PIN enforcement AND-gates. Clock is never employee-enforced.
@@ -105,7 +107,7 @@ ADMIN_PIN_SESSION_MODULES = frozenset(
 )
 
 # Stay off in the pre-marker missing-row fallback and in legacy backfill inserts.
-DEFAULT_OFF_EVEN_WHEN_UNMARKED = frozenset({"checkout", "rush_checkout"})
+DEFAULT_OFF_EVEN_WHEN_UNMARKED = frozenset({"checkout", "rush_checkout", "scan_chronology"})
 
 # DB column ↔ API/feature key
 COLUMN_BY_KEY = {
@@ -120,6 +122,7 @@ COLUMN_BY_KEY = {
     "cleaning_task_review": "allow_cleaning_task_review",
     "checkout": "allow_checkout",
     "rush_checkout": "allow_rush_checkout",
+    "scan_chronology": "allow_scan_chronology",
 }
 
 KEY_BY_COLUMN = {v: k for k, v in COLUMN_BY_KEY.items()}
@@ -272,6 +275,7 @@ def ensure_employee_mobile_pin_access_tables(cursor) -> None:
         )
         invalidate_schema_cache()
     ensure_checkout_lane_permission_columns(cursor)
+    ensure_scan_chronology_permission_column(cursor)
     # Existing floor staff kept Take a Break; DEFAULT 1 avoids trapping workers.
     if table_exists(cursor, ACCESS_TABLE) and not table_has_column(
         cursor, ACCESS_TABLE, "allow_take_break"
@@ -323,6 +327,26 @@ def _mark_org_backfilled(
     )
 
 
+def ensure_scan_chronology_permission_column(cursor) -> None:
+    """Add the Scan Chronology grant. Existing rows stay off. This does not grant anyone."""
+    if not table_exists(cursor, ACCESS_TABLE):
+        return
+    if table_has_column(cursor, ACCESS_TABLE, "allow_scan_chronology"):
+        return
+    try:
+        cursor.execute(
+            f"""
+            ALTER TABLE {ACCESS_TABLE}
+              ADD COLUMN allow_scan_chronology TINYINT(1) NOT NULL DEFAULT 0
+            """
+        )
+    except Exception as exc:
+        errno = getattr(exc, "errno", None)
+        if errno != 1060 and "Duplicate column" not in str(exc):
+            raise
+    invalidate_schema_cache()
+
+
 def ensure_checkout_lane_permission_columns(cursor) -> None:
     """Add Checkout and Rush Checkout grants. Existing rows receive DEFAULT 0.
 
@@ -371,6 +395,7 @@ def ensure_org_mobile_pin_access_backfill(cursor, organization_id: int) -> None:
             or not table_has_column(cursor, ACCESS_TABLE, "allow_issues")
             or not table_has_column(cursor, ACCESS_TABLE, "allow_checkout")
             or not table_has_column(cursor, ACCESS_TABLE, "allow_rush_checkout")
+            or not table_has_column(cursor, ACCESS_TABLE, "allow_scan_chronology")
         ):
             ensure_employee_mobile_pin_access_tables(cursor)
         ensure_role_take_break_defaults_migration(cursor, oid)
@@ -707,7 +732,7 @@ def get_access_row(cursor, organization_id: int, user_id: int) -> Optional[dict]
         else ""
     )
     # Columns are added by ensure_employee_mobile_pin_access_tables before this read.
-    lane_sql = ", allow_checkout, allow_rush_checkout"
+    lane_sql = ", allow_checkout, allow_rush_checkout, allow_scan_chronology"
     cursor.execute(
         f"""
         SELECT organization_id, user_id,
@@ -1142,9 +1167,9 @@ def save_employee_mobile_pin_access(
            allow_clock, allow_switch_role, allow_take_break, allow_checklist,
            allow_inventory, allow_revenue_cost, allow_team_status,
            allow_cleaning_tasks, allow_cleaning_task_review, allow_issues,
-           allow_checkout, allow_rush_checkout,
+           allow_checkout, allow_rush_checkout, allow_scan_chronology,
            updated_by_user_id, created_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
         ON DUPLICATE KEY UPDATE
           allow_clock = VALUES(allow_clock),
           allow_switch_role = VALUES(allow_switch_role),
@@ -1158,6 +1183,7 @@ def save_employee_mobile_pin_access(
           {issues_update},
           allow_checkout = VALUES(allow_checkout),
           allow_rush_checkout = VALUES(allow_rush_checkout),
+          allow_scan_chronology = VALUES(allow_scan_chronology),
           updated_by_user_id = VALUES(updated_by_user_id),
           updated_at = NOW()
         """,
@@ -1176,6 +1202,7 @@ def save_employee_mobile_pin_access(
             issues_value,
             1 if after["checkout"] else 0,
             1 if after["rush_checkout"] else 0,
+            1 if after["scan_chronology"] else 0,
             int(actor_user_id) if actor_user_id is not None else None,
         ),
     )

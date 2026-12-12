@@ -150,6 +150,32 @@ def user_may_use_pin_management(cursor, user_id: int) -> bool:
     return employee_allows_module(cursor, int(organization_id), int(user_id), "cleaning_task_review")
 
 
+def scan_chronology_employee_grant(cursor, organization_id: int, user_id: int) -> bool:
+    """Explicit Scan Chronology checkbox. Task Review does not count as this grant.
+
+    The company scoreboard module still has to be on. A missing scoreboard row
+    stays off once the company has any entitlement rows.
+    """
+    from backend.tenant_entitlements import entitlement_enabled
+
+    try:
+        oid = int(organization_id)
+        uid = int(user_id)
+    except (TypeError, ValueError):
+        return False
+    try:
+        cursor.execute(
+            "SELECT module_key, enabled FROM tenant_entitlements WHERE organization_id = %s",
+            (oid,),
+        )
+        rows = cursor.fetchall() or []
+    except Exception:
+        rows = []
+    if not entitlement_enabled(rows, "scoreboard"):
+        return False
+    return employee_allows_module(cursor, oid, uid, "scan_chronology")
+
+
 def is_pin_management_module(module: str | None) -> bool:
     return str(module or "").strip().lower() in PIN_MANAGEMENT_MODULES
 
