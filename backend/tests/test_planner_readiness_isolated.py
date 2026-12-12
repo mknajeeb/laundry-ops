@@ -491,6 +491,14 @@ def test_one_employee_future_clock_survives_weeks_opened_later():
 
 
 def test_removed_employee_and_deleted_series_do_not_return():
+    """A future removal rewrites the series only after it matches an open assignment.
+
+    The week of June 4 holds Monday June 5. A future removal anchored on June 8
+    has no open row yet, so the series stays on both employees. Opening the
+    week of June 11 creates that row. The same removal then drops employee 7
+    from later weeks and keeps June 5. Ending the remaining series leaves the
+    next week empty.
+    """
     code = "custom_gate_remove"
     conn = connect()
     cursor = conn.cursor(dictionary=True)
@@ -511,6 +519,20 @@ def test_removed_employee_and_deleted_series_do_not_return():
         })
         task = _reload(cursor, code)
         generate_week(cursor, ORG, first, [task])
+        unopened = plan_task_removal(cursor, ORG, {
+            "scope": "future",
+            "task_code": code,
+            "user_ids": [7],
+            "calendar_date": "2028-06-08",
+        })
+        assert unopened["ok"] is True
+        assert unopened["remove_ids"] == []
+        with pytest.raises(ValueError, match="left unchanged"):
+            apply_task_removal(cursor, ORG, unopened, actor_id=1)
+        held = _reload(cursor, code)
+        assert held["recurrence"]["assignee_user_ids"] == [7, 8]
+        assert held["recurrence"]["active"] is not False
+        generate_week(cursor, ORG, second, [held])
         removal = plan_task_removal(cursor, ORG, {
             "scope": "future",
             "task_code": code,
@@ -518,6 +540,7 @@ def test_removed_employee_and_deleted_series_do_not_return():
             "calendar_date": "2028-06-08",
         })
         assert removal["ok"] is True
+        assert removal["remove_ids"]
         apply_task_removal(cursor, ORG, removal, actor_id=1)
         saved = _reload(cursor, code)
         assert saved["recurrence"]["assignee_user_ids"] == [8]
