@@ -681,8 +681,8 @@ def resolve_hub_features(
         conn, org_id, ("inventory", "finance", "checkout", "issues", "scoreboard", "payroll")
     )
     tenant_modules.update(_planner_module_flags(conn, org_id))
-    # Task Review is the supervisor grant already stored on the employee.
-    supervisor_grant = bool(isinstance(emp_access, dict) and emp_access.get("cleaning_task_review"))
+    # Task Review is its own grant. It does not open Dashboard, Scan Chronology,
+    # Payroll, or Issues. Those stay on the management role or an explicit grant.
 
     out: dict[str, Any] = {}
     for defn in PIN_HUB_FEATURE_DEFS:
@@ -718,25 +718,6 @@ def resolve_hub_features(
         issues_closed = fid == "issues" and tenant_modules.get("issues") is False
         if issues_closed:
             user_ok = False
-        entitlement_for = {
-            "issues": "issues",
-            "ops_dashboard": "scoreboard",
-            "scan_chronology": "scoreboard",
-            "payroll": "payroll",
-        }
-        company_module_off = (
-            fid in entitlement_for and tenant_modules.get(entitlement_for[fid]) is False
-        )
-        if (
-            not explicit_issues
-            and not user_ok
-            and supervisor_grant
-            and org_on
-            and emp_on
-            and not company_module_off
-            and fid in ("issues", "ops_dashboard", "scan_chronology", "payroll")
-        ):
-            user_ok = True
         out[fid] = {
             "id": fid,
             "label": defn["label"],

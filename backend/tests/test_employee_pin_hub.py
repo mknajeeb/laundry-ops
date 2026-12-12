@@ -152,6 +152,9 @@ def test_issues_tile_follows_supervisor_role_not_ordinary_staff():
         "backend.employee_pin_hub.is_category_role_tracking_enabled", return_value=True
     ), patch("backend.employee_pin_hub._tenant_module_enabled", return_value=True), patch(
         "backend.employee_pin_hub._permission_keys", return_value=set()
+    ), patch(
+        "backend.employee_pin_hub._planner_module_flags",
+        return_value={"operations_planner": True, "tasks": True, "task_review": True},
     ):
         staff = resolve_hub_features(
             conn,
@@ -221,10 +224,11 @@ def test_issues_tile_follows_supervisor_role_not_ordinary_staff():
     assert staff["scan_chronology"]["allowed"] is False
     assert staff["payroll"]["allowed"] is False
     assert staff["ops_dashboard"]["allowed"] is False
-    assert granted["issues"]["allowed"] is True
-    assert granted["scan_chronology"]["allowed"] is True
-    assert granted["payroll"]["allowed"] is True
-    assert granted["ops_dashboard"]["allowed"] is True
+    assert granted["issues"]["allowed"] is False
+    assert granted["scan_chronology"]["allowed"] is False
+    assert granted["payroll"]["allowed"] is False
+    assert granted["ops_dashboard"]["allowed"] is False
+    assert granted["cleaning_task_review"]["allowed"] is True
     assert named["issues"]["allowed"] is True
     assert named["payroll"]["allowed"] is True
     assert supervisor["issues"]["allowed"] is True
