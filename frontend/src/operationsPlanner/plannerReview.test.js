@@ -81,6 +81,21 @@ describe("taskChanges", () => {
     const task = { id: 8, user_id: 7, day_of_week: 5, role: "lint_cleaning", timing_mode: "anytime", estimated_minutes: null };
     expect(taskChanges([task], [{ ...task, changed: true }])).toEqual([]);
   });
+
+  it("treats a same-day move to another employee as a saveable edit", () => {
+    const before = [{ id: 7, user_id: 8, day_of_week: 1, role: "floor_cleaning", timing_mode: "anytime", estimated_minutes: 20 }];
+    const after = [{ ...before[0], user_id: 9, changed: true }];
+    const changes = taskChanges(before, after);
+    expect(changes).toHaveLength(1);
+    expect(changes[0].kind).toBe("Change task");
+    expect(changes[0].employee).toBe(9);
+    expect(changes[0].day).toBe("Monday");
+    expect(changes[0].detail).toContain("employee 9");
+    expect(draftIsUnchanged(
+      { entries: [], requirements: [], tasks: before },
+      { entries: [], requirements: [], tasks: after },
+    )).toBe(false);
+  });
 });
 
 describe("a saved series removal", () => {

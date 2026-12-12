@@ -174,6 +174,10 @@ export function reviewLines(before, after, employees = []) {
   });
 }
 
+function assignmentChanged(saved, task) {
+  return Number(saved?.user_id) !== Number(task?.user_id) || taskDetail(saved) !== taskDetail(task);
+}
+
 function taskDetail(task) {
   if (!task) return "removed";
   if (task.timing_mode === "specific_time" && task.start_time) {
@@ -243,8 +247,14 @@ export function taskChanges(before, after) {
       return [{ kind: "Add task", employee: task.user_id, day: DAY_NAMES[task.day_of_week] || "", detail: `— → ${taskDetail(task)}` }];
     }
     const saved = prior.get(String(task.id));
-    if (task.changed && saved && taskDetail(saved) !== taskDetail(task)) {
-      return [{ kind: "Change task", employee: task.user_id, day: DAY_NAMES[task.day_of_week] || "", detail: `${taskDetail(saved)} → ${taskDetail(task)}` }];
+    if (task.changed && saved && assignmentChanged(saved, task)) {
+      const before = taskDetail(saved);
+      const after = taskDetail(task);
+      const moved = Number(saved.user_id) !== Number(task.user_id);
+      const detail = moved && before === after
+        ? `${before} → employee ${task.user_id}`
+        : `${before} → ${after}`;
+      return [{ kind: "Change task", employee: task.user_id, day: DAY_NAMES[task.day_of_week] || "", detail }];
     }
     return [];
   });
