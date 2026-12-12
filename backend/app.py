@@ -5374,17 +5374,23 @@ def attendance_pin_unlock():
             matched = cursor.fetchone()
             if not matched:
                 return jsonify({"error": "Invalid PIN"}), 401
-            try:
-                assert_optional_pin_hub_module(cursor, org_id, emp_id, pin_hub_module)
-            except MobilePinAccessDeniedError:
-                return jsonify({"error": DENIED_MODULE_MESSAGE}), 403
             matched_roles = fetch_user_roles(cursor, matched["id"])
             rs = {str(r).upper() for r in matched_roles}
             from backend.management_pin_access import (
                 is_pin_management_module,
                 issues_module_allowed,
+                machines_module_allowed,
                 may_use_pin_management,
             )
+
+            if str(pin_hub_module or "") == "machines":
+                if not machines_module_allowed(cursor, org_id, emp_id, rs):
+                    return jsonify({"error": DENIED_MODULE_MESSAGE}), 403
+            else:
+                try:
+                    assert_optional_pin_hub_module(cursor, org_id, emp_id, pin_hub_module)
+                except MobilePinAccessDeniedError:
+                    return jsonify({"error": DENIED_MODULE_MESSAGE}), 403
 
             if str(pin_hub_module or "") == "issues":
                 if not issues_module_allowed(cursor, org_id, emp_id, rs):
@@ -5438,16 +5444,26 @@ def attendance_pin_unlock():
                     MobilePinAccessDeniedError,
                     assert_optional_pin_hub_module,
                 )
+                from backend.management_pin_access import machines_module_allowed
 
-                try:
-                    assert_optional_pin_hub_module(
+                if str(pin_hub_module) == "machines":
+                    if not machines_module_allowed(
                         cursor,
                         int(matched["organization_id"]),
                         int(matched["id"]),
-                        pin_hub_module,
-                    )
-                except MobilePinAccessDeniedError:
-                    return jsonify({"error": DENIED_MODULE_MESSAGE}), 403
+                        matched_roles or [],
+                    ):
+                        return jsonify({"error": DENIED_MODULE_MESSAGE}), 403
+                else:
+                    try:
+                        assert_optional_pin_hub_module(
+                            cursor,
+                            int(matched["organization_id"]),
+                            int(matched["id"]),
+                            pin_hub_module,
+                        )
+                    except MobilePinAccessDeniedError:
+                        return jsonify({"error": DENIED_MODULE_MESSAGE}), 403
             from backend.management_pin_access import (
                 is_pin_management_module,
                 issues_module_allowed,

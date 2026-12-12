@@ -165,6 +165,8 @@ class FakeCursor:
                 self._result = {"ok": 1}
             elif col == "allow_rush_checkout" and getattr(self, "_has_rush_checkout", True):
                 self._result = {"ok": 1}
+            elif col == "allow_machines" and getattr(self, "_has_machines", True):
+                self._result = {"ok": 1}
             else:
                 self._result = None
             return
@@ -354,6 +356,7 @@ class FakeCursor:
                     "allow_cleaning_task_review": 1 if a.get("cleaning_task_review") else 0,
                     "allow_checkout": 1 if a.get("checkout") else 0,
                     "allow_rush_checkout": 1 if a.get("rush_checkout") else 0,
+                    "allow_machines": 1 if a.get("machines") else 0,
                     "allow_issues": None if "issues" not in a else (1 if a.get("issues") else 0),
                     "updated_at": None,
                     "updated_by_user_id": None,
@@ -468,6 +471,7 @@ class FakeCursor:
                 "cleaning_task_review": bool(params[10]) if len(params) >= 12 else False,
                 "checkout": bool(params[12]) if len(params) >= 15 else False,
                 "rush_checkout": bool(params[13]) if len(params) >= 15 else False,
+                "machines": bool(params[14]) if len(params) >= 16 else False,
             }
             if "allow_issues = NULL" in sql_n:
                 self.access[(org, uid)].pop("issues", None)
@@ -546,6 +550,7 @@ def test_migration_pin_employee_gets_all_true():
         "cleaning_task_review": False,
         "checkout": False,
         "rush_checkout": False,
+        "machines": False,
     }
     # Idempotent
     report2 = _legacy_backfill(cur, 3)
@@ -611,6 +616,7 @@ def test_new_org_marker_then_new_employee_role_default_on():
         "cleaning_task_review": False,
         "checkout": False,
         "rush_checkout": False,
+        "machines": False,
     }
 
 
@@ -631,6 +637,7 @@ def test_new_employee_after_backfill_gets_role_default_on():
         "cleaning_task_review": False,
         "checkout": False,
         "rush_checkout": False,
+        "machines": False,
     }
 
 
@@ -684,6 +691,7 @@ def test_enable_switch_role_for_org_active_users_preserves_other_modules():
         "cleaning_task_review": False,
         "checkout": False,
         "rush_checkout": False,
+        "machines": False,
     }
     assert resolve_employee_mobile_pin_access(cur, 3, 11)["inventory"] is True
     assert resolve_employee_mobile_pin_access(cur, 3, 12) == {
@@ -698,6 +706,7 @@ def test_enable_switch_role_for_org_active_users_preserves_other_modules():
         "cleaning_task_review": False,
         "checkout": False,
         "rush_checkout": False,
+        "machines": False,
     }
 
 
@@ -1018,6 +1027,7 @@ def test_assert_denies_module():
             "cleaning_task_review",
             "checkout",
             "rush_checkout",
+            "machines",
         }
     )
     cur = FakeCursor()

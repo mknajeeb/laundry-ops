@@ -99,6 +99,9 @@ def test_my_schedule_follows_the_planner_employee_grant():
     ), patch(
         "backend.employee_pin_hub._permission_keys", return_value=set()
     ), patch(
+        "backend.employee_pin_hub._planner_module_flags",
+        return_value={"operations_planner": True, "tasks": True, "task_review": True},
+    ), patch(
         "backend.operations_planner_v2_store.employee_pin_feature_allowed", return_value=True
     ):
         allowed = resolve_hub_features(
@@ -116,6 +119,9 @@ def test_my_schedule_follows_the_planner_employee_grant():
         "backend.employee_pin_hub._tenant_module_enabled", return_value=True
     ), patch(
         "backend.employee_pin_hub._permission_keys", return_value=set()
+    ), patch(
+        "backend.employee_pin_hub._planner_module_flags",
+        return_value={"operations_planner": True, "tasks": True, "task_review": True},
     ), patch(
         "backend.operations_planner_v2_store.employee_pin_feature_allowed", return_value=False
     ):

@@ -220,6 +220,13 @@ def test_issues_tile_follows_supervisor_role_not_ordinary_staff():
             matched=_matched(["ADMIN"]),
             employee_module_access={"switch_role": True, "issues": False},
         )
+    assert staff["machines"]["allowed"] is False
+    assert granted["machines"]["allowed"] is False
+    assert explicit["machines"]["allowed"] is False
+    assert supervisor["machines"]["allowed"] is True
+    assert admin["machines"]["allowed"] is True
+    assert named["machines"]["allowed"] is True
+    assert revoked["machines"]["allowed"] is True
     assert staff["issues"]["allowed"] is False
     assert staff["scan_chronology"]["allowed"] is False
     assert staff["payroll"]["allowed"] is False

@@ -93,8 +93,8 @@ def issues_module_allowed(cursor, organization_id: int, user_id: int, roles) -> 
     """Who may open the Mobile Ops Issues module.
 
     An explicit Mobile PIN Access choice wins. Until an administrator saves one,
-    a management role or the Task Review grant keeps the access it already had.
-    Notification assignments do not grant this module.
+    a management role keeps the access it already had. Task Review does not open
+    Issues. Notification assignments do not grant this module.
     """
     from backend.employee_mobile_pin_access import explicit_issues_grant
     from backend.tenant_entitlements import entitlement_enabled
@@ -115,39 +115,51 @@ def issues_module_allowed(cursor, organization_id: int, user_id: int, roles) -> 
         return explicit
     if holds_pin_management_role(roles):
         return True
-    return employee_allows_module(cursor, int(organization_id), int(user_id), "cleaning_task_review")
+    return False
 
 
 def may_use_pin_management(cursor, organization_id: int, user_id: int, roles) -> bool:
-    """Management PIN modules follow the assigned role or the Task Review grant.
+    """Dashboard, Scan Chronology, and Payroll follow a management role.
 
-    Task Review is the existing supervisor PIN permission. Ordinary employees
-    without that grant, and without a management role, stay on the floor menu.
+    Task Review is its own grant. It does not open those modules.
     """
-    if holds_pin_management_role(roles):
-        return True
+    del cursor, organization_id, user_id
+    return holds_pin_management_role(roles)
+
+
+def user_may_use_pin_management(cursor, user_id: int) -> bool:
+    return user_holds_pin_management_role(cursor, user_id)
+
+
+def machines_module_allowed(cursor, organization_id: int, user_id: int, roles) -> bool:
+    """Machines follows the company maintenance module, then a person's own grant.
+
+    A management role keeps access without a Machines checkbox. CLOCK, CHECKOUT,
+    and Task Review do not. A missing maintenance row stays off once the company
+    has any entitlement rows.
+    """
+    from backend.tenant_entitlements import entitlement_enabled
+
     try:
         oid = int(organization_id)
         uid = int(user_id)
     except (TypeError, ValueError):
         return False
+    try:
+        cursor.execute(
+            "SELECT module_key, enabled FROM tenant_entitlements WHERE organization_id = %s",
+            (oid,),
+        )
+        rows = cursor.fetchall() or []
+    except Exception:
+        rows = []
+    if not entitlement_enabled(rows, "maintenance"):
+        return False
+    if holds_pin_management_role(roles):
+        return True
     if oid <= 0 or uid <= 0:
         return False
-    return employee_allows_module(cursor, oid, uid, "cleaning_task_review")
-
-
-def user_may_use_pin_management(cursor, user_id: int) -> bool:
-    if user_holds_pin_management_role(cursor, user_id):
-        return True
-    cursor.execute(
-        "SELECT organization_id FROM users WHERE id=%s",
-        (int(user_id),),
-    )
-    row = cursor.fetchone()
-    organization_id = row.get("organization_id") if isinstance(row, dict) else (row[0] if row else None)
-    if not organization_id:
-        return False
-    return employee_allows_module(cursor, int(organization_id), int(user_id), "cleaning_task_review")
+    return employee_allows_module(cursor, oid, uid, "machines")
 
 
 def is_pin_management_module(module: str | None) -> bool:
