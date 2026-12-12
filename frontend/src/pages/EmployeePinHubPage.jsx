@@ -81,6 +81,7 @@ import {
   clearPinHubSession,
   loadPinHubSession,
   markPinHubAppSession,
+  pinHubSessionFromApi,
   savePinHubSession,
 } from "../utils/pinHubSession";
 import { resolveOrgLogoUrl } from "../utils/resolveOrgLogoUrl";
@@ -397,27 +398,7 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
     (body, cleanPin) => {
       const attendance = body.attendance || null;
       const onBreak = attendance?.on_break === true;
-      const sess = {
-        token: body.token,
-        pin: cleanPin,
-        organization_slug: body.organization_slug || slug,
-        organization_id: body.organization_id,
-        employee_id: body.employee_id,
-        employee_name: body.employee_name,
-        employee_first_name: body.employee_first_name,
-        features: body.features || {},
-        feature_order: Array.isArray(body.feature_order) ? body.feature_order : undefined,
-        maintenance_token: body.maintenance_token || null,
-        expires_in_seconds: body.expires_in_seconds,
-        attendance,
-        selection_tree: Array.isArray(body.selection_tree) ? body.selection_tree : null,
-        ...(body.issue_reports_enabled === true || body.issue_reports_enabled === false
-          ? { issue_reports_enabled: body.issue_reports_enabled === true }
-          : {}),
-        ...(body.issues_access === "allow" || body.issues_access === "deny" || body.issues_access === "inherited"
-          ? { issues_access: body.issues_access }
-          : {}),
-      };
+      const sess = pinHubSessionFromApi(body, { pin: cleanPin, slug });
       savePinHubSession(sess);
       setHub(sess);
       refreshPhonePush(body);

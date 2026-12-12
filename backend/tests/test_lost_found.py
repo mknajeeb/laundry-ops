@@ -1028,6 +1028,9 @@ def test_pin_report_requires_a_photo(monkeypatch):
         def fetchone(self):
             return {"display_name": "VeeWash"}
 
+        def fetchall(self):
+            return [{"module_key": "issues", "enabled": 1}]
+
         def close(self):
             return None
 
@@ -1051,6 +1054,8 @@ def test_pin_report_requires_a_photo(monkeypatch):
         raise AssertionError("a missing photo must not create a report")
 
     monkeypatch.setattr("backend.portal_system_users.user_is_reporting_service_account", lambda *_a, **_k: False)
+    monkeypatch.setattr("backend.management_pin_access.floor_issue_report_allowed", lambda *_a, **_k: True)
+    monkeypatch.setattr("backend.mobile_pin_clock.pin_request_clock_block", lambda *_a, **_k: None)
     monkeypatch.setattr("backend.lost_found_routes.report_found_item", _must_not_create)
     client = app.test_client()
     res = client.post(
@@ -1059,6 +1064,111 @@ def test_pin_report_requires_a_photo(monkeypatch):
     )
     assert res.status_code == 400
     assert res.get_json()["code"] == "photo_required"
+
+
+def test_pin_report_submission_follows_the_report_issue_grant(monkeypatch):
+    """Issues Deny does not block a report. Clock-in is checked only when required."""
+    app = Flask(__name__)
+    register_lost_found_routes(
+        app,
+        require_user=lambda _c: ({"roles": ["CLOCK"], "user_id": 60}, None, None),
+        user_org_id=lambda _m: 3,
+        fetch_user_roles=lambda *_a, **_k: ["CLOCK"],
+        get_request_ip=lambda: "127.0.0.1",
+    )
+    state = {"org_id": 3, "user_id": 60, "allowed": True, "clock_required": False, "clocked_in": False}
+    created = []
+
+    class Conn:
+        def cursor(self, dictionary=True):
+            return self
+
+        def execute(self, *_a, **_k):
+            return None
+
+        def fetchone(self):
+            return {"display_name": "VeeWash" if state["org_id"] == 3 else "Washpro"}
+
+        def fetchall(self):
+            return [{"module_key": "issues", "enabled": 1}]
+
+        def close(self):
+            return None
+
+        def rollback(self):
+            return None
+
+        def commit(self):
+            return None
+
+        autocommit = True
+
+    monkeypatch.setattr("backend.db.get_db", lambda: Conn())
+    monkeypatch.setattr(
+        "backend.lost_found_routes._gate_common",
+        lambda *_a, **_k: (
+            {
+                "org_id": state["org_id"],
+                "user_id": state["user_id"],
+                "matched": {"display_name": "Employee"},
+                "session": {"id": 9},
+            },
+            None,
+        ),
+    )
+    monkeypatch.setattr(
+        "backend.management_pin_access.floor_issue_report_allowed",
+        lambda *_a, **_k: state["allowed"],
+    )
+    monkeypatch.setattr(
+        "backend.mobile_pin_clock.load_clock_requirements",
+        lambda *_a, **_k: {"report_issue": state["clock_required"]},
+    )
+    monkeypatch.setattr(
+        "backend.mobile_pin_clock.employee_is_clocked_in",
+        lambda *_a, **_k: state["clocked_in"],
+    )
+    monkeypatch.setattr("backend.lost_found_routes.find_client_item", lambda *_a, **_k: {"id": 4})
+    monkeypatch.setattr(
+        "backend.lost_found_routes.report_found_item",
+        lambda *_a, **kwargs: created.append(kwargs) or ({"id": 4}, False),
+    )
+    monkeypatch.setattr("backend.lost_found_routes.reporter_name_for_user", lambda *_a, **_k: "Employee")
+    client = app.test_client()
+
+    def post(slug):
+        return client.post(
+            "/api/public/attendance/pin-lost-found/report",
+            data={
+                "organization_slug": slug,
+                "hub_token": "hub",
+                "client_request_id": f"{slug}-report",
+                "location_kind": "floor",
+                "report_category": "orphan",
+            },
+        )
+
+    for org_id, user_id, slug in ((3, 60, "veewash"), (1, 10, "washpro")):
+        state.update(org_id=org_id, user_id=user_id, allowed=True, clock_required=False, clocked_in=False)
+        saved = post(slug)
+        assert saved.status_code == 200, saved.get_json()
+        assert created[-1]["organization_id"] == org_id
+        assert created[-1]["user_id"] == user_id
+
+        state.update(clock_required=True, clocked_in=True)
+        clocked_in = post(slug)
+        assert clocked_in.status_code == 200, clocked_in.get_json()
+
+        state.update(clocked_in=False)
+        clocked_out = post(slug)
+        assert clocked_out.status_code == 403
+        assert clocked_out.get_json()["code"] == "clock_in_required"
+        assert len(created) == (2 if org_id == 3 else 4)
+
+        state.update(allowed=False, clock_required=False, clocked_in=True)
+        denied = post(slug)
+        assert denied.status_code == 403
+        assert denied.get_json()["code"] == "reporting_not_allowed"
 
 
 def test_report_submission_is_separate_from_supervisor_review(monkeypatch):
@@ -1094,7 +1204,7 @@ def test_report_submission_is_separate_from_supervisor_review(monkeypatch):
             return None
 
         def fetchall(self):
-            return []
+            return [{"module_key": "issues", "enabled": 1}]
 
         def close(self):
             return None
@@ -1108,6 +1218,8 @@ def test_report_submission_is_separate_from_supervisor_review(monkeypatch):
     monkeypatch.setattr("backend.db.get_db", lambda: Conn())
     flags = {"system": False}
     monkeypatch.setattr("backend.lost_found_routes._gate_common", gate)
+    monkeypatch.setattr("backend.management_pin_access.floor_issue_report_allowed", lambda *_a, **_k: True)
+    monkeypatch.setattr("backend.mobile_pin_clock.pin_request_clock_block", lambda *_a, **_k: None)
     monkeypatch.setattr(
         "backend.portal_system_users.user_is_reporting_service_account",
         lambda *_a, **_k: flags["system"],
@@ -1154,7 +1266,7 @@ def test_report_submission_is_separate_from_supervisor_review(monkeypatch):
     assert reconciliation.status_code == 200
     assert seen["require_shift"] is True
     flags["system"] = True
-    blocked = client.post(
+    still_allowed = client.post(
         "/api/public/attendance/pin-lost-found/report",
         data={
             "organization_slug": "veewash",
@@ -1164,8 +1276,8 @@ def test_report_submission_is_separate_from_supervisor_review(monkeypatch):
             "report_category": "orphan",
         },
     )
-    assert blocked.status_code == 403
-    assert len(seen["reports"]) == 2
+    assert still_allowed.status_code == 200
+    assert len(seen["reports"]) == 3
     review = client.post("/api/lost-found/9/status", json={"status": "under_review", "comment": "Checked"})
     assert review.status_code == 403
 

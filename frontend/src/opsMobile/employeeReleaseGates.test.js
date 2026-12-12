@@ -8,6 +8,7 @@ import {
   employeeMayReportIssues,
   resumeNeedsRole,
 } from "./employeeReleaseGates";
+import { pinHubSessionFromApi } from "../utils/pinHubSession";
 
 const hiddenOnBreak = { allowed: false, hidden: true, blocked_reason: "on_break" };
 
@@ -116,7 +117,49 @@ describe("employee hub uses the release gates", () => {
     expect(page).not.toContain('slug === "washpro" || hub?.features?.switch_role?.allowed');
   });
 
+  it("keeps Report Issue on the menu after the hub response is stored", () => {
+    for (const slug of ["veewash", "washpro"]) {
+      const session = pinHubSessionFromApi(
+        {
+          token: "hub-token",
+          organization_slug: slug,
+          employee_id: slug === "veewash" ? 60 : 10,
+          issue_reports_enabled: true,
+          issues_access: "deny",
+          report_issue_grant: true,
+          report_issue_allowed: true,
+          report_issue_needs_clock: false,
+          features: {
+            machines: { id: "machines", allowed: true },
+            scan_chronology: { id: "scan_chronology", allowed: false },
+            issues: { id: "issues", allowed: false },
+          },
+        },
+        { pin: "1234", slug },
+      );
+      expect(employeeIssueReportTile(session)).toEqual({
+        id: "lost_found_report",
+        disabled: false,
+      });
+      expect(session.features.machines.allowed).toBe(true);
+      expect(session.features.scan_chronology.allowed).toBe(false);
+    }
+    const needsClock = pinHubSessionFromApi(
+      {
+        token: "hub-token",
+        organization_slug: "veewash",
+        report_issue_grant: true,
+        report_issue_allowed: false,
+        report_issue_needs_clock: true,
+        issue_reports_enabled: true,
+      },
+      { pin: "1234", slug: "veewash" },
+    );
+    expect(employeeIssueReportTile(needsClock).disabled).toBe(true);
+  });
+
   it("shows Report Issue from the company module and the employee choice, not the manager Issues grant", () => {
+    expect(page).toContain("pinHubSessionFromApi(body, { pin: cleanPin, slug })");
     expect(page).toContain("employeeIssueReportTile(hub, t)");
     const lost = page.slice(
       page.indexOf('featureId === "lost_found_report"'),

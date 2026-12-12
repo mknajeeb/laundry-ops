@@ -16,6 +16,38 @@ export function loadPinHubSession() {
   }
 }
 
+/** Keep the PIN menu fields the launcher reads. A fresh PIN entry uses this object. */
+export function pinHubSessionFromApi(body, { pin, slug } = {}) {
+  const source = body && typeof body === "object" ? body : {};
+  const attendance = source.attendance || null;
+  return {
+    token: source.token,
+    pin,
+    organization_slug: source.organization_slug || slug,
+    organization_id: source.organization_id,
+    employee_id: source.employee_id,
+    employee_name: source.employee_name,
+    employee_first_name: source.employee_first_name,
+    features: source.features || {},
+    feature_order: Array.isArray(source.feature_order) ? source.feature_order : undefined,
+    maintenance_token: source.maintenance_token || null,
+    expires_in_seconds: source.expires_in_seconds,
+    attendance,
+    selection_tree: Array.isArray(source.selection_tree) ? source.selection_tree : null,
+    ...(source.issue_reports_enabled === true || source.issue_reports_enabled === false
+      ? { issue_reports_enabled: source.issue_reports_enabled === true }
+      : {}),
+    ...(source.issues_access === "allow" || source.issues_access === "deny" || source.issues_access === "inherited"
+      ? { issues_access: source.issues_access }
+      : {}),
+    report_issue_grant: source.report_issue_grant === true,
+    report_issue_allowed: source.report_issue_allowed === true,
+    report_issue_needs_clock: source.report_issue_needs_clock === true,
+    is_system: source.is_system === true,
+    management_access: source.management_access === true,
+  };
+}
+
 export function savePinHubSession(session) {
   try {
     sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
