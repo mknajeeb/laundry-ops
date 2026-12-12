@@ -167,6 +167,8 @@ class FakeCursor:
                 self._result = {"ok": 1}
             elif col == "allow_scan_chronology" and getattr(self, "_has_scan_chronology", True):
                 self._result = {"ok": 1}
+            elif col == "allow_machines" and getattr(self, "_has_machines", True):
+                self._result = {"ok": 1}
             else:
                 self._result = None
             return
@@ -357,6 +359,7 @@ class FakeCursor:
                     "allow_checkout": 1 if a.get("checkout") else 0,
                     "allow_rush_checkout": 1 if a.get("rush_checkout") else 0,
                     "allow_scan_chronology": 1 if a.get("scan_chronology") else 0,
+                    "allow_machines": 1 if a.get("machines") else 0,
                     "allow_issues": None if "issues" not in a else (1 if a.get("issues") else 0),
                     "updated_at": None,
                     "updated_by_user_id": None,
@@ -472,6 +475,7 @@ class FakeCursor:
                 "checkout": bool(params[12]) if len(params) >= 15 else False,
                 "rush_checkout": bool(params[13]) if len(params) >= 15 else False,
                 "scan_chronology": bool(params[14]) if len(params) >= 16 else False,
+                "machines": bool(params[15]) if len(params) >= 17 else False,
             }
             if "allow_issues = NULL" in sql_n:
                 self.access[(org, uid)].pop("issues", None)
@@ -551,6 +555,7 @@ def test_migration_pin_employee_gets_all_true():
         "checkout": False,
         "rush_checkout": False,
         "scan_chronology": False,
+        "machines": False,
     }
     # Idempotent
     report2 = _legacy_backfill(cur, 3)
@@ -617,6 +622,7 @@ def test_new_org_marker_then_new_employee_role_default_on():
         "checkout": False,
         "rush_checkout": False,
         "scan_chronology": False,
+        "machines": False,
     }
 
 
@@ -638,6 +644,7 @@ def test_new_employee_after_backfill_gets_role_default_on():
         "checkout": False,
         "rush_checkout": False,
         "scan_chronology": False,
+        "machines": False,
     }
 
 
@@ -692,6 +699,7 @@ def test_enable_switch_role_for_org_active_users_preserves_other_modules():
         "checkout": False,
         "rush_checkout": False,
         "scan_chronology": False,
+        "machines": False,
     }
     assert resolve_employee_mobile_pin_access(cur, 3, 11)["inventory"] is True
     assert resolve_employee_mobile_pin_access(cur, 3, 12) == {
@@ -707,6 +715,7 @@ def test_enable_switch_role_for_org_active_users_preserves_other_modules():
         "checkout": False,
         "rush_checkout": False,
         "scan_chronology": False,
+        "machines": False,
     }
 
 

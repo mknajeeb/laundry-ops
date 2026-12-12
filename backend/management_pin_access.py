@@ -150,11 +150,22 @@ def user_may_use_pin_management(cursor, user_id: int) -> bool:
     return employee_allows_module(cursor, int(organization_id), int(user_id), "cleaning_task_review")
 
 
-def scan_chronology_employee_grant(cursor, organization_id: int, user_id: int) -> bool:
-    """Explicit Scan Chronology checkbox. Task Review does not count as this grant.
+def _entitlement_rows(cursor, organization_id: int):
+    try:
+        cursor.execute(
+            "SELECT module_key, enabled FROM tenant_entitlements WHERE organization_id = %s",
+            (int(organization_id),),
+        )
+        return cursor.fetchall() or []
+    except Exception:
+        return []
 
-    The company scoreboard module still has to be on. A missing scoreboard row
-    stays off once the company has any entitlement rows.
+
+def scan_chronology_allowed(cursor, organization_id: int, user_id: int, roles) -> bool:
+    """Scan Chronology follows the company scoreboard module and one person's grant.
+
+    A management role keeps access. Task Review does not. Scoreboard is closed
+    until an explicit enabled row exists.
     """
     from backend.tenant_entitlements import entitlement_enabled
 
@@ -163,17 +174,33 @@ def scan_chronology_employee_grant(cursor, organization_id: int, user_id: int) -
         uid = int(user_id)
     except (TypeError, ValueError):
         return False
-    try:
-        cursor.execute(
-            "SELECT module_key, enabled FROM tenant_entitlements WHERE organization_id = %s",
-            (oid,),
-        )
-        rows = cursor.fetchall() or []
-    except Exception:
-        rows = []
-    if not entitlement_enabled(rows, "scoreboard"):
+    if not entitlement_enabled(_entitlement_rows(cursor, oid), "scoreboard"):
+        return False
+    if holds_pin_management_role(roles):
+        return True
+    if oid <= 0 or uid <= 0:
         return False
     return employee_allows_module(cursor, oid, uid, "scan_chronology")
+
+
+def machines_module_allowed(cursor, organization_id: int, user_id: int, roles=None) -> bool:
+    """Machines follows the company maintenance module and the Machines checkbox.
+
+    Finance, Payroll, Task Review, and other App Roles do not grant it.
+    """
+    from backend.tenant_entitlements import entitlement_enabled
+
+    del roles
+    try:
+        oid = int(organization_id)
+        uid = int(user_id)
+    except (TypeError, ValueError):
+        return False
+    if not entitlement_enabled(_entitlement_rows(cursor, oid), "maintenance"):
+        return False
+    if oid <= 0 or uid <= 0:
+        return False
+    return employee_allows_module(cursor, oid, uid, "machines")
 
 
 def is_pin_management_module(module: str | None) -> bool:

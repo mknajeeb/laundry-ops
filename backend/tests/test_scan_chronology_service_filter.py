@@ -391,6 +391,10 @@ def test_route_parses_service_types(monkeypatch):
 
     monkeypatch.setattr(routes, "get_db", lambda: _Conn())
     monkeypatch.setattr(
+        "backend.management_pin_access.scan_chronology_allowed",
+        lambda *_args, **_kwargs: True,
+    )
+    monkeypatch.setattr(
         rinse_scan_chronology,
         "build_scan_chronology_payload",
         lambda cur, org, **kw: calls.append(kw["service_types"]) or {"ok": True},

@@ -5389,16 +5389,19 @@ def attendance_pin_unlock():
             if str(pin_hub_module or "") == "issues":
                 if not issues_module_allowed(cursor, org_id, emp_id, rs):
                     return jsonify({"error": "Forbidden"}), 403
-            elif is_pin_management_module(pin_hub_module):
-                from backend.management_pin_access import scan_chronology_employee_grant
+            elif str(pin_hub_module or "") == "scan_chronology":
+                from backend.management_pin_access import scan_chronology_allowed
 
-                scan_grant = str(pin_hub_module or "") == "scan_chronology" and scan_chronology_employee_grant(
-                    cursor, org_id, emp_id
-                )
-                if not scan_grant and not may_use_pin_management(cursor, org_id, emp_id, rs):
+                if not scan_chronology_allowed(cursor, org_id, emp_id, rs):
                     return jsonify({"error": "Forbidden"}), 403
             elif str(pin_hub_module or "") == "machines":
-                pass
+                from backend.management_pin_access import machines_module_allowed
+
+                if not machines_module_allowed(cursor, org_id, emp_id, rs):
+                    return jsonify({"error": "Forbidden"}), 403
+            elif is_pin_management_module(pin_hub_module):
+                if not may_use_pin_management(cursor, org_id, emp_id, rs):
+                    return jsonify({"error": "Forbidden"}), 403
             elif rs & {"ADMIN", "SUPER_ADMIN", "PLATFORM_ADMIN"}:
                 from backend.employee_mobile_pin_access import admin_may_open_pin_module
 
@@ -5467,15 +5470,28 @@ def attendance_pin_unlock():
                     matched_roles or [],
                 ):
                     return jsonify({"error": "Forbidden"}), 403
-            elif is_pin_management_module(pin_hub_module):
-                from backend.management_pin_access import scan_chronology_employee_grant
+            elif str(pin_hub_module or "") == "scan_chronology":
+                from backend.management_pin_access import scan_chronology_allowed
 
-                scan_grant = str(pin_hub_module or "") == "scan_chronology" and scan_chronology_employee_grant(
+                if not scan_chronology_allowed(
                     cursor,
                     int(matched["organization_id"]),
                     int(matched["id"]),
-                )
-                if not scan_grant and not may_use_pin_management(
+                    matched_roles or [],
+                ):
+                    return jsonify({"error": "Forbidden"}), 403
+            elif str(pin_hub_module or "") == "machines":
+                from backend.management_pin_access import machines_module_allowed
+
+                if not machines_module_allowed(
+                    cursor,
+                    int(matched["organization_id"]),
+                    int(matched["id"]),
+                    matched_roles or [],
+                ):
+                    return jsonify({"error": "Forbidden"}), 403
+            elif is_pin_management_module(pin_hub_module):
+                if not may_use_pin_management(
                     cursor,
                     int(matched["organization_id"]),
                     int(matched["id"]),

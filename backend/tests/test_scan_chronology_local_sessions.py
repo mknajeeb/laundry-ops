@@ -474,6 +474,10 @@ def _client(monkeypatch, cur, roles):
 
     conn = _Conn(cur)
     monkeypatch.setattr(routes, "get_db", lambda: conn)
+    monkeypatch.setattr(
+        "backend.management_pin_access.scan_chronology_allowed",
+        lambda *_args, **_kwargs: True,
+    )
     app = Flask(__name__)
     routes.register_rinse_shift_analysis_routes(
         app,

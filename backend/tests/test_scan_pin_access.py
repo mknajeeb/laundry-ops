@@ -76,6 +76,9 @@ def test_veewash_management_keeps_scan_without_the_checkbox():
     assert supervisor["scan_chronology"]["allowed"] is True
     assert finance["scan_chronology"]["allowed"] is True
     assert admin["scan_chronology"]["allowed"] is True
+    assert supervisor["machines"]["allowed"] is False
+    assert finance["machines"]["allowed"] is False
+    assert admin["machines"]["allowed"] is False
 
 
 def test_explicit_issues_allow_does_not_open_scan():

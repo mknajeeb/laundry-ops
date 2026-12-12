@@ -28,6 +28,7 @@ export const MOBILE_PIN_ACCESS_MODULES = [
   { key: "checkout", label: "Checkout" },
   { key: "rush_checkout", label: "Rush Checkout" },
   { key: "scan_chronology", label: "Scan Chronology" },
+  { key: "machines", label: "Machines" },
 ];
 
 export const ISSUES_ACCESS_CHOICES = [
@@ -67,6 +68,7 @@ export function normalizeMobilePinAccess(data = {}) {
     checkout: !!data.checkout,
     rush_checkout: !!data.rush_checkout,
     scan_chronology: !!data.scan_chronology,
+    machines: !!data.machines,
     issues_access: issuesAccessFromPayload(data),
     issues_effective:
       data.issues_effective === undefined || data.issues_effective === null
@@ -88,6 +90,7 @@ export function mobilePinAccessSaveBody(values = {}) {
     checkout: !!values.checkout,
     rush_checkout: !!values.rush_checkout,
     scan_chronology: !!values.scan_chronology,
+    machines: !!values.machines,
   };
   if (values.issues_access === "allow") body.issues = true;
   else if (values.issues_access === "deny") body.issues = false;

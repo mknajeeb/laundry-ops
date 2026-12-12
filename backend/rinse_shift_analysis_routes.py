@@ -1125,6 +1125,15 @@ def register_rinse_shift_analysis_routes(
             me, err_resp, err_code = require_user(cursor)
             if err_resp:
                 return err_resp, err_code
+            from backend.management_pin_access import scan_chronology_allowed
+
+            if not scan_chronology_allowed(
+                cursor,
+                user_org_id(me),
+                int(me.get("user_id") or me.get("id") or 0),
+                me.get("roles") or [],
+            ):
+                return jsonify({"error": "Forbidden"}), 403
             tenant_oid = user_org_id(me)
             raw_date = (request.args.get("date_et") or request.args.get("date_start") or "").strip()
             if not raw_date:
@@ -1195,6 +1204,15 @@ def register_rinse_shift_analysis_routes(
             me, err_resp, err_code = require_user(cursor)
             if err_resp:
                 return err_resp, err_code
+            from backend.management_pin_access import scan_chronology_allowed
+
+            if not scan_chronology_allowed(
+                cursor,
+                user_org_id(me),
+                int(me.get("user_id") or me.get("id") or 0),
+                me.get("roles") or [],
+            ):
+                return jsonify({"error": "Forbidden"}), 403
             ok, err_j, err_c = _require_manager_or_admin(me)
             if not ok:
                 return err_j, err_c
@@ -1355,6 +1373,15 @@ def register_rinse_shift_analysis_routes(
             me, err_resp, err_code = require_user(cursor)
             if err_resp:
                 return err_resp, err_code
+            from backend.management_pin_access import scan_chronology_allowed
+
+            if not scan_chronology_allowed(
+                cursor,
+                user_org_id(me),
+                int(me.get("user_id") or me.get("id") or 0),
+                me.get("roles") or [],
+            ):
+                return jsonify({"error": "Forbidden"}), 403
             tenant_oid = user_org_id(me)
             raw_date = (request.args.get("date_et") or request.args.get("date_start") or "").strip()
             if not raw_date:
