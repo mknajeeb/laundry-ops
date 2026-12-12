@@ -839,8 +839,9 @@ def test_paystub_ytd_only_prior_pay_periods_in_year():
     assert ytd["gross_pay"] == 0.0
     sql = cursor.execute.call_args[0][0]
     assert "worker_category = 'w2'" in sql
-    assert "pay_period_end <" in sql
-    assert "YEAR(pb.pay_period_end)" in sql
+    assert "YEAR(pb.pay_period_end)" not in sql
+    assert "payout_details_finalized_at IS NOT NULL" not in sql
+    assert "payment_date" in sql
 
 
 def test_paystub_employee_tax_balance_hidden_when_checkbox_off():

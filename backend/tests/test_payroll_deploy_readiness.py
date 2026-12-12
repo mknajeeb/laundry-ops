@@ -155,6 +155,29 @@ def test_paid_batch_display_and_summary():
     assert pd["payroll_summary"]["outstanding_amount"] == 0
 
 
+def test_paystub_ytd_release_gate_includes_unfinalized_batches():
+    """Production release validation: YTD follows payment date and paid wages."""
+    src = _read("backend/payroll_payout_details.py")
+    start = src.index("def fetch_finalized_paystub_ytd")
+    body = src[start : src.index("def compute_paystub_ytd")]
+    assert "payout_details_finalized_at IS NOT NULL" not in body
+    assert "YEAR(pb.pay_period_end)" not in body
+    assert "paystub_actual_payment_date" in src
+    assert "abandoned" in src
+    for fn in (
+        "def generate_paystub_html",
+        "def preview_paystub_html",
+        "def generate_batch_paystubs_html",
+        "def generate_employee_paystub_archive_html",
+    ):
+        region = src[src.index(fn) : src.index(fn) + 4000]
+        assert "_render_paystub_html" in region, fn
+    render = src[src.index("def _render_paystub_html") : src.index("def _combine_paystub_documents")]
+    assert "compute_paystub_ytd" in render
+    planner = _read("backend/operations_planner_v2_routes.py")
+    assert "generate_paystub_html" in planner
+
+
 def test_read_only_accountant_lands_on_single_tab():
     page = _read("frontend/src/pages/PayrollManagementPage.jsx")
     assert "readOnlyAccountant" in page

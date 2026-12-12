@@ -3377,19 +3377,114 @@ def _add_paystub_ytd(accum: dict[str, float], components: dict[str, float]) -> d
     return out
 
 
-def _paystub_year_from_batch(batch: dict, line: dict, payment: dict) -> int:
+def _paystub_date_text(raw: Any) -> str:
+    text = str(raw or "")[:10]
+    if len(text) == 10 and text[4] == "-" and text[:4].isdigit():
+        return text
+    return ""
+
+
+def paystub_actual_payment_date(batch: dict, line: dict, payment: Optional[dict] = None) -> str:
+    """Date the employee was paid. Pay-period end is not a payment date."""
+    payment = payment if isinstance(payment, dict) else {}
     for raw in (
-        batch.get("pay_period_end"),
-        batch.get("pay_period_start"),
         payment.get("date"),
-        line.get("payment_date"),
+        (line or {}).get("payment_date"),
+        (batch or {}).get("official_pay_date"),
     ):
-        if raw:
-            try:
-                return int(str(raw)[:4])
-            except (TypeError, ValueError):
-                continue
-    return datetime.utcnow().year
+        found = _paystub_date_text(raw)
+        if found:
+            return found
+    return ""
+
+
+def _paystub_year_from_batch(batch: dict, line: dict, payment: dict) -> Optional[int]:
+    paid_on = paystub_actual_payment_date(batch, line, payment)
+    if not paid_on:
+        return None
+    return int(paid_on[:4])
+
+
+# A voided, cancelled, replaced, or abandoned batch is not historical pay.
+# An unpaid draft is excluded separately because it has not been paid.
+PAYSTUB_YTD_EXCLUDED_BATCH_STATUSES = (
+    "cancelled",
+    "void",
+    "voided",
+    "replaced",
+    "deleted",
+    "abandoned",
+)
+
+
+def paystub_line_counts_toward_ytd(row: dict, details: Optional[dict] = None) -> bool:
+    """Paid W-2 wages belong in YTD. Unpaid drafts and voided batches do not."""
+    if str(row.get("worker_category") or "") != "w2":
+        return False
+    status = str(row.get("status") or "").strip().lower()
+    if status in PAYSTUB_YTD_EXCLUDED_BATCH_STATUSES:
+        return False
+    if details is None:
+        details = parse_line_payout_details(row) if row.get("payout_details_json") is not None else {}
+    from backend.payroll_worker_categories import PAYMENT_RECORDED_PAID, line_payment_recorded
+
+    recorded = line_payment_recorded(
+        {"payment_status": row.get("payment_status")},
+        details if isinstance(details, dict) else {},
+        {"status": status},
+    )
+    if recorded != PAYMENT_RECORDED_PAID:
+        return False
+    return bool(
+        paystub_actual_payment_date(
+            {"official_pay_date": row.get("official_pay_date")},
+            row,
+            (details or {}).get("payment") if isinstance(details, dict) else {},
+        )
+    )
+
+
+def paystub_ytd_line_is_preceding(
+    row: dict,
+    *,
+    year: Optional[int],
+    payment_date: str,
+    period_end: str,
+    batch_id: int,
+    line_id: int,
+) -> bool:
+    """Whether a stored line is earlier paid W-2 wages in this payment's tax year.
+
+    The tax year is the year of the actual payment date. December wages paid
+    in January belong to January's year. Several batches in one pay period are
+    ordered by payment date, then period end, batch id, and line id, so each
+    line is included once and a later payment stays off an earlier stub.
+    """
+    if year is None or not payment_date:
+        return False
+    details = parse_line_payout_details(row) if row.get("payout_details_json") is not None else {}
+    if not paystub_line_counts_toward_ytd(row, details):
+        return False
+    row_pay = paystub_actual_payment_date(
+        {"official_pay_date": row.get("official_pay_date")},
+        row,
+        details.get("payment") if isinstance(details.get("payment"), dict) else {},
+    )
+    if not row_pay or int(row_pay[:4]) != int(year):
+        return False
+    row_key = (
+        row_pay,
+        str(row.get("pay_period_end") or "")[:10],
+        int(row.get("batch_id") or 0),
+        int(row.get("line_id") or row.get("id") or 0),
+    )
+    current_key = (
+        str(payment_date)[:10],
+        str(period_end or "")[:10],
+        int(batch_id),
+        int(line_id),
+    )
+    return row_key < current_key
 
 
 def fetch_finalized_paystub_ytd(
@@ -3401,44 +3496,48 @@ def fetch_finalized_paystub_ytd(
     *,
     current_batch_id: Optional[int] = None,
     exclude_line_id: Optional[int] = None,
+    payment_date: Optional[str] = None,
 ) -> dict[str, float]:
-    """Sum YTD from prior finalized pay periods in the same calendar year (pay-period based)."""
+    """Sum YTD from eligible preceding W-2 lines in the payment's tax year.
+
+    The name is historical. A batch counts when the payment is recorded as
+    paid, including unfinalized, supplemental, and manual batches. Unpaid
+    drafts and cancelled, voided, or abandoned batches do not. Each line is
+    included once.
+    """
     c = conn.cursor(dictionary=True)
     period_end = str(pay_period_end or "")[:10]
     batch_id = int(current_batch_id or 0)
-    params: list[Any] = [
-        int(organization_id),
-        int(user_id),
-        int(year),
-        period_end,
-        period_end,
-        batch_id,
-    ]
-    exclude_sql = ""
-    if exclude_line_id is not None:
-        exclude_sql = "AND pbl.id <> %s"
-        params.append(int(exclude_line_id))
+    line_id = int(exclude_line_id or 0)
+    paid_on = _paystub_date_text(payment_date)
     c.execute(
-        f"""
-        SELECT pbl.gross_amount, pbl.total_amount, pbl.payout_details_json
+        """
+        SELECT pbl.id AS line_id, pbl.gross_amount, pbl.total_amount,
+               pbl.payout_details_json, pbl.payment_date, pbl.payment_status,
+               pb.id AS batch_id, pb.status, pb.worker_category,
+               pb.pay_period_start, pb.pay_period_end, pb.official_pay_date
         FROM payout_batch_lines pbl
         JOIN payout_batches pb ON pb.id = pbl.batch_id
         WHERE pb.organization_id = %s
           AND pbl.user_id = %s
           AND pb.worker_category = 'w2'
-          AND pb.payout_details_finalized_at IS NOT NULL
-          AND YEAR(pb.pay_period_end) = %s
-          AND (
-            pb.pay_period_end < %s
-            OR (pb.pay_period_end = %s AND pb.id < %s)
-          )
-          {exclude_sql}
         ORDER BY pb.pay_period_end, pb.id, pbl.id
         """,
-        tuple(params),
+        (int(organization_id), int(user_id)),
     )
     ytd = _empty_paystub_ytd()
     for row in c.fetchall() or []:
+        if exclude_line_id is not None and int(row.get("line_id") or 0) == line_id:
+            continue
+        if not paystub_ytd_line_is_preceding(
+            row,
+            year=int(year),
+            payment_date=paid_on,
+            period_end=period_end,
+            batch_id=batch_id,
+            line_id=line_id,
+        ):
+            continue
         ln = {
             "gross_amount": row.get("gross_amount"),
             "total_amount": row.get("total_amount"),
@@ -3461,7 +3560,7 @@ def compute_paystub_ytd(
     payment = details.get("payment") or {}
     year = _paystub_year_from_batch(batch, line, payment)
     uid = line.get("user_id")
-    if not uid or not conn:
+    if not uid or not conn or year is None:
         return _add_paystub_ytd(
             _empty_paystub_ytd(),
             _line_paystub_ytd_components(line, details, totals),
@@ -3474,11 +3573,126 @@ def compute_paystub_ytd(
         str(batch.get("pay_period_end") or "")[:10],
         current_batch_id=int(batch.get("id") or 0),
         exclude_line_id=int(line.get("id") or 0) or None,
+        payment_date=paystub_actual_payment_date(batch, line, payment),
     )
     return _add_paystub_ytd(
         ytd,
         _line_paystub_ytd_components(line, details, totals),
     )
+
+
+def audit_w2_paystub_ytd(
+    conn,
+    *,
+    organization_id: Optional[int] = None,
+) -> list[dict[str, Any]]:
+    """Compare each W-2 paystub YTD with the eligible-line running total.
+
+    Read-only. Does not change wages, taxes, payments, or batch status.
+    An empty list means preview, finalized, and reprinted stubs share one total.
+    """
+    c = conn.cursor(dictionary=True)
+    org_sql = ""
+    params: list[Any] = []
+    if organization_id is not None:
+        org_sql = "AND pb.organization_id = %s"
+        params.append(int(organization_id))
+    c.execute(
+        f"""
+        SELECT pb.organization_id, pb.id AS batch_id, pb.batch_name, pb.status,
+               pb.worker_category, pb.pay_period_start, pb.pay_period_end,
+               pb.official_pay_date,
+               pbl.id AS line_id, pbl.user_id, pbl.worker_name_snapshot,
+               pbl.gross_amount, pbl.total_amount, pbl.payout_details_json,
+               pbl.payment_date, pbl.payment_status, pbl.approved_hours, pbl.rate
+        FROM payout_batch_lines pbl
+        JOIN payout_batches pb ON pb.id = pbl.batch_id
+        WHERE pb.worker_category = 'w2'
+          AND pbl.user_id IS NOT NULL
+          {org_sql}
+        ORDER BY pb.organization_id, pbl.user_id, pb.pay_period_end, pb.id, pbl.id
+        """,
+        tuple(params),
+    )
+    rows = list(c.fetchall() or [])
+    c.close()
+    by_worker: dict[tuple[int, int], list[dict]] = {}
+    for row in rows:
+        key = (int(row["organization_id"]), int(row["user_id"]))
+        by_worker.setdefault(key, []).append(row)
+
+    mismatches: list[dict[str, Any]] = []
+    for (org_id, user_id), worker_rows in by_worker.items():
+        for row in worker_rows:
+            period_end = str(row.get("pay_period_end") or "")[:10]
+            batch = {
+                "id": int(row["batch_id"]),
+                "pay_period_start": str(row.get("pay_period_start") or "")[:10],
+                "pay_period_end": period_end,
+                "worker_category": "w2",
+                "organization_id": org_id,
+                "status": row.get("status"),
+                "official_pay_date": row.get("official_pay_date"),
+            }
+            line = {
+                "id": int(row["line_id"]),
+                "user_id": user_id,
+                "gross_amount": row.get("gross_amount"),
+                "total_amount": row.get("total_amount"),
+                "payout_details_json": row.get("payout_details_json"),
+                "payment_date": row.get("payment_date"),
+                "payment_status": row.get("payment_status"),
+                "approved_hours": row.get("approved_hours"),
+                "rate": row.get("rate"),
+            }
+            details = parse_line_payout_details(line)
+            totals = compute_line_totals(line, details)
+            payment = details.get("payment") or {}
+            year = _paystub_year_from_batch(batch, line, payment)
+            paid_on = paystub_actual_payment_date(batch, line, payment)
+            expected = _empty_paystub_ytd()
+            for prior in worker_rows:
+                if paystub_ytd_line_is_preceding(
+                    prior,
+                    year=year,
+                    payment_date=paid_on,
+                    period_end=period_end,
+                    batch_id=int(row["batch_id"]),
+                    line_id=int(row["line_id"]),
+                ):
+                    prior_line = {
+                        "gross_amount": prior.get("gross_amount"),
+                        "total_amount": prior.get("total_amount"),
+                        "payout_details_json": prior.get("payout_details_json"),
+                    }
+                    prior_details = parse_line_payout_details(prior_line)
+                    prior_totals = compute_line_totals(prior_line, prior_details)
+                    expected = _add_paystub_ytd(
+                        expected,
+                        _line_paystub_ytd_components(prior_line, prior_details, prior_totals),
+                    )
+            expected = _add_paystub_ytd(
+                expected,
+                _line_paystub_ytd_components(line, details, totals),
+            )
+            actual = compute_paystub_ytd(conn, org_id, batch, line, details, totals)
+            for key in expected:
+                if abs(float(expected[key]) - float(actual.get(key) or 0)) > 0.02:
+                    mismatches.append(
+                        {
+                            "organization_id": org_id,
+                            "user_id": user_id,
+                            "worker_name": str(row.get("worker_name_snapshot") or ""),
+                            "batch_id": int(row["batch_id"]),
+                            "batch_name": str(row.get("batch_name") or ""),
+                            "line_id": int(row["line_id"]),
+                            "pay_period_end": period_end,
+                            "field": key,
+                            "expected": expected[key],
+                            "actual": float(actual.get(key) or 0),
+                        }
+                    )
+    return mismatches
 
 
 def _paystub_brand_head_html(branding: dict[str, str], doc_title: str) -> str:
