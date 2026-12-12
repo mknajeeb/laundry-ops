@@ -5,12 +5,16 @@ import {
   Button,
   Checkbox,
   FormControl,
-  FormControlLabel,
   FormHelperText,
   InputLabel,
   MenuItem,
   Select,
   Stack,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
   Typography,
 } from "@mui/material";
 import { getTaUserMobilePinAccess, putTaUserMobilePinAccess } from "../api";
@@ -30,7 +34,26 @@ export const MOBILE_PIN_ACCESS_MODULES = [
   { key: "scan_chronology", label: "Scan Chronology" },
   { key: "machines", label: "Machines" },
   { key: "report_issue", label: "Report Issue" },
+  { key: "ops_dashboard", label: "Dashboard" },
+  { key: "payroll", label: "Payroll" },
+  { key: "issues", label: "Issues", access: "choice" },
 ];
+
+const CLOCK_ALWAYS = new Set(["take_break"]);
+
+export function clockInRequiredFromPayload(data = {}) {
+  const raw = data.clock_in_required && typeof data.clock_in_required === "object"
+    ? data.clock_in_required
+    : {};
+  const out = {};
+  for (const module of MOBILE_PIN_ACCESS_MODULES) {
+    if (CLOCK_ALWAYS.has(module.key)) out[module.key] = true;
+    else if (raw[module.key] === true || raw[module.key] === false || raw[module.key] === 0 || raw[module.key] === 1) {
+      out[module.key] = !!raw[module.key];
+    } else out[module.key] = module.key === "switch_role";
+  }
+  return out;
+}
 
 export const ISSUES_ACCESS_CHOICES = [
   { value: "inherited", label: "Inherited — management role" },
@@ -71,7 +94,10 @@ export function normalizeMobilePinAccess(data = {}) {
     scan_chronology: !!data.scan_chronology,
     machines: !!data.machines,
     report_issue: !!data.report_issue,
+    ops_dashboard: !!data.ops_dashboard,
+    payroll: !!data.payroll,
     issues_access: issuesAccessFromPayload(data),
+    clock_in_required: clockInRequiredFromPayload(data),
     issues_effective:
       data.issues_effective === undefined || data.issues_effective === null
         ? null
@@ -94,6 +120,9 @@ export function mobilePinAccessSaveBody(values = {}) {
     scan_chronology: !!values.scan_chronology,
     machines: !!values.machines,
     report_issue: !!values.report_issue,
+    ops_dashboard: !!values.ops_dashboard,
+    payroll: !!values.payroll,
+    clock_in_required: clockInRequiredFromPayload(values),
   };
   if (values.issues_access === "allow") body.issues = true;
   else if (values.issues_access === "deny") body.issues = false;
@@ -203,38 +232,65 @@ export default function MobilePinAccessPanel({ userId, canEdit = false }) {
         </Typography>
       ) : (
         <Stack spacing={0.25}>
-          {MOBILE_PIN_ACCESS_MODULES.map((m) => (
-            <FormControlLabel
-              key={m.key}
-              control={
-                <Checkbox
-                  checked={!!values[m.key]}
-                  onChange={(e) => toggle(m.key, e.target.checked)}
-                  disabled={!canEdit || saving}
-                  size="small"
-                />
-              }
-              label={m.label}
-            />
-          ))}
-          <FormControl size="small" sx={{ mt: 1, maxWidth: 420 }} disabled={!canEdit || saving}>
-            <InputLabel id="issues-module-access-label">Issues Module Access</InputLabel>
-            <Select
-              labelId="issues-module-access-label"
-              label="Issues Module Access"
-              value={values.issues_access || "inherited"}
-              onChange={(e) => toggle("issues_access", e.target.value)}
-            >
-              {ISSUES_ACCESS_CHOICES.map((choice) => (
-                <MenuItem key={choice.value} value={choice.value}>
-                  {choice.label}
-                </MenuItem>
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell>Permission</TableCell>
+                <TableCell>Allow Access</TableCell>
+                <TableCell>Clock-In Required</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {MOBILE_PIN_ACCESS_MODULES.map((module) => (
+                <TableRow key={module.key}>
+                  <TableCell>{module.label}</TableCell>
+                  <TableCell>
+                    {module.access === "choice" ? (
+                      <FormControl size="small" fullWidth disabled={!canEdit || saving}>
+                        <InputLabel id={`${module.key}-access-label`}>Access</InputLabel>
+                        <Select
+                          labelId={`${module.key}-access-label`}
+                          label="Access"
+                          value={values.issues_access || "inherited"}
+                          onChange={(e) => toggle("issues_access", e.target.value)}
+                        >
+                          {ISSUES_ACCESS_CHOICES.map((choice) => (
+                            <MenuItem key={choice.value} value={choice.value}>
+                              {choice.label}
+                            </MenuItem>
+                          ))}
+                        </Select>
+                      </FormControl>
+                    ) : (
+                      <Checkbox
+                        checked={!!values[module.key]}
+                        onChange={(e) => toggle(module.key, e.target.checked)}
+                        disabled={!canEdit || saving}
+                        inputProps={{ "aria-label": `${module.label} allow access` }}
+                      />
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    <Checkbox
+                      checked={CLOCK_ALWAYS.has(module.key) || !!values.clock_in_required?.[module.key]}
+                      onChange={(e) =>
+                        toggle("clock_in_required", {
+                          ...(values.clock_in_required || {}),
+                          [module.key]: e.target.checked,
+                        })
+                      }
+                      disabled={!canEdit || saving || CLOCK_ALWAYS.has(module.key)}
+                      inputProps={{ "aria-label": `${module.label} clock-in required` }}
+                    />
+                  </TableCell>
+                </TableRow>
               ))}
-            </Select>
-            <FormHelperText>
-              {issuesAccessHelp(values.issues_access, values.issues_effective)}
-            </FormHelperText>
-          </FormControl>
+            </TableBody>
+          </Table>
+          <FormHelperText>
+            {issuesAccessHelp(values.issues_access, values.issues_effective)} Take a Break always
+            requires an open shift. An open break still counts as clocked in.
+          </FormHelperText>
         </Stack>
       )}
 

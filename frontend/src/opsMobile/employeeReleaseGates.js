@@ -27,6 +27,13 @@ export function employeeIssueReportTile(hub, t) {
   if (employeeMayReportIssues(hub)) {
     return { id: "lost_found_report", disabled: false };
   }
+  if (hub.report_issue_needs_clock === true) {
+    return {
+      id: "lost_found_report",
+      disabled: true,
+      disabledHelper: "Clock in at the attendance kiosk first.",
+    };
+  }
   if (hub.report_issue_grant === true && hub.issue_reports_enabled === false) {
     const helper = typeof t === "function"
       ? t("mobileOps.issuesCompanyOff")

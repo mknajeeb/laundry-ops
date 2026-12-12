@@ -1216,6 +1216,11 @@ def current_user_from_token(cursor):
 
     has_u_org = table_has_column(cursor, "users", "organization_id")
     has_orgs = table_exists(cursor, "organizations")
+    pin_sql = (
+        ", s.pin_hub_module"
+        if table_has_column(cursor, "auth_sessions", "pin_hub_module")
+        else ", NULL AS pin_hub_module"
+    )
     if has_u_org and has_orgs:
         logo_sql = _org_logo_select_sql(cursor)
         cursor.execute(
@@ -1233,6 +1238,7 @@ def current_user_from_token(cursor):
                 o.slug AS organization_slug,
                 o.display_name AS organization_name,
                 {logo_sql}
+                {pin_sql}
             FROM auth_sessions s
             JOIN users u ON u.id = s.user_id
             LEFT JOIN organizations o ON o.id = u.organization_id
@@ -5399,8 +5405,20 @@ def attendance_pin_unlock():
 
                 if not machines_module_allowed(cursor, org_id, emp_id, rs):
                     return jsonify({"error": "Forbidden"}), 403
+            elif str(pin_hub_module or "") == "ops_dashboard":
+                from backend.management_pin_access import dashboard_pin_allowed
+
+                if not dashboard_pin_allowed(cursor, org_id, emp_id, rs):
+                    return jsonify({"error": "Forbidden"}), 403
+            elif str(pin_hub_module or "") == "payroll":
+                from backend.management_pin_access import payroll_pin_allowed
+
+                if not payroll_pin_allowed(cursor, org_id, emp_id, rs):
+                    return jsonify({"error": "Forbidden"}), 403
             elif is_pin_management_module(pin_hub_module):
-                if not may_use_pin_management(cursor, org_id, emp_id, rs):
+                from backend.management_pin_access import holds_pin_management_role
+
+                if not holds_pin_management_role(rs):
                     return jsonify({"error": "Forbidden"}), 403
             elif rs & {"ADMIN", "SUPER_ADMIN", "PLATFORM_ADMIN"}:
                 from backend.employee_mobile_pin_access import admin_may_open_pin_module
@@ -5490,14 +5508,49 @@ def attendance_pin_unlock():
                     matched_roles or [],
                 ):
                     return jsonify({"error": "Forbidden"}), 403
-            elif is_pin_management_module(pin_hub_module):
-                if not may_use_pin_management(
+            elif str(pin_hub_module or "") == "ops_dashboard":
+                from backend.management_pin_access import dashboard_pin_allowed
+
+                if not dashboard_pin_allowed(
                     cursor,
                     int(matched["organization_id"]),
                     int(matched["id"]),
                     matched_roles or [],
                 ):
                     return jsonify({"error": "Forbidden"}), 403
+            elif str(pin_hub_module or "") == "payroll":
+                from backend.management_pin_access import payroll_pin_allowed
+
+                if not payroll_pin_allowed(
+                    cursor,
+                    int(matched["organization_id"]),
+                    int(matched["id"]),
+                    matched_roles or [],
+                ):
+                    return jsonify({"error": "Forbidden"}), 403
+            elif is_pin_management_module(pin_hub_module):
+                from backend.management_pin_access import holds_pin_management_role
+
+                if not holds_pin_management_role(matched_roles or []):
+                    return jsonify({"error": "Forbidden"}), 403
+
+        if pin_hub_module:
+            from backend.mobile_pin_clock import (
+                employee_is_clocked_in,
+                load_clock_requirements,
+                pin_clock_error,
+            )
+
+            clock_required = load_clock_requirements(
+                cursor, int(matched["organization_id"]), int(matched["id"])
+            )
+            blocked = pin_clock_error(
+                pin_hub_module,
+                bool(clock_required.get(pin_hub_module)),
+                clocked_in=employee_is_clocked_in(cursor, int(matched["id"])),
+            )
+            if blocked:
+                return blocked
 
         if matched.get("organization_logo_url"):
             matched["organization_logo_url"] = rewrite_org_logo_url_for_client(

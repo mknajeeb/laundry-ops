@@ -376,10 +376,16 @@ def apply_attendance_gates_to_features(
     on_break = bool(attendance.get("on_break"))
 
     if isinstance(role, dict) and role.get("allowed"):
-        if not clocked_in:
+        role_needs_clock = role.get("clock_in_required")
+        if role_needs_clock is None:
+            role_needs_clock = True
+        if role_needs_clock and not clocked_in:
             role = dict(role)
             role["requires_clock_in"] = True
+            role["disabled"] = True
+            role["hidden"] = False
             role["blocked_reason"] = "not_clocked_in"
+            role["disabled_helper"] = "Clock in at the attendance kiosk first."
             out["switch_role"] = role
         elif on_break:
             # Change Role is not available on break — Resume Work handles role selection.
@@ -408,6 +414,23 @@ def apply_attendance_gates_to_features(
             "blocked_reason": "not_clocked_in",
             "disabled_helper": "Clock in at the attendance kiosk first.",
         }
+
+    for fid, feat in list(out.items()):
+        if fid in ("switch_role", "take_break", "resume_work", "clock"):
+            continue
+        if not isinstance(feat, dict) or not feat.get("allowed"):
+            continue
+        if not feat.get("clock_in_required"):
+            continue
+        if clocked_in:
+            continue
+        blocked = dict(feat)
+        blocked["allowed"] = True
+        blocked["disabled"] = True
+        blocked["hidden"] = False
+        blocked["blocked_reason"] = "not_clocked_in"
+        blocked["disabled_helper"] = "Clock in at the attendance kiosk first."
+        out[fid] = blocked
 
     if on_break:
         out["resume_work"] = {
@@ -726,6 +749,17 @@ def resolve_hub_features(
                 and tenant_modules.get("scoreboard") is True
                 and (grant or holds_pin_management_role(roles))
             )
+        if fid in ("ops_dashboard", "payroll"):
+            grant = bool(emp_access.get(fid)) if isinstance(emp_access, dict) else False
+            from backend.management_pin_access import holds_pin_management_role
+
+            module_key = "payroll" if fid == "payroll" else "scoreboard"
+            module_on = (
+                tenant_modules.get("scoreboard") is True
+                if fid == "ops_dashboard"
+                else tenant_modules.get(module_key) is not False
+            )
+            user_ok = bool(org_on and module_on and (grant or holds_pin_management_role(roles)))
         if fid == "machines":
             grant = bool(emp_access.get("machines")) if isinstance(emp_access, dict) else False
             user_ok = bool(org_on and tenant_modules.get("maintenance") is not False and grant)
@@ -824,6 +858,19 @@ def perform_pin_hub_open(
         employee_module_access=emp_access,
         pin_menu=pin_menu,
     )
+    from backend.mobile_pin_clock import load_clock_requirements
+
+    clock_cursor = conn.cursor(dictionary=True)
+    try:
+        clock_required = load_clock_requirements(clock_cursor, org_id, employee_id)
+    finally:
+        try:
+            clock_cursor.close()
+        except Exception:
+            pass
+    for fid, feat in list(features.items()):
+        if isinstance(feat, dict):
+            feat["clock_in_required"] = bool(clock_required.get(fid, False))
     features = apply_attendance_gates_to_features(
         features,
         attendance,
@@ -967,6 +1014,20 @@ def perform_pin_hub_open(
         "management_access": holds_pin_management_role(_role_set(matched)),
         "issue_reports_enabled": issue_reports_enabled,
         "report_issue_grant": report_issue_grant,
-        "report_issue_allowed": bool(issue_reports_enabled and report_issue_grant and not is_system),
+        "report_issue_needs_clock": bool(
+            report_issue_grant
+            and issue_reports_enabled
+            and not is_system
+            and clock_required.get("report_issue")
+            and not attendance.get("clocked_in")
+        ),
+        "report_issue_allowed": bool(
+            issue_reports_enabled
+            and report_issue_grant
+            and not is_system
+            and not (
+                clock_required.get("report_issue") and not attendance.get("clocked_in")
+            )
+        ),
         "issues_access": issues_access,
     }, 200

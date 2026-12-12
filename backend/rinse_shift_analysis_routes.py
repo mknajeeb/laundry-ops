@@ -1134,6 +1134,11 @@ def register_rinse_shift_analysis_routes(
                 me.get("roles") or [],
             ):
                 return jsonify({"error": "Forbidden"}), 403
+            from backend.mobile_pin_clock import pin_request_clock_block
+
+            clock_block = pin_request_clock_block(cursor, me, "scan_chronology")
+            if clock_block:
+                return clock_block
             tenant_oid = user_org_id(me)
             raw_date = (request.args.get("date_et") or request.args.get("date_start") or "").strip()
             if not raw_date:
@@ -1213,6 +1218,11 @@ def register_rinse_shift_analysis_routes(
                 me.get("roles") or [],
             ):
                 return jsonify({"error": "Forbidden"}), 403
+            from backend.mobile_pin_clock import pin_request_clock_block
+
+            clock_block = pin_request_clock_block(cursor, me, "scan_chronology")
+            if clock_block:
+                return clock_block
             ok, err_j, err_c = _require_manager_or_admin(me)
             if not ok:
                 return err_j, err_c
@@ -1382,6 +1392,11 @@ def register_rinse_shift_analysis_routes(
                 me.get("roles") or [],
             ):
                 return jsonify({"error": "Forbidden"}), 403
+            from backend.mobile_pin_clock import pin_request_clock_block
+
+            clock_block = pin_request_clock_block(cursor, me, "scan_chronology")
+            if clock_block:
+                return clock_block
             tenant_oid = user_org_id(me)
             raw_date = (request.args.get("date_et") or request.args.get("date_start") or "").strip()
             if not raw_date:

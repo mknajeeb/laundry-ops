@@ -74,6 +74,12 @@ def register_facility_operations_routes(app, *, require_user: Callable, user_org
         if not machines_module_allowed(cursor, org_id, _uid(_user), _roles):
             conn.close()
             return jsonify({"ok": False, "error": "Forbidden"}), 403
+        from backend.mobile_pin_clock import pin_request_clock_block
+
+        clock_block = pin_request_clock_block(cursor, _user, "machines")
+        if clock_block:
+            conn.close()
+            return clock_block
         try:
             machine_type = request.args.get("type")
             status = request.args.get("status")
@@ -82,7 +88,13 @@ def register_facility_operations_routes(app, *, require_user: Callable, user_org
             summary = {name: 0 for name in STATUSES}
             for row in rows:
                 summary[row["operational_status"]] = summary.get(row["operational_status"], 0) + 1
-            return jsonify({"ok": True, "machines": rows, "summary": summary, "can_update": True})
+            return jsonify({
+                "ok": True,
+                "machines": rows,
+                "summary": summary,
+                "can_update": True,
+                "can_exclude": _manager(cursor, org_id, _user, _roles),
+            })
         finally:
             conn.close()
 
@@ -97,6 +109,12 @@ def register_facility_operations_routes(app, *, require_user: Callable, user_org
         if not machines_module_allowed(cursor, org_id, _uid(_user), roles):
             conn.close()
             return jsonify({"ok": False, "error": "Forbidden"}), 403
+        from backend.mobile_pin_clock import pin_request_clock_block
+
+        clock_block = pin_request_clock_block(cursor, _user, "machines")
+        if clock_block:
+            conn.close()
+            return clock_block
         try:
             rows = list_machines(cursor, int(org_id))
             match = next((row for row in rows if row["machine_code"] == machine_code), None)
@@ -126,6 +144,11 @@ def register_facility_operations_routes(app, *, require_user: Callable, user_org
 
         if not machines_module_allowed(cursor, org_id, _uid(user), roles):
             return jsonify({"error": "Forbidden"}), 403
+        from backend.mobile_pin_clock import pin_request_clock_block
+
+        clock_block = pin_request_clock_block(cursor, user, "machines")
+        if clock_block:
+            return clock_block
         try:
             updated = update_machine(
                 cursor,
@@ -151,6 +174,10 @@ def register_facility_operations_routes(app, *, require_user: Callable, user_org
         from backend.management_pin_access import machines_module_allowed
 
         if not machines_module_allowed(cursor, org_id, _uid(user), roles):
+            return jsonify({"error": "Forbidden"}), 403
+        from backend.management_pin_access import holds_pin_management_role
+
+        if not holds_pin_management_role(roles):
             return jsonify({"error": "Forbidden"}), 403
         body = request.json or {}
         try:
@@ -180,6 +207,10 @@ def register_facility_operations_routes(app, *, require_user: Callable, user_org
         from backend.management_pin_access import machines_module_allowed
 
         if not machines_module_allowed(cursor, org_id, _uid(user), roles):
+            return jsonify({"error": "Forbidden"}), 403
+        from backend.management_pin_access import holds_pin_management_role
+
+        if not holds_pin_management_role(roles):
             return jsonify({"error": "Forbidden"}), 403
         end_exclusion(cursor, int(org_id), exclusion_id, actor_user_id=int(user["id"]))
         conn.commit()

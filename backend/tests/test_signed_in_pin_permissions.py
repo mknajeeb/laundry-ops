@@ -97,6 +97,9 @@ def _schema(cur):
           allow_scan_chronology TINYINT NOT NULL DEFAULT 0,
           allow_machines TINYINT NOT NULL DEFAULT 0,
           allow_report_issue TINYINT NOT NULL DEFAULT 0,
+          allow_ops_dashboard TINYINT NOT NULL DEFAULT 0,
+          allow_payroll TINYINT NOT NULL DEFAULT 0,
+          clock_in_required_json JSON NULL,
           updated_at DATETIME NULL,
           updated_by_user_id INT NULL,
           created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -113,11 +116,21 @@ def _schema(cur):
           expires_at DATETIME NOT NULL,
           revoked TINYINT NOT NULL DEFAULT 0,
           created_at DATETIME NOT NULL,
-          last_seen_at DATETIME NULL
+          last_seen_at DATETIME NULL,
+          pin_hub_module VARCHAR(32) NULL
         )
         """
     )
     cur.execute("CREATE TABLE payroll_profiles (user_id INT PRIMARY KEY, attendance_pin_hash VARCHAR(255) NULL)")
+    cur.execute(
+        """
+        CREATE TABLE shift_sessions (
+          id INT AUTO_INCREMENT PRIMARY KEY,
+          user_id INT NOT NULL,
+          status VARCHAR(16) NOT NULL
+        )
+        """
+    )
     cur.execute(
         """
         INSERT INTO organizations (id, slug, display_name, active) VALUES
@@ -134,8 +147,8 @@ def _schema(cur):
     cur.execute(
         """
         INSERT INTO tenant_entitlements (organization_id, module_key, enabled) VALUES
-          (91, 'maintenance', 1), (91, 'scoreboard', 0), (91, 'issues', 1),
-          (93, 'maintenance', 1), (93, 'scoreboard', 1), (93, 'issues', 1)
+          (91, 'maintenance', 1), (91, 'scoreboard', 0), (91, 'issues', 1), (91, 'payroll', 1),
+          (93, 'maintenance', 1), (93, 'scoreboard', 1), (93, 'issues', 1), (93, 'payroll', 1)
         """
     )
     people = [
@@ -253,9 +266,13 @@ def test_signed_in_scan_and_machines_follow_the_stored_grant(monkeypatch):
         scan_code, scan_token = unlock("veewash-test", 9301, "scan_chronology")
         machine_code, _machine_token = unlock("veewash-test", 9301, "machines")
         issues_code, _issues_token = unlock("veewash-test", 9301, "issues")
+        payroll_code, _payroll_token = unlock("veewash-test", 9301, "payroll")
+        dashboard_code, _dashboard_token = unlock("veewash-test", 9301, "ops_dashboard")
         assert scan_code == 403
         assert machine_code == 403
         assert issues_code == 403
+        assert payroll_code == 403
+        assert dashboard_code == 403
         assert scan_token is None
 
         finance_code, finance_token = unlock("veewash-test", 9302, "scan_chronology")
@@ -318,6 +335,33 @@ def test_signed_in_scan_and_machines_follow_the_stored_grant(monkeypatch):
         assert client.get("/rinse/shift-analysis/scan-chronology", headers=bearer(again_token)).status_code == 200
         other_company = client.get("/api/facility-machines", headers=bearer(again_token))
         assert other_company.status_code == 403
+
+        work = holder["raw"].cursor()
+        work.execute(
+            """
+            UPDATE employee_mobile_pin_access
+            SET allow_machines=1, clock_in_required_json=%s
+            WHERE user_id=9303
+            """,
+            ('{"machines": true}',),
+        )
+        holder["raw"].commit()
+        work.close()
+        closed_code, _closed_token = unlock("veewash-test", 9303, "machines")
+        assert closed_code == 403
+        work = holder["raw"].cursor()
+        work.execute("INSERT INTO shift_sessions (user_id, status) VALUES (9303, 'active')")
+        holder["raw"].commit()
+        work.close()
+        open_code, open_token = unlock("veewash-test", 9303, "machines")
+        assert open_code == 200
+        work = holder["raw"].cursor()
+        work.execute("DELETE FROM shift_sessions WHERE user_id=9303")
+        holder["raw"].commit()
+        work.close()
+        after_clock_out = client.get("/api/facility-machines", headers=bearer(open_token))
+        assert after_clock_out.status_code == 403
+        assert (after_clock_out.get_json() or {}).get("code") == "clock_in_required"
     finally:
         holder["raw"].close()
         admin = mysql.connector.connect(host=HOST, port=PORT, user="root")

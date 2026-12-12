@@ -220,6 +220,20 @@ def register_lost_found_routes(
                 "error": "This account cannot file issue reports.",
                 "code": "reporting_not_allowed",
             }), 403
+        from backend.mobile_pin_clock import pin_request_clock_block
+
+        clock_block = pin_request_clock_block(
+            cursor,
+            {
+                "user_id": ctx["user_id"],
+                "organization_id": ctx["org_id"],
+                "pin_hub_module": "report_issue",
+            },
+            "report_issue",
+        )
+        if clock_block:
+            _close(conn)
+            return clock_block
         stored_photos: list[dict[str, str]] = []
         try:
             try:

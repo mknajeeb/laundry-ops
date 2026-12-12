@@ -54,6 +54,8 @@ MODULE_KEYS = (
     "scan_chronology",
     "machines",
     "report_issue",
+    "ops_dashboard",
+    "payroll",
 )
 
 # People → Mobile PIN Access checkboxes (and required PUT body fields).
@@ -71,6 +73,8 @@ PEOPLE_MOBILE_PIN_ACCESS_KEYS = (
     "scan_chronology",
     "machines",
     "report_issue",
+    "ops_dashboard",
+    "payroll",
 )
 
 # Hub / PIN enforcement AND-gates. Clock is never employee-enforced.
@@ -112,7 +116,15 @@ ADMIN_PIN_SESSION_MODULES = frozenset(
 
 # Stay off in the pre-marker missing-row fallback and in legacy backfill inserts.
 DEFAULT_OFF_EVEN_WHEN_UNMARKED = frozenset(
-    {"checkout", "rush_checkout", "scan_chronology", "machines", "report_issue"}
+    {
+        "checkout",
+        "rush_checkout",
+        "scan_chronology",
+        "machines",
+        "report_issue",
+        "ops_dashboard",
+        "payroll",
+    }
 )
 
 # DB column ↔ API/feature key
@@ -131,6 +143,8 @@ COLUMN_BY_KEY = {
     "scan_chronology": "allow_scan_chronology",
     "machines": "allow_machines",
     "report_issue": "allow_report_issue",
+    "ops_dashboard": "allow_ops_dashboard",
+    "payroll": "allow_payroll",
 }
 
 KEY_BY_COLUMN = {v: k for k, v in COLUMN_BY_KEY.items()}
@@ -286,6 +300,8 @@ def ensure_employee_mobile_pin_access_tables(cursor) -> None:
     ensure_scan_chronology_permission_column(cursor)
     ensure_machines_permission_column(cursor)
     ensure_report_issue_permission_column(cursor)
+    ensure_dashboard_payroll_columns(cursor)
+    ensure_clock_in_requirement_column(cursor)
     # Existing floor staff kept Take a Break; DEFAULT 1 avoids trapping workers.
     if table_exists(cursor, ACCESS_TABLE) and not table_has_column(
         cursor, ACCESS_TABLE, "allow_take_break"
@@ -355,6 +371,47 @@ def ensure_scan_chronology_permission_column(cursor) -> None:
         if errno != 1060 and "Duplicate column" not in str(exc):
             raise
     invalidate_schema_cache()
+
+
+def ensure_clock_in_requirement_column(cursor) -> None:
+    """Add the per-feature clock-in map. NULL keeps the production defaults."""
+    if not table_exists(cursor, ACCESS_TABLE):
+        return
+    if table_has_column(cursor, ACCESS_TABLE, "clock_in_required_json"):
+        return
+    try:
+        cursor.execute(
+            f"""
+            ALTER TABLE {ACCESS_TABLE}
+              ADD COLUMN clock_in_required_json JSON NULL
+            """
+        )
+    except Exception as exc:
+        errno = getattr(exc, "errno", None)
+        if errno != 1060 and "Duplicate column" not in str(exc):
+            raise
+    invalidate_schema_cache()
+
+
+def ensure_dashboard_payroll_columns(cursor) -> None:
+    """Add Dashboard and Payroll grants. Existing rows stay off."""
+    if not table_exists(cursor, ACCESS_TABLE):
+        return
+    for column in ("allow_ops_dashboard", "allow_payroll"):
+        if table_has_column(cursor, ACCESS_TABLE, column):
+            continue
+        try:
+            cursor.execute(
+                f"""
+                ALTER TABLE {ACCESS_TABLE}
+                  ADD COLUMN {column} TINYINT(1) NOT NULL DEFAULT 0
+                """
+            )
+        except Exception as exc:
+            errno = getattr(exc, "errno", None)
+            if errno != 1060 and "Duplicate column" not in str(exc):
+                raise
+        invalidate_schema_cache()
 
 
 def ensure_report_issue_permission_column(cursor) -> None:
@@ -448,6 +505,9 @@ def ensure_org_mobile_pin_access_backfill(cursor, organization_id: int) -> None:
             or not table_has_column(cursor, ACCESS_TABLE, "allow_scan_chronology")
             or not table_has_column(cursor, ACCESS_TABLE, "allow_machines")
             or not table_has_column(cursor, ACCESS_TABLE, "allow_report_issue")
+            or not table_has_column(cursor, ACCESS_TABLE, "allow_ops_dashboard")
+            or not table_has_column(cursor, ACCESS_TABLE, "allow_payroll")
+            or not table_has_column(cursor, ACCESS_TABLE, "clock_in_required_json")
         ):
             ensure_employee_mobile_pin_access_tables(cursor)
         ensure_role_take_break_defaults_migration(cursor, oid)
@@ -786,7 +846,7 @@ def get_access_row(cursor, organization_id: int, user_id: int) -> Optional[dict]
     # Columns are added by ensure_employee_mobile_pin_access_tables before this read.
     lane_sql = (
         ", allow_checkout, allow_rush_checkout, allow_scan_chronology, "
-        "allow_machines, allow_report_issue"
+        "allow_machines, allow_report_issue, allow_ops_dashboard, allow_payroll"
     )
     cursor.execute(
         f"""
@@ -1119,10 +1179,13 @@ def manager_mobile_pin_access_payload(
     else:
         issues_effective = bool(explicit_issues)
         issues_access = "allow" if issues_effective else "deny"
+    from backend.mobile_pin_clock import load_clock_requirements
+
     return {
         **people,
         "issues_access": issues_access,
         "issues_effective": issues_effective,
+        "clock_in_required": load_clock_requirements(cursor, oid, uid),
         "clock": False,
         "has_explicit_row": row is not None,
         "org_backfilled": _org_is_backfilled(cursor, oid),
@@ -1139,6 +1202,16 @@ def _coerce_bool(value: Any, field: str) -> bool:
     raise ValueError(f"{field} must be a boolean")
 
 
+def _clock_json_param(raw: Any):
+    if not isinstance(raw, dict):
+        return None
+    import json
+
+    from backend.mobile_pin_clock import normalize_clock_requirements
+
+    return json.dumps(normalize_clock_requirements(raw))
+
+
 def mobile_pin_access_grants_from_body(data: Optional[dict]) -> dict[str, Any]:
     """PUT body for People → Mobile PIN Access.
 
@@ -1150,6 +1223,8 @@ def mobile_pin_access_grants_from_body(data: Optional[dict]) -> dict[str, Any]:
     grants = {key: body.get(key) for key in PEOPLE_MOBILE_PIN_ACCESS_KEYS}
     if "issues" in body:
         grants["issues"] = body.get("issues")
+    if "clock_in_required" in body:
+        grants["clock_in_required"] = body.get("clock_in_required")
     return grants
 
 
@@ -1221,8 +1296,9 @@ def save_employee_mobile_pin_access(
            allow_inventory, allow_revenue_cost, allow_team_status,
            allow_cleaning_tasks, allow_cleaning_task_review, allow_issues,
            allow_checkout, allow_rush_checkout, allow_scan_chronology, allow_machines,
-           allow_report_issue, updated_by_user_id, created_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+           allow_report_issue, allow_ops_dashboard, allow_payroll, clock_in_required_json,
+           updated_by_user_id, created_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
         ON DUPLICATE KEY UPDATE
           allow_clock = VALUES(allow_clock),
           allow_switch_role = VALUES(allow_switch_role),
@@ -1239,6 +1315,9 @@ def save_employee_mobile_pin_access(
           allow_scan_chronology = VALUES(allow_scan_chronology),
           allow_machines = VALUES(allow_machines),
           allow_report_issue = VALUES(allow_report_issue),
+          allow_ops_dashboard = VALUES(allow_ops_dashboard),
+          allow_payroll = VALUES(allow_payroll),
+          clock_in_required_json = COALESCE(VALUES(clock_in_required_json), clock_in_required_json),
           updated_by_user_id = VALUES(updated_by_user_id),
           updated_at = NOW()
         """,
@@ -1260,6 +1339,9 @@ def save_employee_mobile_pin_access(
             1 if after["scan_chronology"] else 0,
             1 if after["machines"] else 0,
             1 if after["report_issue"] else 0,
+            1 if after["ops_dashboard"] else 0,
+            1 if after["payroll"] else 0,
+            _clock_json_param(grants.get("clock_in_required")),
             int(actor_user_id) if actor_user_id is not None else None,
         ),
     )

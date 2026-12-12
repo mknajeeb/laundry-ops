@@ -23,6 +23,9 @@ describe("MobilePinAccessPanel contracts", () => {
       "scan_chronology",
       "machines",
       "report_issue",
+      "ops_dashboard",
+      "payroll",
+      "issues",
     ]);
     expect(MOBILE_PIN_ACCESS_MODULES.map((m) => m.label)).toEqual([
       "Role",
@@ -38,6 +41,9 @@ describe("MobilePinAccessPanel contracts", () => {
       "Scan Chronology",
       "Machines",
       "Report Issue",
+      "Dashboard",
+      "Payroll",
+      "Issues",
     ]);
     expect(ISSUES_ACCESS_CHOICES.map((choice) => choice.value)).toEqual([
       "inherited",
@@ -77,8 +83,28 @@ describe("MobilePinAccessPanel contracts", () => {
       scan_chronology: false,
       machines: false,
       report_issue: false,
+      ops_dashboard: false,
+      payroll: false,
       issues_access: "inherited",
       issues_effective: true,
+      clock_in_required: {
+        switch_role: true,
+        take_break: true,
+        cleaning_tasks: false,
+        cleaning_task_review: false,
+        checklist: false,
+        inventory: false,
+        revenue_cost: false,
+        team_status: false,
+        checkout: false,
+        rush_checkout: false,
+        scan_chronology: false,
+        machines: false,
+        report_issue: false,
+        ops_dashboard: false,
+        payroll: false,
+        issues: false,
+      },
     });
   });
 
@@ -103,6 +129,26 @@ describe("MobilePinAccessPanel contracts", () => {
       scan_chronology: false,
       machines: false,
       report_issue: false,
+      ops_dashboard: false,
+      payroll: false,
+      clock_in_required: {
+        switch_role: true,
+        take_break: true,
+        cleaning_tasks: false,
+        cleaning_task_review: false,
+        checklist: false,
+        inventory: false,
+        revenue_cost: false,
+        team_status: false,
+        checkout: false,
+        rush_checkout: false,
+        scan_chronology: false,
+        machines: false,
+        report_issue: false,
+        ops_dashboard: false,
+        payroll: false,
+        issues: false,
+      },
     });
     expect(
       mobilePinAccessSaveBody({

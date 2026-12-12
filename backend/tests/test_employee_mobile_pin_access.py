@@ -480,6 +480,8 @@ class FakeCursor:
                 "scan_chronology": bool(params[14]) if len(params) >= 16 else False,
                 "machines": bool(params[15]) if len(params) >= 17 else False,
                 "report_issue": bool(params[16]) if len(params) >= 18 else False,
+                "ops_dashboard": bool(params[17]) if len(params) >= 21 else False,
+                "payroll": bool(params[18]) if len(params) >= 21 else False,
             }
             if "allow_issues = NULL" in sql_n:
                 self.access[(org, uid)].pop("issues", None)
@@ -561,6 +563,8 @@ def test_migration_pin_employee_gets_all_true():
         "scan_chronology": False,
         "machines": False,
         "report_issue": False,
+        "ops_dashboard": False,
+        "payroll": False,
     }
     # Idempotent
     report2 = _legacy_backfill(cur, 3)
@@ -629,6 +633,8 @@ def test_new_org_marker_then_new_employee_role_default_on():
         "scan_chronology": False,
         "machines": False,
         "report_issue": False,
+        "ops_dashboard": False,
+        "payroll": False,
     }
 
 
@@ -652,6 +658,8 @@ def test_new_employee_after_backfill_gets_role_default_on():
         "scan_chronology": False,
         "machines": False,
         "report_issue": False,
+        "ops_dashboard": False,
+        "payroll": False,
     }
 
 
@@ -708,6 +716,8 @@ def test_enable_switch_role_for_org_active_users_preserves_other_modules():
         "scan_chronology": False,
         "machines": False,
         "report_issue": False,
+        "ops_dashboard": False,
+        "payroll": False,
     }
     assert resolve_employee_mobile_pin_access(cur, 3, 11)["inventory"] is True
     assert resolve_employee_mobile_pin_access(cur, 3, 12) == {
@@ -725,6 +735,8 @@ def test_enable_switch_role_for_org_active_users_preserves_other_modules():
         "scan_chronology": False,
         "machines": False,
         "report_issue": False,
+        "ops_dashboard": False,
+        "payroll": False,
     }
 
 

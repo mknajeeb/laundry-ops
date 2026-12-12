@@ -51,7 +51,8 @@ describe("mobile pin access stays independent of the other People sections", () 
     const body = mobilePinAccessSaveBody({ ...pinBase, issues_access: "allow" });
     expect(body).not.toHaveProperty("roles");
     expect(body).not.toHaveProperty("user_ids");
-    expect(body).not.toHaveProperty("payroll");
+    expect(body.payroll).toBe(false);
+    expect(body).not.toHaveProperty("payroll_profile");
     expect(body).not.toHaveProperty("geofence_ids");
     expect(body).not.toHaveProperty("assignments");
   });
