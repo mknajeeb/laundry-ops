@@ -169,6 +169,8 @@ class FakeCursor:
                 self._result = {"ok": 1}
             elif col == "allow_machines" and getattr(self, "_has_machines", True):
                 self._result = {"ok": 1}
+            elif col == "allow_report_issue" and getattr(self, "_has_report_issue", True):
+                self._result = {"ok": 1}
             else:
                 self._result = None
             return
@@ -360,6 +362,7 @@ class FakeCursor:
                     "allow_rush_checkout": 1 if a.get("rush_checkout") else 0,
                     "allow_scan_chronology": 1 if a.get("scan_chronology") else 0,
                     "allow_machines": 1 if a.get("machines") else 0,
+                    "allow_report_issue": 1 if a.get("report_issue") else 0,
                     "allow_issues": None if "issues" not in a else (1 if a.get("issues") else 0),
                     "updated_at": None,
                     "updated_by_user_id": None,
@@ -476,6 +479,7 @@ class FakeCursor:
                 "rush_checkout": bool(params[13]) if len(params) >= 15 else False,
                 "scan_chronology": bool(params[14]) if len(params) >= 16 else False,
                 "machines": bool(params[15]) if len(params) >= 17 else False,
+                "report_issue": bool(params[16]) if len(params) >= 18 else False,
             }
             if "allow_issues = NULL" in sql_n:
                 self.access[(org, uid)].pop("issues", None)
@@ -556,6 +560,7 @@ def test_migration_pin_employee_gets_all_true():
         "rush_checkout": False,
         "scan_chronology": False,
         "machines": False,
+        "report_issue": False,
     }
     # Idempotent
     report2 = _legacy_backfill(cur, 3)
@@ -623,6 +628,7 @@ def test_new_org_marker_then_new_employee_role_default_on():
         "rush_checkout": False,
         "scan_chronology": False,
         "machines": False,
+        "report_issue": False,
     }
 
 
@@ -645,6 +651,7 @@ def test_new_employee_after_backfill_gets_role_default_on():
         "rush_checkout": False,
         "scan_chronology": False,
         "machines": False,
+        "report_issue": False,
     }
 
 
@@ -700,6 +707,7 @@ def test_enable_switch_role_for_org_active_users_preserves_other_modules():
         "rush_checkout": False,
         "scan_chronology": False,
         "machines": False,
+        "report_issue": False,
     }
     assert resolve_employee_mobile_pin_access(cur, 3, 11)["inventory"] is True
     assert resolve_employee_mobile_pin_access(cur, 3, 12) == {
@@ -716,6 +724,7 @@ def test_enable_switch_role_for_org_active_users_preserves_other_modules():
         "rush_checkout": False,
         "scan_chronology": False,
         "machines": False,
+        "report_issue": False,
     }
 
 
@@ -1566,6 +1575,10 @@ def test_issues_module_access_is_explicit_and_independent_of_other_tiles():
     ):
         assert issues_module_allowed(cur, 3, 28, ["CLOCK"]) is False
         assert issues_module_allowed(cur, 3, 15, ["ADMIN"]) is True
+        cur.access[(3, 28)]["cleaning_task_review"] = True
+        assert issues_module_allowed(cur, 3, 28, ["CLOCK"]) is False
+        assert manager_mobile_pin_access_payload(cur, 3, 28)["issues_effective"] is False
+        cur.access[(3, 28)]["cleaning_task_review"] = False
         inherited = manager_mobile_pin_access_payload(cur, 3, 28)
         assert inherited["issues_access"] == "inherited"
         assert inherited["issues_effective"] is False

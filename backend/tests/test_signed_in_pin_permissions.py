@@ -96,6 +96,7 @@ def _schema(cur):
           allow_rush_checkout TINYINT NOT NULL DEFAULT 0,
           allow_scan_chronology TINYINT NOT NULL DEFAULT 0,
           allow_machines TINYINT NOT NULL DEFAULT 0,
+          allow_report_issue TINYINT NOT NULL DEFAULT 0,
           updated_at DATETIME NULL,
           updated_by_user_id INT NULL,
           created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -251,8 +252,10 @@ def test_signed_in_scan_and_machines_follow_the_stored_grant(monkeypatch):
     try:
         scan_code, scan_token = unlock("veewash-test", 9301, "scan_chronology")
         machine_code, _machine_token = unlock("veewash-test", 9301, "machines")
+        issues_code, _issues_token = unlock("veewash-test", 9301, "issues")
         assert scan_code == 403
         assert machine_code == 403
+        assert issues_code == 403
         assert scan_token is None
 
         finance_code, finance_token = unlock("veewash-test", 9302, "scan_chronology")

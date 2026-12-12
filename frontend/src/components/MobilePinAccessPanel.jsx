@@ -29,10 +29,11 @@ export const MOBILE_PIN_ACCESS_MODULES = [
   { key: "rush_checkout", label: "Rush Checkout" },
   { key: "scan_chronology", label: "Scan Chronology" },
   { key: "machines", label: "Machines" },
+  { key: "report_issue", label: "Report Issue" },
 ];
 
 export const ISSUES_ACCESS_CHOICES = [
-  { value: "inherited", label: "Inherited — role or Task Review" },
+  { value: "inherited", label: "Inherited — management role" },
   { value: "allow", label: "Allow" },
   { value: "deny", label: "Deny" },
 ];
@@ -47,10 +48,10 @@ export function issuesAccessHelp(mode, effective) {
   if (mode === "allow") return "Explicit allow. This employee can open Issues.";
   if (mode === "deny") return "Explicit deny. The Issues tile stays hidden.";
   if (effective === true) {
-    return "Inherited. Role or Task Review currently allows Issues. Saving other tiles keeps this inherited.";
+    return "Inherited. A management role currently allows Issues. Saving other tiles keeps this inherited.";
   }
   if (effective === false) {
-    return "Inherited. Role or Task Review currently hides Issues. Saving other tiles keeps this inherited.";
+    return "Inherited. A management role is not assigned, so Issues stays hidden. Saving other tiles keeps this inherited.";
   }
   return "Inherited until an administrator chooses Allow or Deny.";
 }
@@ -69,6 +70,7 @@ export function normalizeMobilePinAccess(data = {}) {
     rush_checkout: !!data.rush_checkout,
     scan_chronology: !!data.scan_chronology,
     machines: !!data.machines,
+    report_issue: !!data.report_issue,
     issues_access: issuesAccessFromPayload(data),
     issues_effective:
       data.issues_effective === undefined || data.issues_effective === null
@@ -91,6 +93,7 @@ export function mobilePinAccessSaveBody(values = {}) {
     rush_checkout: !!values.rush_checkout,
     scan_chronology: !!values.scan_chronology,
     machines: !!values.machines,
+    report_issue: !!values.report_issue,
   };
   if (values.issues_access === "allow") body.issues = true;
   else if (values.issues_access === "deny") body.issues = false;

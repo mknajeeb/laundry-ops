@@ -65,35 +65,30 @@ def user_holds_pin_management_role(cursor, user_id: int) -> bool:
 
 
 def floor_issue_report_allowed(cursor, organization_id: int, user_id: int) -> bool:
-    """Floor Report Issue: company module first, then the employee's own choice.
+    """Report Issue follows the company Issues module and the Report Issue checkbox.
 
-    Inherited follows the company module. Explicit Allow does not turn a
-    disabled company module on. Explicit Deny stays off when the module is on.
+    The Issues management choice and Task Review do not grant it. The checkbox
+    does not turn a disabled company module on.
     """
-    from backend.employee_mobile_pin_access import explicit_issues_grant
     from backend.tenant_entitlements import entitlement_enabled
 
     try:
-        cursor.execute(
-            "SELECT module_key, enabled FROM tenant_entitlements WHERE organization_id = %s",
-            (int(organization_id),),
-        )
-        rows = cursor.fetchall() or []
-    except Exception:
-        rows = []
-    if not entitlement_enabled(rows, "issues"):
+        oid = int(organization_id)
+        uid = int(user_id)
+    except (TypeError, ValueError):
         return False
-    explicit = explicit_issues_grant(cursor, int(organization_id), int(user_id))
-    if explicit is False:
+    if not entitlement_enabled(_entitlement_rows(cursor, oid), "issues"):
         return False
-    return True
+    if oid <= 0 or uid <= 0:
+        return False
+    return employee_allows_module(cursor, oid, uid, "report_issue")
 
 
 def issues_module_allowed(cursor, organization_id: int, user_id: int, roles) -> bool:
     """Who may open the Mobile Ops Issues module.
 
     An explicit Mobile PIN Access choice wins. Until an administrator saves one,
-    a management role or the Task Review grant keeps the access it already had.
+    a management role keeps the access it already had. Task Review does not.
     Notification assignments do not grant this module.
     """
     from backend.employee_mobile_pin_access import explicit_issues_grant
@@ -115,7 +110,7 @@ def issues_module_allowed(cursor, organization_id: int, user_id: int, roles) -> 
         return explicit
     if holds_pin_management_role(roles):
         return True
-    return employee_allows_module(cursor, int(organization_id), int(user_id), "cleaning_task_review")
+    return False
 
 
 def may_use_pin_management(cursor, organization_id: int, user_id: int, roles) -> bool:

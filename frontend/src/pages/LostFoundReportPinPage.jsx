@@ -45,6 +45,7 @@ export default function LostFoundReportPinPage() {
   const [choices, setChoices] = useState(() => (slug === "veewash" ? veewashIssueCatalog() : { washers: [], dryers: [], folding_tables: [], dehumidifiers: [], redry_pockets: [] }));
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [closed, setClosed] = useState(false);
   const [done, setDone] = useState(null);
   const [formKey, setFormKey] = useState(0);
   const [logoSrc, setLogoSrc] = useState(slug === "veewash" ? VEEWASH_LOGO_URL : null);
@@ -72,11 +73,16 @@ export default function LostFoundReportPinPage() {
       .then((res) => {
         if (!cancelled && res?.data?.ok) setChoices(res.data);
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!cancelled && err?.response?.status === 403) {
+          setClosed(true);
+          setError(err?.response?.data?.error || t("lostFound.saveFailed"));
+        }
+      });
     return () => {
       cancelled = true;
     };
-  }, [hub, slug]);
+  }, [hub, slug, t]);
 
   const lock = () => {
     clearPinHubSession();
@@ -143,7 +149,7 @@ export default function LostFoundReportPinPage() {
           </Button>
           <Button onClick={lock} sx={{ textTransform: "none" }}>{t("lostFound.backToPin")}</Button>
         </Stack>
-      ) : (
+      ) : closed ? null : (
         <LostFoundReportForm
           key={formKey}
           choices={choices}

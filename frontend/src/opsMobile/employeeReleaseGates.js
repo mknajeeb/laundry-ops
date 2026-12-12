@@ -5,8 +5,9 @@
  * That hide is not "role tracking is off". VeeWash must still pick a role.
  * Washpro, which does not use role tracking, ends the break directly.
  *
- * Report Issue follows the company Issues module. The manager Issues tile
- * stays a separate permission and must not be required to file a report.
+ * Report Issue follows its own Mobile PIN checkbox and the company Issues
+ * module. The manager Issues tile, an Issues deny, and Task Review do not
+ * grant or remove it.
  */
 
 export function resumeNeedsRole(organizationSlug, roleFeature) {
@@ -17,19 +18,16 @@ export function resumeNeedsRole(organizationSlug, roleFeature) {
 
 export function employeeMayReportIssues(hub) {
   if (!hub || hub.is_system === true) return false;
-  if (hub.issues_access === "deny") return false;
-  if (hub.issue_reports_enabled === true) return true;
-  if (hub.issue_reports_enabled === false) return false;
-  return hub?.features?.issues?.allowed === true;
+  return hub.report_issue_allowed === true;
 }
 
-/** Explicit Allow stays visible when the company Issues module is off. */
+/** The checkbox stays visible when the company Issues module is off. */
 export function employeeIssueReportTile(hub, t) {
-  if (!hub || hub.is_system === true || hub.issues_access === "deny") return null;
+  if (!hub || hub.is_system === true) return null;
   if (employeeMayReportIssues(hub)) {
     return { id: "lost_found_report", disabled: false };
   }
-  if (hub.issues_access === "allow" && hub.issue_reports_enabled === false) {
+  if (hub.report_issue_grant === true && hub.issue_reports_enabled === false) {
     const helper = typeof t === "function"
       ? t("mobileOps.issuesCompanyOff")
       : "Issues are turned off for this company.";

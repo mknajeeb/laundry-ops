@@ -933,6 +933,8 @@ def perform_pin_hub_open(
 
     issue_mods = _tenant_modules_enabled(conn, org_id, ("issues",))
     issue_reports_enabled = bool(issue_mods.get("issues", True))
+    is_system = _hub_user_is_system(conn, employee_id)
+    report_issue_grant = bool(emp_access.get("report_issue")) if isinstance(emp_access, dict) else False
     if isinstance(emp_access, dict) and "issues" in emp_access:
         issues_access = "allow" if emp_access.get("issues") else "deny"
     else:
@@ -961,8 +963,10 @@ def perform_pin_hub_open(
         "maintenance_token": maintenance_token,
         "attendance": attendance,
         "selection_tree": selection_tree,
-        "is_system": _hub_user_is_system(conn, employee_id),
+        "is_system": is_system,
         "management_access": holds_pin_management_role(_role_set(matched)),
         "issue_reports_enabled": issue_reports_enabled,
+        "report_issue_grant": report_issue_grant,
+        "report_issue_allowed": bool(issue_reports_enabled and report_issue_grant and not is_system),
         "issues_access": issues_access,
     }, 200

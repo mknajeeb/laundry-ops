@@ -301,26 +301,23 @@ def test_apply_attendance_gates_keeps_switch_role_when_clocked_in():
     assert gated["take_break"]["allowed"] is True
 
 
-def test_floor_report_follows_company_module_and_explicit_choice():
+def test_floor_report_follows_its_own_grant_and_the_company_module():
     from backend.management_pin_access import floor_issue_report_allowed
 
     cursor = MagicMock()
     cursor.fetchall.return_value = [{"module_key": "issues", "enabled": 0}]
     with patch(
-        "backend.employee_mobile_pin_access.explicit_issues_grant", return_value=True
+        "backend.management_pin_access.employee_allows_module", return_value=True
     ):
         assert floor_issue_report_allowed(cursor, 1, 8) is False
     cursor.fetchall.return_value = [{"module_key": "issues", "enabled": 1}]
     with patch(
-        "backend.employee_mobile_pin_access.explicit_issues_grant", return_value=False
-    ):
+        "backend.management_pin_access.employee_allows_module", return_value=False
+    ) as allowed:
         assert floor_issue_report_allowed(cursor, 1, 8) is False
+        assert allowed.call_args.args[3] == "report_issue"
     with patch(
-        "backend.employee_mobile_pin_access.explicit_issues_grant", return_value=True
-    ):
-        assert floor_issue_report_allowed(cursor, 1, 8) is True
-    with patch(
-        "backend.employee_mobile_pin_access.explicit_issues_grant", return_value=None
+        "backend.management_pin_access.employee_allows_module", return_value=True
     ):
         assert floor_issue_report_allowed(cursor, 3, 60) is True
 

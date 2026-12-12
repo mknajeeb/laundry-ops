@@ -177,6 +177,15 @@ def register_lost_found_routes(
             _close(conn)
             return jsonify(body), status
         cursor = conn.cursor(dictionary=True)
+        from backend.management_pin_access import floor_issue_report_allowed
+
+        if not floor_issue_report_allowed(cursor, int(ctx["org_id"]), int(ctx["user_id"])):
+            _close(conn)
+            return jsonify({
+                "ok": False,
+                "error": "This account cannot file issue reports.",
+                "code": "reporting_not_allowed",
+            }), 403
         try:
             return jsonify({"ok": True, **location_choices(cursor, int(ctx["org_id"]))})
         finally:
@@ -488,10 +497,18 @@ def register_lost_found_routes(
         conn = get_db()
         cursor = conn.cursor(dictionary=True)
         try:
-            _me, oid, denied = _member(cursor, conn)
+            me, oid, denied = _member(cursor, conn)
             if denied:
                 resp, code = denied
                 return resp, code
+            from backend.management_pin_access import floor_issue_report_allowed
+
+            if not floor_issue_report_allowed(cursor, oid, int(me.get("user_id") or me.get("id") or 0)):
+                return jsonify({
+                    "ok": False,
+                    "error": "This account cannot file issue reports.",
+                    "code": "reporting_not_allowed",
+                }), 403
             return jsonify({"ok": True, **location_choices(cursor, oid)})
         finally:
             _close(conn)

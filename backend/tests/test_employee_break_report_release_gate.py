@@ -129,6 +129,7 @@ def test_company_issue_module_is_separate_from_the_manager_tile():
     assert status == 200
     assert enabled["features"]["issues"]["allowed"] is False
     assert enabled["issue_reports_enabled"] is True
+    assert enabled["report_issue_allowed"] is False
 
     with patch("backend.employee_pin_hub.payroll_profiles_active", return_value=True), patch(
         "backend.employee_pin_hub.fetch_organization_by_slug",

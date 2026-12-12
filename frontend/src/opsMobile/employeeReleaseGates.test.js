@@ -42,21 +42,22 @@ describe("break recovery release gate", () => {
 });
 
 describe("report issue permission release gate", () => {
-  it("lets a floor employee report when the company Issues module is on", () => {
+  it("lets a floor employee report only when that checkbox and the company module are on", () => {
     expect(
       employeeMayReportIssues({
         is_system: false,
-        issue_reports_enabled: true,
+        report_issue_allowed: true,
         features: { issues: { allowed: false } },
       }),
     ).toBe(true);
   });
 
-  it("does not treat the manager Issues tile as permission to file a report by itself when the company module is off", () => {
+  it("does not treat the manager Issues tile or an Issues allow as Report Issue", () => {
     expect(
       employeeMayReportIssues({
         is_system: false,
-        issue_reports_enabled: false,
+        issue_reports_enabled: true,
+        issues_access: "allow",
         features: { issues: { allowed: true } },
       }),
     ).toBe(false);
@@ -72,31 +73,27 @@ describe("report issue permission release gate", () => {
     ).toBe(false);
   });
 
-  it("respects an explicit Deny even when the company Issues module is on", () => {
+  it("keeps Report Issue separate from an Issues deny and shows a disabled tile when the company module is off", () => {
     expect(
       employeeMayReportIssues({
         is_system: false,
         issues_access: "deny",
-        issue_reports_enabled: true,
+        report_issue_allowed: true,
       }),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       employeeIssueReportTile({
-        issues_access: "allow",
+        report_issue_grant: true,
         issue_reports_enabled: false,
       }).disabled,
     ).toBe(true);
     expect(
       employeeIssueReportTile({
-        issues_access: "inherited",
-        issue_reports_enabled: false,
+        issues_access: "allow",
+        issue_reports_enabled: true,
+        features: { issues: { allowed: true } },
       }),
     ).toBe(null);
-  });
-
-  it("falls back to the manager tile only when the company flag is absent", () => {
-    expect(employeeMayReportIssues({ features: { issues: { allowed: true } } })).toBe(true);
-    expect(employeeMayReportIssues({ features: { issues: { allowed: false } } })).toBe(false);
   });
 });
 
