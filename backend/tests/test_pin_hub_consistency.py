@@ -53,6 +53,42 @@ def test_feature_defs_include_revenue_and_inventory_labels():
     assert "hang_dry" not in ids
 
 
+def test_role_follows_the_company_category_role_tracking_setting():
+    emp = {"switch_role": True, "take_break": True}
+    with patch(
+        "backend.employee_pin_hub.load_pin_menu_settings", return_value=_pin_menu()
+    ), patch(
+        "backend.employee_pin_hub.is_category_role_tracking_enabled", return_value=False
+    ), patch(
+        "backend.employee_pin_hub._tenant_module_enabled", return_value=True
+    ), patch(
+        "backend.employee_pin_hub._permission_keys", return_value=set()
+    ):
+        hidden = resolve_hub_features(
+            MagicMock(),
+            org_id=1,
+            matched={"id": 1, "_roles": ["ADMIN"]},
+            employee_module_access=emp,
+        )
+    assert hidden["switch_role"]["allowed"] is False
+    with patch(
+        "backend.employee_pin_hub.load_pin_menu_settings", return_value=_pin_menu()
+    ), patch(
+        "backend.employee_pin_hub.is_category_role_tracking_enabled", return_value=True
+    ), patch(
+        "backend.employee_pin_hub._tenant_module_enabled", return_value=True
+    ), patch(
+        "backend.employee_pin_hub._permission_keys", return_value=set()
+    ):
+        shown = resolve_hub_features(
+            MagicMock(),
+            org_id=3,
+            matched={"id": 16, "_roles": ["CLOCK"]},
+            employee_module_access=emp,
+        )
+    assert shown["switch_role"]["allowed"] is True
+
+
 def test_role_stays_allowed_when_clocked_out():
     feats = {"switch_role": {"id": "switch_role", "allowed": True}}
     gated = apply_attendance_gates_to_features(feats, {"clocked_in": False})

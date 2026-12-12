@@ -17,13 +17,13 @@ export function resumeNeedsRole(organizationSlug, roleFeature) {
 }
 
 export function employeeMayReportIssues(hub) {
-  if (!hub || hub.is_system === true) return false;
+  if (!hub) return false;
   return hub.report_issue_allowed === true;
 }
 
 /** The checkbox stays visible when the company Issues module is off. */
 export function employeeIssueReportTile(hub, t) {
-  if (!hub || hub.is_system === true) return null;
+  if (!hub) return null;
   if (employeeMayReportIssues(hub)) {
     return { id: "lost_found_report", disabled: false };
   }

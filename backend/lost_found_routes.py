@@ -146,23 +146,9 @@ def register_lost_found_routes(
         if err_resp:
             return None, None, (err_resp, err_code)
         try:
-            uid = int(me.get("user_id") or me.get("id") or 0)
+            int(me.get("user_id") or me.get("id") or 0)
         except (TypeError, ValueError):
             return None, None, (jsonify({"error": "Forbidden"}), 403)
-        try:
-            from backend.portal_system_users import user_is_reporting_service_account
-
-            if user_is_reporting_service_account(conn, uid):
-                return None, None, (
-                    jsonify({
-                        "ok": False,
-                        "error": "This account cannot file issue reports.",
-                        "code": "reporting_not_allowed",
-                    }),
-                    403,
-                )
-        except Exception:
-            pass
         try:
             oid = int(user_org_id(me))
         except (TypeError, ValueError):
@@ -198,18 +184,6 @@ def register_lost_found_routes(
             body, status = err
             _close(conn)
             return jsonify(body), status
-        try:
-            from backend.portal_system_users import user_is_reporting_service_account
-
-            if user_is_reporting_service_account(conn, int(ctx["user_id"])):
-                _close(conn)
-                return jsonify({
-                    "ok": False,
-                    "error": "This account cannot file issue reports.",
-                    "code": "reporting_not_allowed",
-                }), 403
-        except Exception:
-            pass
         cursor = conn.cursor(dictionary=True)
         from backend.management_pin_access import floor_issue_report_allowed
 

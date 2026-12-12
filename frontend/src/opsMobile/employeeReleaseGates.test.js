@@ -63,12 +63,19 @@ describe("report issue permission release gate", () => {
     ).toBe(false);
   });
 
-  it("keeps system accounts from filing reports", () => {
+  it("does not use a System employment category as the Report Issue permission", () => {
     expect(
       employeeMayReportIssues({
         is_system: true,
+        report_issue_allowed: true,
+        issues_access: "deny",
+      }),
+    ).toBe(true);
+    expect(
+      employeeMayReportIssues({
+        is_system: true,
+        report_issue_allowed: false,
         issue_reports_enabled: true,
-        features: { issues: { allowed: true } },
       }),
     ).toBe(false);
   });

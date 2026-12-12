@@ -1017,14 +1017,12 @@ def perform_pin_hub_open(
         "report_issue_needs_clock": bool(
             report_issue_grant
             and issue_reports_enabled
-            and not is_system
             and clock_required.get("report_issue")
             and not attendance.get("clocked_in")
         ),
         "report_issue_allowed": bool(
             issue_reports_enabled
             and report_issue_grant
-            and not is_system
             and not (
                 clock_required.get("report_issue") and not attendance.get("clocked_in")
             )

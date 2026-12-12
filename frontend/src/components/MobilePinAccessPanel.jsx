@@ -288,8 +288,9 @@ export default function MobilePinAccessPanel({ userId, canEdit = false }) {
             </TableBody>
           </Table>
           <FormHelperText>
-            {issuesAccessHelp(values.issues_access, values.issues_effective)} Take a Break always
-            requires an open shift. An open break still counts as clocked in.
+            {issuesAccessHelp(values.issues_access, values.issues_effective)} Role appears only
+            when this company has category-role tracking turned on. Take a Break always requires
+            an open shift. An open break still counts as clocked in.
           </FormHelperText>
         </Stack>
       )}
