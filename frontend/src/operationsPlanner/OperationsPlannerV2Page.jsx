@@ -28,7 +28,7 @@ import PlannerWorkspace from "./PlannerWorkspace";
 import { asList, draftOperations, operationsWereSaved, relocateShift, shiftKey, splitHalves, storedRoleSegments, untouchedAdd } from "./plannerGeometry";
 import { copyDay, copyEmployeeDay, copyEmployeeWeek, copyWeekShifts, copiedShift } from "./plannerCopy";
 import { laborComparison } from "./plannerLabor";
-import { affectedShiftCount, explainSaveError, incompleteShiftLines, interpretSaveResponse, patternCells, reviewLines, scopeDecision, staffingChanges, taskChanges } from "./plannerReview";
+import { affectedShiftCount, draftIsUnchanged, dropPersistedTasks, explainSaveError, incompleteShiftLines, interpretSaveResponse, patternCells, recurrenceSavedNotice, removedTaskIds, reviewLines, scopeDecision, staffingChanges, taskChanges } from "./plannerReview";
 import { recordDraft, redoDraftHistory, undoDraftHistory } from "./draftHistory";
 import { setScheduleRoleCatalog } from "../components/weeklySchedule/weeklyScheduleRoles";
 import { useAuth } from "../context/AuthContext";
@@ -523,7 +523,11 @@ export default function OperationsPlannerV2Page() {
     const staffing = staffingChanges(loadedRequirements, requirements);
     const incomplete = incompleteShiftLines(working, employees);
     if (!operations.length && !tasks.length && !staffing.length && !incomplete.length) {
-      setError("Nothing in this draft is different from the saved week.");
+      setDraftBundle(null);
+      setHistory([]);
+      setFuture([]);
+      setError("");
+      setNotice("Nothing in this draft is different from the saved week.");
       return;
     }
     const decision = scopeDecision(loadedEntries, working, planner.recurring_cells || []);
@@ -657,6 +661,35 @@ export default function OperationsPlannerV2Page() {
     load(week);
   }
 
+  function settlePersistedTasks(loaded, removedIds, savedNotice) {
+    const baseline = {
+      entries: (loaded?.entries || []).map(entryShift),
+      requirements: loaded?.planner?.staffing_requirements || [],
+      tasks: loaded?.daily_responsibilities || [],
+    };
+    if (!draftBundle) {
+      setNotice(savedNotice);
+      setError("");
+      return;
+    }
+    const next = dropPersistedTasks(draftBundle, removedIds);
+    const nextHistory = history.map((item) => dropPersistedTasks(item, removedIds));
+    const nextFuture = future.map((item) => dropPersistedTasks(item, removedIds));
+    if (draftIsUnchanged(baseline, next)) {
+      setDraftBundle(null);
+      setHistory([]);
+      setFuture([]);
+      setNotice(savedNotice);
+      setError("");
+      return;
+    }
+    setDraftBundle(next);
+    setHistory(nextHistory);
+    setFuture(nextFuture);
+    setNotice(`${savedNotice} Other unsaved changes are still in this draft.`);
+    setError("");
+  }
+
   async function saveRecurrence(body) {
     const occurrence = Boolean(body?.occurrence);
     const response = await api(occurrence ? "/operations-planner/v2/task-recurrence/occurrence" : "/operations-planner/v2/task-recurrence", {
@@ -669,12 +702,15 @@ export default function OperationsPlannerV2Page() {
       return response.data;
     }
     if (body?.preview) return response.data;
-    const savedNotice = occurrence
-      ? "Updated the recurring assignment. Completed work was left in history."
-      : "Saved the recurring assignment. Other task definitions were left unchanged.";
-    setNotice(savedNotice);
+    const savedNotice = recurrenceSavedNotice(body?.action)
+      || (occurrence
+        ? "Updated the recurring assignment. Completed work was left in history."
+        : "Saved the recurring assignment. Other task definitions were left unchanged.");
+    const beforeTasks = responsibilities;
     try {
-      await load(week);
+      const loaded = await load(week);
+      const removed = removedTaskIds(beforeTasks, loaded?.daily_responsibilities || [], response.data?.remove_ids);
+      settlePersistedTasks(loaded, removed, savedNotice);
     } catch {
       setNotice(`${savedNotice} Reload the page if this week does not show it yet.`);
     }
