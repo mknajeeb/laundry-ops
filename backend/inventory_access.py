@@ -52,8 +52,6 @@ _TIER_ACTIONS = {
         "reports.view",
         "settings.view",
         "settings.manage",
-        "rinse.view",
-        "rinse.manage",
         "items.delete",
         "stock.adjust",
         "purchase.cross_company",
@@ -159,7 +157,7 @@ def inventory_request_action(method: str, path: str):
         return "orders.manage"
     if raw == "/inventory/invoices" or raw.startswith("/inventory/invoices/"):
         if raw.endswith("/share") or raw.endswith("/claim"):
-            return "invoices.manage"
+            return "rinse.manage"
         return "invoices.manage" if verb != "GET" else "invoices.view"
     if raw.startswith("/inventory/rinse/shared"):
         return "rinse.view"

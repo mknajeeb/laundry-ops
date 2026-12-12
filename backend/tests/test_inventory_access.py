@@ -102,6 +102,28 @@ class InventoryPermissionMatrixTests(unittest.TestCase):
         self.assertEqual(inventory_request_action("PUT", "/inventory/settings/variance-threshold"), "settings.manage")
         self.assertTrue(inventory_action_allowed(["ADMIN"], set(), "settings.manage"))
 
+    def test_sharing_requires_the_rinse_grant(self):
+        self.assertFalse(inventory_action_allowed(["ADMIN"], set(), "rinse.manage"))
+        self.assertFalse(inventory_action_allowed(["ADMIN"], set(), "rinse.view"))
+        self.assertTrue(
+            inventory_action_allowed(["ADMIN"], {"inventory.rinse.manage"}, "rinse.manage")
+        )
+        self.assertEqual(
+            inventory_request_action("POST", "/inventory/invoices/9/share"),
+            "rinse.manage",
+        )
+        self.assertEqual(
+            inventory_request_action("PUT", "/inventory/invoices/9/claim"),
+            "rinse.manage",
+        )
+        self.assertFalse(
+            inventory_action_allowed(
+                ["ADMIN"],
+                set(),
+                inventory_request_action("POST", "/inventory/invoices/9/share"),
+            )
+        )
+
     def test_platform_admin_matches_company_admin(self):
         self.assertEqual(inventory_role_tier(["PLATFORM_ADMIN"]), "admin")
         self.assertTrue(inventory_action_allowed(["SUPER_ADMIN"], set(), "settings.manage"))

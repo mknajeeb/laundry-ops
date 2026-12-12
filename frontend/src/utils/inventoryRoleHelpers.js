@@ -83,6 +83,13 @@ export function canAccessInventoryTab(tier, tabKey, hasPerm) {
   return (TIER_TABS[tier] || TIER_TABS.floor).includes(tabKey);
 }
 
+/** Sharing is a separate grant. Washpro stays closed even when that grant exists. */
+export function canShareInvoicesWithRinse(hasPerm, organizationSlug) {
+  const perm = asPerm(hasPerm);
+  if (String(organizationSlug || "").toLowerCase() === "washpro") return false;
+  return perm("inventory.rinse.manage");
+}
+
 export function canManageInventorySettings(tier, hasPerm) {
   const perm = asPerm(hasPerm);
   if (perm("inventory.settings.manage") || perm("inventory.create") || perm("inventory.update")) return true;

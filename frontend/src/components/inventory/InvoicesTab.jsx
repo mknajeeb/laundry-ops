@@ -87,7 +87,7 @@ export function RinseSharedView() {
   );
 }
 
-export default function InvoicesTab({ onMessage }) {
+export default function InvoicesTab({ onMessage, canShare = false, shareNote = "" }) {
   const { locale } = useI18n();
   const copy = invCopy(locale);
   const [data, setData] = useState(null);
@@ -117,6 +117,7 @@ export default function InvoicesTab({ onMessage }) {
   const selected = invoices.filter((row) => picked[row.id]);
 
   const submit = async () => {
+    if (!canShare) return;
     try {
       await submitRinseInvoices({ invoice_ids: selected.map((row) => row.id) });
       onMessage?.({ type: "success", text: copy.submittedOk });
@@ -128,6 +129,7 @@ export default function InvoicesTab({ onMessage }) {
   };
 
   const pay = async () => {
+    if (!canShare) return;
     try {
       const amount = Number(payAmount || 0);
       const cents = Math.round(amount * 100);
@@ -190,7 +192,8 @@ export default function InvoicesTab({ onMessage }) {
                   }
                 }} />
               </Button>
-              <Button size="small" onClick={async () => {
+              <Button size="small" disabled={!canShare} onClick={async () => {
+                if (!canShare) return;
                 const amount = window.prompt(copy.claimPrompt, String(row.rinse_claim_amount || row.grand_total || 0));
                 if (amount == null) return;
                 try {
@@ -200,7 +203,8 @@ export default function InvoicesTab({ onMessage }) {
                   onMessage?.({ type: "error", text: shownError(locale, err, copy.claimFailed) });
                 }
               }}>{copy.setClaim}</Button>
-              <Button size="small" onClick={async () => {
+              <Button size="small" disabled={!canShare} aria-label={canShare ? copy.shareRinse : shareNote || copy.shareClosed} onClick={async () => {
+                if (!canShare) return;
                 try {
                   await shareInventoryInvoice(row.id, {});
                   onMessage?.({ type: "success", text: copy.sharedOk });
@@ -212,8 +216,9 @@ export default function InvoicesTab({ onMessage }) {
             </Stack>
           </Stack>
         ))}
+        {!canShare ? <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>{shareNote || copy.shareClosed}</Typography> : null}
         <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ mt: 2 }}>
-          <Button variant="contained" disabled={!selected.length} onClick={submit}>{copy.markSubmitted}</Button>
+          <Button variant="contained" disabled={!canShare || !selected.length} onClick={submit}>{copy.markSubmitted}</Button>
           <TextField size="small" label={copy.paymentAmount} value={payAmount} onChange={(e) => setPayAmount(e.target.value)} />
           <TextField size="small" label={copy.paymentDate} type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} InputLabelProps={{ shrink: true }} />
           <TextField size="small" select label={copy.method} value={payMethod} onChange={(e) => setPayMethod(e.target.value)} sx={{ minWidth: 180 }}>
@@ -223,7 +228,7 @@ export default function InvoicesTab({ onMessage }) {
             <MenuItem value="OTHER">{copy.other}</MenuItem>
           </TextField>
           <TextField size="small" label={copy.rinseReference} value={payRef} onChange={(e) => setPayRef(e.target.value)} />
-          <Button variant="outlined" disabled={!selected.length || !payAmount} onClick={pay}>{copy.recordReimbursement}</Button>
+          <Button variant="outlined" disabled={!canShare || !selected.length || !payAmount} onClick={pay}>{copy.recordReimbursement}</Button>
         </Stack>
       </SectionCard>
       <ReportsTab />

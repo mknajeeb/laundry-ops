@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canAccessInventoryTab, canManageInventorySettings } from "./inventoryRoleHelpers";
+import { canAccessInventoryTab, canManageInventorySettings, canShareInvoicesWithRinse } from "./inventoryRoleHelpers";
 
 const NEW_INVOICE_GRANTS = new Set([
   "inventory.invoices.view",
@@ -52,6 +52,15 @@ describe("inventory tabs survive a partial invoice grant", () => {
     expect(canAccessInventoryTab("rinse", "dashboard", grants)).toBe(false);
     expect(canAccessInventoryTab("rinse", "invoices", grants)).toBe(false);
     expect(canAccessInventoryTab("rinse", "settings", has(new Set()))).toBe(false);
+  });
+
+  it("keeps Share off unless the Rinse grant exists, and always off for Washpro", () => {
+    const granted = has(new Set(["inventory.rinse.manage"]));
+    const none = has(new Set());
+    expect(canShareInvoicesWithRinse(none, "veewash")).toBe(false);
+    expect(canShareInvoicesWithRinse(granted, "veewash")).toBe(true);
+    expect(canShareInvoicesWithRinse(granted, "washpro")).toBe(false);
+    expect(canShareInvoicesWithRinse(none, "washpro")).toBe(false);
   });
 
   it("still opens the historical tabs when a role has no inventory permissions", () => {

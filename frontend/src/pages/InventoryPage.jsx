@@ -15,7 +15,7 @@ import { LoadingBlock, StatusAlert } from "../components/inventory/InventoryShar
 import OpsFloorStockFlow from "../opsMobile/OpsFloorStockFlow";
 import { INV_NAV_SX } from "../utils/inventoryHelpers";
 import { isFloorInventoryWorkflow } from "../utils/inventoryFloorHelpers";
-import { canAccessInventoryTab, getInventoryRoleTier } from "../utils/inventoryRoleHelpers";
+import { canAccessInventoryTab, canShareInvoicesWithRinse, getInventoryRoleTier } from "../utils/inventoryRoleHelpers";
 import { useI18n } from "../i18n/I18nContext";
 import { invCopy } from "../components/inventory/inventoryCopy";
 import { useAuth } from "../context/AuthContext";
@@ -273,7 +273,13 @@ export default function InventoryPage({ user, onPinHubDone }) {
         />
       ) : null}
 
-      {tabKey === "invoices" ? <InvoicesTab onMessage={handleMessage} /> : null}
+      {tabKey === "invoices" ? (
+        <InvoicesTab
+          onMessage={handleMessage}
+          canShare={canShareInvoicesWithRinse(hasPerm, user?.organization_slug)}
+          shareNote={String(user?.organization_slug || "").toLowerCase() === "washpro" ? copy.errWashproShare : copy.shareClosed}
+        />
+      ) : null}
 
       {tabKey === "rinse" ? <RinseSharedView /> : null}
 
