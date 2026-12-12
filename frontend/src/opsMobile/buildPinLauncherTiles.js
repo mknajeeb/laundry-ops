@@ -252,8 +252,11 @@ export function buildPinLauncherTiles({
         (id === "team_status" ? "Who's working today" : "") ||
         "",
     };
-    if (id === "switch_role" && (feat.requires_clock_in || att.clocked_in !== true)) {
+    if (id === "switch_role" && feat.requires_clock_in && att.clocked_in !== true) {
       tile.requiresClockIn = true;
+      tile.disabled = true;
+      tile.disabledHelper =
+        feat.disabled_helper || feat.disabledHelper || "Clock in at the attendance kiosk first.";
     }
     if (id === "switch_role" && (feat.blocked_reason === "on_break" || att.on_break === true)) {
       // Should be hidden by backend; keep as safety net.
@@ -262,9 +265,16 @@ export function buildPinLauncherTiles({
     if (id === "resume_work") {
       tile.resumeFromBreak = true;
     }
-    if (feat.disabled) {
+    const needsClock = feat.clock_in_required === true && att.clocked_in !== true;
+    if (feat.disabled || needsClock) {
       tile.disabled = true;
-      tile.disabledHelper = feat.disabled_helper || feat.disabledHelper || tile.disabledHelper || "";
+      tile.disabledHelper =
+        feat.disabled_helper ||
+        feat.disabledHelper ||
+        tile.disabledHelper ||
+        (needsClock || feat.blocked_reason === "not_clocked_in"
+          ? "Clock in at the attendance kiosk first."
+          : "");
     }
     tiles.push(tile);
   }
@@ -312,18 +322,20 @@ export function shapeWashproPinHomeTiles(tiles, { organizationSlug, attendance, 
     next.push(...list.filter((tile) => tile.id === "lost_found_report"));
     return next;
   }
-  const checkout = list.find((tile) => tile.id === "checkout" && !tile.disabled);
-  const rush = list.find((tile) => tile.id === "rush_checkout" && !tile.disabled);
+  const checkoutTile = list.find((tile) => tile.id === "checkout");
+  const rushTile = list.find((tile) => tile.id === "rush_checkout");
+  const openCheckout = checkoutTile && !checkoutTile.disabled ? checkoutTile : null;
+  const openRush = rushTile && !rushTile.disabled ? rushTile : null;
+  const checkoutSource = openCheckout || openRush || checkoutTile || rushTile;
   const next = [];
   let sawCheckout = false;
   for (const tile of list) {
     if (tile.id === "clock" || tile.id === "rush_checkout") continue;
     if (tile.id === "checkout") {
       sawCheckout = true;
-      if (checkout || rush) {
-        const source = checkout || rush;
+      if (checkoutSource) {
         next.push({
-          ...source,
+          ...checkoutSource,
           id: "checkout",
           label: tr ? tr("mobileOps.tile.checkout") : "Checkout",
         });
@@ -342,9 +354,9 @@ export function shapeWashproPinHomeTiles(tiles, { organizationSlug, attendance, 
     }
     next.push(tile);
   }
-  if (!sawCheckout && rush) {
+  if (!sawCheckout && checkoutSource) {
     next.push({
-      ...rush,
+      ...checkoutSource,
       id: "checkout",
       label: tr ? tr("mobileOps.tile.checkout") : "Checkout",
     });

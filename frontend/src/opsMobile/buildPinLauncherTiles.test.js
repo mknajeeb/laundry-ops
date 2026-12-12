@@ -273,6 +273,46 @@ describe("shapeWashproPinHomeTiles", () => {
     expect(clockedOut[0].disabledHelper).toContain("Clock in");
   });
 
+  it("keeps Checkout visible but disabled when clock-in is required and the employee is clocked out", () => {
+    const message = "Clock in at the attendance kiosk first.";
+    const features = {
+      take_break: { allowed: true, disabled: true, disabled_helper: message },
+      cleaning_tasks: { allowed: true, clock_in_required: true, disabled: true, disabled_helper: message },
+      checkout: { allowed: true, clock_in_required: true, disabled: true, disabled_helper: message },
+      rush_checkout: { allowed: true, clock_in_required: true, disabled: true, disabled_helper: message },
+    };
+    for (const slug of ["washpro", "veewash"]) {
+      const shaped = shapeWashproPinHomeTiles(
+        buildPinLauncherTiles({ features, attendance: { clocked_in: false, on_break: false } }),
+        { organizationSlug: slug, attendance: { clocked_in: false, on_break: false } },
+      );
+      const checkout = shaped.find((tile) => tile.id === "checkout");
+      const tasks = shaped.find((tile) => tile.id === "cleaning_tasks");
+      expect(checkout.disabled).toBe(true);
+      expect(checkout.disabledHelper).toBe(message);
+      expect(tasks.disabled).toBe(true);
+      expect(tasks.disabledHelper).toBe(message);
+      if (slug === "veewash") {
+        expect(shaped.find((tile) => tile.id === "rush_checkout").disabled).toBe(true);
+      } else {
+        expect(shaped.find((tile) => tile.id === "rush_checkout")).toBeUndefined();
+      }
+    }
+    const clockedIn = shapeWashproPinHomeTiles(
+      buildPinLauncherTiles({
+        features: {
+          checkout: { allowed: true, clock_in_required: true },
+          rush_checkout: { allowed: true, clock_in_required: true },
+          cleaning_tasks: { allowed: true, clock_in_required: true },
+        },
+        attendance: { clocked_in: true, on_break: false },
+      }),
+      { organizationSlug: "washpro", attendance: { clocked_in: true, on_break: false } },
+    );
+    expect(clockedIn.find((tile) => tile.id === "checkout").disabled).toBeUndefined();
+    expect(clockedIn.find((tile) => tile.id === "cleaning_tasks").disabled).toBeUndefined();
+  });
+
   it("keeps Report Issue and does not add Rush when only standard checkout is allowed", () => {
     const tiles = [
       { id: "take_break", label: "Take a Break" },

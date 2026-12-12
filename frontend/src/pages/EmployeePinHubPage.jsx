@@ -584,8 +584,8 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
           setError(tile?.disabledHelper || t("mobileOps.roleOnBreak"));
           return;
         }
-        if (tile?.requiresClockIn || hub?.attendance?.clocked_in !== true) {
-          setError(t("mobileOps.clockInFirst"));
+        if (tile?.requiresClockIn) {
+          setError(tile?.disabledHelper || t("mobileOps.clockInFirst"));
           return;
         }
         // Full-screen shared flow on /attendance/role (not an in-hub dialog).
@@ -660,10 +660,7 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
       }
       if (featureId === "cleaning_tasks") {
         if (tile?.disabled || hub?.features?.cleaning_tasks?.disabled) {
-          return;
-        }
-        if (hub?.management_access !== true && hub?.attendance?.clocked_in !== true) {
-          setError(t("mobileOps.clockInFirst"));
+          setError(tile?.disabledHelper || t("mobileOps.kioskClockFirst"));
           return;
         }
         navigate(`/attendance/cleaning-tasks/${encodeURIComponent(slug)}?from=hub`);
