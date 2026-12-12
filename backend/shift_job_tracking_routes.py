@@ -785,3 +785,62 @@ def employee_mobile_pin_access_put(user_id: int):
         return jsonify({"error": str(e)}), 400
     finally:
         conn.close()
+
+
+@ta_bp.route("/job-tracking/customers", methods=["GET"])
+@require_auth
+@require_any_perm("ta.clock", "ta.monitor", "ta.settings")
+def job_tracking_list_customers():
+    from backend.attendance_role_customers import list_customers
+
+    conn = get_db()
+    try:
+        cursor = conn.cursor(dictionary=True)
+        return jsonify(list_customers(
+            cursor,
+            _tenant_id(),
+            include_inactive=request.args.get("include_inactive") == "1",
+        ))
+    finally:
+        conn.close()
+
+
+@ta_bp.route("/job-tracking/customers", methods=["POST"])
+@require_auth
+@require_perm("ta.settings")
+def job_tracking_create_customer():
+    from backend.attendance_role_customers import save_customer
+
+    conn = get_db()
+    try:
+        saved = save_customer(conn.cursor(dictionary=True), _tenant_id(), request.json or {})
+        conn.commit()
+        return jsonify(saved), 201
+    except ValueError as exc:
+        conn.rollback()
+        return jsonify({"error": str(exc)}), 400
+    finally:
+        conn.close()
+
+
+@ta_bp.route("/job-tracking/customers/<int:customer_id>", methods=["PATCH"])
+@require_auth
+@require_perm("ta.settings")
+def job_tracking_update_customer(customer_id):
+    from backend.attendance_role_customers import save_customer
+
+    conn = get_db()
+    try:
+        saved = save_customer(
+            conn.cursor(dictionary=True),
+            _tenant_id(),
+            request.json or {},
+            customer_id=customer_id,
+        )
+        conn.commit()
+        return jsonify(saved)
+    except ValueError as exc:
+        conn.rollback()
+        return jsonify({"error": str(exc)}), 400
+    finally:
+        conn.close()

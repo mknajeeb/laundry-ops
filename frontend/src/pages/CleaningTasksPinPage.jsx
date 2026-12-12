@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   Alert,
@@ -152,8 +152,15 @@ function TaskCard({ task, onStart, onCompleteUntimed, onReconcile, busy }) {
             </Typography>
             <InstructionHint text={taskInstructions} label={t("tasks.pin.instructions")} />
           </Stack>
+          {task.category_name ? (
+            <Typography variant="caption" sx={{ color: OPS_MOBILE.muted, fontWeight: 700 }}>
+              {task.category_name}
+            </Typography>
+          ) : null}
           <Typography variant="body2" sx={{ color: OPS_MOBILE.muted, fontWeight: 650, mt: 0.35 }}>
-            {task.timing_label || t("tasks.pin.anytime")}
+            {task.recurrence_label || task.timing_label || t("tasks.pin.anytime")}
+            {task.recurrence_label && task.timing_label ? ` · ${task.timing_label}` : ""}
+            {task.shared ? " · Shared" : ""}
             {names ? ` · ${names}` : ""}
           </Typography>
         </Box>
@@ -201,8 +208,78 @@ function TaskCard({ task, onStart, onCompleteUntimed, onReconcile, busy }) {
   );
 }
 
+function actionableTasks(data) {
+  if (Array.isArray(data?.actionable)) return data.actionable;
+  return [
+    ...(data?.pending || []),
+    ...(data?.in_progress || []),
+    ...(data?.completed || []).filter((task) => task.status === "rejected" && !task.history_only),
+  ];
+}
+
+function historyTasks(data) {
+  return (data?.completed || []).filter((task) => task.history_only || task.status !== "rejected");
+}
+
+function TaskList({
+  data,
+  listScope,
+  taskCategory,
+  onCategory,
+  onStart,
+  onCompleteUntimed,
+  onReconcile,
+  busy,
+  emptyLabel,
+  categoryLabel: labelFor,
+}) {
+  const source = listScope === "done" ? historyTasks(data) : actionableTasks(data);
+  const groups = [];
+  source.forEach((task) => {
+    const code = task.category_code || "";
+    if (!groups.some((group) => group.code === code)) {
+      groups.push({ code, name: task.category_name || code });
+    }
+  });
+  const visible = taskCategory ? source.filter((task) => task.category_code === taskCategory) : source;
+  return (
+    <Stack spacing={1.25}>
+      {groups.length > 1 ? (
+        <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
+          <Button size="small" variant={taskCategory ? "outlined" : "contained"} onClick={() => onCategory("")} sx={{ textTransform: "none", fontWeight: 800 }}>
+            All
+          </Button>
+          {groups.map((group) => (
+            <Button
+              key={group.code || "none"}
+              size="small"
+              variant={taskCategory === group.code ? "contained" : "outlined"}
+              onClick={() => onCategory(group.code)}
+              sx={{ textTransform: "none", fontWeight: 800 }}
+            >
+              {labelFor(group.code, group.name)}
+            </Button>
+          ))}
+        </Stack>
+      ) : null}
+      {visible.length ? visible.map((task) => (
+        <TaskCard
+          key={`${task.responsibility_id}-${task.activity?.id || task.status}-${task.history_only ? "history" : "live"}`}
+          task={task}
+          onStart={onStart}
+          onCompleteUntimed={onCompleteUntimed}
+          onReconcile={onReconcile}
+          busy={busy}
+        />
+      )) : (
+        <Typography variant="body2" color="text.secondary">{emptyLabel}</Typography>
+      )}
+    </Stack>
+  );
+}
+
 /**
- * PIN Tasks — My Tasks (by category) + Tasks to Verify + checklist review.
+ * PIN Tasks — active assignments first. Groups, verification, and history stay reachable.
  */
 export default function CleaningTasksPinPage() {
   const { t, locale } = useI18n();
@@ -230,8 +307,10 @@ export default function CleaningTasksPinPage() {
   const [inputRemarks, setInputRemarks] = useState("");
   const [checkoffCode, setCheckoffCode] = useState(null);
   const [workRemark, setWorkRemark] = useState("");
-  const [taskPane, setTaskPane] = useState("");
+  const [taskPane, setTaskPane] = useState("tasks");
   const [taskCategory, setTaskCategory] = useState("");
+  const [listScope, setListScope] = useState("active");
+  const submissionRef = useRef("");
 
   const activeSchema = active?.input_schema || inputDraftTask?.input_schema || [];
   const completedName = localizedConfigured(
@@ -427,6 +506,11 @@ export default function CleaningTasksPinPage() {
   };
 
   const completeUntimed = async (task, completionInput) => {
+    if (busy) return;
+    if (!submissionRef.current) {
+      submissionRef.current = (globalThis.crypto?.randomUUID?.() || `task-${Date.now()}`);
+    }
+    const submissionId = submissionRef.current;
     setBusy(true);
     setError("");
     try {
@@ -439,9 +523,11 @@ export default function CleaningTasksPinPage() {
         responsibility_id: task.responsibility_id,
         completion_input: payload,
         remark: workRemark,
+        submission_id: submissionId,
       });
       const body = res?.data || {};
       if (!body.ok) throw new Error(body.error || t("tasks.pin.completeFailed"));
+      submissionRef.current = "";
       setInputDraftTask(null);
       if ((body.activity?.next_options || []).length) {
         setCompleted(body.activity);
@@ -986,102 +1072,50 @@ export default function CleaningTasksPinPage() {
         </Stack>
       ) : (
         <>
-        {taskPane === "" ? (
-          <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1 }}>
-            {[
-              ["tasks", t("tasks.pin.myTasks"), (data?.tasks_by_category || []).reduce((n, group) => n + (group.tasks || []).length, 0)],
-              ["verify", t("tasks.pin.toVerify", { count: verifyQueue.length }), verifyQueue.length],
-              ["checklists", t("tasks.pin.checklists", { count: checklists.length }), checklists.length],
-            ].map(([id, label, count]) => (
-              <Button
-                key={id}
-                onClick={() => { setTaskCategory(""); setTaskPane(id); }}
-                sx={{
-                  minHeight: 84,
-                  display: "flex",
-                  flexDirection: "column",
-                  textTransform: "none",
-                  fontWeight: 800,
-                  color: OPS_MOBILE.navy,
-                  bgcolor: "#fff",
-                  border: `1px solid ${OPS_MOBILE.border}`,
-                  borderRadius: 2,
-                }}
-              >
-                {label}
-                <Typography component="span" sx={{ fontWeight: 900, fontSize: 22 }}>{count}</Typography>
-              </Button>
-            ))}
-          </Box>
-        ) : (
+        {taskPane !== "tasks" ? (
           <Button
             onClick={() => {
-              if (taskPane === "tasks" && taskCategory) {
-                setTaskCategory("");
-                return;
-              }
-              setTaskPane("");
+              setTaskPane("tasks");
               setTaskCategory("");
+              setListScope("active");
             }}
             sx={{ alignSelf: "flex-start", textTransform: "none", fontWeight: 800, mb: 1 }}
           >
             {t("mobileOps.back")}
           </Button>
-        )}
-        <Stack spacing={1.25} sx={{ display: taskPane ? "flex" : "none" }}>
+        ) : null}
+        <Stack spacing={1.25}>
           {taskPane === "tasks" ? (
           <Box>
             <Typography sx={{ fontWeight: 900, mb: 1, color: OPS_MOBILE.navy, fontSize: "1.1rem" }}>
               {t("tasks.pin.myTasks")}
             </Typography>
-            {(data?.tasks_by_category || []).length && !taskCategory ? (
-              <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1 }}>
-                {(data.tasks_by_category || []).map((group) => (
-                  <Button
-                    key={group.category_code}
-                    onClick={() => setTaskCategory(group.category_code)}
-                    sx={{
-                      minHeight: 72,
-                      textTransform: "none",
-                      fontWeight: 800,
-                      color: OPS_MOBILE.navy,
-                      bgcolor: "#fff",
-                      border: `1px solid ${OPS_MOBILE.border}`,
-                      borderRadius: 2,
-                    }}
-                  >
-                    {categoryLabel(t, group.category_code, group.category_name)}
-                    <Typography component="span" sx={{ display: "block", fontWeight: 900 }}>{(group.tasks || []).length}</Typography>
-                  </Button>
-                ))}
-              </Box>
-            ) : (data?.tasks_by_category || []).length ? (
-              <Stack spacing={2}>
-                {(data.tasks_by_category || []).filter((group) => !taskCategory || group.category_code === taskCategory).map((group) => (
-                  <Box key={group.category_code}>
-                    <Typography sx={{ fontWeight: 800, mb: 1, color: OPS_MOBILE.navy }}>
-                      {categoryLabel(t, group.category_code, group.category_name)}
-                    </Typography>
-                    <Stack spacing={1}>
-                      {(group.tasks || []).map((task) => (
-                        <TaskCard
-                          key={`${task.responsibility_id}-${task.status}`}
-                          task={task}
-                          onStart={startTask}
-                          onCompleteUntimed={beginUntimed}
-                          onReconcile={openReconcile}
-                          busy={busy}
-                        />
-                      ))}
-                    </Stack>
-                  </Box>
-                ))}
-              </Stack>
-            ) : (
-              <Typography variant="body2" color="text.secondary">
-                {t("tasks.pin.noTasks")}
-              </Typography>
-            )}
+            <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ mb: 1 }}>
+              <Button size="small" variant={listScope === "active" ? "contained" : "outlined"} onClick={() => setListScope("active")} sx={{ textTransform: "none", fontWeight: 800 }}>
+                Active
+              </Button>
+              <Button size="small" variant={listScope === "done" ? "contained" : "outlined"} onClick={() => setListScope("done")} sx={{ textTransform: "none", fontWeight: 800 }}>
+                Completed
+              </Button>
+              <Button size="small" variant="text" onClick={() => setTaskPane("verify")} sx={{ textTransform: "none", fontWeight: 800 }}>
+                {t("tasks.pin.toVerify", { count: verifyQueue.length })}
+              </Button>
+              <Button size="small" variant="text" onClick={() => setTaskPane("checklists")} sx={{ textTransform: "none", fontWeight: 800 }}>
+                {t("tasks.pin.checklists", { count: checklists.length })}
+              </Button>
+            </Stack>
+            <TaskList
+              data={data}
+              listScope={listScope}
+              taskCategory={taskCategory}
+              onCategory={setTaskCategory}
+              onStart={startTask}
+              onCompleteUntimed={beginUntimed}
+              onReconcile={openReconcile}
+              busy={busy}
+              emptyLabel={t("tasks.pin.noTasks")}
+              categoryLabel={(code, name) => categoryLabel(t, code, name)}
+            />
           </Box>
           ) : null}
 

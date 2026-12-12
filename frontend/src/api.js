@@ -379,6 +379,7 @@ export const attendancePinSwitchRole = (organization_slug, pin, options = {}) =>
         : { pin: String(pin || "").trim() }),
       ...(options.category_id != null ? { category_id: options.category_id } : {}),
       ...(options.role_id != null ? { role_id: options.role_id } : {}),
+      ...(options.customer_id != null ? { customer_id: options.customer_id } : {}),
       // Body only — do not send Idempotency-Key header (CORS preflight blocks it on older API).
       ...(idempotency_key ? { idempotency_key } : {}),
     },
@@ -2168,6 +2169,15 @@ export const patchTaskTrackingCategoryRole = (assignmentId, body) =>
 
 export const deleteTaskTrackingCategoryRole = (assignmentId) =>
   axios.delete(`${API_BASE}/api/ta/job-tracking/category-roles/${assignmentId}`);
+
+export const getAttendanceRoleCustomers = (params = {}) =>
+  axios.get(`${API_BASE}/api/ta/job-tracking/customers`, { params });
+
+export const postAttendanceRoleCustomer = (body) =>
+  axios.post(`${API_BASE}/api/ta/job-tracking/customers`, body);
+
+export const patchAttendanceRoleCustomer = (customerId, body) =>
+  axios.patch(`${API_BASE}/api/ta/job-tracking/customers/${customerId}`, body);
 
 export const getTaskTrackingRoles = (params = {}) =>
   axios.get(`${API_BASE}/api/ta/job-tracking/roles`, { params });

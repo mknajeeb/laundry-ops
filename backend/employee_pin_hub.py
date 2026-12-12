@@ -931,6 +931,25 @@ def perform_pin_hub_open(
         except Exception:
             pass
 
+    cleaning = features.get("cleaning_tasks")
+    if isinstance(cleaning, dict) and cleaning.get("allowed") and not cleaning.get("disabled"):
+        try:
+            from backend.cleaning_task_activity import list_employee_day_tasks
+
+            count_cursor = conn.cursor(dictionary=True)
+            try:
+                listed = list_employee_day_tasks(count_cursor, org_id, employee_id)
+                cleaning = dict(cleaning)
+                cleaning["outstanding"] = len(listed.get("actionable") or [])
+                features["cleaning_tasks"] = cleaning
+            finally:
+                try:
+                    count_cursor.close()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
     # Prefetch org selection tree when Role or Resume Work is usable from hub.
     selection_tree = None
     switch = features.get("switch_role") if isinstance(features.get("switch_role"), dict) else {}

@@ -1,0 +1,28 @@
+-- Attendance customers are organization data.
+-- This file is a proposal. It is not applied.
+-- Do not run it, and do not enable Washpro Category & Role Tracking, without approval.
+--
+-- Tables, created only from the settings save path when an administrator stores a customer:
+--   attendance_role_customers (organization_id, code, name, logo_url, active, display_order)
+--   attendance_role_customer_roles (organization_id, customer_id, role_id, active, display_order)
+--   shift_role_customer_choices (organization_id, segment_id, customer_id)
+--
+-- shift_role_customer_choices sits beside shift_job_segments.
+-- It does not alter historical attendance rows or payroll classifications.
+--
+-- Washpro stays disabled until an administrator turns on
+-- system_settings.category_role_tracking_enabled for organization 1.
+-- While that flag is off, employees clock in directly.
+--
+-- Intended Washpro tree, entered later through Category & Role Maintenance
+-- or an approved data load. These names are not hardcoded in the attendance screen.
+--
+-- Work type Rinse
+--   roles: Wash-Dry, Fold, No Sort
+-- Work type Washpro
+--   roles: Wash-Dry, Fold
+--   customers on each Washpro role: YWCA, DHS, DropOff/PD
+--
+-- The kiosk logo for Washpro is the organization logo, or the bundled Washpro mark
+-- when the organization has not stored one. It is not the VeeWash mark.
+-- VeeWash role selection, customers, and attendance behavior stay as they are.

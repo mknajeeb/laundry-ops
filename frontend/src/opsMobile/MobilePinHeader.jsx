@@ -6,9 +6,12 @@ import OpsLocaleToggle from "./OpsLocaleToggle";
 import OpsTopBar from "./OpsTopBar";
 
 function logoFor(slug, logoUrl) {
-  if (String(slug || "").toLowerCase() === "veewash") return VEEWASH_LOGO_URL;
+  const key = String(slug || "").toLowerCase();
+  if (key === "veewash") return VEEWASH_LOGO_URL;
   const raw = logoUrl != null ? String(logoUrl).trim() : "";
-  return raw ? resolveOrgLogoUrl(raw) : null;
+  if (raw) return resolveOrgLogoUrl(raw);
+  if (key === "washpro") return "/icons/washpro-icon-192.png";
+  return null;
 }
 
 /**

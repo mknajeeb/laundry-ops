@@ -136,6 +136,7 @@ def perform_pin_role_switch(
     hub_token: Optional[str] = None,
     category_id: Optional[Any] = None,
     role_id: Optional[Any] = None,
+    customer_id: Optional[Any] = None,
     idempotency_key: Optional[str] = None,
 ) -> tuple[dict, int]:
     """
@@ -278,6 +279,10 @@ def perform_pin_role_switch(
         c = conn.cursor(dictionary=True)
         try:
             tree = list_active_selection_tree(c, org_id)
+            if is_category_role_tracking_enabled(conn, org_id):
+                from backend.attendance_role_customers import attach_customers_to_tree
+
+                tree = attach_customers_to_tree(c, org_id, tree)
         finally:
             try:
                 c.close()
@@ -337,6 +342,25 @@ def perform_pin_role_switch(
             change_source=change_source,
             idempotency_key=key,
         )
+        if customer_id not in (None, ""):
+            from backend.attendance_role_customers import record_customer_choice
+
+            choice_cursor = conn.cursor(dictionary=True)
+            try:
+                record_customer_choice(
+                    choice_cursor,
+                    org_id,
+                    seg.get("id") or seg.get("segment_id"),
+                    int(customer_id),
+                    int(role_id),
+                )
+            except (TypeError, ValueError):
+                pass
+            finally:
+                try:
+                    choice_cursor.close()
+                except Exception:
+                    pass
         record_pin_attempt(
             conn, org_id, ip_address, success=True, user_id=user_id, action="pin_role_switch"
         )

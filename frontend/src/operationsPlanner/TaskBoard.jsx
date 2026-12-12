@@ -1078,6 +1078,7 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
   const [sharing, setSharing] = useState("individual");
   const [query, setQuery] = useState("");
   const [frequency, setFrequency] = useState("once");
+  const [timesPerWeek, setTimesPerWeek] = useState("3");
   const [startDate, setStartDate] = useState(weekDate(weekStart, seed?.day || 1));
   const [endDate, setEndDate] = useState("");
   const [noEnd, setNoEnd] = useState(true);
@@ -1125,9 +1126,15 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
       setError("Choose the date this repetition starts.");
       return;
     }
+    const openWeek = frequency === "times_per_week" || frequency === "ongoing";
     const weekdays = frequency === "daily" ? [0, 1, 2, 3, 4, 5, 6] : days.map(Number);
-    if (!weekdays.length) {
+    if (!openWeek && !weekdays.length) {
       setError("Choose at least one weekday.");
+      return;
+    }
+    const weeklyCount = Math.min(14, Math.max(1, Number(timesPerWeek) || 1));
+    if (frequency === "times_per_week" && !Number.isInteger(weeklyCount)) {
+      setError("Choose how many times this task is required each week.");
       return;
     }
     let result;
@@ -1144,6 +1151,8 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
         minutes,
         startTime: start,
         endTime: end,
+        frequency,
+        timesPerWeek: weeklyCount,
       }));
     } catch (err) {
       setError(err?.message || "The recurring assignment was not saved.");
@@ -1164,6 +1173,7 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
     today: businessTodayYmd(),
     anchor: weekStart,
     dates: frequency === "once" ? days.map((value) => weekDate(weekStart, Number(value))).filter(Boolean) : [],
+    timesPerWeek,
   });
 
   function setAllDays() {
@@ -1233,6 +1243,9 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
               </label>
             ) : null}
             {placement === "anytime" ? <p className="quiet">No allocated minutes. Productive hours stay unchanged.</p> : null}
+            {frequency === "times_per_week" || frequency === "ongoing" ? (
+              <p className="quiet">No fixed day. A time or duration is recorded on each completion. It is not deducted from a guessed day.</p>
+            ) : null}
           </section>
           <section>
             <h3>Repeat and dates</h3>
@@ -1240,7 +1253,26 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
               <button type="button" aria-pressed={frequency === "once"} onClick={() => setFrequency("once")}>One time</button>
               <button type="button" aria-pressed={frequency === "daily"} onClick={() => setFrequency("daily")}>Every day</button>
               <button type="button" aria-pressed={frequency === "weekly"} onClick={() => setFrequency("weekly")}>Every week</button>
+              <button type="button" aria-pressed={frequency === "times_per_week"} onClick={() => setFrequency("times_per_week")}>X times per week</button>
+              <button type="button" aria-pressed={frequency === "ongoing"} onClick={() => setFrequency("ongoing")}>Ongoing</button>
             </div>
+            {frequency === "times_per_week" ? (
+              <label>
+                Completions required each week
+                <input
+                  aria-label="Times per week"
+                  type="number"
+                  min="1"
+                  max="14"
+                  step="1"
+                  value={timesPerWeek}
+                  onChange={(event) => setTimesPerWeek(event.target.value)}
+                />
+              </label>
+            ) : null}
+            {frequency === "ongoing" ? (
+              <p className="quiet">The task stays on the active list until you stop it, remove it, or its end date arrives. Each completion is a separate record.</p>
+            ) : null}
             {frequency === "once" ? (
               <>
                 <p className="quiet">Choose the dates in this week. This does not create a repeating series.</p>

@@ -5676,6 +5676,7 @@ def public_attendance_pin_switch_role():
             hub_token=hub_token,
             category_id=data.get("category_id"),
             role_id=data.get("role_id"),
+            customer_id=data.get("customer_id"),
             idempotency_key=idempotency_key or None,
         )
         return jsonify(body), status

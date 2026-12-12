@@ -22,6 +22,7 @@ import {
 import AddIcon from "@mui/icons-material/Add";
 import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
 import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
+import AttendanceCustomersPanel from "../components/AttendanceCustomersPanel";
 import {
   getCategoryRoleTrackingFeatureFlag,
   getTaskTrackingCategories,
@@ -459,6 +460,7 @@ export default function CategoryRoleMaintenancePage() {
           </Button>
         </DialogActions>
       </Dialog>
+      <AttendanceCustomersPanel />
     </Box>
   );
 }

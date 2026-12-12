@@ -844,6 +844,28 @@
   font: inherit;
   color: var(--ink);
 }
+.ops-v2 .assign-drawer input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  min-height: 16px;
+  padding: 0;
+  margin: 0;
+  border-radius: 3px;
+  flex: 0 0 auto;
+}
+.ops-v2 .assign-scroll label.check {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink);
+}
 .ops-v2 .choice-row, .ops-v2 .day-picks, .ops-v2 .picker-head, .ops-v2 .time-pair { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .ops-v2 .choice-row button, .ops-v2 .day-picks button {
   min-height: 36px;

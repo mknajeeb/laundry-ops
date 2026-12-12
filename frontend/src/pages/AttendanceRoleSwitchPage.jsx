@@ -68,6 +68,13 @@ function sanitizeSlug(raw) {
 function attendanceLogoSrc(orgSlug, brandingLogoUrl) {
   const slug = sanitizeSlug(orgSlug);
   if (slug === "veewash") return VEEWASH_LOGO_URL;
+  if (slug === "washpro") {
+    const stored =
+      brandingLogoUrl != null && String(brandingLogoUrl).trim()
+        ? resolveOrgLogoUrl(String(brandingLogoUrl).trim())
+        : "";
+    return stored || "/icons/washpro-icon-192.png";
+  }
   const trimmed =
     brandingLogoUrl != null && String(brandingLogoUrl).trim()
       ? String(brandingLogoUrl).trim()
@@ -106,6 +113,12 @@ export default function AttendanceRoleSwitchPage() {
   );
 
   const roleApi = resumeFromBreak ? attendancePinBreakResume : attendancePinSwitchRole;
+  const customerRef = useRef(null);
+  const [customerPrompt, setCustomerPrompt] = useState(null);
+  const switchApi = useCallback((org, pinValue, body) => {
+    const customerId = customerRef.current;
+    return roleApi(org, pinValue, customerId ? { ...body, customer_id: customerId } : body);
+  }, [roleApi]);
 
   const [selectedSlug, setSelectedSlug] = useState("");
   const [orgs, setOrgs] = useState([]);
@@ -372,7 +385,7 @@ export default function AttendanceRoleSwitchPage() {
       pin: pendingPin === "hub" ? "" : pendingPin,
       hubToken,
       slug,
-      switchRoleApi: roleApi,
+      switchRoleApi: switchApi,
       createIdempotencyKey: createTaskTrackingSwitchIdempotencyKey,
       successDelayMs: SUCCESS_DELAY_MS,
       employeeErrorFn: () =>
@@ -420,7 +433,7 @@ export default function AttendanceRoleSwitchPage() {
     currentCategoryId,
     currentRoleId,
     goPinLauncher,
-    roleApi,
+    switchApi,
     resumeFromBreak,
     t,
   ]);
@@ -453,13 +466,67 @@ export default function AttendanceRoleSwitchPage() {
     );
   }
 
+  if (phase === "select" && customerPrompt) {
+    const customers = customerPrompt.customers || [];
+    return (
+      <OpsMobileShell>
+        <Stack spacing={1.25} sx={{ p: 2 }}>
+          <Button
+            onClick={() => {
+              customerRef.current = null;
+              setCustomerPrompt(null);
+            }}
+            sx={{ alignSelf: "flex-start", textTransform: "none", fontWeight: 800 }}
+          >
+            {t("mobileOps.back")}
+          </Button>
+          <Typography sx={{ fontWeight: 900, color: OPS_MOBILE.navy, fontSize: "1.2rem" }}>
+            {customerPrompt.roleLabel || customerPrompt.comboLabel}
+          </Typography>
+          <Typography variant="body2" color="text.secondary">Choose the customer for this role.</Typography>
+          {customers.map((customer) => (
+            <Button
+              key={customer.id}
+              fullWidth
+              onClick={() => {
+                customerRef.current = customer.id;
+                const chosen = customerPrompt;
+                setCustomerPrompt(null);
+                controllerRef.current?.selectCombo(chosen);
+              }}
+              sx={{
+                minHeight: 64,
+                justifyContent: "flex-start",
+                textTransform: "none",
+                fontWeight: 800,
+                color: OPS_MOBILE.navy,
+                bgcolor: "#fff",
+                border: `1px solid ${OPS_MOBILE.border}`,
+              }}
+            >
+              {customer.name}
+            </Button>
+          ))}
+        </Stack>
+      </OpsMobileShell>
+    );
+  }
+
   if (phase === "select" || phase === "success" || phase === "unavailable") {
     return (
       <OpsSwitchRoleFlow
         employeeName={firstName}
         title={resumeFromBreak ? t("mobileOps.tile.resumeWork") : t("mobileOps.changeRole")}
         selectionTree={selectionTree}
-        onSelectCombo={(combo) => controllerRef.current?.selectCombo(combo)}
+        onSelectCombo={(combo) => {
+          customerRef.current = null;
+          const customers = Array.isArray(combo?.customers) ? combo.customers : [];
+          if (customers.length) {
+            setCustomerPrompt(combo);
+            return;
+          }
+          controllerRef.current?.selectCombo(combo);
+        }}
         currentCategoryId={currentCategoryId}
         currentRoleId={currentRoleId}
         pending={pending}

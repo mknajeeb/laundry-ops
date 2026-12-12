@@ -317,6 +317,42 @@ def test_series_timing_keeps_weekdays_out_of_the_clock_change():
         raise AssertionError("a backwards clock should be refused")
 
 
+def test_times_per_week_is_one_open_requirement():
+    rule = normalize_recurrence({
+        "mode": "recurring",
+        "cadence": "times_per_week",
+        "weekly_frequency": 3,
+        "weekdays": [1, 3, 5],
+        "active": True,
+    })
+    assert rule["weekdays"] == []
+    assert rule["weekly_frequency"] == 3
+    slots = plan_slots(rule, WEEK)
+    assert slots == [{
+        "day_of_week": None,
+        "slot_index": 1,
+        "scheduled": False,
+        "cadence": "times_per_week",
+        "required_count": 3,
+    }]
+
+
+def test_ongoing_has_one_standing_slot_and_no_weekly_limit():
+    rule = normalize_recurrence({
+        "mode": "recurring",
+        "cadence": "ongoing",
+        "weekly_frequency": 4,
+        "weekdays": [2],
+        "active": True,
+    })
+    assert rule["weekly_frequency"] == 0
+    assert rule["weekdays"] == []
+    slots = plan_slots(rule, WEEK)
+    assert len(slots) == 1
+    assert slots[0]["day_of_week"] is None
+    assert slots[0]["required_count"] is None
+
+
 def test_repeated_reports_stay_separate():
     reports = [
         {"id": 1, "location_number": "W1", "status": "new"},

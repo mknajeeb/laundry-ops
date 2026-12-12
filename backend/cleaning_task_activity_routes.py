@@ -531,6 +531,7 @@ def register_cleaning_task_activity_routes(
                 shift_session_id=ctx.get("shift_id"),
                 completion_input=data.get("completion_input") or data.get("input"),
                 remark=data.get("remark") or data.get("employee_remark"),
+                submission_id=data.get("submission_id"),
             )
             conn.commit()
             return jsonify({"ok": True, "activity": activity})

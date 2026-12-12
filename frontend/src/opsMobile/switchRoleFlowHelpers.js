@@ -108,6 +108,7 @@ export function flattenRoleCombos(selectionTree) {
         roleId,
         category: cat,
         role,
+        customers: Array.isArray(role?.customers) ? role.customers : [],
         bucket: categoryDisplayBucket(cat),
         categoryName: resolveCategoryName(cat),
         roleLabel: displayRoleLabel(role),
