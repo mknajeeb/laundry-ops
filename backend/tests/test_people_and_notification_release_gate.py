@@ -101,6 +101,25 @@ def test_unclassified_phone_does_not_transfer_ownership():
     assert store.rows[PHONE].get("device_class") in ("", None)
 
 
+def test_current_owner_can_classify_an_unclassified_phone():
+    store = MemoryDeviceStore()
+    second = "266c8207-0000-4000-8000-000000000003"
+    _register(store, 23, PHONE, "")
+    personal = _register(store, 23, PHONE, "personal_employee")
+    assert personal["linked"] is True
+    assert store.rows[PHONE]["user_id"] == 23
+    assert store.rows[PHONE]["device_class"] == "personal_employee"
+    _register(store, 23, second, "")
+    shared = _register(store, 23, second, "shared_operational")
+    assert shared["linked"] is True
+    assert store.rows[second]["user_id"] == 23
+    assert store.rows[second]["device_class"] == "shared_operational"
+    blocked = _register(store, 60, PHONE, "shared_operational")
+    assert blocked["status"] == "held"
+    assert store.rows[PHONE]["user_id"] == 23
+    assert store.rows[PHONE]["device_class"] == "personal_employee"
+
+
 def test_another_company_device_does_not_change_this_company_plan():
     rows = [
         {
