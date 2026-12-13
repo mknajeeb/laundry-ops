@@ -21,6 +21,8 @@ import {
   allowNotificationDeviceReconnect,
   getNotificationCenter,
   getNotificationEmployeeDevices,
+  getNotificationOutbox,
+  retryNotificationOutbox,
   getNotificationManagementUsers,
   previewNotificationBroadcast,
   revokeNotificationDevice,
@@ -157,6 +159,8 @@ export default function NotificationCenter({ advanced = null }) {
   const [savingAudience, setSavingAudience] = useState(false);
   const [audienceNote, setAudienceNote] = useState("");
   const [recipientFilter, setRecipientFilter] = useState("");
+  const [outbox, setOutbox] = useState([]);
+  const [outboxHealth, setOutboxHealth] = useState({});
 
   const load = useCallback(() => {
     setLoading(true);
@@ -174,6 +178,24 @@ export default function NotificationCenter({ advanced = null }) {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    if (view !== "history") return undefined;
+    let cancelled = false;
+    getNotificationOutbox()
+      .then((res) => {
+        if (!cancelled) {
+          setOutbox(res.data?.events || []);
+          setOutboxHealth(res.data?.health || {});
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setOutbox([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [view]);
 
   useEffect(() => {
     if (view !== "announce" || audience !== "selected") return undefined;
@@ -729,7 +751,42 @@ export default function NotificationCenter({ advanced = null }) {
           <TextField size="small" label="Filter by event or person" value={historyQuery} onChange={(event) => setHistoryQuery(event.target.value)} />
           <Typography variant="body2" color="text.secondary">
             A provider acceptance is not a confirmed display. This app does not record an acknowledgment.
+            {" "}Pending {outboxHealth.pending || 0} · dead {outboxHealth.dead || 0}.
+            Times are Eastern.
           </Typography>
+          {outbox.length ? (
+            <Stack spacing={0.5}>
+              {outbox.slice(0, 8).map((event) => (
+                <Stack key={event.id} direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                  <Typography variant="body2">
+                    {event.module_key} · {event.event_key} · {event.status} · attempt {event.attempt_count || 0}
+                    {event.created_at_et ? ` · ${event.created_at_et}` : ""}
+                    {event.last_error ? ` · ${event.last_error}` : ""}
+                    {event.provider_notification_id
+                      ? ` · provider ${event.provider_notification_id}`
+                      : " · provider not accepted"}
+                    {" "}· device delivery unconfirmed
+                  </Typography>
+                  {event.status === "dead" || event.status === "partial" ? (
+                    <Button
+                      size="small"
+                      onClick={() => {
+                        retryNotificationOutbox(event.id)
+                          .then(() => getNotificationOutbox())
+                          .then((res) => {
+                            setOutbox(res.data?.events || []);
+                            setOutboxHealth(res.data?.health || {});
+                          })
+                          .catch(() => {});
+                      }}
+                    >
+                      Retry failed recipients
+                    </Button>
+                  ) : null}
+                </Stack>
+              ))}
+            </Stack>
+          ) : null}
           {history.map((event, index) => {
             const key = `${event.event_key}-${event.when}-${index}`;
             const open = openEvent === key;

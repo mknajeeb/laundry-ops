@@ -22,6 +22,61 @@ export function isSharedKioskPath(pathname) {
 }
 
 /** One installed app holds one push identity. A company change logs the previous id out first. */
+const DEVICE_CLASS_KEY = "lo_notification_device_class";
+const DEVICE_OWNER_KEY = "lo_notification_owner_user_id";
+
+export const NOTIFICATION_DEVICE_CLASSES = [
+  "personal_employee",
+  "personal_management",
+  "shared_operational",
+];
+
+export function readDeviceClass() {
+  try {
+    const value = localStorage.getItem(DEVICE_CLASS_KEY) || "";
+    return NOTIFICATION_DEVICE_CLASSES.includes(value) ? value : "";
+  } catch {
+    return "";
+  }
+}
+
+export function saveDeviceClass(value) {
+  if (!NOTIFICATION_DEVICE_CLASSES.includes(value)) return "";
+  try {
+    localStorage.setItem(DEVICE_CLASS_KEY, value);
+  } catch {
+    return "";
+  }
+  return value;
+}
+
+export function readNotificationOwner() {
+  try {
+    const value = Number(localStorage.getItem(DEVICE_OWNER_KEY) || 0);
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function saveNotificationOwner(userId) {
+  const value = Number(userId || 0);
+  if (!value) return;
+  try {
+    localStorage.setItem(DEVICE_OWNER_KEY, String(value));
+  } catch {
+    /* private mode */
+  }
+}
+
+/** A personal phone does not take a push subscription during someone else's PIN session. */
+export function personalDeviceBlocksForeignPin(deviceClass, ownerUserId, currentUserId) {
+  if (deviceClass !== "personal_employee" && deviceClass !== "personal_management") return false;
+  const owner = Number(ownerUserId || 0);
+  const current = Number(currentUserId || 0);
+  return Boolean(owner && current && owner !== current);
+}
+
 export function nextPushIdentityAction(currentExternalId, nextExternalId) {
   const next = String(nextExternalId || "");
   const current = String(currentExternalId || "");
@@ -128,6 +183,12 @@ export function registrationSummary({ status, linked, provider, localOptedIn } =
   if (status === "registering" || status === "pending") {
     return { tone: "warn", key: "mobileOps.pushRegistering", name: person };
   }
+  if (status === "credential_reset") {
+    return { tone: "warn", key: "mobileOps.pushCredentialReset", name: person };
+  }
+  if (status === "held") {
+    return { tone: "warn", key: "mobileOps.pushHeld", name: person };
+  }
   if (status === "blocked") {
     return { tone: "warn", key: "mobileOps.pushBlocked", name: person };
   }
@@ -179,6 +240,8 @@ export function employeePushStatusKey(summaryKey) {
     return "mobileOps.pushStatusConnected";
   }
   if (summaryKey === "mobileOps.pushPermissionRequired") return "mobileOps.pushStatusPermission";
+  if (summaryKey === "mobileOps.pushHeld") return "mobileOps.pushStatusOff";
+  if (summaryKey === "mobileOps.pushCredentialReset") return "mobileOps.pushStatusOff";
   if (summaryKey === "mobileOps.pushBlocked") return "mobileOps.pushStatusBlocked";
   if (summaryKey === "mobileOps.pushRegistering") return "mobileOps.pushStatusChecking";
   return "mobileOps.pushStatusOff";
@@ -195,6 +258,8 @@ export function pushRefreshNoteKey(summaryKey) {
     return "mobileOps.pushNoteUnavailable";
   }
   if (summaryKey === "mobileOps.pushIdentityMismatch") return "mobileOps.pushNoteMismatch";
+  if (summaryKey === "mobileOps.pushHeld") return "mobileOps.pushNoteHeld";
+  if (summaryKey === "mobileOps.pushCredentialReset") return "mobileOps.pushNoteCredentialReset";
   if (summaryKey === "mobileOps.pushBlocked") return "mobileOps.pushNoteBlocked";
   return "";
 }
@@ -284,13 +349,21 @@ export async function awaitSubscriptionId({
 
 export function registrationFromServer(body, local) {
   const data = body && typeof body === "object" ? body : {};
+  if (NOTIFICATION_DEVICE_CLASSES.includes(data.device_class)) {
+    saveDeviceClass(data.device_class);
+  }
+  if (data.owner_user_id) saveNotificationOwner(data.owner_user_id);
+  const preserved = ["blocked", "credential_reset", "held", "permission", "suspended"];
   return {
-    status: data.status === "blocked" ? "blocked" : "ready",
+    status: preserved.includes(data.status) ? data.status : "ready",
     linked: data.linked === true,
     notificationsOn: data.notifications_enabled === true,
     notificationsEnabled: data.notifications_enabled === true,
     provider: data.provider_sync || "missing",
     employeeName: data.employee_name || "",
+    deviceClass: data.device_class || readDeviceClass(),
+    lastVerifiedAt: data.last_verified_at || "",
+    ownerUserId: data.owner_user_id || readNotificationOwner() || null,
     localOptedIn: local?.notificationsOn === true || data.notifications_enabled === true,
     receipt: "unconfirmed",
     sync: local?.sync || null,
@@ -430,6 +503,15 @@ async function preparePushIdentity(OneSignal, externalId, { requestPermission = 
  * subscription match. Resolves "unavailable" when OneSignal is not in use.
  */
 export function applyPinPushAssociation(body, options = {}) {
+  if (personalDeviceBlocksForeignPin(readDeviceClass(), readNotificationOwner(), body?.employee_id)) {
+    return Promise.resolve({
+      status: "held",
+      linked: false,
+      notificationsOn: false,
+      sync: null,
+      reason: "personal_device_held",
+    });
+  }
   const decision = pinPushAssociation(body);
   if (decision.action !== "link") {
     return Promise.resolve({ status: "unavailable", linked: false, notificationsOn: false, sync: null });
@@ -490,6 +572,12 @@ export function syncOneSignalUser(user) {
  * Web sign-out drops the SDK identity on this browser. It does not revoke the
  * persistent device row. Unlink This Device is the action that stops eligibility.
  */
+/** Lock on a shared phone drops the live push identity. A personal phone keeps it. */
+export function releaseSharedDeviceNotifications() {
+  if (readDeviceClass() !== "shared_operational") return;
+  clearOneSignalUser();
+}
+
 export function clearOneSignalUser() {
   if (!ONESIGNAL_APP_ID || ONESIGNAL_DISABLED || skipLocalOneSignal()) return;
 

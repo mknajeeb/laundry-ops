@@ -9,7 +9,7 @@ import {
   useState,
 } from "react";
 import { getAuthToken, getTaBootstrap, login as apiLogin } from "../api";
-import { clearOneSignalUser, isSharedKioskPath, syncOneSignalUser } from "../onesignalUser";
+import { clearOneSignalUser, syncOneSignalUser } from "../onesignalUser";
 
 const AuthContext = createContext(null);
 
@@ -102,12 +102,8 @@ export function AuthProvider({ children }) {
     if (user?.id) {
       const t = window.setTimeout(() => {
         try {
-          // A closed or expired session keeps the device linked. Explicit logout,
-          // turning push off, and a non-reviewer PIN unlink it.
-          if (isSharedKioskPath(window.location.pathname)) {
-            clearOneSignalUser();
-            return;
-          }
+          // Lock, a closed session, and the kiosk screen keep this device linked.
+          // Explicit logout and turning push off are what drop the identity.
           syncOneSignalUser(user);
         } catch (e) {
           console.warn("OneSignal sync skipped", e);

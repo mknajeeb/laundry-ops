@@ -46,7 +46,9 @@ def test_module_gate_covers_plant_paths_and_leaves_payroll_open():
     assert module_key_for_path("/api/rinse/sync/both") == "scoreboard"
     assert module_key_for_path("/api/management/revenue") == "finance"
     assert module_key_for_path("/api/lost-found") == "issues"
-    assert module_key_for_path("/operations-planner/v2/week") is None
+    assert module_key_for_path("/operations-planner/v2/week") == "operations_planner"
+    assert module_key_for_path("/auth/notifications/management/outbox") == "notifications"
+    assert module_key_for_path("/auth/notifications/center/broadcast") == "notifications"
 
     washpro = [
         {"module_key": "scoreboard", "enabled": 0},
@@ -64,6 +66,18 @@ def test_module_gate_covers_plant_paths_and_leaves_payroll_open():
     assert entitlement_enabled(washpro, "issues") is False
     assert entitlement_enabled(washpro, "checkout") is True
     assert entitlement_enabled(veewash, "scoreboard") is True
+    washpro_notifications = [*washpro, {"module_key": "notifications", "enabled": 0}]
+    veewash_notifications = [*veewash, {"module_key": "notifications", "enabled": 1}]
+    assert entitlement_enabled(washpro_notifications, "notifications") is False
+    assert entitlement_enabled(veewash_notifications, "notifications") is True
+    assert entitlement_enabled(
+        [{"module_key": "notifications", "enabled": 1}],
+        "notifications",
+    ) is True
+    assert entitlement_enabled(
+        [{"module_key": "home", "enabled": 1}, {"module_key": "notifications", "enabled": 0}],
+        "notifications",
+    ) is False
     assert entitlement_enabled([], "scoreboard") is False
     assert entitlement_enabled([], "home") is True
 
@@ -107,13 +121,13 @@ def test_washpro_push_does_not_use_the_veewash_app(monkeypatch):
     monkeypatch.setenv("ONESIGNAL_WASHPRO_DISPATCH", "true")
     assert push_credentials(1) == ("washpro-app", "washpro-key")
     assert push_credentials(3) == ("veewash-app", "veewash-key")
-    ok, err = send_push_to_external_user_ids(["lo-1-4"], "Title", "Body", organization_id=1)
-    assert ok is True and err is None
+    ok, err, note_id = send_push_to_external_user_ids(["lo-1-4"], "Title", "Body", organization_id=1)
+    assert ok is True and err is None and note_id == "note"
     assert captured == {"app_id": "washpro-app", "key": "washpro-key"}
-    ok, err = send_push_to_external_user_ids(["lo-3-12"], "Title", "Body", organization_id=3)
+    ok, err, _note_id = send_push_to_external_user_ids(["lo-3-12"], "Title", "Body", organization_id=3)
     assert ok is True
     assert captured["app_id"] == "veewash-app"
-    refused, refuse_err = send_push_to_external_user_ids(["lo-1-4"], "Title", "Body", organization_id=3)
+    refused, refuse_err, _note_id = send_push_to_external_user_ids(["lo-1-4"], "Title", "Body", organization_id=3)
     assert refused is False and refuse_err
     monkeypatch.delenv("ONESIGNAL_REST_API_KEY_WASHPRO", raising=False)
     assert push_credentials(1) == (None, None)

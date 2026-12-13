@@ -153,6 +153,8 @@ describe("PIN Lock keeps the notification association", () => {
     expect(hub).toContain("clearPinHubSession()");
     expect(hub).toContain("clearPinHubAppSession()");
     expect(hub).toContain('setPhase("pin")');
+    expect(hub).toContain('readDeviceClass() === "shared_operational"');
+    expect(hub).toContain("releaseSharedDeviceNotifications()");
     expect(hub).not.toContain("clearOneSignalUser");
     expect(hub).not.toContain("OneSignal.logout");
   });
@@ -161,6 +163,8 @@ describe("PIN Lock keeps the notification association", () => {
     const page = block(src("pages/PinModulePage.jsx"), "const onLock = useCallback(async () => {");
     expect(page).toContain("clearPinHubSession()");
     expect(page).toContain("clearPinHubAppSession()");
+    expect(page).toContain('readDeviceClass() === "shared_operational"');
+    expect(page).toContain("releaseSharedDeviceNotifications()");
     expect(page).not.toContain("clearOneSignalUser");
     expect(page).not.toContain("OneSignal.logout");
   });
@@ -265,7 +269,9 @@ describe("PIN Lock keeps the notification association", () => {
   it("names the signed-in employee and can recheck only that account", () => {
     const hub = src("pages/EmployeePinHubPage.jsx");
     expect(hub).toContain("mobileOps.pushRefresh");
-    expect(hub).toContain('phonePush?.status === "blocked" ? "check" : "refresh"');
+    expect(hub).toContain('phonePush?.status === "credential_reset"');
+    expect(hub).toContain('"reconnect"');
+    expect(hub).toContain('phonePush?.status === "blocked"');
     expect(hub).not.toContain('t("mobileOps.pushUnlink")');
     expect(hub).toContain("employee_id: hub?.employee_id");
     expect(hub).toContain("organization_id: hub?.organization_id");
@@ -359,6 +365,11 @@ describe("PIN Lock keeps the notification association", () => {
     expect(auth).toMatch(/const logout = useCallback\(\(\) => \{\s*clearOneSignalUser\(\)/);
     const prefs = src("pages/NotificationsPage.jsx");
     expect(prefs).toContain("if (!prefs.push_out) clearOneSignalUser()");
+  });
+
+  it("opening the kiosk does not unlink push", () => {
+    const auth = src("context/AuthContext.jsx");
+    expect(auth).not.toContain("isSharedKioskPath");
   });
 
   it("a missing auth session does not unlink push", () => {

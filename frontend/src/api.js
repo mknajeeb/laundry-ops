@@ -281,6 +281,18 @@ export const unlinkPinPushDevice = (body) =>
   axios.post(`${API_BASE}/api/public/attendance/push-device/unlink`, body, {
     validateStatus: (status) => status >= 200 && status < 600,
   });
+export const suspendPinPushDevice = (body) =>
+  axios.post(`${API_BASE}/api/public/attendance/push-device/suspend`, body, {
+    validateStatus: (status) => status >= 200 && status < 600,
+  });
+export const testPinPushDevice = (body) =>
+  axios.post(`${API_BASE}/api/public/attendance/push-device/test`, body, {
+    validateStatus: (status) => status >= 200 && status < 600,
+  });
+export const getNotificationOutbox = () =>
+  axios.get(`${API_BASE}/auth/notifications/management/outbox`);
+export const retryNotificationOutbox = (outboxId) =>
+  axios.post(`${API_BASE}/auth/notifications/management/outbox/${outboxId}/retry`, {});
 export const getNotificationDevices = () =>
   axios.get(`${API_BASE}/auth/notifications/management/devices`);
 export const putNotificationDeviceRouting = (body) =>

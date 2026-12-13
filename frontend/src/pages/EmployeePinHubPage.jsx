@@ -65,14 +65,18 @@ import { SUPERVISOR_PORTAL_PILOT } from "../supervisor/pilotAccess";
 import { applyAppIconFromOrganizationLogo } from "../utils/appIcon";
 import { applyAttendancePwaManifest } from "../utils/attendancePwaManifest";
 import { saveMtlPinSession } from "../utils/maintenanceTaskListHelpers";
-import { registerPinPushDevice } from "../api";
+import { registerPinPushDevice, suspendPinPushDevice, testPinPushDevice } from "../api";
 import {
   applyPinPushAssociation,
   compactPushStatus,
   employeePushStatusKey,
   pushRefreshNoteKey,
+  readDeviceClass,
   registrationFromServer,
+  releaseSharedDeviceNotifications,
   registrationAttemptPlan,
+  saveDeviceClass,
+  saveNotificationOwner,
 } from "../onesignalUser";
 import { safePinIssuesPath } from "../opsMobile/pinIssuesDeepLink";
 import { employeeIssueReportTile, employeeMayReportIssues, resumeNeedsRole } from "../opsMobile/employeeReleaseGates";
@@ -325,6 +329,17 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
       requestPermission: source === "reconnect" || source === "pin_login" || source === "refresh",
     }).then(async (local) => {
       if (!stillCurrent()) return;
+      if (local?.status === "held") {
+        setPhonePush({
+          status: "held",
+          linked: false,
+          notificationsOn: false,
+          employeeName,
+          deviceClass: readDeviceClass(),
+        });
+        setPhonePushChecking(false);
+        return;
+      }
       const token = body?.token || body?.hub_token;
       const sync = local && typeof local === "object" ? local.sync : null;
       const showFailure = (status, reason) => {
@@ -367,7 +382,7 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
         showFailure(kind, reason);
         return;
       }
-      const payload = { hub_token: token, source, ...sync };
+      const payload = { hub_token: token, source, device_class: readDeviceClass(), ...sync };
       let res = null;
       for (let attempt = 0; attempt < 3; attempt += 1) {
         if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, attempt === 1 ? 800 : 2000));
@@ -389,7 +404,9 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
         showFailure(reason === "permission_required" ? "permission" : "failed", reason);
         return;
       }
-      setPhonePush(registrationFromServer(res.data, local));
+      const registered = registrationFromServer(res.data, local);
+      if (registered.linked && body?.employee_id) saveNotificationOwner(body.employee_id);
+      setPhonePush(registered);
       setPhonePushChecking(false);
     });
   }, [slug]);
@@ -533,11 +550,20 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
 
   const refreshNotifications = () => {
     if (!hub?.employee_id || !hub?.organization_id || phonePushChecking) return;
-    refreshPhonePush(pushIdentity(), phonePush?.status === "blocked" ? "check" : "refresh");
+    const source = phonePush?.status === "credential_reset"
+      ? "reconnect"
+      : phonePush?.status === "blocked"
+        ? "check"
+        : "refresh";
+    refreshPhonePush(pushIdentity(), source);
   };
 
   const lockSession = () => {
-    // Lock clears the open menu. The device registration stays with this employee.
+    // A shared phone stops the signed-in employee's alerts. A personal phone keeps them.
+    if (readDeviceClass() === "shared_operational" && hub?.token) {
+      suspendPinPushDevice({ hub_token: hub.token }).catch(() => {});
+      releaseSharedDeviceNotifications();
+    }
     clearPinHubSession();
     clearPinHubAppSession();
     setHub(null);
@@ -1076,6 +1102,50 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
                   {t(pushRefreshNoteKey(phoneSummary.key))}
                 </Typography>
               ) : null}
+              <Stack spacing={0.75} sx={{ mt: 1 }}>
+                <Typography sx={{ fontSize: "0.75rem", color: OPS_MOBILE.muted }}>
+                  {slug}
+                  {" · "}
+                  {phoneEmployeeName || hub?.employee_name}
+                  {phonePush?.lastVerifiedAt ? ` · ${phonePush.lastVerifiedAt}` : ""}
+                </Typography>
+                <Stack direction="row" spacing={0.5} useFlexGap flexWrap="wrap">
+                  {[
+                    ["personal_employee", "mobileOps.device.personalEmployee"],
+                    ["personal_management", "mobileOps.device.personalManagement"],
+                    ["shared_operational", "mobileOps.device.shared"],
+                  ].map(([value, key]) => (
+                    <Button
+                      key={value}
+                      size="small"
+                      variant={readDeviceClass() === value || phonePush?.deviceClass === value ? "contained" : "outlined"}
+                      onClick={() => {
+                        saveDeviceClass(value);
+                        setPhonePush((current) => ({ ...(current || {}), deviceClass: value }));
+                      }}
+                      sx={{ textTransform: "none", fontSize: "0.75rem" }}
+                    >
+                      {t(key)}
+                    </Button>
+                  ))}
+                </Stack>
+                <Button
+                  size="small"
+                  variant="text"
+                  disabled={!hub?.token || phonePushChecking}
+                  onClick={async () => {
+                    const res = await testPinPushDevice({ hub_token: hub.token });
+                    setError(
+                      res?.data?.ok
+                        ? t("mobileOps.pushTestSent")
+                        : (res?.data?.detail || t("mobileOps.pushTest")),
+                    );
+                  }}
+                  sx={{ alignSelf: "flex-start", textTransform: "none", px: 0 }}
+                >
+                  {t("mobileOps.pushTest")}
+                </Button>
+              </Stack>
             </Box>
           ) : null}
 

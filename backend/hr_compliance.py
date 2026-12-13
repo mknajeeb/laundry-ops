@@ -1845,7 +1845,7 @@ def run_document_compliance_tick(conn, *, dry_run: bool = False) -> dict:
                 if dry_run:
                     stats["pushes_sent"] += 1
                 else:
-                    ok, err = send_push_to_external_user_ids(
+                    ok, err, _note_id = send_push_to_external_user_ids(
                         [eid],
                         title,
                         body,

@@ -25,7 +25,7 @@ ANDROID = "22222222-2222-4222-8222-222222222222"
 INSTALL = "33333333-3333-4333-8333-333333333333"
 
 
-def _register(store, *, user_id, subscription_id, platform, installation_id=INSTALL, source="pin_login", provider="confirmed", organization_id=3, employee_active=True, opted_in=True):
+def _register(store, *, user_id, subscription_id, platform, installation_id=INSTALL, source="pin_login", provider="confirmed", organization_id=3, employee_active=True, opted_in=True, device_class=""):
     return register_device(
         store,
         {
@@ -40,6 +40,7 @@ def _register(store, *, user_id, subscription_id, platform, installation_id=INST
             "source": source,
             "now": NOW,
             "employee_active": employee_active,
+            "device_class": device_class,
         },
         employee_name="Sarah Kamran" if user_id == 33 else "Jasanpreet Singh",
     )
@@ -86,10 +87,17 @@ def test_lock_expiry_and_restart_keep_the_device_without_a_session(monkeypatch):
 
 def test_two_devices_switch_unlink_and_no_leakage():
     store = MemoryDeviceStore()
-    _register(store, user_id=33, subscription_id=IOS, platform="ios")
+    _register(store, user_id=33, subscription_id=IOS, platform="ios", device_class="shared_operational")
     _register(store, user_id=33, subscription_id=ANDROID, platform="android", installation_id="44444444-4444-4444-8444-444444444444")
     assert set(store.active_subscription_ids(3, 33)) == {IOS, ANDROID}
-    moved = _register(store, user_id=28, subscription_id=IOS, platform="ios", organization_id=3)
+    moved = _register(
+        store,
+        user_id=28,
+        subscription_id=IOS,
+        platform="ios",
+        organization_id=3,
+        device_class="shared_operational",
+    )
     assert moved["linked"] is True
     assert store.active_subscription_ids(3, 33) == [ANDROID]
     assert store.active_subscription_ids(3, 28) == [IOS]
@@ -120,10 +128,12 @@ def test_deactivation_pin_change_and_credential_reset():
         store, organization_id=3, user_id=33, changed={"password": "new-secret"}, now=NOW
     ) == "credential_reset"
     assert store.active_subscription_ids(3, 33) == []
-    blocked = _register(store, user_id=33, subscription_id=IOS, platform="ios")
-    assert blocked["linked"] is False and blocked["status"] == "blocked"
-    allow_device_reconnect(store, store.get_by_subscription(IOS), now=NOW, actor_user_id=15)
-    assert _register(store, user_id=33, subscription_id=IOS, platform="ios")["linked"] is True
+    silent = _register(store, user_id=33, subscription_id=IOS, platform="ios", source="check")
+    assert silent["linked"] is False
+    assert silent["status"] == "credential_reset"
+    restored = _register(store, user_id=33, subscription_id=IOS, platform="ios", source="pin_login")
+    assert restored["linked"] is True
+    assert store.active_subscription_ids(3, 33) == [IOS]
     _register(store, user_id=28, subscription_id=ANDROID, platform="android", installation_id=None)
     assert sync_push_devices_for_account_change(
         store, organization_id=3, user_id=28, changed={"active": 0}, now=NOW
@@ -133,6 +143,56 @@ def test_deactivation_pin_change_and_credential_reset():
     assert inactive["status"] == "inactive"
     taken = _register(store, user_id=33, subscription_id=ANDROID, platform="android", installation_id=None)
     assert taken["linked"] is False or store.rows[ANDROID]["user_id"] != 28
+
+
+def test_unclassified_phone_cannot_be_taken_by_another_employee():
+    store = MemoryDeviceStore()
+    _register(store, user_id=33, subscription_id=IOS, platform="ios", device_class="")
+    held = _register(store, user_id=28, subscription_id=IOS, platform="ios", device_class="personal_employee")
+    assert held["status"] == "held"
+    assert store.rows[IOS]["user_id"] == 33
+    assert store.rows[IOS].get("device_class") in ("", None)
+    assert int(store.rows[IOS].get("detail_suppressed") or 0) == 1
+
+
+def test_personal_management_phone_stays_during_another_pin():
+    from backend.push_devices import suspend_shared_devices
+
+    store = MemoryDeviceStore()
+    _register(store, user_id=33, subscription_id=IOS, platform="ios", device_class="personal_management")
+    held = _register(
+        store,
+        user_id=28,
+        subscription_id=IOS,
+        platform="ios",
+        installation_id=None,
+        device_class="personal_employee",
+    )
+    assert held["status"] == "held"
+    assert held["linked"] is False
+    assert store.rows[IOS]["user_id"] == 33
+    assert suspend_shared_devices(store, 3, 33, None, NOW)["suspended"] == 0
+    assert store.active_subscription_ids(3, 33) == [IOS]
+
+
+def test_shared_lock_stops_delivery_until_the_next_employee():
+    from backend.push_devices import suspend_shared_devices
+
+    store = MemoryDeviceStore()
+    _register(store, user_id=33, subscription_id=IOS, platform="ios", device_class="shared_operational")
+    assert suspend_shared_devices(store, 3, 33, None, NOW)["suspended"] == 1
+    assert store.active_subscription_ids(3, 33) == []
+    taken = _register(
+        store,
+        user_id=28,
+        subscription_id=IOS,
+        platform="ios",
+        installation_id=None,
+        device_class="shared_operational",
+    )
+    assert taken["linked"] is True
+    assert store.rows[IOS]["user_id"] == 28
+    assert store.rows[IOS]["device_class"] == "shared_operational"
 
 
 def test_subscription_replacement_stale_and_cross_organization():
@@ -146,9 +206,10 @@ def test_subscription_replacement_stale_and_cross_organization():
     assert missing["provider_sync"] == "missing"
     assert store.active_subscription_ids(3, 33) == []
     _register(store, user_id=33, subscription_id=IOS, platform="ios")
-    _register(store, user_id=90, subscription_id=IOS, platform="ios", organization_id=9, installation_id=None)
-    assert store.active_subscription_ids(3, 33) == []
-    assert store.active_subscription_ids(9, 90) == [IOS]
+    held = _register(store, user_id=90, subscription_id=IOS, platform="ios", organization_id=9, installation_id=None)
+    assert held["status"] == "held"
+    assert store.active_subscription_ids(3, 33) == [IOS]
+    assert store.active_subscription_ids(9, 90) == []
     other = _register(store, user_id=28, subscription_id=ANDROID, platform="android", organization_id=4, installation_id=None)
     assert other["linked"] is True
     assert IOS not in store.active_subscription_ids(4, 28)
@@ -294,7 +355,7 @@ def test_registration_while_routing_off_keeps_legacy_delivery(monkeypatch):
 
     def send_external(ids, title, body, **kwargs):
         external.append(list(ids))
-        return True, None
+        return True, None, "external-note"
 
     def send_subscriptions(ids, title, body, **kwargs):
         subscriptions.append(list(ids))
@@ -434,6 +495,51 @@ def test_security_revoke_disables_provider_and_rollback_does_not_enable(monkeypa
     assert calls == []
 
 
+def test_disabling_notifications_for_one_company_leaves_the_other_company_open(monkeypatch):
+    monkeypatch.setattr(
+        "backend.employee_pin_hub.verify_hub_session_token",
+        lambda _token: {"organization_id": 1, "employee_id": 4},
+    )
+    monkeypatch.setattr("backend.ta_helpers.table_exists", lambda *_a, **_k: True)
+    seen = {}
+
+    class Cur:
+        def execute(self, sql, params=None):
+            seen["organization_id"] = params[0] if params else None
+
+        def fetchall(self):
+            if seen.get("organization_id") == 1:
+                return [{"module_key": "notifications", "enabled": 0}, {"module_key": "home", "enabled": 1}]
+            return [{"module_key": "notifications", "enabled": 1}]
+
+        def close(self):
+            return None
+
+    class Conn:
+        def cursor(self, dictionary=True):
+            return Cur()
+
+    blocked, status = handle_pin_push_action(Conn(), {"hub_token": "session"}, action="test")
+    assert status == 403 and blocked["error"] == "module_disabled"
+    assert seen["organization_id"] == 1
+
+    monkeypatch.setattr(
+        "backend.employee_pin_hub.verify_hub_session_token",
+        lambda _token: {"organization_id": 3, "employee_id": 28},
+    )
+    monkeypatch.setattr(
+        "backend.push_devices._employee_row",
+        lambda *_a, **_k: {"active": 1, "first_name": "Amna", "last_name": "Khan"},
+    )
+    monkeypatch.setattr(
+        "backend.push_devices.send_own_device_test",
+        lambda *_a, **_k: {"ok": True, "status": "sent"},
+    )
+    allowed, allowed_status = handle_pin_push_action(Conn(), {"hub_token": "session"}, action="test")
+    assert allowed_status == 200 and allowed["ok"] is True
+    assert seen["organization_id"] == 3
+
+
 def test_registration_uses_the_pin_session_not_a_supplied_employee(monkeypatch):
     captured = {}
     monkeypatch.setattr(
@@ -463,6 +569,9 @@ def test_registration_uses_the_pin_session_not_a_supplied_employee(monkeypatch):
 
         def fetchone(self):
             return None
+
+        def fetchall(self):
+            return [{"module_key": "notifications", "enabled": 1}]
 
         def close(self):
             return None
@@ -507,6 +616,12 @@ def test_missing_subscription_is_diagnostic_only_and_uses_the_session(monkeypatc
     monkeypatch.setattr("backend.push_devices._employee_row", employee)
 
     class Cur:
+        def execute(self, sql, params=None):
+            return None
+
+        def fetchall(self):
+            return [{"module_key": "notifications", "enabled": 1}]
+
         def close(self):
             return None
 
@@ -594,7 +709,7 @@ def test_provider_disable_failure_keeps_revoked_device_out_of_legacy_delivery(mo
 
     def send_external(ids, title, body, **kwargs):
         external.append(list(ids))
-        return True, None
+        return True, None, "external-note"
 
     def send_subscriptions(ids, title, body, **kwargs):
         subscriptions.append(list(ids))
@@ -658,8 +773,8 @@ def test_reassigned_device_stays_off_the_previous_employee_when_routing_is_off()
     from backend.push_devices import blocked_subscription_ids_from, legacy_delivery_plan
 
     store = MemoryDeviceStore()
-    _register(store, user_id=33, subscription_id=IOS, platform="ios")
-    moved = _register(store, user_id=28, subscription_id=IOS, platform="ios")
+    _register(store, user_id=33, subscription_id=IOS, platform="ios", device_class="shared_operational")
+    moved = _register(store, user_id=28, subscription_id=IOS, platform="ios", device_class="shared_operational")
     assert moved["linked"] is True
     assert store.rows[IOS]["user_id"] == 28
     assert store.rows[IOS]["status"] == "active"
@@ -678,9 +793,9 @@ def test_logging_back_in_clears_the_reassigned_block_for_that_phone():
     from backend.push_devices import blocked_subscription_ids_from
 
     store = MemoryDeviceStore()
-    _register(store, user_id=23, subscription_id=IOS, platform="ios")
-    _register(store, user_id=60, subscription_id=IOS, platform="ios")
-    _register(store, user_id=23, subscription_id=IOS, platform="ios")
+    _register(store, user_id=23, subscription_id=IOS, platform="ios", device_class="shared_operational")
+    _register(store, user_id=60, subscription_id=IOS, platform="ios", device_class="shared_operational")
+    _register(store, user_id=23, subscription_id=IOS, platform="ios", device_class="shared_operational")
     assert store.rows[IOS]["user_id"] == 23
     assert store.rows[IOS]["status"] == "active"
     blocked = blocked_subscription_ids_from(store.list_for_user(3, 23), store.events, 3, 23)
@@ -860,11 +975,12 @@ def test_unconfirmed_switch_keeps_the_previous_washpro_employee():
         organization_id=1,
         provider="confirmed",
     )
-    assert moved["linked"] is True
-    assert store.rows[IOS]["user_id"] == 9
-    assert store.rows[IOS]["external_id"] == external_user_id(1, 9)
-    assert store.active_subscription_ids(1, 4) == []
-    assert store.active_subscription_ids(1, 9) == [IOS]
+    assert moved["status"] == "held"
+    assert moved["linked"] is False
+    assert store.rows[IOS]["user_id"] == 4
+    assert store.rows[IOS]["external_id"] == external_user_id(1, 4)
+    assert store.active_subscription_ids(1, 4) == [IOS]
+    assert store.active_subscription_ids(1, 9) == []
 
 
 def test_refresh_verifies_the_same_phone_and_does_not_take_another_account():

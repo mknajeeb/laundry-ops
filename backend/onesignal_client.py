@@ -80,21 +80,39 @@ def _rest_key() -> str | None:
     ).strip() or None
 
 
-def company_for_organization(organization_id: int | None) -> str:
-    """Washpro organizations use the Washpro OneSignal app. Every other company uses VeeWash."""
-    raw = os.getenv("ONESIGNAL_WASHPRO_ORG_IDS") or "1"
-    washpro: set[int] = set()
-    for part in raw.split(","):
+def _configured_org_ids(env_name: str, default: str) -> set[int]:
+    raw = os.getenv(env_name)
+    if raw is None or not str(raw).strip():
+        raw = default
+    found: set[int] = set()
+    for part in str(raw).split(","):
         text = part.strip()
         if text.isdigit():
-            washpro.add(int(text))
+            found.add(int(text))
+    return found
+
+
+def company_for_organization(organization_id: int | None) -> str:
+    """Return washpro or veewash only when that organization is configured for it.
+
+    An unknown organization returns an empty string and must not inherit either
+    company's OneSignal application.
+    """
     try:
         org = int(organization_id) if organization_id is not None else None
     except (TypeError, ValueError):
         org = None
-    if org is not None and org in washpro:
+    if org is None:
+        return ""
+    washpro = _configured_org_ids("ONESIGNAL_WASHPRO_ORG_IDS", "1")
+    veewash = _configured_org_ids("ONESIGNAL_VEEWASH_ORG_IDS", "3")
+    if org in washpro and org in veewash:
+        return ""
+    if org in washpro:
         return "washpro"
-    return "veewash"
+    if org in veewash:
+        return "veewash"
+    return ""
 
 
 WASHPRO_ONESIGNAL_APP_ID = "d72b4e3c-ca14-4558-ac3f-85b61bbe2e4c"
@@ -117,7 +135,8 @@ def push_credentials(organization_id: int | None = None) -> tuple[str | None, st
     is off, or the Washpro pair is missing or is not the Washpro app id, the
     result is empty and nothing is sent for that company.
     """
-    if company_for_organization(organization_id) == "washpro":
+    company = company_for_organization(organization_id)
+    if company == "washpro":
         if not washpro_push_dispatch_enabled():
             return None, None
         app_id = (os.getenv("ONESIGNAL_APP_ID_WASHPRO") or "").strip() or None
@@ -127,12 +146,24 @@ def push_credentials(organization_id: int | None = None) -> tuple[str | None, st
         if app_id != WASHPRO_ONESIGNAL_APP_ID and not os.getenv("PYTEST_CURRENT_TEST"):
             return None, None
         return app_id, key
-    return _app_id(), _rest_key()
+    if company == "veewash":
+        app_id = _app_id()
+        key = _rest_key()
+        if not app_id or not key:
+            return None, None
+        if app_id != VEEWASH_ONESIGNAL_APP_ID and not os.getenv("PYTEST_CURRENT_TEST"):
+            return None, None
+        return app_id, key
+    return None, None
 
 
 def missing_push_credentials_message(organization_id: int | None = None) -> str:
-    company = "WASHPRO" if company_for_organization(organization_id) == "washpro" else "VEEWASH"
-    return f"ONESIGNAL_APP_ID_{company} or ONESIGNAL_REST_API_KEY_{company} not configured"
+    company = company_for_organization(organization_id)
+    if company == "washpro":
+        return "ONESIGNAL_APP_ID_WASHPRO or ONESIGNAL_REST_API_KEY_WASHPRO not configured"
+    if company == "veewash":
+        return "ONESIGNAL_APP_ID_VEEWASH or ONESIGNAL_REST_API_KEY_VEEWASH not configured"
+    return "No OneSignal application is configured for this organization"
 
 
 def _organization_from_external_id(external_id: str) -> int | None:
@@ -339,24 +370,26 @@ def send_push_to_external_user_ids(
     url: str | None = None,
     idempotency_key: str | None = None,
     organization_id: int | None = None,
-) -> tuple[bool, str | None]:
+) -> tuple[bool, str | None, str | None]:
     """
     Send a web push to specific External User IDs (every device currently linked to that user).
-    Returns (ok, error_message). ok is false when OneSignal reports no subscribed device.
+    Returns (ok, error_message, provider_notification_id).
+    ok is false when OneSignal reports no subscribed device.
+    The provider id records acceptance. It does not prove the phone displayed the alert.
     """
     if not external_ids:
-        return False, "no external_ids"
+        return False, "no external_ids", None
 
     ids = [str(item) for item in external_ids[:2000] if str(item or "").strip()]
     if not ids:
-        return False, "no external_ids"
+        return False, "no external_ids", None
     ids, scope_err = scoped_external_ids(ids, organization_id)
     if scope_err:
-        return False, scope_err
+        return False, scope_err, None
     org = organization_id if organization_id not in (None, "") else _organization_from_external_id(ids[0])
     app_id, key = push_credentials(org)
     if not app_id or not key:
-        return False, missing_push_credentials_message(org)
+        return False, missing_push_credentials_message(org), None
     payload: dict = {
         "app_id": app_id,
         "target_channel": "push",
@@ -372,9 +405,9 @@ def send_push_to_external_user_ids(
     if idem:
         payload["idempotency_key"] = idem
 
-    ok, err, _note_id = _post_notification(payload, idempotency_key=idem, rest_key=key)
+    ok, err, note_id = _post_notification(payload, idempotency_key=idem, rest_key=key)
     if ok:
-        return ok, err
+        return ok, err, note_id
     # A rejected create (not an accepted notification with zero devices) can be retried
     # on the older endpoint. Do not send twice when the first call was accepted.
     if err and err.startswith(("http_400", "http_404", "http_422")) and "include_aliases" in err.lower():
@@ -390,14 +423,14 @@ def send_push_to_external_user_ids(
             legacy["url"] = url
         if idem:
             legacy["idempotency_key"] = idem
-        ok, err, _note_id = _post_notification(
+        ok, err, note_id = _post_notification(
             legacy,
             endpoint=ONESIGNAL_NOTIFY_URL_V1,
             idempotency_key=idem,
             rest_key=key,
         )
-        return ok, err
-    return ok, err
+        return ok, err, note_id
+    return ok, err, note_id
 
 
 def send_push_to_subscription_ids(
@@ -450,7 +483,7 @@ def _post_notification(
     endpoint: str | None = None,
     idempotency_key: str | None = None,
     rest_key: str | None = None,
-) -> tuple[bool, str | None]:
+) -> tuple[bool, str | None, str | None]:
     key = rest_key or _rest_key()
     assert key
     raw = json.dumps(payload).encode("utf-8")
@@ -535,7 +568,7 @@ def notify_geofence_outside_cooldown(
     eid = external_user_id(organization_id, user_id)
     title = "Laundry Ops"
     body = f"You're outside your work geofence (~{int(distance_m)}m). Please return when you can."
-    ok, err = send_push_to_external_user_ids(
+    ok, err, _note_id = send_push_to_external_user_ids(
         [eid],
         title,
         body,

@@ -79,13 +79,26 @@ def public_registration(row: dict | None, *, employee_name: str, blocked: bool =
     linked = bool(row) and row.get("status") == "active" and not blocked
     provider = str((row or {}).get("provider_sync") or "missing")
     enabled = linked and bool((row or {}).get("opted_in")) and provider == "confirmed"
+    reason = str((row or {}).get("revocation_reason") or "")
+    if blocked and reason == "credential_reset":
+        status = "credential_reset"
+    elif blocked:
+        status = "blocked"
+    else:
+        status = str(row.get("status")) if row else "absent"
     return {
         "ok": True,
         "linked": linked,
         "notifications_enabled": enabled,
         "provider_sync": provider if row else "missing",
         "employee_name": employee_name,
-        "status": "blocked" if blocked else (str(row.get("status")) if row else "absent"),
+        "device_class": str((row or {}).get("device_class") or "") or None,
+        "last_verified_at": (
+            _stamp(row.get("last_verified_at"))
+            if row and isinstance(row.get("last_verified_at"), datetime)
+            else (str(row.get("last_verified_at")) if row and row.get("last_verified_at") else None)
+        ),
+        "status": status,
         "receipt": "unconfirmed",
     }
 
@@ -117,18 +130,42 @@ def apply_revoke(row: dict, *, reason: str, relink_blocked: bool, now: datetime,
     return updated
 
 
+_EXPLICIT_RELINK = frozenset({"pin_login", "reconnect"})
+PERSONAL_DEVICE_CLASSES = frozenset({"personal_employee", "personal_management"})
+SHARED_DEVICE_CLASS = "shared_operational"
+DEVICE_CLASSES = PERSONAL_DEVICE_CLASSES | {SHARED_DEVICE_CLASS}
+
+
+def _same_employee_credential_relink(existing: dict | None, command: dict) -> bool:
+    """A password reset stops delivery until that same employee signs in and registers again."""
+    if not existing or existing.get("status") != "revoked":
+        return False
+    if existing.get("revocation_reason") != "credential_reset":
+        return False
+    if str(command.get("source") or "") not in _EXPLICIT_RELINK:
+        return False
+    try:
+        return (
+            int(existing["organization_id"]) == int(command["organization_id"])
+            and int(existing["user_id"]) == int(command["user_id"])
+        )
+    except (TypeError, ValueError, KeyError):
+        return False
+
+
 def apply_registration(existing: dict | None, command: dict) -> dict:
     """Decide the next row for one subscription. Does not write."""
     source = command["source"]
     now = command["now"]
-    if existing and int(existing.get("relink_blocked") or 0) and existing.get("status") == "revoked":
-        return {"row": existing, "event": None, "created": False, "blocked": True}
-    if (
-        existing
-        and existing.get("status") == "revoked"
-        and existing.get("revocation_reason") in _BLOCKING_REASONS
-    ):
-        return {"row": existing, "event": None, "created": False, "blocked": True}
+    if not _same_employee_credential_relink(existing, command):
+        if existing and int(existing.get("relink_blocked") or 0) and existing.get("status") == "revoked":
+            return {"row": existing, "event": None, "created": False, "blocked": True}
+        if (
+            existing
+            and existing.get("status") == "revoked"
+            and existing.get("revocation_reason") in _BLOCKING_REASONS
+        ):
+            return {"row": existing, "event": None, "created": False, "blocked": True}
 
     same_account = (
         existing is not None
@@ -137,6 +174,22 @@ def apply_registration(existing: dict | None, command: dict) -> dict:
     )
     if existing and not same_account and source in ("check", "refresh"):
         return {"row": None, "event": None, "created": False, "blocked": False}
+    existing_class = str((existing or {}).get("device_class") or "")
+    if (
+        existing
+        and not same_account
+        and existing_class != SHARED_DEVICE_CLASS
+        and source in ("pin_login", "reconnect", "reopen", "refresh", "check")
+    ):
+        # A personal phone, and an existing phone with no class yet, stays with
+        # its owner. Only a shared operational phone moves to the next employee.
+        return {
+            "row": existing,
+            "event": None,
+            "created": False,
+            "blocked": False,
+            "held": True,
+        }
     if existing and same_account and existing.get("status") == "revoked" and source == "check":
         return {"row": existing, "event": None, "created": False, "blocked": False}
     if not existing and source == "check":
@@ -168,8 +221,14 @@ def apply_registration(existing: dict | None, command: dict) -> dict:
             "revoked_at": None,
             "revocation_reason": None,
             "updated_at": now,
+            "detail_suppressed": 0,
         }
     )
+    requested_class = str(command.get("device_class") or "")
+    if requested_class in DEVICE_CLASSES and (created or same_account or existing_class == SHARED_DEVICE_CLASS):
+        row["device_class"] = requested_class
+    elif existing_class:
+        row["device_class"] = existing_class
     if created and "registered_at" not in row:
         row["registered_at"] = now
     action = "linked" if created else ("reassigned" if reassigned else "verified")
@@ -300,6 +359,7 @@ def summarize_devices(rows: list[dict]) -> list[dict]:
             {
                 "id": row.get("id"),
                 "platform": platform,
+                "device_class": row.get("device_class") or None,
                 "status": status,
                 "opted_in": bool(row.get("opted_in")),
                 "provider_sync": row.get("provider_sync"),
@@ -432,6 +492,8 @@ class CursorDeviceStore:
         )
         saved = dict(row)
         saved["id"] = getattr(self.cursor, "lastrowid", None)
+        self._store_device_class(saved)
+        self._store_detail_suppressed(saved)
         return saved
 
     def update(self, row: dict) -> dict:
@@ -462,7 +524,34 @@ class CursorDeviceStore:
                 row["id"],
             ),
         )
+        self._store_device_class(row)
+        self._store_detail_suppressed(row)
         return row
+
+    def _store_device_class(self, row: dict) -> None:
+        kind = str(row.get("device_class") or "")
+        if kind not in DEVICE_CLASSES:
+            return
+        from backend.ta_helpers import table_has_column
+
+        if not table_has_column(self.cursor, "push_device_registrations", "device_class"):
+            return
+        self.cursor.execute(
+            "UPDATE push_device_registrations SET device_class=%s WHERE subscription_id=%s",
+            (kind, row["subscription_id"]),
+        )
+
+    def _store_detail_suppressed(self, row: dict) -> None:
+        if "detail_suppressed" not in row:
+            return
+        from backend.ta_helpers import table_has_column
+
+        if not table_has_column(self.cursor, "push_device_registrations", "detail_suppressed"):
+            return
+        self.cursor.execute(
+            "UPDATE push_device_registrations SET detail_suppressed=%s WHERE subscription_id=%s",
+            (1 if row.get("detail_suppressed") else 0, row["subscription_id"]),
+        )
 
     def add_event(self, event: dict) -> None:
         self.cursor.execute(
@@ -635,6 +724,17 @@ def register_device(store, command: dict, *, employee_name: str) -> dict:
         view["status"] = "failed"
         return view
     decision = apply_registration(existing, prepared)
+    if decision.get("held"):
+        held_row = dict(decision.get("row") or {})
+        held_row["detail_suppressed"] = 1
+        if held_row.get("subscription_id"):
+            store.update(held_row)
+        view = public_registration(held_row, employee_name=employee_name)
+        view["status"] = "held"
+        view["linked"] = False
+        view["owner_user_id"] = int(held_row.get("user_id") or 0)
+        view["push_text"] = "generic_until_owner_returns"
+        return view
     if decision.get("blocked"):
         view = public_registration(decision.get("row"), employee_name=employee_name, blocked=True)
         return view
@@ -1106,6 +1206,75 @@ def recheck_existing_registration(store, row: dict, provider: str, now: datetime
     return {"row": saved, "changed": True}
 
 
+def suspend_shared_devices(store, organization_id: int, user_id: int, subscription_id: str | None, now: datetime) -> dict:
+    """Lock on a shared phone stops that employee's alerts. A personal phone is left alone."""
+    rows = store.list_for_user(organization_id, user_id)
+    if subscription_id:
+        one = store.get_by_subscription(str(subscription_id))
+        rows = [one] if one else []
+    suspended = 0
+    for row in rows:
+        if not row:
+            continue
+        if int(row["organization_id"]) != int(organization_id) or int(row["user_id"]) != int(user_id):
+            continue
+        if str(row.get("device_class") or "") != SHARED_DEVICE_CLASS or row.get("status") != "active":
+            continue
+        updated = dict(row)
+        updated["status"] = "suspended"
+        updated["opted_in"] = 0
+        updated["updated_at"] = now
+        store.update(updated)
+        store.add_event(
+            {
+                "organization_id": int(organization_id),
+                "user_id": int(user_id),
+                "subscription_id": row["subscription_id"],
+                "action": "suspended",
+                "reason": "shared_lock",
+                "actor_user_id": int(user_id),
+                "created_at": now,
+            }
+        )
+        suspended += 1
+    return {"ok": True, "suspended": suspended}
+
+
+def send_own_device_test(cursor, organization_id: int, user_id: int, employee_name: str, now: datetime) -> dict:
+    """One push to the signed-in employee. It does not notify anyone else."""
+    from backend.notification_service import log_delivery
+    from backend.onesignal_client import external_user_id, public_web_url, send_push_to_external_user_ids
+
+    open_path = "/pin"
+    ok, err, note_id = send_push_to_external_user_ids(
+        [external_user_id(organization_id, user_id)],
+        "Notification test",
+        f"This phone is registered for {employee_name}. Acceptance is not delivery.",
+        data={"type": "notification.test_self", "open_path": open_path},
+        url=public_web_url(open_path),
+        idempotency_key=f"pin-test-{int(organization_id)}-{int(user_id)}-{now.strftime('%Y%m%d%H%M')}",
+        organization_id=int(organization_id),
+    )
+    detail = f"provider_accepted:{note_id};receipt=unconfirmed" if ok and note_id else err
+    log_delivery(
+        cursor,
+        organization_id=organization_id,
+        event_key="notification.test_self",
+        user_id=user_id,
+        channel="push",
+        status="sent" if ok else "failed",
+        detail=detail,
+        payload={"open_path": open_path, "receipt": "unconfirmed"},
+    )
+    return {
+        "ok": bool(ok),
+        "status": "sent" if ok else "failed",
+        "detail": detail,
+        "receipt": "unconfirmed",
+        "employee_name": employee_name,
+    }
+
+
 def handle_pin_push_action(conn, data: dict | None, *, action: str) -> tuple[dict, int]:
     """PIN session required to link or unlink. Expiry returns 401 and leaves the row in place."""
     from backend.employee_pin_hub import verify_hub_session_token
@@ -1127,6 +1296,10 @@ def handle_pin_push_action(conn, data: dict | None, *, action: str) -> tuple[dic
             return {"ok": False, "error": "schema_missing", "migration": MIGRATION_FILE}, 503
         org_id = int(claims["organization_id"])
         user_id = int(claims["employee_id"])
+        from backend.tenant_entitlements import organization_module_enabled
+
+        if not organization_module_enabled(cursor, org_id, "notifications"):
+            return {"ok": False, "error": "module_disabled"}, 403
         person = _employee_row(cursor, org_id, user_id)
         if not person or int(person.get("active") if person.get("active") is not None else 1) != 1:
             return {"ok": False, "error": "inactive_employee"}, 403
@@ -1142,6 +1315,13 @@ def handle_pin_push_action(conn, data: dict | None, *, action: str) -> tuple[dic
             }, 409
         store = CursorDeviceStore(cursor)
         now = eastern_now_naive()
+        if action == "test":
+            return send_own_device_test(cursor, org_id, user_id, name, now), 200
+        if action == "suspend":
+            return (
+                suspend_shared_devices(store, org_id, user_id, str(payload.get("subscription_id") or ""), now),
+                200,
+            )
         try:
             subscription_id = require_uuid(payload.get("subscription_id"), field="subscription")
         except PushDeviceError as exc:
@@ -1190,6 +1370,7 @@ def handle_pin_push_action(conn, data: dict | None, *, action: str) -> tuple[dic
                     "provider_sync": provider,
                     "source": source,
                     "now": now,
+                    "device_class": str(payload.get("device_class") or ""),
                 },
                 employee_name=name,
             )

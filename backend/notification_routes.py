@@ -29,6 +29,12 @@ def _notification_org_id(me):
     return oid, None, None
 
 
+def company_notification_brand(display_name: str | None) -> str:
+    """The signed-in company's stored name. A missing name does not become another company."""
+    name = str(display_name or "").strip()
+    return name or "Notification"
+
+
 def register_notification_routes(app):
     """Register on app; lazy-imports app helpers to avoid circular imports."""
 
@@ -496,7 +502,7 @@ def register_notification_routes(app):
             if uid < 1:
                 return jsonify({"error": "Forbidden"}), 403
             slug = ""
-            brand = "VeeWash"
+            brand = company_notification_brand(None)
             if table_exists(cursor, "organizations"):
                 cursor.execute(
                     "SELECT slug, display_name FROM organizations WHERE id=%s LIMIT 1",
@@ -504,13 +510,13 @@ def register_notification_routes(app):
                 )
                 org = cursor.fetchone() or {}
                 slug = str(org.get("slug") or "").strip().lower()
-                brand = str(org.get("display_name") or "").strip() or brand
+                brand = company_notification_brand(org.get("display_name"))
             open_path = pin_issues_open_path(slug, 0).split("?")[0]
             if slug:
                 open_path = f"/pin/{slug}?next=/pin-issues"
             title = f"{brand} — Test"
             body = "This device can receive issue alerts. Tap to open Issues."
-            ok, detail = send_push_to_external_user_ids(
+            ok, detail, note_id = send_push_to_external_user_ids(
                 [external_user_id(oid, uid)],
                 title,
                 body,
@@ -519,6 +525,8 @@ def register_notification_routes(app):
                 idempotency_key=None,
                 organization_id=int(oid),
             )
+            if ok and note_id:
+                detail = f"provider_accepted:{note_id};receipt=unconfirmed"
             status = "sent" if ok else ("no_subscription" if detail and "no_subscribed" in detail else "failed")
             log_delivery(
                 cursor,
@@ -565,6 +573,51 @@ def register_notification_routes(app):
                 return missing
             return jsonify(management_catalog(cursor, oid))
         except Exception as e:
+            return jsonify({"error": str(e)}), 500
+        finally:
+            cursor.close()
+            conn.close()
+
+    @app.route("/auth/notifications/management/outbox", methods=["GET"])
+    def notif_management_outbox():
+        from backend.app import get_db, require_admin
+        from backend.notification_outbox import list_recent_events
+
+        conn = get_db()
+        cursor = conn.cursor(dictionary=True)
+        try:
+            me, err, st = require_admin(cursor)
+            if err is not None:
+                return err, st
+            oid, oerr, ost = _notification_org_id(me)
+            if oerr is not None:
+                return oerr, ost
+            return jsonify(list_recent_events(cursor, oid))
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
+        finally:
+            cursor.close()
+            conn.close()
+
+    @app.route("/auth/notifications/management/outbox/<int:outbox_id>/retry", methods=["POST"])
+    def notif_management_outbox_retry(outbox_id: int):
+        from backend.app import get_db, require_admin
+        from backend.notification_outbox import requeue_failed_recipients
+
+        conn = get_db()
+        cursor = conn.cursor(dictionary=True)
+        try:
+            me, err, st = require_admin(cursor)
+            if err is not None:
+                return err, st
+            oid, oerr, ost = _notification_org_id(me)
+            if oerr is not None:
+                return oerr, ost
+            result = requeue_failed_recipients(cursor, oid, int(outbox_id))
+            conn.commit()
+            return jsonify(result)
+        except Exception as e:
+            conn.rollback()
             return jsonify({"error": str(e)}), 500
         finally:
             cursor.close()
