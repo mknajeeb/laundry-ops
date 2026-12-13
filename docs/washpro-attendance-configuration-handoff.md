@@ -17,7 +17,16 @@ Payroll → Categories & Roles has a **Preview employee role picker** button tha
 3. Only after approval, verify the existing category/role schema and `backend/sql/attendance_role_customers_v1.sql` are installed, then apply `backend/sql/attendance_picker_presentation_v1.sql`. The new nullable columns do not set a flag or rewrite any organization’s rows. Re-run the preview after the schema step and review any difference.
 4. With Washpro tracking still off, run `python -m backend.scripts.washpro_attendance_setup --apply <reviewed SHA-256>`. The script refuses if tracking is on or the reviewed data has changed. Save the preview and the IDs printed for newly inserted rows. Before any activation, open the Maintenance preview and confirm the exact cards and customer choices above. Activation requires its own approval.
 
-On the isolated Washpro snapshot: categories 2 → 3, role definitions 3 → 4 (existing Sort ID retained), active category–role assignments 4 → 5, customers 3 → 3 and scoped customer links 6 → 6. The existing Wash-Dry and Fold IDs were reused. Actual production IDs and counts are only those printed by the target preview. The setup does not update attendance segments, customer-choice history, payroll, permissions, flags, or VeeWash. The isolated check applied the schema twice and verified the setup produced no further edits on a second pass.
+## Read-only production preview — December 12, 2026 ET
+
+Washpro tracking was **off** (`0`); VeeWash tracking was **on** (`1`). No write was made.
+
+- Categories **4 → 5** total, **4 → 3** active. Keep Rinse WF `6` and Rinse HD `7`, group both under Rinse. Deactivate the legacy Washpro DHS `8` and Drop Off `9` categories; DHS and DropOff/PD become customers under the new Washpro category. No category is deleted.
+- Role definitions **3 → 4**. Reuse Operator `4` and Folder `6`, setting only their picker labels. Preserve Sort definition `5`. Add `HANG_DRY` only because no matching role exists.
+- Category–role assignments **9 → 12** total; **5** visible after setup. Unlink Rinse WF Sort `17` and Rinse HD Operator/Folder `19`/`20` by deactivating those links. Keep the existing Rinse WF Operator/Folder links, and add Rinse HD Hang Dry and the two Washpro links.
+- Washpro customers **0 → 3** and customer-role links **0 → 6**, scoped to the new Washpro category.
+
+The setup does not update attendance segments, customer-choice history, payroll, permissions, flags, or VeeWash. The disposable two-company check applied the schema twice, verified rollback, and verified the setup produced no further edits on a second pass. Regenerate the target preview before applying; do not use these counts as a substitute for checking current production.
 
 ## Rollback
 
