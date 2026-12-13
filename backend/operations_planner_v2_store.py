@@ -21,7 +21,7 @@ from backend.operations_planner_v2 import (
     plan_entry_write,
     plan_task_links,
 )
-from backend.ta_helpers import table_exists
+from backend.ta_helpers import table_exists, table_has_column
 from backend.weekly_schedule_week import parse_schedule_date, storage_week_for_dow
 
 FLAGS = "ops_planner_org_flags"
@@ -193,6 +193,23 @@ def save_flags(cursor, organization_id: int, flags: Mapping[str, Any]) -> dict[s
     return current
 
 
+_WEEK_AUDIT_COLUMNS = ("approved_by", "approved_at", "published_by", "published_at")
+
+
+def _stored_week_audit_columns(cursor) -> tuple[str, ...]:
+    if not table_has_column(cursor, WEEKS, "published_by"):
+        return ()
+    if not table_has_column(cursor, WEEKS, "approved_by"):
+        return ()
+    return _WEEK_AUDIT_COLUMNS
+
+
+def _audit_stamp(value: Any) -> Any:
+    if isinstance(value, datetime):
+        return value.replace(tzinfo=None).strftime("%Y-%m-%d %H:%M:%S")
+    return value
+
+
 def load_state(cursor, organization_id: int) -> dict[str, Any]:
     require_schema(cursor)
     state = empty_state()
@@ -243,9 +260,11 @@ def load_state(cursor, organization_id: int) -> dict[str, Any]:
             }
         )
     state["next_exception_id"] = max_exception + 1
+    audit_columns = _stored_week_audit_columns(cursor)
+    extra = "".join(f", {name}" for name in audit_columns)
     cursor.execute(
         f"""
-        SELECT week_monday, status, revision, published_snapshot, published_revision
+        SELECT week_monday, status, revision, published_snapshot, published_revision{extra}
         FROM {WEEKS} WHERE organization_id=%s
         """,
         (org,),
@@ -256,12 +275,15 @@ def load_state(cursor, organization_id: int) -> dict[str, Any]:
         monday = _date(row.get("week_monday"))
         if monday is None:
             continue
-        state["weeks"][monday.isoformat()] = {
+        week = {
             "status": row.get("status") or "draft",
             "revision": int(row.get("revision") or 1),
             "published_snapshot": _loads(row.get("published_snapshot")),
             "published_revision": row.get("published_revision"),
         }
+        for name in audit_columns:
+            week[name] = _audit_stamp(row.get(name))
+        state["weeks"][monday.isoformat()] = week
     return state
 
 
@@ -303,29 +325,47 @@ def save_state(cursor, organization_id: int, state: Mapping[str, Any], audit: Ma
                 json.dumps(row.get("shift")) if row.get("shift") is not None else None,
             ),
         )
+    audit_columns = _stored_week_audit_columns(cursor)
     for key, status in (state.get("weeks") or {}).items():
         if not isinstance(status, Mapping):
             continue
         snapshot = status.get("published_snapshot")
+        present = [name for name in audit_columns if name in status]
+        columns = [
+            "organization_id",
+            "week_monday",
+            "status",
+            "revision",
+            "published_snapshot",
+            "published_revision",
+            *present,
+        ]
+        values = [
+            org,
+            key,
+            status.get("status") or "draft",
+            int(status.get("revision") or 1),
+            json.dumps(snapshot) if isinstance(snapshot, Mapping) else None,
+            status.get("published_revision"),
+            *[_audit_stamp(status.get(name)) for name in present],
+        ]
+        updates = [
+            "status=VALUES(status)",
+            "revision=VALUES(revision)",
+            "published_snapshot=VALUES(published_snapshot)",
+            "published_revision=VALUES(published_revision)",
+            *[f"{name}=VALUES({name})" for name in present],
+        ]
+        placeholders = ", ".join(["%s"] * len(columns))
         cursor.execute(
             f"""
             INSERT INTO {WEEKS}
-              (organization_id, week_monday, status, revision, published_snapshot, published_revision)
-            VALUES (%s,%s,%s,%s,%s,%s)
+              ({", ".join(columns)})
+            VALUES ({placeholders})
             ON DUPLICATE KEY UPDATE
-              status=VALUES(status),
-              revision=VALUES(revision),
-              published_snapshot=VALUES(published_snapshot),
-              published_revision=VALUES(published_revision)
+              {", ".join(updates)}
             """,
-            (
-                org,
-                key,
-                status.get("status") or "draft",
-                int(status.get("revision") or 1),
-                json.dumps(snapshot) if isinstance(snapshot, Mapping) else None,
-                status.get("published_revision"),
-            ),
+            tuple(values),
         )
     if audit:
         cursor.execute(
@@ -463,11 +503,18 @@ def _segment_pairs(raw: Any) -> list[tuple]:
     return pairs
 
 
+def _end_matches(stored: Mapping[str, Any], body: Mapping[str, Any]) -> bool:
+    """A shift with no fixed end is stored with the start clock in the required end column."""
+    if body.get("flexible_end") in (True, 1, "1", "true", "True"):
+        return _same_clock(stored.get("end_time"), body.get("start_time"))
+    return _same_clock(stored.get("end_time"), body.get("end_time"))
+
+
 def shift_already_stored(stored: Mapping[str, Any], body: Mapping[str, Any]) -> bool:
     """True when a rewrite would store the same clocks, role, breaks, and segments."""
     if not _same_clock(stored.get("start_time"), body.get("start_time")):
         return False
-    if not _same_clock(stored.get("end_time"), body.get("end_time")):
+    if not _end_matches(stored, body):
         return False
     if str(stored.get("role") or "") != str(body.get("role") or ""):
         return False
@@ -537,7 +584,7 @@ def materialize_shift_set(
             if (
                 row is None
                 or not _same_clock(row.get("start_time"), shift.get("start_time"))
-                or not _same_clock(row.get("end_time"), shift.get("end_time"))
+                or not _end_matches(row, shift)
             ):
                 raise ValueError(f"shift {entry_id} was not saved")
             updated.append(entry_id)
@@ -553,7 +600,7 @@ def materialize_shift_set(
             or int(row.get("user_id") or 0) != user_id
             or _day_index(row.get("day_of_week")) != day
             or not _same_clock(row.get("start_time"), shift.get("start_time"))
-            or not _same_clock(row.get("end_time"), shift.get("end_time"))
+            or not _end_matches(row, shift)
         ):
             raise ValueError("the new shift was not saved")
         created.append(entry_id)

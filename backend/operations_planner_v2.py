@@ -120,16 +120,22 @@ def _overlaps(left: tuple[int, int], right: tuple[int, int]) -> bool:
     return left[0] < right[1] and right[0] < left[1]
 
 
+def _open_end(value: Any) -> bool:
+    return value in (True, 1, "1", "true", "True")
+
+
 def normalize_shift(raw: Mapping[str, Any] | None) -> tuple[dict[str, Any] | None, str | None]:
     if raw is None:
         return None, "shift is required"
+    flexible = _open_end(raw.get("flexible_end"))
     start = _hhmm(raw.get("start_time"))
-    end = _hhmm(raw.get("end_time"))
-    if start is None or end is None:
+    end = None if flexible else _hhmm(raw.get("end_time"))
+    if start is None or (end is None and not flexible):
         return None, "This shift needs a start and end. The saved hours were left unchanged."
-    window = _interval(start, end)
-    if window is None:
+    window = None if flexible else _interval(start, end)
+    if not flexible and window is None:
         return None, "shift must have a duration"
+    origin = clock_minutes(start)
     try:
         break_minutes = int(raw.get("break_minutes") or 0)
     except (TypeError, ValueError):
@@ -153,8 +159,10 @@ def normalize_shift(raw: Mapping[str, Any] | None) -> tuple[dict[str, Any] | Non
                 return None, "each break needs a start and end"
             slots.append({"minutes": minutes})
             continue
-        if piece[0] < window[0] or piece[1] > window[1]:
+        if window is not None and (piece[0] < window[0] or piece[1] > window[1]):
             return None, "breaks must sit inside the shift"
+        if window is None and origin is not None and clock_minutes(slot_start) is not None and clock_minutes(slot_start) < origin:
+            return None, "breaks must start at or after the shift"
         timed = item.get("timed")
         if timed is None:
             timed = True
@@ -176,8 +184,10 @@ def normalize_shift(raw: Mapping[str, Any] | None) -> tuple[dict[str, Any] | Non
         piece = _interval(role_start, role_end) if role and role_start and role_end else None
         if piece is None:
             return None, "each role segment needs a role, start, and end"
-        if piece[0] < window[0] or piece[1] > window[1]:
+        if window is not None and (piece[0] < window[0] or piece[1] > window[1]):
             return None, "role segments must sit inside the shift"
+        if window is None and origin is not None and clock_minutes(role_start) is not None and clock_minutes(role_start) < origin:
+            return None, "role segments must start at or after the shift"
         assignments.append({"role": role, "start_time": role_start, "end_time": role_end})
     for index, item in enumerate(assignments):
         piece = _interval(item["start_time"], item["end_time"])
@@ -219,6 +229,7 @@ def normalize_shift(raw: Mapping[str, Any] | None) -> tuple[dict[str, Any] | Non
         {
             "start_time": start,
             "end_time": end,
+            "flexible_end": flexible,
             "break_minutes": break_minutes,
             "break_slots": slots,
             "role": role,
@@ -357,12 +368,16 @@ def _week_status(state: Mapping[str, Any], monday: date) -> dict[str, Any]:
     current = (state.get("weeks") or {}).get(_iso(monday))
     if not isinstance(current, Mapping):
         return {"status": "draft", "revision": 1, "published_snapshot": None, "published_revision": None}
-    return {
+    status = {
         "status": str(current.get("status") or "draft"),
         "revision": int(current.get("revision") or 1),
         "published_snapshot": current.get("published_snapshot"),
         "published_revision": current.get("published_revision"),
     }
+    for name in ("approved_by", "approved_at", "published_by", "published_at"):
+        if name in current:
+            status[name] = current.get(name)
+    return status
 
 
 def _pattern_covers(pattern: Mapping[str, Any], monday: date) -> bool:
@@ -710,7 +725,15 @@ def plan_shift_set(operations: Sequence[Mapping[str, Any]] | None) -> dict[str, 
             if not isinstance(shift, Mapping):
                 return {"ok": False, "code": "invalid_shift", "error": "a new shift is required"}
             shift = dict(shift)
-            if _hhmm(shift.get("start_time")) is None or _hhmm(shift.get("end_time")) is None:
+            if _open_end(shift.get("flexible_end")):
+                if _hhmm(shift.get("start_time")) is None:
+                    return {
+                        "ok": False,
+                        "code": "invalid_shift",
+                        "error": "Add a start time before saving this shift.",
+                    }
+                shift["end_time"] = None
+            elif _hhmm(shift.get("start_time")) is None or _hhmm(shift.get("end_time")) is None:
                 bounds = envelope_from_role_intervals(shift)
                 if bounds is None:
                     return {
@@ -1011,6 +1034,8 @@ def hour_coverage(
     scheduled: list[int] = []
     on_break: list[int] = []
     for user_id, shift in shifts:
+        if _open_end(shift.get("flexible_end")):
+            continue
         interval = _interval(shift.get("start_time"), shift.get("end_time"))
         if interval is None or not _overlaps(interval, window):
             continue
@@ -1039,16 +1064,19 @@ def hour_coverage(
 def _describe_shift(shift: Mapping[str, Any] | None) -> dict[str, Any] | None:
     if not shift:
         return None
-    hours = shift_hours(shift)
+    flexible = _open_end(shift.get("flexible_end"))
+    hours = None if flexible else shift_hours(shift)
     return {
         "start_time": shift.get("start_time"),
-        "end_time": shift.get("end_time"),
+        "end_time": None if flexible else shift.get("end_time"),
+        "flexible_end": flexible,
+        "hours_confirmed": not flexible,
         "role": shift.get("role"),
         "roles": [item.get("role") for item in shift.get("role_assignments") or []] or [shift.get("role")],
         "breaks": list(shift.get("break_slots") or []),
         "tasks": list(shift.get("tasks") or []),
-        "gross_hours": hours["gross"],
-        "net_hours": hours["net"],
+        "gross_hours": None if hours is None else hours["gross"],
+        "net_hours": None if hours is None else hours["net"],
     }
 
 
@@ -1610,7 +1638,13 @@ def plan_change(state: Mapping[str, Any], command: Mapping[str, Any]) -> dict[st
     }
 
 
-def approve_weeks(state: Mapping[str, Any], weeks: Sequence[Any]) -> dict[str, Any]:
+def approve_weeks(
+    state: Mapping[str, Any],
+    weeks: Sequence[Any],
+    *,
+    actor_id: int | None = None,
+    acted_at: Any = None,
+) -> dict[str, Any]:
     draft = deepcopy(dict(state))
     changed: list[str] = []
     for raw in weeks:
@@ -1623,7 +1657,11 @@ def approve_weeks(state: Mapping[str, Any], weeks: Sequence[Any]) -> dict[str, A
             continue
         if status["status"] not in ("draft", "published"):
             return {"ok": False, "error": f"{_iso(monday)} must be a draft before approval"}
-        draft["weeks"][_iso(monday)] = {**status, "status": "approved"}
+        next_status = {**status, "status": "approved"}
+        if actor_id is not None:
+            next_status["approved_by"] = actor_id
+            next_status["approved_at"] = acted_at
+        draft["weeks"][_iso(monday)] = next_status
         changed.append(_iso(monday))
     return {"ok": True, "state": draft, "weeks": changed}
 
@@ -1632,6 +1670,9 @@ def publish_weeks(
     state: Mapping[str, Any],
     weeks: Sequence[Any],
     snapshots: Mapping[str, Mapping[str, Any]],
+    *,
+    actor_id: int | None = None,
+    acted_at: Any = None,
 ) -> dict[str, Any]:
     draft = deepcopy(dict(state))
     changed: list[str] = []
@@ -1648,12 +1689,16 @@ def publish_weeks(
         if not isinstance(snapshot, Mapping):
             return {"ok": False, "error": f"{key} has no schedule snapshot to publish"}
         published_revision = next_published_revision(status, snapshot)
-        draft["weeks"][key] = {
+        next_status = {
             **status,
             "status": "published",
             "published_snapshot": deepcopy(dict(snapshot)),
             "published_revision": published_revision,
         }
+        if actor_id is not None:
+            next_status["published_by"] = actor_id
+            next_status["published_at"] = acted_at
+        draft["weeks"][key] = next_status
         changed.append(key)
         publications.append({
             "week": key,

@@ -22,6 +22,7 @@ import {
 import AddIcon from "@mui/icons-material/Add";
 import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
 import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
+import AttendanceCustomersPanel from "../components/AttendanceCustomersPanel";
 import {
   getCategoryRoleTrackingFeatureFlag,
   getTaskTrackingCategories,
@@ -40,7 +41,7 @@ import {
 /**
  * Category and Role Maintenance — left panel categories, right panel assigned roles.
  */
-export default function CategoryRoleMaintenancePage() {
+export default function CategoryRoleMaintenancePage({ trackingEnabled: trackingFromParent } = {}) {
   const [categories, setCategories] = useState([]);
   const [roles, setRoles] = useState([]);
   const [selectedCategoryId, setSelectedCategoryId] = useState(null);
@@ -94,11 +95,26 @@ export default function CategoryRoleMaintenancePage() {
 
   useEffect(() => {
     refresh();
-    getCategoryRoleTrackingFeatureFlag()
-      .then((res) => setTrackingEnabled(!!res.data?.category_role_tracking_enabled))
-      .catch(() => setTrackingEnabled(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (typeof trackingFromParent === "boolean") {
+      setTrackingEnabled(trackingFromParent);
+      return undefined;
+    }
+    let cancelled = false;
+    getCategoryRoleTrackingFeatureFlag()
+      .then((res) => {
+        if (!cancelled) setTrackingEnabled(!!res.data?.category_role_tracking_enabled);
+      })
+      .catch(() => {
+        if (!cancelled) setTrackingEnabled(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [trackingFromParent]);
 
   const selectCategory = async (id) => {
     setSelectedCategoryId(id);
@@ -459,6 +475,7 @@ export default function CategoryRoleMaintenancePage() {
           </Button>
         </DialogActions>
       </Dialog>
+      <AttendanceCustomersPanel />
     </Box>
   );
 }

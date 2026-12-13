@@ -217,6 +217,10 @@ describe("planner period and coverage", () => {
     expect(overlappingBreakCount([stored, { ...stored, user_id: 19 }])).toBe(0);
     expect(hourCoverage([stored], 9).available).toHaveLength(1);
     expect(hourCoverage([stored], 9).onBreak).toHaveLength(0);
+    const open = { user_id: 1, start_time: "06:00", end_time: "06:00", flexible_end: true, break_slots: [] };
+    expect(hourCoverage([open], 10).scheduled).toHaveLength(0);
+    expect(movedShift(open, { startTime: "07:00" }).end_time).toBe("06:00");
+    expect(movedShift(open, { startTime: "07:00" }).flexible_end).toBe(true);
     const combined = { ...stored, role: "wash,attendant" };
     const combinedHour = roleCoverage([combined], "wash", 9, 1);
     expect(combinedHour.scheduled).toHaveLength(1);

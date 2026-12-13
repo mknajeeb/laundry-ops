@@ -340,18 +340,35 @@ def _ensure_shift_job_tracking_schema_unlocked(cursor) -> None:
         invalidate_schema_cache()
 
 
+def _organization_slug(cursor, organization_id: int) -> str:
+    if not table_exists(cursor, "organizations"):
+        return ""
+    cursor.execute(
+        "SELECT slug FROM organizations WHERE id=%s LIMIT 1",
+        (int(organization_id),),
+    )
+    row = cursor.fetchone()
+    if not row:
+        return ""
+    raw = row.get("slug") if isinstance(row, dict) else row[0]
+    return str(raw or "").strip().lower()
+
+
 def seed_default_categories_and_roles(cursor, organization_id: int) -> None:
-    """Seed four categories + Operator/Folder, assign Operator/Folder to each category."""
+    """Seed the historical default tree only for an organization that has none.
+
+    An organization that already has categories keeps those names, assignments,
+    and active flags. Washpro does not receive that default tree; its roles
+    and customers come from Category & Role Maintenance.
+    """
     ensure_shift_job_tracking_schema(cursor)
     oid = int(organization_id)
     cursor.execute(
         "SELECT COUNT(*) FROM ta_task_categories WHERE organization_id=%s", (oid,)
     )
     if int(_scalar(cursor.fetchone()) or 0) > 0:
-        # Still ensure standard roles exist and are assigned.
-        _ensure_standard_roles(cursor, oid)
-        _ensure_standard_assignments(cursor, oid)
-        invalidate_selection_tree_cache(oid)
+        return
+    if _organization_slug(cursor, oid) == "washpro":
         return
 
     for idx, (code, name) in enumerate(DEFAULT_CATEGORIES):

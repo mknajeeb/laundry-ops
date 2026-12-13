@@ -209,3 +209,212 @@ export function breakScheduleText({
   });
   return lines.join("\n").trim();
 }
+
+const COPY_TEXT = {
+  en: {
+    locale: "en-US",
+    week: (range) => `Week of ${range}`,
+    off: "Day off",
+    onwards: (clock) => `${clock} onwards`,
+    role: "Role",
+    roleChange: "Role change",
+    breakTimed: "Break",
+    breakOpen: (minutes) => `Break, no set time: ${minutes} min`,
+    task: "Task",
+    weekly: "This week, any day",
+    ongoing: "Ongoing",
+    times: (done, required) => (done == null ? `${required} times this week` : `${done} of ${required} this week`),
+    stays: "Stays assigned until it is stopped",
+    shared: "Shared",
+    anytime: "Anytime",
+  },
+  es: {
+    locale: "es",
+    week: (range) => `Semana del ${range}`,
+    off: "Día libre",
+    onwards: (clock) => `${clock} en adelante`,
+    role: "Rol",
+    roleChange: "Cambio de rol",
+    breakTimed: "Descanso",
+    breakOpen: (minutes) => `Descanso sin hora: ${minutes} min`,
+    task: "Tarea",
+    weekly: "Esta semana, cualquier día",
+    ongoing: "En curso",
+    times: (done, required) => (done == null ? `${required} veces esta semana` : `${done} de ${required} esta semana`),
+    stays: "Sigue asignada hasta que se detenga",
+    shared: "Compartida",
+    anytime: "En cualquier momento",
+  },
+};
+
+function copyPhrase(locale) {
+  return COPY_TEXT[locale] || COPY_TEXT.en;
+}
+
+function utcWeekDate(weekStart, dayOfWeek) {
+  const match = String(weekStart || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return null;
+  const offset = Number(dayOfWeek) === 0 ? 6 : Number(dayOfWeek) - 1;
+  return new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + offset));
+}
+
+function weekRangeText(weekStart, locale) {
+  const start = utcWeekDate(weekStart, 1);
+  const end = utcWeekDate(weekStart, 0);
+  if (!start || !end) return "";
+  if (String(locale).startsWith("es")) {
+    const month = new Intl.DateTimeFormat("es", { month: "long", timeZone: "UTC" }).format(end);
+    return `${start.getUTCDate()} al ${end.getUTCDate()} de ${month} de ${end.getUTCFullYear()}`;
+  }
+  const month = new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" }).format(start);
+  if (start.getUTCMonth() === end.getUTCMonth()) return `${month} ${start.getUTCDate()}–${end.getUTCDate()}, ${end.getUTCFullYear()}`;
+  const endMonth = new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" }).format(end);
+  return `${month} ${start.getUTCDate()}–${endMonth} ${end.getUTCDate()}, ${end.getUTCFullYear()}`;
+}
+
+function dayHeading(weekStart, dayOfWeek, locale) {
+  const date = utcWeekDate(weekStart, dayOfWeek);
+  if (!date) return DAY_NAMES[dayOfWeek] || "";
+  return new Intl.DateTimeFormat(copyPhrase(locale).locale, {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(date);
+}
+
+export function onwardsLabel(start) {
+  const clock = formatTime12(start);
+  return clock ? `${clock} onwards` : "Onwards";
+}
+
+function openWeekKind(task) {
+  const cadence = String(task?.cadence || task?.recurrence?.cadence || "");
+  if (cadence === "times_per_week" || cadence === "ongoing") return cadence;
+  return "";
+}
+
+const SPANISH_OPERATIONAL_ROLES = {
+  operator: "Lavar-Secar",
+  "wash-dry": "Lavar-Secar",
+  "wash dry": "Lavar-Secar",
+  wash: "Lavar-Secar",
+  folder: "Doblar",
+  fold: "Doblar",
+  folding: "Doblar",
+  sort: "Clasificar",
+  sorter: "Clasificar",
+  sorting: "Clasificar",
+  "wash-dry-fold": "Lavar-Secar-Doblar",
+  "wash dry fold": "Lavar-Secar-Doblar",
+};
+
+function roleText(role, locale) {
+  const raw = String(role || "").trim();
+  if (!raw) return "";
+  if (String(locale).startsWith("es")) {
+    const key = raw.toLowerCase().replaceAll("_", " ").replaceAll("-", " ");
+    const compact = key.replaceAll(" ", "-");
+    const translated = SPANISH_OPERATIONAL_ROLES[compact] || SPANISH_OPERATIONAL_ROLES[key];
+    if (translated) return translated;
+  }
+  return raw.replaceAll("_", " ");
+}
+
+function roleLines(entry, phrase, locale) {
+  const segments = (Array.isArray(entry.role_assignments) ? entry.role_assignments : [])
+    .filter((segment) => segment?.role && segment.full_shift !== true && segment.start_time && segment.end_time);
+  if (!segments.length) {
+    const role = roleText(entry.role, locale);
+    return role ? [`${phrase.role}: ${role}`] : [];
+  }
+  const label = segments.length > 1 ? phrase.roleChange : phrase.role;
+  return segments.map((segment) => `${label}: ${roleText(segment.role, locale)} ${formatRange12(segment.start_time, segment.end_time)}`);
+}
+
+function shareTaskTitle(task, catalog) {
+  const named = String(task?.task_name || task?.name || "").trim();
+  if (named) return named;
+  return taskTitle(task, catalog);
+}
+
+function taskLine(task, catalog, phrase) {
+  const timing = task?.timing_mode === "specific_time" && task?.start_time
+    ? formatRange12(task.start_time, task.end_time)
+    : (Number(task?.estimated_minutes || task?.duration_minutes || 0) > 0
+      ? `${Math.round(Number(task.estimated_minutes || task.duration_minutes))} min`
+      : phrase.anytime);
+  const shared = sharedTask(task) ? ` — ${phrase.shared}` : "";
+  return `${phrase.task}: ${shareTaskTitle(task, catalog)} — ${timing}${shared}`;
+}
+
+/**
+ * One employee's week as plain text for a message.
+ * Weekly and ongoing work stays out of a single day. Other employees, notes, and pay are left out.
+ */
+export function employeeScheduleText({
+  locale = "en",
+  orgName = companyDisplayName(),
+  employeeName = "",
+  userId = null,
+  weekStart = "",
+  entries = [],
+  tasks = [],
+  catalog = [],
+} = {}) {
+  const phrase = copyPhrase(locale === "es" ? "es" : "en");
+  const selected = (row) => userId == null || Number(row?.user_id) === Number(userId);
+  const mine = (entries || []).filter((entry) => entry && !entry.remove && selected(entry));
+  const visibleTasks = (tasks || []).filter((task) => task && !task.remove && !hiddenTask(task) && selected(task));
+  const standing = [];
+  const seenStanding = new Set();
+  visibleTasks.forEach((task) => {
+    const kind = openWeekKind(task);
+    if (!kind) return;
+    const key = `${kind}:${task.role}:${task.id || ""}`;
+    if (seenStanding.has(key)) return;
+    seenStanding.add(key);
+    standing.push(task);
+  });
+  const lines = [employeeName || "Employee", companyDisplayName(orgName)];
+  const range = weekRangeText(weekStart, phrase.locale);
+  if (range) lines.push(phrase.week(range));
+  [1, 2, 3, 4, 5, 6, 0].forEach((day) => {
+    const shifts = mine.filter((entry) => Number(entry.day_of_week) === day);
+    const dayTasks = visibleTasks.filter((task) => Number(task.day_of_week) === day && !openWeekKind(task));
+    lines.push("", dayHeading(weekStart, day, phrase.locale));
+    if (!shifts.length && !dayTasks.length) {
+      lines.push(phrase.off);
+      return;
+    }
+    shifts.forEach((entry) => {
+      const start = formatTime12(entry.start_time);
+      if (entry.flexible_end || !entry.end_time) lines.push(start ? phrase.onwards(start) : phrase.onwards(""));
+      else lines.push(formatRange12(entry.start_time, entry.end_time));
+      roleLines(entry, phrase, phrase.locale).forEach((line) => lines.push(line));
+      visibleBreaks(entry).forEach((slot) => {
+        if (slot.start_time && slot.end_time) lines.push(`${phrase.breakTimed}: ${formatRange12(slot.start_time, slot.end_time)}`);
+        else if (Number(slot.minutes) > 0) lines.push(phrase.breakOpen(Math.round(Number(slot.minutes))));
+      });
+    });
+    dayTasks.forEach((task) => lines.push(taskLine(task, catalog, phrase)));
+  });
+  const weekly = standing.filter((task) => openWeekKind(task) === "times_per_week");
+  const ongoing = standing.filter((task) => openWeekKind(task) === "ongoing");
+  if (weekly.length) {
+    lines.push("", phrase.weekly);
+    weekly.forEach((task) => {
+      const required = Number(task.weekly_frequency || task.weekly_progress?.required || 0);
+      const done = task.weekly_progress?.completed;
+      const progress = required > 0 ? ` — ${phrase.times(done == null ? null : Number(done), required)}` : "";
+      lines.push(`${shareTaskTitle(task, catalog)}${progress}${sharedTask(task) ? ` — ${phrase.shared}` : ""}`);
+    });
+  }
+  if (ongoing.length) {
+    lines.push("", phrase.ongoing);
+    ongoing.forEach((task) => {
+      lines.push(`${shareTaskTitle(task, catalog)} — ${phrase.stays}${sharedTask(task) ? ` — ${phrase.shared}` : ""}`);
+    });
+  }
+  return lines.join("\n").trim();
+}

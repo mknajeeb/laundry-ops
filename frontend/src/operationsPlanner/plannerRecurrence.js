@@ -84,7 +84,14 @@ function weekdayList(weekdays) {
   return `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
 }
 
-export function describeRecurrence({ frequency = "once", weekdays = [], start = "", end = "", dates = [] } = {}) {
+export function describeRecurrence({
+  frequency = "once",
+  weekdays = [],
+  start = "",
+  end = "",
+  dates = [],
+  timesPerWeek = 1,
+} = {}) {
   if (frequency === "once") {
     const labels = dates.map(formatWeekdayDate).filter(Boolean);
     if (!labels.length) return "Choose the assignment date.";
@@ -95,11 +102,20 @@ export function describeRecurrence({ frequency = "once", weekdays = [], start = 
   const range = end
     ? `from ${formatLongDate(start)} through ${formatLongDate(end)}`
     : `from ${formatLongDate(start)}, with no end date`;
+  if (frequency === "times_per_week") {
+    const count = Math.max(1, Math.round(Number(timesPerWeek) || 1));
+    return `${count} ${count === 1 ? "time" : "times"} per week ${range}. Any day counts. The task stays open until that many completions are recorded, then the count starts again the next week.`;
+  }
+  if (frequency === "ongoing") {
+    return `Ongoing ${range}. It stays assigned after each completion, and every completion is kept.`;
+  }
   if (frequency === "daily" || weekdays.length === 7) return `Every day ${range}.`;
   const days = weekdayList(weekdays);
   if (!days) return "Choose at least one weekday.";
   return `Every ${days} ${range}.`;
 }
+
+const OPEN_WEEK = new Set(["times_per_week", "ongoing"]);
 
 export function recurrencePreview({
   frequency = "once",
@@ -109,16 +125,22 @@ export function recurrencePreview({
   today = "",
   anchor = "",
   dates = [],
+  timesPerWeek = 1,
 } = {}) {
   const created = frequency === "once"
     ? [...dates].filter(Boolean).sort()
-    : datesForRule({ weekdays, start, end, today, anchor });
-  const sentence = describeRecurrence({ frequency, weekdays, start, end, dates: created });
+    : OPEN_WEEK.has(frequency)
+      ? []
+      : datesForRule({ weekdays, start, end, today, anchor });
+  const sentence = describeRecurrence({ frequency, weekdays, start, end, dates: created, timesPerWeek });
+  const openWeekDetail = "This task has no fixed day. A preferred time or expected duration can still be saved on the rule, but those minutes are not deducted from any day. Actual duration is the total of each recorded completion. Coverage is not reduced until a completion is recorded. Completed and verified history stays in place.";
   const detail = frequency === "once"
     ? (created.length ? `${created.length} draft ${created.length === 1 ? "assignment stays" : "assignments stay"} on this week until you save it.` : "")
-    : (created.length
-      ? `${created.length} ${created.length === 1 ? "assignment is" : "assignments are"} written now, for the current, previous, next, and opened weeks. ${end ? "Nothing is created after the end date." : "No end date means the rule continues until you stop it; a later week is written when you open it."} Completed work is not replaced.`
-      : `No date in the weeks written now matches this rule. ${end ? "The rule still ends on the date you chose." : "No end date means it continues until you stop it."} Opening a later week writes the matching dates.`);
+    : OPEN_WEEK.has(frequency)
+      ? openWeekDetail
+      : (created.length
+        ? `${created.length} ${created.length === 1 ? "assignment is" : "assignments are"} written now, for the current, previous, next, and opened weeks. ${end ? "Nothing is created after the end date." : "No end date means the rule continues until you stop it; a later week is written when you open it."} Completed work is not replaced.`
+        : `No date in the weeks written now matches this rule. ${end ? "The rule still ends on the date you chose." : "No end date means it continues until you stop it."} Opening a later week writes the matching dates.`);
   return { sentence, detail, dates: created };
 }
 
@@ -134,14 +156,26 @@ export function recurrencePayload({
   minutes,
   startTime,
   endTime,
+  frequency = "weekly",
+  timesPerWeek = 1,
 }) {
+  const openWeek = frequency === "times_per_week" || frequency === "ongoing";
+  const cadence = frequency === "daily"
+    ? "daily"
+    : frequency === "times_per_week"
+      ? "times_per_week"
+      : frequency === "ongoing"
+        ? "ongoing"
+        : "weekdays";
+  const count = Math.max(1, Math.round(Number(timesPerWeek) || 1));
   return {
     task_code: taskCode,
     week_start: weekStart,
     recurrence: {
       mode: "recurring",
-      weekdays: weekdays.map(Number),
-      weekly_frequency: weekdays.length,
+      cadence,
+      weekdays: openWeek ? [] : weekdays.map(Number),
+      weekly_frequency: frequency === "times_per_week" ? count : frequency === "ongoing" ? 0 : weekdays.length,
       effective_start: start || null,
       effective_end: end || null,
       assignee_user_ids: people.map(Number),

@@ -669,6 +669,7 @@ def perform_pin_punch(
     *,
     category_id: Optional[int] = None,
     role_id: Optional[int] = None,
+    customer_id: Optional[int] = None,
     requested_organization_id=None,
     confirm_clock_out: bool = False,
 ) -> tuple[dict, int]:
@@ -761,6 +762,9 @@ def perform_pin_punch(
                 c = conn.cursor(dictionary=True)
                 seed_default_categories_and_roles(c, org_id)
                 tree = list_active_selection_tree(c, org_id)
+                from backend.attendance_role_customers import attach_customers_to_tree
+
+                tree = attach_customers_to_tree(c, org_id, tree)
                 conn.commit()
                 return {
                     "ok": False,
@@ -787,6 +791,23 @@ def perform_pin_punch(
                 return {"ok": False, "error": INVALID_PIN_MESSAGE}, status
             return {"ok": False, "error": err}, status
 
+        if action == "CLOCK_IN" and customer_id not in (None, "") and isinstance(sess, dict) and sess.get("id"):
+            try:
+                from backend.attendance_role_customers import record_customer_choice
+                from backend.shift_job_tracking import get_open_job_segment
+
+                segment = get_open_job_segment(conn, int(sess["id"])) or {}
+                choice_cursor = conn.cursor(dictionary=True)
+                record_customer_choice(
+                    choice_cursor,
+                    org_id,
+                    segment.get("id"),
+                    int(customer_id),
+                    int(role_id or 0),
+                    category_id=int(category_id) if category_id else None,
+                )
+            except (TypeError, ValueError):
+                pass
         record_pin_attempt(
             conn, org_id, ip_address, success=True, user_id=user_id, action=action
         )

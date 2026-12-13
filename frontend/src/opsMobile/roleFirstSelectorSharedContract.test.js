@@ -22,6 +22,9 @@ describe("shared Role-first selector consolidation", () => {
     expect(selector).toContain('t("mobileOps.current")');
     expect(selector).toContain("role-family-rinse.png");
     expect(selector).toContain("role-family-veewash.png");
+    expect(selector).toContain("WASHPRO_LOGO_SRC");
+    expect(selector).toContain("logoForFamily");
+    expect(selector).toContain('organizationSlug || "").toLowerCase() === "washpro"');
     expect(selector).toContain("Wash-Dry-Fold");
     expect(selector).toContain("useI18n");
     expect(switchFlow).toContain("OpsRoleFirstSelector");

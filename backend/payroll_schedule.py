@@ -927,7 +927,7 @@ def preview_future_schedule_for_user(cursor, organization_id: int, user_id: int,
     if table_exists(cursor, "planned_weekly_schedule_entries"):
         cursor.execute(
             """
-            SELECT week_start, day_of_week, start_time, end_time, role
+            SELECT week_start, day_of_week, start_time, end_time, role, break_slots
             FROM planned_weekly_schedule_entries
             WHERE organization_id = %s AND user_id = %s
               AND (week_start > %s OR (week_start = %s AND day_of_week >= %s))
@@ -935,14 +935,18 @@ def preview_future_schedule_for_user(cursor, organization_id: int, user_id: int,
             """,
             (oid, uid, current_week, current_week, day_from_sunday),
         )
+        from backend.planned_weekly_schedule import entry_has_flexible_end
+
         for row in cursor.fetchall() or []:
             if not isinstance(row, dict):
                 continue
+            open_end = entry_has_flexible_end(row)
             shifts.append({
                 "week_start": str(row.get("week_start") or "")[:10],
                 "day_of_week": int(row.get("day_of_week") or 0),
                 "start_time": str(row.get("start_time") or "")[:5] or None,
-                "end_time": str(row.get("end_time") or "")[:5] or None,
+                "end_time": None if open_end else (str(row.get("end_time") or "")[:5] or None),
+                "flexible_end": open_end,
                 "role": row.get("role"),
             })
     tasks: list[dict[str, Any]] = []

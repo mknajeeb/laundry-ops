@@ -12,6 +12,7 @@ import {
   translateCanonicalRoleLabel,
   translateCanonicalWorkLabel,
 } from "./mobileOpsCopy";
+import { WASHPRO_LOGO_FRAME, WASHPRO_LOGO_SRC } from "./companyLogos";
 import {
   flattenRoleCombos,
   groupCombosByFamily,
@@ -42,6 +43,19 @@ const FAMILY_LOGOS = {
   },
 };
 
+function logoForFamily(familyLabel, organizationSlug) {
+  if (familyLabel === "Rinse") return FAMILY_LOGOS.Rinse;
+  if (String(organizationSlug || "").toLowerCase() === "washpro") {
+    return {
+      src: WASHPRO_LOGO_SRC,
+      alt: "Washpro",
+      height: WASHPRO_LOGO_FRAME.height,
+      maxWidth: WASHPRO_LOGO_FRAME.maxWidth,
+    };
+  }
+  return FAMILY_LOGOS[familyLabel] || null;
+}
+
 function expandKey(familyLabel, roleLabel) {
   return `${familyLabel}::${roleLabel}`;
 }
@@ -53,6 +67,7 @@ function expandKey(familyLabel, roleLabel) {
  */
 export default function OpsRoleFirstSelector({
   selectionTree = [],
+  organizationSlug = "",
   currentCategoryId = null,
   currentRoleId = null,
   markCurrent = true,
@@ -70,6 +85,7 @@ export default function OpsRoleFirstSelector({
   const families = groupCombosByFamily(combos, {
     currentCategoryId,
     currentRoleId,
+    organizationSlug,
   });
   const [expandedKey, setExpandedKey] = useState(defaultExpandedRole);
   const currentCombo =
@@ -132,7 +148,7 @@ export default function OpsRoleFirstSelector({
       }}
     >
       {families.map((family) => {
-        const logo = FAMILY_LOGOS[family.familyLabel];
+        const logo = logoForFamily(family.familyLabel, organizationSlug);
         return (
         <Box key={family.familyLabel} sx={{ width: "100%" }}>
           <Box
@@ -154,7 +170,10 @@ export default function OpsRoleFirstSelector({
                   maxWidth: logo.maxWidth,
                   width: "auto",
                   objectFit: "contain",
+                  objectPosition: "left center",
                   display: "block",
+                  backgroundColor: "transparent",
+                  flexShrink: 0,
                 }}
               />
             ) : (

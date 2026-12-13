@@ -108,6 +108,7 @@ export function flattenRoleCombos(selectionTree) {
         roleId,
         category: cat,
         role,
+        customers: Array.isArray(role?.customers) ? role.customers : [],
         bucket: categoryDisplayBucket(cat),
         categoryName: resolveCategoryName(cat),
         roleLabel: displayRoleLabel(role),
@@ -223,17 +224,28 @@ export function groupCombosByPrimaryRole(
     });
 }
 
+function nonRinseRolesStaySeparate(combos) {
+  return (combos || []).some(
+    (combo) => Array.isArray(combo?.customers) && combo.customers.length > 0,
+  );
+}
+
 /**
  * Family-first grouping for the shared selector:
  * Rinse → Wash-Dry / Sort / Fold (work types: Rinse Wash & Fold, Rinse Hang Dry)
- * Non-Rinse (VeeWash) → one Wash-Dry-Fold card; DHS/Drop Off collapsed via pickNonRinseCombo
+ * Non-Rinse without customers (VeeWash) → one Wash-Dry-Fold card
+ * Non-Rinse with customers (Washpro) → the stored roles, each opening its customers
  */
 export function groupCombosByFamily(
   combos,
-  { currentCategoryId = null, currentRoleId = null } = {},
+  { currentCategoryId = null, currentRoleId = null, organizationSlug = "" } = {},
 ) {
+  const washpro = String(organizationSlug || "").toLowerCase() === "washpro";
+  const source = washpro
+    ? (combos || []).filter((combo) => combo?.roleLabel !== "Sort")
+    : combos || [];
   const byFamily = { Rinse: [], "Non-Rinse": [] };
-  for (const combo of combos || []) {
+  for (const combo of source) {
     byFamily[comboFamily(combo)].push(combo);
   }
   const out = [];
@@ -247,29 +259,39 @@ export function groupCombosByFamily(
     });
   }
   if (byFamily["Non-Rinse"].length) {
-    const picked = pickNonRinseUnifiedCombo(
-      byFamily["Non-Rinse"],
-      currentCategoryId,
-      currentRoleId,
-    );
-    out.push({
-      familyLabel: "Non-Rinse",
-      roleGroups: picked
-        ? [
-            {
-              roleLabel: "Wash-Dry-Fold",
-              workTypes: [
-                {
-                  key: `Wash-Dry-Fold:non_rinse:${picked.categoryId}:${picked.roleId}`,
-                  label: "Non-Rinse",
-                  combo: picked,
-                  nonRinseCombos: byFamily["Non-Rinse"],
-                },
-              ],
-            },
-          ]
-        : [],
-    });
+    if (washpro || nonRinseRolesStaySeparate(byFamily["Non-Rinse"])) {
+      out.push({
+        familyLabel: "Non-Rinse",
+        roleGroups: groupCombosByPrimaryRole(byFamily["Non-Rinse"], {
+          currentCategoryId,
+          currentRoleId,
+        }),
+      });
+    } else {
+      const picked = pickNonRinseUnifiedCombo(
+        byFamily["Non-Rinse"],
+        currentCategoryId,
+        currentRoleId,
+      );
+      out.push({
+        familyLabel: "Non-Rinse",
+        roleGroups: picked
+          ? [
+              {
+                roleLabel: "Wash-Dry-Fold",
+                workTypes: [
+                  {
+                    key: `Wash-Dry-Fold:non_rinse:${picked.categoryId}:${picked.roleId}`,
+                    label: "Non-Rinse",
+                    combo: picked,
+                    nonRinseCombos: byFamily["Non-Rinse"],
+                  },
+                ],
+              },
+            ]
+          : [],
+      });
+    }
   }
   return out;
 }

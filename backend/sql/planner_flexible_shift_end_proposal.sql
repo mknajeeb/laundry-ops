@@ -1,0 +1,20 @@
+-- Proposal only. Do not apply.
+--
+-- Operations Planner can save a shift with a start and no fixed end.
+-- The end_time column stays NOT NULL. The stored end clock equals the start
+-- clock and is not a duration. break_slots carries {"flexible_end": true}
+-- so reads do not treat that clock as midnight, zero hours, or a full day.
+--
+-- Confirmed coverage and hours skip these shifts. Attendance, timekeeping,
+-- and payroll calculations are unchanged.
+--
+-- Organization default planner_shift_end_default lives in
+-- system_settings.weekly_schedule_display_settings.
+-- A missing value means fixed for every company.
+-- Changing the default does not rewrite saved rows.
+--
+-- Proposed later, only with approval:
+--   Washpro (organization 1): flexible
+--   VeeWash (organization 3): fixed
+--
+-- Do not run an UPDATE against planned_weekly_schedule_entries for this setting.

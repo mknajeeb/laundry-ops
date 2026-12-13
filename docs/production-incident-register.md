@@ -4,7 +4,7 @@ Live defects for Track 1 (W1) release coordination. These are not enhancement ca
 
 | ID | Status | Surface | Summary |
 |---|---|---|---|
-| PI-2026-12-12-planner-series-delete | Open — correction is isolated on `work/planner-series-delete` from `origin/main`, not deployed | Washpro and VeeWash Operations Planner → Tasks | Deleting a recurring series saves immediately, then Save Draft can say the draft has no changes while the screen still says unsaved. |
+| PI-2026-12-12-planner-series-delete | On the production baseline as `e40f63f5`. Also present in the W3 candidate. Deployment remains with W1. | Washpro and VeeWash Operations Planner → Tasks | Deleting a recurring series saves immediately, then Save Draft can say the draft has no changes while the screen still says unsaved. |
 
 ## PI-2026-12-12-planner-series-delete
 
@@ -30,4 +30,4 @@ The saved removal reloaded the week but left the previous draft in place. Save D
 
 After an immediate removal, the saved rows leave the draft. If nothing else is unsaved, the unsaved marker clears and the notice says the removal is already saved. Other unsaved shift or task edits stay, and Undo still applies to those edits only. Save Draft on a draft with no real difference clears the unsaved marker instead of leaving it up.
 
-This correction is on `work/planner-series-delete`, based on `origin/main` (`ba02c62f`). It does not include the unfinished Planner enhancements. Not deployed.
+The correction is on `origin/main` at `e40f63f5` and remains in the W3 candidate. Washpro Role Selection and the flexible-end default stay off until separately approved. W1 decides deployment.

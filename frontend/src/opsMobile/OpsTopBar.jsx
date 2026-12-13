@@ -13,6 +13,7 @@ export default function OpsTopBar({
   identity = "",
   title = "",
   logoSrc = null,
+  logoSx = null,
   onLock,
   lockLabel = "Lock",
   onBack = null,
@@ -89,7 +90,16 @@ export default function OpsTopBar({
           component="img"
           src={logoSrc}
           alt=""
-          sx={{ height: 28, width: "auto", maxWidth: 72, objectFit: "contain", flexShrink: 0 }}
+          sx={{
+            height: 28,
+            width: "auto",
+            maxWidth: 72,
+            objectFit: "contain",
+            objectPosition: "left center",
+            backgroundColor: "transparent",
+            flexShrink: 0,
+            ...(logoSx || {}),
+          }}
         />
       ) : null}
 

@@ -99,7 +99,10 @@ function clockLabel(entry) {
   const breakText = timed.length ? `break ${timed.join(", ")}` : (Number(entry.break_minutes) > 0 ? `break ${entry.break_minutes} min, no clock time` : "no break");
   const segments = storedRoleSegments(entry).map((segment) => `${roleText(segment.role)} ${String(segment.start_time).slice(0, 5)}–${String(segment.end_time).slice(0, 5)}`);
   const roles = segments.length ? segments.join(", ") : roleText(entry.role);
-  return `${String(entry.start_time || "").slice(0, 5)}–${String(entry.end_time || "").slice(0, 5)} · ${roles} · ${breakText}`;
+  const when = entry.flexible_end || !entry.end_time
+    ? `${String(entry.start_time || "").slice(0, 5)} onwards`
+    : `${String(entry.start_time || "").slice(0, 5)}–${String(entry.end_time || "").slice(0, 5)}`;
+  return `${when} · ${roles} · ${breakText}`;
 }
 
 /** A failed save keeps the draft. The message says what to change. */
@@ -156,7 +159,8 @@ export function incompleteShiftLines(entries, employees = []) {
   return (entries || []).filter(incompleteNewShift).map((entry) => ({
     employee: nameOf(entry.user_id),
     day: DAY_NAMES[entry.day_of_week] || "",
-    detail: "Needs a start and end",
+    detail: entry.flexible_end ? "Needs a start time" : "Needs a start and end",
+    flexible_end: Boolean(entry.flexible_end),
   }));
 }
 

@@ -108,6 +108,9 @@ def job_tracking_selection_tree():
         _ensure_seeded(conn)
         c = conn.cursor(dictionary=True)
         tree = list_active_selection_tree(c, _tenant_id())
+        from backend.attendance_role_customers import attach_customers_to_tree
+
+        tree = attach_customers_to_tree(c, _tenant_id(), tree)
         return jsonify(tree)
     finally:
         conn.close()
@@ -575,6 +578,20 @@ def job_tracking_switch_job():
             change_source=change_source,
             idempotency_key=idempotency_key,
         )
+        if data.get("customer_id") not in (None, ""):
+            from backend.attendance_role_customers import record_customer_choice
+
+            try:
+                record_customer_choice(
+                    c,
+                    _tenant_id(),
+                    seg.get("id") or seg.get("segment_id"),
+                    int(data.get("customer_id")),
+                    int(role_id),
+                    category_id=int(category_id),
+                )
+            except (TypeError, ValueError):
+                pass
         # Build response payload before commit so the HTTP response does not wait
         # on post-commit reads. Commit is the last DB step before return.
         tracking = enrich_session_job_tracking(conn, sess, g.ta_user["id"])
@@ -783,5 +800,64 @@ def employee_mobile_pin_access_put(user_id: int):
         except Exception:
             pass
         return jsonify({"error": str(e)}), 400
+    finally:
+        conn.close()
+
+
+@ta_bp.route("/job-tracking/customers", methods=["GET"])
+@require_auth
+@require_any_perm("ta.clock", "ta.monitor", "ta.settings")
+def job_tracking_list_customers():
+    from backend.attendance_role_customers import list_customers
+
+    conn = get_db()
+    try:
+        cursor = conn.cursor(dictionary=True)
+        return jsonify(list_customers(
+            cursor,
+            _tenant_id(),
+            include_inactive=request.args.get("include_inactive") == "1",
+        ))
+    finally:
+        conn.close()
+
+
+@ta_bp.route("/job-tracking/customers", methods=["POST"])
+@require_auth
+@require_perm("ta.settings")
+def job_tracking_create_customer():
+    from backend.attendance_role_customers import save_customer
+
+    conn = get_db()
+    try:
+        saved = save_customer(conn.cursor(dictionary=True), _tenant_id(), request.json or {})
+        conn.commit()
+        return jsonify(saved), 201
+    except ValueError as exc:
+        conn.rollback()
+        return jsonify({"error": str(exc)}), 400
+    finally:
+        conn.close()
+
+
+@ta_bp.route("/job-tracking/customers/<int:customer_id>", methods=["PATCH"])
+@require_auth
+@require_perm("ta.settings")
+def job_tracking_update_customer(customer_id):
+    from backend.attendance_role_customers import save_customer
+
+    conn = get_db()
+    try:
+        saved = save_customer(
+            conn.cursor(dictionary=True),
+            _tenant_id(),
+            request.json or {},
+            customer_id=customer_id,
+        )
+        conn.commit()
+        return jsonify(saved)
+    except ValueError as exc:
+        conn.rollback()
+        return jsonify({"error": str(exc)}), 400
     finally:
         conn.close()

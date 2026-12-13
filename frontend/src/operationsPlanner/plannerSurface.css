@@ -579,6 +579,8 @@
 .ops-v2 .shift-actions .ops-warn { color: #9f2d20; font-size: 12px; font-weight: 650; }
 
 .ops-v2 .week-head small, .ops-v2 .week-row strong small, .ops-v2 .week-chip small { display: block; font-weight: 550; color: var(--muted); font-size: 11px; }
+.ops-v2 .share-schedule { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.ops-v2 .share-schedule button { min-height: 28px; padding: 2px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); font: inherit; font-size: 11px; }
 .ops-v2 .week-chip { align-items: flex-start; }
 .ops-v2 .week-chip span { display: block; text-align: left; }
 .ops-v2 .week-add { color: var(--accent); font-weight: 650; padding: 6px; }
@@ -842,6 +844,28 @@
   border-radius: 8px;
   background: #fff;
   font: inherit;
+  color: var(--ink);
+}
+.ops-v2 .assign-drawer input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  min-height: 16px;
+  padding: 0;
+  margin: 0;
+  border-radius: 3px;
+  flex: 0 0 auto;
+}
+.ops-v2 .assign-scroll label.check {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
   color: var(--ink);
 }
 .ops-v2 .choice-row, .ops-v2 .day-picks, .ops-v2 .picker-head, .ops-v2 .time-pair { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

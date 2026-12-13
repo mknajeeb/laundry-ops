@@ -447,8 +447,31 @@ def parse_break_slots_storage(raw: Any) -> list[dict[str, str]]:
     return out
 
 
-def break_slots_storage(slots: Sequence[Mapping[str, Any]] | None) -> str | None:
+def entry_has_flexible_end(entry: Mapping[str, Any] | None) -> bool:
+    """True when this shift was saved with no fixed end. The stored end clock is only a placeholder."""
+    if not isinstance(entry, Mapping):
+        return False
+    if entry.get("flexible_end") in (True, 1, "1", "true", "True"):
+        return True
+    raw = entry.get("break_slots")
+    data: Any = raw
+    if isinstance(raw, (bytes, bytearray)):
+        raw = raw.decode("utf-8", errors="ignore")
+        data = raw
+    if isinstance(raw, str):
+        try:
+            data = json.loads(raw)
+        except (TypeError, ValueError):
+            return False
+    if not isinstance(data, list):
+        return False
+    return any(isinstance(item, Mapping) and item.get("flexible_end") is True for item in data)
+
+
+def break_slots_storage(slots: Sequence[Mapping[str, Any]] | None, *, flexible_end: bool = False) -> str | None:
     items = parse_break_slots_storage(list(slots or []))
+    if flexible_end:
+        items.append({"flexible_end": True})
     return json.dumps(items, separators=(",", ":")) if items else None
 
 
@@ -458,7 +481,12 @@ def entry_break_slots(entry: Mapping[str, Any]) -> list[dict[str, str]]:
 
 
 def _shift_interval(entry: Mapping[str, Any]) -> tuple[int, int] | None:
-    """Shift (start, end) in minutes on its start day's timeline; overnight ends run past 24:00."""
+    """Shift (start, end) in minutes on its start day's timeline; overnight ends run past 24:00.
+
+    A shift with no fixed end has no confirmed span. The stored end is not treated as midnight or as a full day.
+    """
+    if entry_has_flexible_end(entry):
+        return None
     start = _hm_minutes(entry.get("start_time"))
     end = _hm_minutes(entry.get("end_time"))
     if start is None or end is None:
@@ -978,7 +1006,10 @@ def serialize_entry(
     hours = round(max(0, breaks["gross_minutes"] - breaks["break_minutes"]) / 60.0, 4)
     employer_affiliation = _entry_employer_affiliation(row, organization_slug=organization_slug)
     start_time = _time_to_str(row.get("start_time"))
-    end_time = _time_to_str(row.get("end_time"))
+    flexible = entry_has_flexible_end(row)
+    end_time = None if flexible else _time_to_str(row.get("end_time"))
+    if flexible:
+        hours = None
     stored_assignments = parse_role_assignments_storage(row.get("role_assignments"))
     out: dict[str, Any] = {
         "id": int(row.get("id") or 0),
@@ -995,9 +1026,11 @@ def serialize_entry(
         "break_slots": entry_break_slots(row),
         "timed_break_minutes": breaks["timed_break_minutes"],
         "unscheduled_break_minutes": breaks["unscheduled_break_minutes"],
-        "gross_hours": round(breaks["gross_minutes"] / 60.0, 4),
+        "gross_hours": None if flexible else round(breaks["gross_minutes"] / 60.0, 4),
         "break_hours": round(breaks["break_minutes"] / 60.0, 4),
         "hours": hours,
+        "flexible_end": flexible,
+        "hours_confirmed": not flexible,
         "assignments": expand_role_assignments(
             roles,
             stored_assignments,
@@ -1381,7 +1414,8 @@ def _validate_role_assignments(
     shift_end_min = shift_end.hour * 60 + shift_end.minute if shift_end else None
     if shift_start_min is not None and shift_end_min is not None and shift_end_min <= shift_start_min:
         shift_end_min += 24 * 60
-    can_split = end_time_enabled and shift_start_min is not None and shift_end_min is not None
+    open_end = entry_has_flexible_end(data)
+    can_split = end_time_enabled and shift_start_min is not None and (shift_end_min is not None or open_end)
 
     out: list[dict[str, Any]] = []
     full_roles: set[str] = set()
@@ -1415,7 +1449,10 @@ def _validate_role_assignments(
                 seg_end.hour * 60 + seg_end.minute,
                 int(shift_start_min),  # type: ignore[arg-type]
             )
-            if placed[1] > int(shift_end_min):  # type: ignore[arg-type]
+            if open_end and seg_start is not None and shift_start_min is not None:
+                if seg_start.hour * 60 + seg_start.minute < shift_start_min:
+                    return None, f"{label} must start at or after the shift"
+            elif shift_end_min is not None and placed[1] > int(shift_end_min):
                 return None, f"{label} time range must be within the shift"
             if placed == (shift_start_min, shift_end_min):
                 full = True
@@ -1456,6 +1493,7 @@ def _validate_breaks(
     *,
     shift_start: time | None,
     shift_end: time | None,
+    open_ended: bool = False,
 ) -> tuple[dict[str, Any] | None, str | None]:
     """
     Normalize planned breaks: ``break_slots`` ([{start_time, end_time}]) must sit inside the shift
@@ -1500,12 +1538,20 @@ def _validate_breaks(
             continue
         if start == end:
             return None, f"Break {index}: end time must be after the start time"
-        if shift is None:
-            return None, "timed breaks need the shift start and end times"
         label = f"Break {_clock_label(start)}–{_clock_label(end)}"
-        window = _place_on_shift_timeline(start.hour * 60 + start.minute, end.hour * 60 + end.minute, shift[0])
-        if window[1] > shift[1]:
-            return None, f"{label} must be within the shift"
+        if open_ended:
+            if shift_start is None:
+                return None, "timed breaks need the shift start time"
+            origin = shift_start.hour * 60 + shift_start.minute
+            if start.hour * 60 + start.minute < origin:
+                return None, f"{label} must start at or after the shift"
+            window = _place_on_shift_timeline(start.hour * 60 + start.minute, end.hour * 60 + end.minute, origin)
+        else:
+            if shift is None:
+                return None, "timed breaks need the shift start and end times"
+            window = _place_on_shift_timeline(start.hour * 60 + start.minute, end.hour * 60 + end.minute, shift[0])
+            if window[1] > shift[1]:
+                return None, f"{label} must be within the shift"
         placed.append((label, window))
         slots.append((window[0], {"start_time": start.strftime("%H:%M"), "end_time": end.strftime("%H:%M")}))
 
@@ -1515,7 +1561,7 @@ def _validate_breaks(
         untimed = minute_values[0] if len(minute_values) > 1 and len(set(minute_values)) == 1 else sum(minute_values)
         total = timed + untimed
         ordered = [slot for _, slot in sorted(slots, key=lambda item: item[0])]
-        return {"break_minutes": total, "break_slots": break_slots_storage(ordered)}, None
+        return {"break_minutes": total, "break_slots": break_slots_storage(ordered, flexible_end=open_ended)}, None
     if "unscheduled_break_minutes" in data:
         try:
             unscheduled = max(0, int(data.get("unscheduled_break_minutes") or 0))
@@ -1525,7 +1571,7 @@ def _validate_breaks(
     else:
         total = max(declared, timed)
     ordered = [slot for _, slot in sorted(slots, key=lambda item: item[0])]
-    return {"break_minutes": total, "break_slots": break_slots_storage(ordered)}, None
+    return {"break_minutes": total, "break_slots": break_slots_storage(ordered, flexible_end=open_ended)}, None
 
 
 def _validate_entry_payload(
@@ -1556,19 +1602,29 @@ def _validate_entry_payload(
         if start is None:
             return None, "start_time is required (HH:MM)"
         out["start_time"] = start
+    flexible_end = schedule_end_time_enabled and entry_has_flexible_end(data)
     if schedule_end_time_enabled:
-        if not partial or "end_time" in data:
+        if flexible_end:
+            out["flexible_end"] = True
+            out["end_time"] = out.get("start_time")
+        elif not partial or "end_time" in data:
             end = parse_time_value(data.get("end_time"))
             if end is None:
                 return None, "end_time is required (HH:MM)"
             out["end_time"] = end
-        if not partial or any(k in data for k in ("break_minutes", "break_slots", "unscheduled_break_minutes")):
-            breaks, err = _validate_breaks(data, shift_start=out.get("start_time"), shift_end=out.get("end_time"))
+        if not partial or any(k in data for k in ("break_minutes", "break_slots", "unscheduled_break_minutes", "flexible_end")):
+            breaks, err = _validate_breaks(
+                data,
+                shift_start=out.get("start_time"),
+                shift_end=None if flexible_end else out.get("end_time"),
+                open_ended=flexible_end,
+            )
             if err or breaks is None:
                 return None, err
             out.update(breaks)
         if (
-            "start_time" in out
+            not flexible_end
+            and "start_time" in out
             and "end_time" in out
             and calc_hours(out["start_time"], out["end_time"], int(out.get("break_minutes") or 0)) <= 0
         ):
@@ -1598,7 +1654,7 @@ def _validate_entry_payload(
         assignments, err = _validate_role_assignments(
             data,
             shift_start=out.get("start_time"),
-            shift_end=out.get("end_time"),
+            shift_end=None if flexible_end else out.get("end_time"),
             end_time_enabled=schedule_end_time_enabled,
             role_catalog=role_catalog,
             existing_assignments=existing_assignments or [],
@@ -1968,15 +2024,22 @@ def duplicate_entry(
     target_day = normalize_day_of_week(day_of_week) if day_of_week is not None else int(existing["day_of_week"])
     if target_day is None:
         return None, "day_of_week must be 0-6 (Sun-Sat)"
+    copied_slots = [
+        slot for slot in (existing.get("break_slots") or [])
+        if not (isinstance(slot, dict) and slot.get("flexible_end") is True)
+    ]
     duplicate_data: dict[str, Any] = {
         "user_id": target_user,
         "day_of_week": target_day,
         "assignments": existing.get("assignments") or entry_role_assignments(existing),
         "start_time": existing["start_time"],
-        "end_time": existing["end_time"],
         "break_minutes": existing["break_minutes"],
-        "break_slots": existing.get("break_slots") or [],
+        "break_slots": copied_slots,
     }
+    if existing.get("flexible_end"):
+        duplicate_data["flexible_end"] = True
+    else:
+        duplicate_data["end_time"] = existing["end_time"]
     from backend.weekly_schedule_week import (
         display_monday_for_storage,
         parse_schedule_date,
@@ -2633,6 +2696,20 @@ def build_week_payload(
         for row in responsibilities:
             if str(row.get("remarks") or "").startswith("recurring:"):
                 row["recurring"] = True
+        from backend.task_recurrence import role_cadence_map
+
+        cadence_codes = [
+            str(row.get("role") or "")
+            for row in responsibilities
+            if str(row.get("remarks") or "").startswith("recurring:")
+        ]
+        cadences = role_cadence_map(cursor, organization_id, cadence_codes)
+        for row in responsibilities:
+            rule = cadences.get(str(row.get("role") or ""))
+            if not rule:
+                continue
+            row["cadence"] = rule["cadence"]
+            row["weekly_frequency"] = rule["weekly_frequency"]
         responsibilities = list(responsibilities) + schedule_occurrence_rows(occurrence_rows, responsibilities)
     except Exception:
         pass

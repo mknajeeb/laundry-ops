@@ -557,3 +557,32 @@ def test_concurrent_same_key_returns_winner_on_duplicate():
         )
     assert out["id"] == 88
     assert out["replayed"] is True
+
+
+def _executed_sql(cursor) -> str:
+    return " ".join(str(call.args[0]) for call in cursor.execute.call_args_list if call.args)
+
+
+def test_existing_attendance_categories_are_left_unchanged():
+    from backend.shift_job_tracking import seed_default_categories_and_roles
+
+    cursor = MagicMock()
+    cursor.fetchone.return_value = (4,)
+    with patch("backend.shift_job_tracking.ensure_shift_job_tracking_schema"):
+        seed_default_categories_and_roles(cursor, 3)
+    sql = _executed_sql(cursor)
+    assert "INSERT INTO ta_task_categories" not in sql
+    assert "UPDATE ta_task_roles" not in sql
+    assert "UPDATE ta_task_category_roles" not in sql
+
+
+def test_empty_washpro_does_not_receive_the_default_attendance_tree():
+    from backend.shift_job_tracking import seed_default_categories_and_roles
+
+    cursor = MagicMock()
+    cursor.fetchone.side_effect = [(0,), ("washpro",)]
+    with patch("backend.shift_job_tracking.ensure_shift_job_tracking_schema"), patch(
+        "backend.shift_job_tracking.table_exists", return_value=True
+    ):
+        seed_default_categories_and_roles(cursor, 1)
+    assert "INSERT INTO ta_task_categories" not in _executed_sql(cursor)

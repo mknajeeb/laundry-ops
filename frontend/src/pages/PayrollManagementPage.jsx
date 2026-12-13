@@ -141,6 +141,7 @@ export default function PayrollManagementPage() {
   ]);
 
   const [tab, setTab] = useState(0);
+  const [roleTrackingEnabled, setRoleTrackingEnabled] = useState(undefined);
   const [detailsBatchId, setDetailsBatchId] = useState(null);
   const [primaryLoading, setPrimaryLoading] = useState(false);
   const [dashboardError, setDashboardError] = useState("");
@@ -308,8 +309,12 @@ export default function PayrollManagementPage() {
         ) : null}
         {active?.key === "category_roles" ? (
           <>
-            <CategoryRoleTrackingSettingsPanel />
-            <CategoryRoleMaintenancePage />
+            <CategoryRoleTrackingSettingsPanel
+              onChanged={(data) =>
+                setRoleTrackingEnabled(!!data?.category_role_tracking_enabled)
+              }
+            />
+            <CategoryRoleMaintenancePage trackingEnabled={roleTrackingEnabled} />
           </>
         ) : null}
         {active?.key === "shift_task_history" ? <ShiftTaskHistoryPanel /> : null}

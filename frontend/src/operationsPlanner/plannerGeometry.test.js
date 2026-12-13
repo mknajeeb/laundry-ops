@@ -199,6 +199,13 @@ describe("planner geometry", () => {
     expect(incompleteNewShift(partial)).toBe(true);
     expect(untouchedAdd(partial)).toBe(false);
     expect(incompleteNewShift(added)).toBe(false);
+    const open = { id: "draft-open", user_id: 9, day_of_week: 2, start_time: "06:00", end_time: "", flexible_end: true, role: "fold", break_minutes: 0, break_slots: [], role_assignments: [] };
+    expect(incompleteNewShift(open)).toBe(false);
+    const kept = applyRoleEdits(open, [{ role: "fold", start_time: "06:00", end_time: "10:00" }]).entry;
+    expect(kept.flexible_end).toBe(true);
+    expect(kept.end_time).toBe("");
+    expect(staffingFigures(open).open).toBe(1);
+    expect(staffingFigures(open).total).toBe(0);
     const operations = draftOperations([monday, tuesday], [changed, tuesday, blank, partial, added]);
     expect(operations.map((item) => item.op)).toEqual(["update", "create"]);
     expect(operations[0].id).toBe(11);
