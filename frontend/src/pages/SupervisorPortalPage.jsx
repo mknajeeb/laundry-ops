@@ -544,7 +544,16 @@ function EmployeeDrawer({ employee, date, onChanged, onClose }) {
     };
     if (kind === "eligible_duration") body.eligible_hours = Number(value);
     if (kind === "eligible_percent") body.eligible_percent = Number(value);
-    if (kind === "session_manual_rate" || kind === "day_manual_rate") body.manual_rate = Number(value);
+    if (kind === "session_manual_rate" || kind === "day_manual_rate") {
+      const rateText = String(value).trim();
+      const rate = Number(rateText);
+      if (!rateText || !Number.isFinite(rate) || rate < 0) {
+        setError("Enter a manager approved rate.");
+        return;
+      }
+      body.manual_rate = rate;
+      body.explicit_zero_rate = rate === 0;
+    }
     if (kind === "role_reallocation") {
       body.reallocated_hours = Number(value);
       body.reallocated_role_key = role;

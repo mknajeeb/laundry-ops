@@ -894,6 +894,7 @@ def _apply_existing_approval(cursor, org: int, selected: date, payload: dict, se
         actor_name=actor.get("name"),
         approve_if_needed=True,
         snapshot=snapshot,
+        explicit_zero=payload.get("explicit_zero_rate") is True,
     )
 
 

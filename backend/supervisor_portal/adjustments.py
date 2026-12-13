@@ -15,6 +15,7 @@ Precedence for the employee-day reported rate:
 from __future__ import annotations
 
 from datetime import datetime
+from math import isfinite
 from typing import Any, Mapping, Sequence
 
 ELIGIBLE_KINDS = frozenset({"eligible_interval", "eligible_duration", "eligible_percent"})
@@ -94,8 +95,17 @@ def validate_adjustment(body: Mapping[str, Any], session: Mapping[str, Any] | No
         if not payload["reallocated_role_key"] or payload["reallocated_role_key"] == "UNKNOWN":
             payload["reallocated_role_key"] = None
     if kind in {"session_manual_rate", "day_manual_rate"}:
-        if payload["manual_rate"] is None or payload["manual_rate"] < 0:
+        rate = payload["manual_rate"]
+        explicit_zero = body.get("explicit_zero_rate") is True
+        if (
+            isinstance(body.get("manual_rate"), bool)
+            or rate is None
+            or not isfinite(rate)
+            or rate < 0
+            or (rate == 0 and not explicit_zero)
+        ):
             raise ValueError("Approved rate is required")
+        payload["explicit_zero_rate"] = rate == 0 and explicit_zero
     if payload["original_lbs"] is not None and _num(body.get("corrected_lbs")) not in (None, payload["original_lbs"]):
         raise ValueError("Adjustments cannot change pounds")
     return payload

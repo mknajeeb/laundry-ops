@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from math import isfinite
 
 from flask import jsonify, request
 
@@ -574,10 +575,12 @@ def register_management_wf_folder_performance_routes(
                     }
                 ), 400
             try:
+                if isinstance(raw_rate, bool):
+                    raise ValueError("A numeric rate is required")
                 rate = float(raw_rate)
             except (TypeError, ValueError):
                 return jsonify({"error": "published_metric_value required"}), 400
-            explicit_zero = bool(body.get("explicit_zero_rate"))
+            explicit_zero = body.get("explicit_zero_rate") is True
             if rate == 0.0 and not explicit_zero:
                 return jsonify(
                     {
@@ -588,7 +591,7 @@ def register_management_wf_folder_performance_routes(
                         ),
                     }
                 ), 400
-            if rate < 0:
+            if not isfinite(rate) or rate < 0:
                 return jsonify({"error": "published_metric_value must be >= 0"}), 400
             selected, err = _selected_date_et(
                 body.get("date_et") or body.get("selected_date_et")

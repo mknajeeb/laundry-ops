@@ -6,6 +6,8 @@ import inspect
 from datetime import date
 from pathlib import Path
 
+import pytest
+
 from backend.rinse_performance_auto_approve import consider_employee_day_for_auto_approve
 from backend.rinse_performance_roles import FOLDER_DEFAULT_BENCHMARK
 from backend.supervisor_portal.adjustments import reported_employee_day, reported_session, validate_adjustment
@@ -157,6 +159,41 @@ def test_day_manual_rate_does_not_compound_session_rates():
     assert day["precedence"] == "employee_day_manual_rate"
     assert day["session_rates_compounded"] is False
     assert day["reported_lbs"] == 160
+
+
+@pytest.mark.parametrize("kind", ["session_manual_rate", "day_manual_rate"])
+@pytest.mark.parametrize(
+    "rate, marker",
+    [("", True), (None, True), (0, None), (0, "false"), (False, True), ("NaN", True)],
+)
+def test_supervisor_rate_rejects_missing_or_ambiguous_values(kind, rate, marker):
+    with pytest.raises(ValueError, match="Approved rate is required"):
+        validate_adjustment({
+            "kind": kind, "reason": "Reviewed", "session_id": "S1",
+            "employee_user_id": 7, "manual_rate": rate, "explicit_zero_rate": marker,
+        })
+
+
+def test_supervisor_entered_zero_reaches_approval_writer(monkeypatch):
+    from backend.rinse_performance_approvals import RATE_OVERRIDE_EXPLICIT
+    from backend.supervisor_portal.routes import _apply_existing_approval
+
+    calls = []
+
+    def override(cursor, org, **kwargs):
+        calls.append((org, kwargs["published_metric_value"], kwargs["explicit_zero"]))
+        return {"ok": True, "rate_override_kind": RATE_OVERRIDE_EXPLICIT}
+
+    monkeypatch.setattr("backend.rinse_performance_approvals.override_published_rate", override)
+    session = {"session_id": "S1", "employee": "Ada", "performance_hours": 4,
+               "total_pre_lbs": 160, "lbs_per_hour": 40}
+    payload = validate_adjustment({
+        "kind": "session_manual_rate", "reason": "Reviewed", "session_id": "S1",
+        "manual_rate": 0, "explicit_zero_rate": True,
+    }, session)
+    result = _apply_existing_approval(None, 3, date(2026, 11, 14), payload, session, {"id": 1})
+    assert result["rate_override_kind"] == RATE_OVERRIDE_EXPLICIT
+    assert calls == [(3, 0.0, True)]
 
 
 def test_role_reallocation_creates_no_destination_output():
