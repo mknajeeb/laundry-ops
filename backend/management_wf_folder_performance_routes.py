@@ -562,10 +562,34 @@ def register_management_wf_folder_performance_routes(
             if blocked:
                 return blocked
             body = request.get_json(silent=True) or {}
+            raw_rate = body.get("published_metric_value")
+            if raw_rate is None or (isinstance(raw_rate, str) and not str(raw_rate).strip()):
+                return jsonify(
+                    {
+                        "ok": False,
+                        "status": "missing_rate",
+                        "error": (
+                            "Enter a manager approved rate. An empty value is not a zero override."
+                        ),
+                    }
+                ), 400
             try:
-                rate = float(body.get("published_metric_value"))
+                rate = float(raw_rate)
             except (TypeError, ValueError):
                 return jsonify({"error": "published_metric_value required"}), 400
+            explicit_zero = bool(body.get("explicit_zero_rate"))
+            if rate == 0.0 and not explicit_zero:
+                return jsonify(
+                    {
+                        "ok": False,
+                        "status": "missing_rate",
+                        "error": (
+                            "Enter a manager approved rate. An empty value is not a zero override."
+                        ),
+                    }
+                ), 400
+            if rate < 0:
+                return jsonify({"error": "published_metric_value must be >= 0"}), 400
             selected, err = _selected_date_et(
                 body.get("date_et") or body.get("selected_date_et")
             )
@@ -602,6 +626,7 @@ def register_management_wf_folder_performance_routes(
                 actor_name=actor_name,
                 approve_if_needed=bool(body.get("approve_if_needed")),
                 snapshot=snap,
+                explicit_zero=explicit_zero,
             )
             # Attach before commit so employee_day + Hub publication cache persist.
             # Require the full employee session list — a lone session_card would
@@ -614,6 +639,7 @@ def register_management_wf_folder_performance_routes(
                     "published_metric_value", pub.get("published_metric_value")
                 )
                 pub["is_rate_override"] = True
+                pub["rate_override_kind"] = out.get("rate_override_kind") or "explicit"
                 if out.get("calculated_metric_value") is not None:
                     pub["calculated_metric_value"] = out.get("calculated_metric_value")
                 # Derive published_numerator for day aggregation when hours known.

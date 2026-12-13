@@ -242,6 +242,86 @@ def test_approve_uses_session_card_without_day_rebuild():
     assert out["status"] == "approved"
 
 
+def test_missing_zero_rate_does_not_write():
+    """An empty edit field arrives as 0. That must not replace production pounds."""
+    cur = MagicMock()
+    with (
+        patch("backend.rinse_performance_approvals.ensure_rinse_performance_approval_tables"),
+        patch("backend.rinse_performance_approvals.get_approval_row") as get_row,
+    ):
+        out = override_published_rate(
+            cur,
+            3,
+            role_key=ROLE_FOLDER,
+            session_id="WF-1011",
+            published_metric_value=0,
+            reason="empty field",
+        )
+    assert out["ok"] is False
+    assert out["status"] == "missing_rate"
+    get_row.assert_not_called()
+    cur.execute.assert_not_called()
+
+
+def test_explicit_zero_rate_stores_zero_pounds():
+    cur = MagicMock()
+    with (
+        patch("backend.rinse_performance_approvals.ensure_rinse_performance_approval_tables"),
+        patch(
+            "backend.rinse_performance_approvals.get_approval_row",
+            return_value={
+                "session_id": "WF-1011",
+                "business_date_et": DAY,
+                "published_metric_value": 50.5507,
+                "published_numerator": 329.1,
+                "published_denominator": 6.5103,
+                "calculated_numerator": 329.1,
+                "calculated_denominator": 6.5103,
+                "calculated_metric_value": 50.5507,
+                "content_fingerprint": "fp",
+                "invalidated_at": None,
+                "excluded_at": None,
+            },
+        ),
+    ):
+        out = override_published_rate(
+            cur,
+            3,
+            role_key=ROLE_FOLDER,
+            session_id="WF-1011",
+            published_metric_value=0,
+            explicit_zero=True,
+            reason="manager typed 0",
+        )
+    assert out["ok"] is True
+    assert out["is_rate_override"] is True
+    assert out["rate_override_kind"] == "explicit"
+    assert out["published_numerator"] == 0
+    sql, params = cur.execute.call_args_list[0][0]
+    assert "rate_override_kind" in sql
+    assert "explicit" in params
+    assert "excluded_at" not in sql.lower() or "excluded_at=null" in " ".join(sql.lower().split())
+
+
+def test_upsert_missing_override_keeps_calculated_pounds():
+    cur = MagicMock()
+    snap = _snap(
+        is_rate_override=True,
+        published_metric_value=0,
+        published_numerator=0,
+    )
+    with (
+        patch("backend.rinse_performance_approvals.ensure_rinse_performance_approval_tables"),
+        patch("backend.rinse_performance_approvals.get_approval_row", return_value=None),
+    ):
+        out = upsert_approved_snapshot(cur, 3, role_key=ROLE_FOLDER, snapshot=snap)
+    assert out["ok"] is True
+    assert out["is_rate_override"] is False
+    assert out["rate_override_kind"] is None
+    assert out["published_numerator"] == pytest.approx(329.1)
+    assert out["published_metric_value"] == pytest.approx(50.5507)
+
+
 def test_schema_ensure_skips_after_warm():
     import backend.rinse_performance_approvals as mod
 

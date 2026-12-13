@@ -1144,7 +1144,12 @@ export default function ManagementWfFolderPerformanceSection({
 
   const saveEdit = async () => {
     if (!editSession?.session_id) return;
-    const rate = Number(editRate);
+    const rawRate = String(editRate ?? "").trim();
+    if (!rawRate) {
+      setError("Enter a manager approved rate. An empty value is not a zero override.");
+      return;
+    }
+    const rate = Number(rawRate);
     if (!Number.isFinite(rate) || rate < 0) {
       setError("Manager approved rate must be a non-negative number");
       return;
@@ -1159,6 +1164,7 @@ export default function ManagementWfFolderPerformanceSection({
       const res = await postManagementPerformanceOverrideSession("FOLDER", editSession.session_id, {
         date_et: day,
         published_metric_value: rate,
+        explicit_zero_rate: rate === 0,
         reason: editReason || undefined,
         approve_if_needed: true,
         session: sessionPublishPayload(editSession, emp),

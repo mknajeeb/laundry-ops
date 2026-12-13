@@ -391,8 +391,10 @@ def session_effective_performance_lbs(session: Mapping[str, Any] | None) -> floa
     Manager rate overrides (Edit Session) publish lb/hr directly. Convert via
     published_numerator or rate × hours so day/graph totals match the Pub rate.
     A stored rate of exactly 0, with a zero numerator, does not replace evidence
-    PRE pounds. Those rows were saved when the edit field had no rate, and they
-    hid bags that still have weight. A non-zero manager rate still replaces them.
+    PRE pounds unless the row is marked ``rate_override_kind`` ``explicit``.
+    Unmarked zeros were saved when the edit field had no rate. They stay unmarked
+    so historical rows are not rewritten, and they still show the evidence pounds.
+    A non-zero manager rate, or an explicit zero, replaces those pounds.
     """
     if not session:
         return 0.0
@@ -419,7 +421,13 @@ def session_effective_performance_lbs(session: Mapping[str, Any] | None) -> floa
                 rate_f = float(rate)
         except (TypeError, ValueError):
             rate_f = None
-        if not (rate_f == 0.0 and (num_f is None or num_f == 0.0)):
+        kind = str(
+            (pub or {}).get("rate_override_kind") or session.get("rate_override_kind") or ""
+        )
+        legacy_missing_zero = (
+            rate_f == 0.0 and (num_f is None or num_f == 0.0) and kind != "explicit"
+        )
+        if not legacy_missing_zero:
             if num_f is not None:
                 return round(num_f, 2)
             hours = session.get("performance_hours")

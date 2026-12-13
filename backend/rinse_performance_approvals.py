@@ -20,6 +20,7 @@ ACTION_OVERRIDE = "OVERRIDE"
 ACTION_EXCLUDE = "EXCLUDE"
 ACTION_INCLUDE = "INCLUDE"
 ACTION_AUTO_APPROVE = "AUTO_APPROVE"
+RATE_OVERRIDE_EXPLICIT = "explicit"
 
 APPROVALS_TABLE = "rinse_performance_session_approvals"
 EVENTS_TABLE = "rinse_performance_approval_events"
@@ -50,6 +51,10 @@ def _ensure_publication_extension_columns(cursor) -> None:
     if "is_rate_override" not in have:
         alters.append(
             "ADD COLUMN is_rate_override TINYINT(1) NOT NULL DEFAULT 0 AFTER calculated_metric_value"
+        )
+    if "rate_override_kind" not in have:
+        alters.append(
+            "ADD COLUMN rate_override_kind VARCHAR(16) NULL AFTER is_rate_override"
         )
     if "override_reason" not in have:
         alters.append(
@@ -95,6 +100,7 @@ def ensure_rinse_performance_approval_tables(cursor) -> None:
               calculated_denominator DECIMAL(14,4) NULL,
               calculated_metric_value DECIMAL(14,4) NULL,
               is_rate_override TINYINT(1) NOT NULL DEFAULT 0,
+              rate_override_kind VARCHAR(16) NULL,
               override_reason VARCHAR(255) NULL,
               published_quantity DECIMAL(14,4) NULL,
               published_duration_hours DECIMAL(14,4) NULL,
@@ -399,6 +405,7 @@ def upsert_approved_snapshot(
     )
     is_override = 1 if snapshot.get("is_rate_override") else 0
     override_reason = snapshot.get("override_reason")
+    rate_override_kind = None
     # Preserve prior override when re-approving same fingerprint without new override.
     if (
         existing
@@ -416,12 +423,28 @@ def upsert_approved_snapshot(
             pub_den = float(snapshot["published_denominator"])
         is_override = 1
         override_reason = existing.get("override_reason")
+        rate_override_kind = existing.get("rate_override_kind")
     else:
         pub_num = float(snapshot["published_numerator"])
         pub_den = float(snapshot["published_denominator"])
         if is_override and calc_den > 0:
-            pub_num = round(metric_value * calc_den, 4)
-            pub_den = calc_den
+            # An empty edit field is submitted as 0. That is not an override,
+            # and it must not replace calculated production pounds.
+            explicit_zero = bool(snapshot.get("explicit_zero_rate")) or (
+                str(snapshot.get("rate_override_kind") or "") == RATE_OVERRIDE_EXPLICIT
+                and float(metric_value) == 0.0
+            )
+            if float(metric_value) == 0.0 and not explicit_zero:
+                is_override = 0
+                override_reason = None
+                pub_num = calc_num
+                pub_den = calc_den
+                metric_value = calc_rate
+                rate_override_kind = None
+            else:
+                pub_num = round(metric_value * calc_den, 4)
+                pub_den = calc_den
+                rate_override_kind = RATE_OVERRIDE_EXPLICIT
 
     cursor.execute(
         f"""
@@ -430,14 +453,14 @@ def upsert_approved_snapshot(
           employee_user_id, employee_name, metric_key, metric_unit,
           published_numerator, published_denominator, published_metric_value,
           calculated_numerator, calculated_denominator, calculated_metric_value,
-          is_rate_override, override_reason,
+          is_rate_override, rate_override_kind, override_reason,
           published_quantity, published_duration_hours,
           published_session_start_et, published_session_end_et,
           approved_at, approved_by, content_fingerprint,
           invalidated_at, invalidated_reason,
           excluded_at, excluded_by, excluded_reason
         ) VALUES (
-          %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,NOW(),%s,%s,
+          %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,NOW(),%s,%s,
           NULL,NULL,NULL,NULL,NULL
         )
         ON DUPLICATE KEY UPDATE
@@ -454,6 +477,7 @@ def upsert_approved_snapshot(
           calculated_denominator = VALUES(calculated_denominator),
           calculated_metric_value = VALUES(calculated_metric_value),
           is_rate_override = VALUES(is_rate_override),
+          rate_override_kind = VALUES(rate_override_kind),
           override_reason = VALUES(override_reason),
           published_quantity = VALUES(published_quantity),
           published_duration_hours = VALUES(published_duration_hours),
@@ -486,6 +510,7 @@ def upsert_approved_snapshot(
             calc_den,
             calc_rate,
             is_override,
+            rate_override_kind,
             override_reason,
             snapshot.get("published_quantity"),
             snapshot.get("published_duration_hours"),
@@ -537,12 +562,16 @@ def upsert_approved_snapshot(
         "published_metric_value": metric_value,
         "calculated_metric_value": calc_rate,
         "is_rate_override": bool(is_override),
+        "rate_override_kind": rate_override_kind,
+        "published_numerator": pub_num,
         "content_fingerprint": fp,
         "publication": {
             "status": "APPROVED",
             "published_metric_value": metric_value,
+            "published_numerator": pub_num,
             "calculated_metric_value": calc_rate,
             "is_rate_override": bool(is_override),
+            "rate_override_kind": rate_override_kind,
             "content_fingerprint": fp,
             "approval_source": source or "MANUAL",
             "applied_target_lbs_per_hour": applied_target_lbs_per_hour,
@@ -736,7 +765,7 @@ def approval_status_map(
         f"""
         SELECT session_id, invalidated_at, excluded_at, approved_at, content_fingerprint,
                published_metric_value, calculated_metric_value, is_rate_override,
-               override_reason, published_numerator, published_denominator,
+               rate_override_kind, override_reason, published_numerator, published_denominator,
                calculated_numerator, calculated_denominator
         FROM {APPROVALS_TABLE}
         WHERE organization_id=%s AND role_key=%s AND session_id IN ({placeholders})
@@ -778,6 +807,7 @@ def approval_status_map(
                 else None
             ),
             "is_rate_override": bool(r.get("is_rate_override")),
+            "rate_override_kind": r.get("rate_override_kind") or None,
             "override_reason": r.get("override_reason"),
             "excluded": r.get("excluded_at") is not None,
         }
@@ -798,8 +828,14 @@ def override_published_rate(
     actor_name: str | None = None,
     approve_if_needed: bool = False,
     snapshot: Mapping[str, Any] | None = None,
+    explicit_zero: bool = False,
 ) -> dict[str, Any]:
-    """Set manager-approved rate; keeps calculated_* immutable. Weighted via rate*denom."""
+    """Set manager-approved rate; keeps calculated_* immutable. Weighted via rate*denom.
+
+    A missing rate arrives as 0. That is not an override and does not write.
+    An explicit 0 is a real override and stores zero pounds with kind ``explicit``.
+    Exclusion is a separate write and does not change calculated pounds.
+    """
     ensure_rinse_performance_approval_tables(cursor)
     org = int(organization_id)
     rk = str(role_key).upper()
@@ -807,6 +843,15 @@ def override_published_rate(
     rate = float(published_metric_value)
     if rate < 0:
         raise ValueError("published_metric_value must be >= 0")
+    if rate == 0.0 and not explicit_zero:
+        return {
+            "ok": False,
+            "status": "missing_rate",
+            "error": (
+                "Enter a manager approved rate. An empty value is not a zero override."
+            ),
+            "session_id": sid,
+        }
     row = get_approval_row(cursor, org, role_key=rk, session_id=sid)
     if row is None or row.get("invalidated_at") is not None:
         if not approve_if_needed or snapshot is None:
@@ -818,6 +863,8 @@ def override_published_rate(
             4,
         )
         snap["is_rate_override"] = True
+        snap["explicit_zero_rate"] = bool(explicit_zero and rate == 0.0)
+        snap["rate_override_kind"] = RATE_OVERRIDE_EXPLICIT
         snap["override_reason"] = reason
         out = upsert_approved_snapshot(
             cursor,
@@ -853,6 +900,7 @@ def override_published_rate(
             published_numerator=%s,
             published_denominator=%s,
             is_rate_override=1,
+            rate_override_kind=%s,
             override_reason=%s,
             excluded_at=NULL,
             excluded_by=NULL,
@@ -860,7 +908,7 @@ def override_published_rate(
             updated_at=CURRENT_TIMESTAMP
         WHERE organization_id=%s AND role_key=%s AND session_id=%s
         """,
-        (rate, pub_num, calc_den, reason, org, rk, sid),
+        (rate, pub_num, calc_den, RATE_OVERRIDE_EXPLICIT, reason, org, rk, sid),
     )
     _record_event(
         cursor,
@@ -887,9 +935,13 @@ def override_published_rate(
             else None
         ),
         "is_rate_override": True,
+        "rate_override_kind": RATE_OVERRIDE_EXPLICIT,
+        "published_numerator": pub_num,
         "publication": {
             "status": "APPROVED",
             "published_metric_value": rate,
+            "published_numerator": pub_num,
+            "rate_override_kind": RATE_OVERRIDE_EXPLICIT,
             "calculated_metric_value": (
                 float(row["calculated_metric_value"])
                 if row.get("calculated_metric_value") is not None

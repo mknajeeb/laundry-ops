@@ -116,7 +116,13 @@ class FakeCursor:
         if "insert into rinse_performance_session_approvals" in s:
             # upsert — support legacy 18-arg and extended override/exclude shape
             p = list(params)
-            if len(p) >= 23:
+            if len(p) >= 24:
+                (
+                    org, biz, rk, sid, seg, uid, name, mk, mu,
+                    num, den, metric, calc_num, calc_den, calc_rate,
+                    is_ovr, _kind, ovr_reason, qty, dur, start, end, approved_by, fp,
+                ) = p[:24]
+            elif len(p) >= 23:
                 (
                     org, biz, rk, sid, seg, uid, name, mk, mu,
                     num, den, metric, calc_num, calc_den, calc_rate,

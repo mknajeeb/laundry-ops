@@ -518,6 +518,19 @@ def test_zero_rate_override_keeps_evidence_pounds():
         },
     }
     assert session_effective_performance_lbs(empty) == 0.0
+    explicit = {
+        "total_pre_lbs": 117.6,
+        "performance_hours": 3.0747,
+        "publication": {
+            "status": "APPROVED",
+            "is_rate_override": True,
+            "rate_override_kind": "explicit",
+            "published_metric_value": 0,
+            "published_numerator": 0,
+            "published_denominator": 3.0747,
+        },
+    }
+    assert session_effective_performance_lbs(explicit) == 0.0
 
 
 # ---------------------------------------------------------------------------
