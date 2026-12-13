@@ -85,6 +85,7 @@ export default function OpsRoleFirstSelector({
   const families = groupCombosByFamily(combos, {
     currentCategoryId,
     currentRoleId,
+    organizationSlug,
   });
   const [expandedKey, setExpandedKey] = useState(defaultExpandedRole);
   const currentCombo =

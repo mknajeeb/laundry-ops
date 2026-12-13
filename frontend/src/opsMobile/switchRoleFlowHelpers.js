@@ -238,10 +238,14 @@ function nonRinseRolesStaySeparate(combos) {
  */
 export function groupCombosByFamily(
   combos,
-  { currentCategoryId = null, currentRoleId = null } = {},
+  { currentCategoryId = null, currentRoleId = null, organizationSlug = "" } = {},
 ) {
+  const washpro = String(organizationSlug || "").toLowerCase() === "washpro";
+  const source = washpro
+    ? (combos || []).filter((combo) => combo?.roleLabel !== "Sort")
+    : combos || [];
   const byFamily = { Rinse: [], "Non-Rinse": [] };
-  for (const combo of combos || []) {
+  for (const combo of source) {
     byFamily[comboFamily(combo)].push(combo);
   }
   const out = [];
@@ -255,7 +259,7 @@ export function groupCombosByFamily(
     });
   }
   if (byFamily["Non-Rinse"].length) {
-    if (nonRinseRolesStaySeparate(byFamily["Non-Rinse"])) {
+    if (washpro || nonRinseRolesStaySeparate(byFamily["Non-Rinse"])) {
       out.push({
         familyLabel: "Non-Rinse",
         roleGroups: groupCombosByPrimaryRole(byFamily["Non-Rinse"], {

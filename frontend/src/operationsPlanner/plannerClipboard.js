@@ -294,15 +294,42 @@ function openWeekKind(task) {
   return "";
 }
 
-function roleLines(entry, phrase) {
+const SPANISH_OPERATIONAL_ROLES = {
+  operator: "Lavar-Secar",
+  "wash-dry": "Lavar-Secar",
+  "wash dry": "Lavar-Secar",
+  wash: "Lavar-Secar",
+  folder: "Doblar",
+  fold: "Doblar",
+  folding: "Doblar",
+  sort: "Clasificar",
+  sorter: "Clasificar",
+  sorting: "Clasificar",
+  "wash-dry-fold": "Lavar-Secar-Doblar",
+  "wash dry fold": "Lavar-Secar-Doblar",
+};
+
+function roleText(role, locale) {
+  const raw = String(role || "").trim();
+  if (!raw) return "";
+  if (String(locale).startsWith("es")) {
+    const key = raw.toLowerCase().replaceAll("_", " ").replaceAll("-", " ");
+    const compact = key.replaceAll(" ", "-");
+    const translated = SPANISH_OPERATIONAL_ROLES[compact] || SPANISH_OPERATIONAL_ROLES[key];
+    if (translated) return translated;
+  }
+  return raw.replaceAll("_", " ");
+}
+
+function roleLines(entry, phrase, locale) {
   const segments = (Array.isArray(entry.role_assignments) ? entry.role_assignments : [])
     .filter((segment) => segment?.role && segment.full_shift !== true && segment.start_time && segment.end_time);
   if (!segments.length) {
-    const role = String(entry.role || "").trim();
-    return role ? [`${phrase.role}: ${role.replaceAll("_", " ")}`] : [];
+    const role = roleText(entry.role, locale);
+    return role ? [`${phrase.role}: ${role}`] : [];
   }
   const label = segments.length > 1 ? phrase.roleChange : phrase.role;
-  return segments.map((segment) => `${label}: ${String(segment.role).replaceAll("_", " ")} ${formatRange12(segment.start_time, segment.end_time)}`);
+  return segments.map((segment) => `${label}: ${roleText(segment.role, locale)} ${formatRange12(segment.start_time, segment.end_time)}`);
 }
 
 function shareTaskTitle(task, catalog) {
@@ -356,7 +383,7 @@ export function employeeScheduleText({
     const shifts = mine.filter((entry) => Number(entry.day_of_week) === day);
     const dayTasks = visibleTasks.filter((task) => Number(task.day_of_week) === day && !openWeekKind(task));
     lines.push("", dayHeading(weekStart, day, phrase.locale));
-    if (!shifts.length) {
+    if (!shifts.length && !dayTasks.length) {
       lines.push(phrase.off);
       return;
     }
@@ -364,7 +391,7 @@ export function employeeScheduleText({
       const start = formatTime12(entry.start_time);
       if (entry.flexible_end || !entry.end_time) lines.push(start ? phrase.onwards(start) : phrase.onwards(""));
       else lines.push(formatRange12(entry.start_time, entry.end_time));
-      roleLines(entry, phrase).forEach((line) => lines.push(line));
+      roleLines(entry, phrase, phrase.locale).forEach((line) => lines.push(line));
       visibleBreaks(entry).forEach((slot) => {
         if (slot.start_time && slot.end_time) lines.push(`${phrase.breakTimed}: ${formatRange12(slot.start_time, slot.end_time)}`);
         else if (Number(slot.minutes) > 0) lines.push(phrase.breakOpen(Math.round(Number(slot.minutes))));

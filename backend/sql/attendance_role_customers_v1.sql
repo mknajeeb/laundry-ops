@@ -11,12 +11,12 @@
 -- category_id on the link is optional. NULL means the customer is offered
 -- for that role under every work type. A value limits it to one work type.
 --
--- Rollback, only before stored customers must be kept:
---   DROP TABLE IF EXISTS shift_role_customer_choices;
---   DROP TABLE IF EXISTS attendance_role_customer_roles;
---   DROP TABLE IF EXISTS attendance_role_customers;
--- Dropping them removes customer names and the choice beside a segment.
--- It does not restore or change the segment, the shift, or payroll.
+-- Rollback does not drop these tables. They hold customer names and the
+-- historical choice recorded beside a segment. To turn the feature off,
+-- leave category_role_tracking_enabled unset or set it to 0 for that
+-- organization. Removing the application code does not require a schema
+-- change. Do not drop attendance_role_customers,
+-- attendance_role_customer_roles, or shift_role_customer_choices.
 
 SET NAMES utf8mb4;
 

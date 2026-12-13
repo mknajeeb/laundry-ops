@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from backend.operations_planner_v2 import (
     approve_weeks,
@@ -1155,3 +1155,31 @@ def test_flexible_end_is_not_a_confirmed_duration():
     stored = {**row, "role_assignments": None}
     body = {"start_time": "06:00", "end_time": "", "flexible_end": True, "role": "fold", "break_minutes": 15, "break_slots": [{"minutes": 15}]}
     assert shift_already_stored(stored, body) is True
+
+
+def test_new_approval_and_publish_record_the_actor_without_filling_older_rows():
+    created = _apply(empty_state())
+    stamp = datetime(2026, 12, 12, 21, 0, 0)
+    approved = approve_weeks(created["state"], [ANCHOR], actor_id=101, acted_at=stamp)
+    week = approved["state"]["weeks"][ANCHOR.isoformat()]
+    assert week["approved_by"] == 101
+    assert week["approved_at"] == stamp
+    again = approve_weeks(approved["state"], [ANCHOR], actor_id=999, acted_at=datetime(2026, 12, 13, 9, 0, 0))
+    assert again["state"]["weeks"][ANCHOR.isoformat()]["approved_by"] == 101
+    published = publish_weeks(
+        approved["state"],
+        [ANCHOR],
+        {ANCHOR.isoformat(): {"entries": [{"user_id": 7}]}},
+        actor_id=301,
+        acted_at=stamp,
+    )
+    published_week = published["state"]["weeks"][ANCHOR.isoformat()]
+    assert published_week["published_by"] == 301
+    assert published_week["published_at"] == stamp
+    assert published_week["approved_by"] == 101
+    untouched = publish_weeks(
+        approved["state"],
+        [ANCHOR],
+        {ANCHOR.isoformat(): {"entries": [{"user_id": 7}]}},
+    )
+    assert "published_by" not in untouched["state"]["weeks"][ANCHOR.isoformat()]

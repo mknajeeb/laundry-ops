@@ -362,6 +362,35 @@ describe("switchRoleFlowHelpers", () => {
     }
   });
 
+  it("keeps Washpro roles separate and omits Sort even when no customers are stored", () => {
+    const tree = [
+      {
+        id: 10,
+        name: "Rinse WF",
+        code: "RINSE_WF",
+        roles: [
+          { role_id: 1, role_name: "Operator", role_code: "OPERATOR" },
+          { role_id: 3, role_name: "Sort", role_code: "SORT" },
+          { role_id: 2, role_name: "Folder", role_code: "FOLDER" },
+        ],
+      },
+      {
+        id: 20,
+        name: "Washpro",
+        code: "WASHPRO",
+        roles: [
+          { role_id: 1, role_name: "Operator", role_code: "OPERATOR" },
+          { role_id: 2, role_name: "Folder", role_code: "FOLDER" },
+        ],
+      },
+    ];
+    const families = groupCombosByFamily(flattenRoleCombos(tree), { organizationSlug: "washpro" });
+    const labels = families.flatMap((family) => family.roleGroups.map((group) => group.roleLabel));
+    expect(labels).toEqual(["Wash-Dry", "Fold", "Wash-Dry", "Fold"]);
+    expect(labels).not.toContain("Sort");
+    expect(labels).not.toContain("Wash-Dry-Fold");
+  });
+
   it("prefers Drop Off when switching into Non-Rinse with no current Non-Rinse category", () => {
     const treeWithDrop = [
       ...multiCatTree,

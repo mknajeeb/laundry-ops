@@ -7,7 +7,7 @@ Employee routes trust only a PIN hub token, then filter to that employee.
 from __future__ import annotations
 
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from flask import Response, current_app, jsonify, request
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
@@ -584,8 +584,10 @@ def register_operations_planner_v2_routes(
             try:
                 begin_locked_read(conn)
                 state = load_state(cursor, org)
+                actor = _actor_id(me)
+                stamp = datetime.now(timezone.utc).replace(tzinfo=None)
                 if kind == "approve":
-                    result = approve_weeks(state, weeks)
+                    result = approve_weeks(state, weeks, actor_id=actor, acted_at=stamp)
                 else:
                     from backend.planned_weekly_schedule import build_week_payload
 
@@ -607,7 +609,7 @@ def register_operations_planner_v2_routes(
                             "entries": payload.get("entries") or [],
                             "daily_responsibilities": payload.get("daily_responsibilities") or [],
                         }
-                    result = publish_weeks(state, weeks, snapshots)
+                    result = publish_weeks(state, weeks, snapshots, actor_id=actor, acted_at=stamp)
                 if not result.get("ok"):
                     return jsonify(result), 409
                 audit = {"action": kind, "weeks": result.get("weeks")}

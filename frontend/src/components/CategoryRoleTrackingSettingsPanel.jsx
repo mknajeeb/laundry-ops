@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
   FormControlLabel,
@@ -24,6 +24,8 @@ export default function CategoryRoleTrackingSettingsPanel({ onChanged }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
+  const notify = useRef(onChanged);
+  notify.current = onChanged;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -31,6 +33,7 @@ export default function CategoryRoleTrackingSettingsPanel({ onChanged }) {
     try {
       const res = await getCategoryRoleTrackingFeatureFlag();
       setEnabled(!!res.data?.category_role_tracking_enabled);
+      if (typeof notify.current === "function") notify.current(res.data);
       return res.data;
     } catch (e) {
       setError(e?.response?.data?.error || e?.message || "Could not load setting");

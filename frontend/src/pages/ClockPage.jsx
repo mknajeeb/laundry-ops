@@ -18,6 +18,7 @@ import {
 } from "../api";
 import { useAuth } from "../context/AuthContext";
 import { useI18n } from "../i18n/I18nContext";
+import AttendanceCustomerList from "../opsMobile/AttendanceCustomerList";
 import OpsRoleFirstSelector from "../opsMobile/OpsRoleFirstSelector";
 import OpsTopBar from "../opsMobile/OpsTopBar";
 import { OPS_MOBILE } from "../opsMobile/tokens";
@@ -46,6 +47,7 @@ function ClockPage({ user: washproUser }) {
   const [selectionTree, setSelectionTree] = useState([]);
   const [pickOpen, setPickOpen] = useState(false);
   const [pickMode, setPickMode] = useState("switch"); // switch | break_resume
+  const [customerPrompt, setCustomerPrompt] = useState(null);
   const [pendingCategoryId, setPendingCategoryId] = useState(null);
   const [switchBusy, setSwitchBusy] = useState(false);
   const [needsRefreshBeforeSwitch, setNeedsRefreshBeforeSwitch] = useState(false);
@@ -171,14 +173,17 @@ function ClockPage({ user: washproUser }) {
     switchIdempotencyKeyRef.current = null;
   };
 
-  const confirmRoleSelection = async (categoryId, roleId) => {
+  const confirmRoleSelection = async (categoryId, roleId, customerId = null) => {
     if (!categoryId || !roleId || switchBusy) return;
     if (pickMode === "switch" && needsRefreshBeforeSwitch) return;
     setSwitchBusy(true);
     setActionError("");
+    const customer =
+      customerId != null && customerId !== "" ? { customer_id: Number(customerId) } : {};
     try {
       if (pickMode === "break_resume") {
-        await taBreakEnd({ category_id: categoryId, role_id: roleId });
+        await taBreakEnd({ category_id: categoryId, role_id: roleId, ...customer });
+        setCustomerPrompt(null);
         setPickOpen(false);
         setPickMode("switch");
         await loadSession(true);
@@ -192,9 +197,11 @@ function ClockPage({ user: washproUser }) {
         category_id: categoryId,
         role_id: roleId,
         idempotency_key,
+        ...customer,
       });
       switchIdempotencyKeyRef.current = null;
       setNeedsRefreshBeforeSwitch(false);
+      setCustomerPrompt(null);
       setPickOpen(false);
       await loadSession(true);
     } catch (e) {
@@ -376,18 +383,38 @@ function ClockPage({ user: washproUser }) {
         <Box sx={{ px: { xs: 1.5, sm: 2.5, md: 3 }, py: { xs: 1.5, sm: 2 }, maxWidth: 880, mx: "auto", width: "100%" }}>
           <OpsTopBar
             title={
-              pickMode === "break_resume"
-                ? t("mobileOps.selectRoleResume")
-                : t("mobileOps.changeRole")
+              customerPrompt?.roleLabel
+                || (pickMode === "break_resume"
+                  ? t("mobileOps.selectRoleResume")
+                  : t("mobileOps.changeRole"))
             }
             onBack={
-              pickMode === "break_resume" || switchBusy
+              switchBusy
                 ? undefined
-                : () => setPickOpen(false)
+                : customerPrompt
+                  ? () => setCustomerPrompt(null)
+                  : pickMode === "break_resume"
+                    ? undefined
+                    : () => {
+                        setCustomerPrompt(null);
+                        setPickOpen(false);
+                      }
             }
             backLabel={t("mobileOps.back")}
             sticky
           />
+          {customerPrompt ? (
+            <AttendanceCustomerList
+              customers={customerPrompt.customers || []}
+              onSelect={(customer) =>
+                void confirmRoleSelection(
+                  customerPrompt.categoryId,
+                  customerPrompt.roleId,
+                  customer.id,
+                )
+              }
+            />
+          ) : (
           <OpsRoleFirstSelector
             selectionTree={selectionTree}
             organizationSlug={taUser?.organization_slug || washproUser?.organization_slug || ""}
@@ -399,6 +426,11 @@ function ClockPage({ user: washproUser }) {
             pending={switchBusy}
             onSelectCombo={(combo) => {
               if (!combo) return;
+              const customers = Array.isArray(combo.customers) ? combo.customers : [];
+              if (customers.length) {
+                setCustomerPrompt(combo);
+                return;
+              }
               void confirmRoleSelection(combo.categoryId, combo.roleId);
             }}
             emptyMessage={t("mobileOps.roleUnavailable")}
@@ -409,6 +441,7 @@ function ClockPage({ user: washproUser }) {
             }
             multiWorkTypeHint={t("mobileOps.tapToChooseWork")}
           />
+          )}
         </Box>
       </Dialog>
     </Box>

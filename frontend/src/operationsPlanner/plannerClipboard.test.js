@@ -113,6 +113,7 @@ describe("one employee schedule message", () => {
     { user_id: 7, day_of_week: 2, role: "floor_cleaning", timing_mode: "anytime", estimated_minutes: 20, assignment_group_id: "g", execution_mode: "shared" },
     { user_id: 7, day_of_week: 1, role: "dryer_lint", cadence: "times_per_week", weekly_frequency: 3, weekly_progress: { completed: 1, required: 3 }, remarks: "manager note" },
     { user_id: 7, day_of_week: 1, role: "lobby", cadence: "ongoing", task_name: "Lobby reset" },
+    { user_id: 7, day_of_week: 3, role: "supplies", task_name: "Restock supplies", timing_mode: "anytime" },
     { user_id: 8, day_of_week: 3, role: "floor_cleaning", timing_mode: "anytime" },
   ];
 
@@ -135,7 +136,12 @@ describe("one employee schedule message", () => {
     expect(text).toContain("Break: 12:00–12:30 PM");
     expect(text).toContain("Break, no set time: 15 min");
     expect(text).toContain("Task: Floor Cleaning — 20 min — Shared");
+    expect(text).toContain("Task: Restock supplies — Anytime");
     expect(text).toContain("Day off");
+    const wednesday = text.indexOf("Wednesday");
+    const thursday = text.indexOf("Thursday");
+    expect(text.slice(wednesday, thursday)).toContain("Restock supplies");
+    expect(text.slice(wednesday, thursday)).not.toContain("Day off");
     expect(text).toContain("This week, any day");
     expect(text).toContain("Dryer Lint — 1 of 3 this week");
     expect(text).toContain("Ongoing");
@@ -163,7 +169,12 @@ describe("one employee schedule message", () => {
     });
     expect(text).toContain("Semana del 7 al 13 de diciembre de 2026");
     expect(text).toContain("6:00 AM en adelante");
+    expect(text).toContain("Cambio de rol: Doblar 6:00–10:00 AM");
+    expect(text).toContain("Cambio de rol: Lavar-Secar 10:00 AM–2:00 PM");
+    expect(text).toContain("Tarea: Restock supplies — En cualquier momento");
     expect(text).toContain("Día libre");
+    expect(text).not.toContain("Rol: fold");
+    expect(text).not.toContain("Rol: wash");
     expect(text).toContain("Esta semana, cualquier día");
     expect(text).toContain("En curso");
     expect(text).not.toContain("Day off");

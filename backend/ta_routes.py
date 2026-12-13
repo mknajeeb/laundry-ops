@@ -2041,6 +2041,23 @@ def clock_in():
             except ValueError as e:
                 conn.rollback()
                 return jsonify({"error": str(e)}), 400
+            if data.get("customer_id") not in (None, ""):
+                try:
+                    from backend.attendance_role_customers import record_customer_choice
+                    from backend.shift_job_tracking import get_open_job_segment
+
+                    segment = get_open_job_segment(conn, int(sid)) or {}
+                    choice_cursor = conn.cursor(dictionary=True)
+                    record_customer_choice(
+                        choice_cursor,
+                        _tenant_id(),
+                        segment.get("id"),
+                        int(data.get("customer_id")),
+                        int(role_id or 0),
+                        category_id=int(category_id) if category_id else None,
+                    )
+                except (TypeError, ValueError):
+                    pass
         write_audit(
             conn,
             g.ta_user["id"],
@@ -2290,6 +2307,20 @@ def break_end():
                 role_id=role_id,
                 require_role_when_tracking=True,
             )
+            if data.get("customer_id") not in (None, "") and segment:
+                try:
+                    from backend.attendance_role_customers import record_customer_choice
+
+                    record_customer_choice(
+                        c,
+                        oid,
+                        segment.get("id") or segment.get("segment_id"),
+                        int(data.get("customer_id")),
+                        int(role_id),
+                        category_id=int(category_id) if category_id not in (None, "") else None,
+                    )
+                except (TypeError, ValueError):
+                    pass
             conn.commit()
         except BreakOpError as e:
             conn.rollback()

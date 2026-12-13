@@ -368,12 +368,16 @@ def _week_status(state: Mapping[str, Any], monday: date) -> dict[str, Any]:
     current = (state.get("weeks") or {}).get(_iso(monday))
     if not isinstance(current, Mapping):
         return {"status": "draft", "revision": 1, "published_snapshot": None, "published_revision": None}
-    return {
+    status = {
         "status": str(current.get("status") or "draft"),
         "revision": int(current.get("revision") or 1),
         "published_snapshot": current.get("published_snapshot"),
         "published_revision": current.get("published_revision"),
     }
+    for name in ("approved_by", "approved_at", "published_by", "published_at"):
+        if name in current:
+            status[name] = current.get(name)
+    return status
 
 
 def _pattern_covers(pattern: Mapping[str, Any], monday: date) -> bool:
@@ -1634,7 +1638,13 @@ def plan_change(state: Mapping[str, Any], command: Mapping[str, Any]) -> dict[st
     }
 
 
-def approve_weeks(state: Mapping[str, Any], weeks: Sequence[Any]) -> dict[str, Any]:
+def approve_weeks(
+    state: Mapping[str, Any],
+    weeks: Sequence[Any],
+    *,
+    actor_id: int | None = None,
+    acted_at: Any = None,
+) -> dict[str, Any]:
     draft = deepcopy(dict(state))
     changed: list[str] = []
     for raw in weeks:
@@ -1647,7 +1657,11 @@ def approve_weeks(state: Mapping[str, Any], weeks: Sequence[Any]) -> dict[str, A
             continue
         if status["status"] not in ("draft", "published"):
             return {"ok": False, "error": f"{_iso(monday)} must be a draft before approval"}
-        draft["weeks"][_iso(monday)] = {**status, "status": "approved"}
+        next_status = {**status, "status": "approved"}
+        if actor_id is not None:
+            next_status["approved_by"] = actor_id
+            next_status["approved_at"] = acted_at
+        draft["weeks"][_iso(monday)] = next_status
         changed.append(_iso(monday))
     return {"ok": True, "state": draft, "weeks": changed}
 
@@ -1656,6 +1670,9 @@ def publish_weeks(
     state: Mapping[str, Any],
     weeks: Sequence[Any],
     snapshots: Mapping[str, Mapping[str, Any]],
+    *,
+    actor_id: int | None = None,
+    acted_at: Any = None,
 ) -> dict[str, Any]:
     draft = deepcopy(dict(state))
     changed: list[str] = []
@@ -1672,12 +1689,16 @@ def publish_weeks(
         if not isinstance(snapshot, Mapping):
             return {"ok": False, "error": f"{key} has no schedule snapshot to publish"}
         published_revision = next_published_revision(status, snapshot)
-        draft["weeks"][key] = {
+        next_status = {
             **status,
             "status": "published",
             "published_snapshot": deepcopy(dict(snapshot)),
             "published_revision": published_revision,
         }
+        if actor_id is not None:
+            next_status["published_by"] = actor_id
+            next_status["published_at"] = acted_at
+        draft["weeks"][key] = next_status
         changed.append(key)
         publications.append({
             "week": key,
