@@ -11,8 +11,6 @@ import {
 } from "@mui/material";
 import {
   getAttendanceRoleCustomers,
-  getTaskTrackingCategories,
-  getTaskTrackingRoles,
   patchAttendanceRoleCustomer,
   postAttendanceRoleCustomer,
 } from "../api";
@@ -21,10 +19,8 @@ import {
  * Customers offered under operational roles. Names, logos, order, and
  * active status are stored for the signed-in organization.
  */
-export default function AttendanceCustomersPanel() {
+export default function AttendanceCustomersPanel({ roles = [], categories = [] }) {
   const [customers, setCustomers] = useState([]);
-  const [roles, setRoles] = useState([]);
-  const [categories, setCategories] = useState([]);
   const [draft, setDraft] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -33,14 +29,8 @@ export default function AttendanceCustomersPanel() {
     setLoading(true);
     setError("");
     try {
-      const [customerRes, roleRes, categoryRes] = await Promise.all([
-        getAttendanceRoleCustomers({ include_inactive: "1" }),
-        getTaskTrackingRoles({ include_inactive: "1" }),
-        getTaskTrackingCategories({ include_inactive: "1" }),
-      ]);
+      const customerRes = await getAttendanceRoleCustomers({ include_inactive: "1" });
       setCustomers(Array.isArray(customerRes.data) ? customerRes.data : []);
-      setRoles(Array.isArray(roleRes.data) ? roleRes.data : []);
-      setCategories(Array.isArray(categoryRes.data) ? categoryRes.data : []);
     } catch (err) {
       setError(err?.response?.data?.error || err?.message || "Could not load customers");
     } finally {
@@ -63,8 +53,7 @@ export default function AttendanceCustomersPanel() {
       logo_url: draft.logo_url || "",
       active: draft.active !== false,
       display_order: Number(draft.display_order) || 0,
-      role_ids: draft.role_ids || [],
-      category_ids: draft.category_ids || [],
+      ...(draft.linksChanged || !draft.id ? { role_links: draft.role_links } : {}),
     };
     try {
       if (draft.id) await patchAttendanceRoleCustomer(draft.id, body);
@@ -80,7 +69,7 @@ export default function AttendanceCustomersPanel() {
     <Paper variant="outlined" sx={{ p: 2, mt: 2, borderRadius: 2 }}>
       <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
         <Typography fontWeight={800}>Customers</Typography>
-        <Button size="small" onClick={() => setDraft({ name: "", logo_url: "", active: true, display_order: customers.length, role_ids: [], category_ids: [] })}>
+        <Button size="small" onClick={() => setDraft({ name: "", logo_url: "", active: true, display_order: customers.length, role_links: [] })}>
           Add
         </Button>
       </Stack>
@@ -94,7 +83,7 @@ export default function AttendanceCustomersPanel() {
           <Stack key={customer.id} direction="row" spacing={1} alignItems="center">
             <Typography sx={{ flex: 1 }} fontWeight={700}>{customer.name}</Typography>
             <Chip size="small" label={customer.active ? "Active" : "Inactive"} color={customer.active ? "success" : "default"} />
-            <Button size="small" onClick={() => setDraft({ ...customer, role_ids: customer.role_ids || [], category_ids: customer.category_ids || [] })}>Edit</Button>
+            <Button size="small" onClick={() => setDraft({ ...customer, role_links: customer.role_links || [] })}>Edit</Button>
           </Stack>
         ))}
       </Stack>
@@ -108,49 +97,29 @@ export default function AttendanceCustomersPanel() {
             <Typography>Active</Typography>
           </Stack>
           <Typography variant="caption" color="text.secondary">
-            Work types. Leave none selected to offer this customer under the linked roles in every work type.
+            Choose the work types that offer this customer for each role. A role must also be linked to an active category to appear.
           </Typography>
-          <Stack direction="row" useFlexGap flexWrap="wrap" spacing={0.5}>
-            {categories.filter((category) => category.active !== false).map((category) => {
-              const selected = (draft.category_ids || []).some((id) => Number(id) === Number(category.id));
-              return (
-                <Chip
-                  key={category.id}
-                  label={category.name}
-                  color={selected ? "primary" : "default"}
-                  onClick={() => {
-                    const ids = draft.category_ids || [];
-                    setDraft({
-                      ...draft,
-                      category_ids: selected
-                        ? ids.filter((id) => Number(id) !== Number(category.id))
-                        : [...ids, category.id],
-                    });
-                  }}
-                />
-              );
-            })}
-          </Stack>
-          <Typography variant="caption" color="text.secondary">Roles that offer this customer</Typography>
-          <Stack direction="row" useFlexGap flexWrap="wrap" spacing={0.5}>
-            {roles.filter((role) => role.active !== false).map((role) => {
-              const selected = (draft.role_ids || []).some((id) => Number(id) === Number(role.id));
-              return (
-                <Chip
-                  key={role.id}
-                  label={role.name}
-                  color={selected ? "primary" : "default"}
-                  onClick={() => {
-                    const ids = draft.role_ids || [];
-                    setDraft({
-                      ...draft,
-                      role_ids: selected ? ids.filter((id) => Number(id) !== Number(role.id)) : [...ids, role.id],
-                    });
-                  }}
-                />
-              );
-            })}
-          </Stack>
+          {roles.map((role) => (
+            <Stack key={role.id} spacing={0.5}>
+              <Typography variant="body2">{role.picker_label || role.name}{role.active ? "" : " (inactive)"}</Typography>
+              <Stack direction="row" useFlexGap flexWrap="wrap" spacing={0.5}>
+                {[{ id: null, name: "All work types", active: true }, ...categories].map((category) => {
+                  const matches = (link) => Number(link.role_id) === Number(role.id) &&
+                    (category.id === null ? link.category_id === null : Number(link.category_id) === Number(category.id));
+                  const selected = draft.role_links.some(matches);
+                  return <Chip key={category.id ?? "all"}
+                    label={`${category.name}${category.active ? "" : " (inactive)"}`}
+                    color={selected ? "primary" : "default"}
+                    aria-pressed={selected}
+                    onClick={() => setDraft((current) => ({
+                      ...current, linksChanged: true,
+                      role_links: selected ? current.role_links.filter((link) => !matches(link))
+                        : [...current.role_links, { role_id: role.id, category_id: category.id }],
+                    }))} />;
+                })}
+              </Stack>
+            </Stack>
+          ))}
           <Stack direction="row" spacing={1}>
             <Button variant="contained" onClick={save}>Save</Button>
             <Button onClick={() => setDraft(null)}>Cancel</Button>

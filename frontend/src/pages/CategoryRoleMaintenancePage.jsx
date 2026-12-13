@@ -9,6 +9,7 @@ import {
   DialogContent,
   DialogTitle,
   FormControl,
+  FormControlLabel,
   IconButton,
   InputLabel,
   MenuItem,
@@ -23,11 +24,16 @@ import AddIcon from "@mui/icons-material/Add";
 import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
 import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
 import AttendanceCustomersPanel from "../components/AttendanceCustomersPanel";
+import AttendanceCustomerList from "../opsMobile/AttendanceCustomerList";
+import OpsRoleFirstSelector from "../opsMobile/OpsRoleFirstSelector";
+import { displayRoleLabel, roleAllowedInPicker } from "../opsMobile/switchRoleFlowHelpers";
+import { useAuth } from "../context/AuthContext";
 import {
   getCategoryRoleTrackingFeatureFlag,
   getTaskTrackingCategories,
   getTaskTrackingCategoryRoles,
   getTaskTrackingRoles,
+  getTaskTrackingSelectionTree,
   patchTaskTrackingCategory,
   patchTaskTrackingCategoryRole,
   patchTaskTrackingRole,
@@ -42,6 +48,8 @@ import {
  * Category and Role Maintenance — left panel categories, right panel assigned roles.
  */
 export default function CategoryRoleMaintenancePage({ trackingEnabled: trackingFromParent } = {}) {
+  const { user } = useAuth();
+  const organizationSlug = user?.organization_slug || "";
   const [categories, setCategories] = useState([]);
   const [roles, setRoles] = useState([]);
   const [selectedCategoryId, setSelectedCategoryId] = useState(null);
@@ -55,6 +63,19 @@ export default function CategoryRoleMaintenancePage({ trackingEnabled: trackingF
   const [assignDialogOpen, setAssignDialogOpen] = useState(false);
   const [assignRoleId, setAssignRoleId] = useState("");
   const [trackingEnabled, setTrackingEnabled] = useState(false);
+  const [previewTree, setPreviewTree] = useState(null);
+  const [previewRole, setPreviewRole] = useState(null);
+
+  const openPreview = async () => {
+    setError("");
+    try {
+      const { data } = await getTaskTrackingSelectionTree();
+      setPreviewRole(null);
+      setPreviewTree(data);
+    } catch (e) {
+      setError(e?.response?.data?.error || "Could not load employee preview");
+    }
+  };
 
   const loadCategories = useCallback(async () => {
     const res = await getTaskTrackingCategories({ include_inactive: "1", include_usage: "1" });
@@ -130,17 +151,26 @@ export default function CategoryRoleMaintenancePage({ trackingEnabled: trackingF
     setBusy(true);
     setError("");
     try {
+      let keep = catDialog.id;
+      const presentation = Object.fromEntries(
+        ["picker_group", "picker_logo_url"].filter((key) => catDialog[key] !== undefined)
+          .map((key) => [key, catDialog[key]]),
+      );
       if (catDialog.id) {
         await patchTaskTrackingCategory(catDialog.id, {
           name: catDialog.name.trim(),
           active: catDialog.active,
+          ...presentation,
         });
       } else {
-        await postTaskTrackingCategory({ name: catDialog.name.trim(), active: catDialog.active !== false });
+        const { data } = await postTaskTrackingCategory({
+          name: catDialog.name.trim(), active: catDialog.active, assign_standard_roles: false, ...presentation,
+        });
+        keep = data.id;
       }
       setCatDialog(null);
       const cats = await loadCategories();
-      const keep = catDialog.id || cats[cats.length - 1]?.id;
+      keep ||= cats[0]?.id;
       setSelectedCategoryId(keep);
       await loadAssignments(keep);
     } catch (e) {
@@ -164,19 +194,20 @@ export default function CategoryRoleMaintenancePage({ trackingEnabled: trackingF
     }
   };
 
-  const createAndAssignRole = async () => {
-    if (!roleDialog?.name?.trim() || !selectedCategoryId) return;
+  const saveRole = async () => {
+    if (!roleDialog?.name?.trim()) return;
     setBusy(true);
     setError("");
     try {
-      const res = await postTaskTrackingRole({
+      const body = {
         name: roleDialog.name.trim(),
-        active: true,
-        category_ids: roleDialog.assign ? [selectedCategoryId] : [],
+        active: roleDialog.active,
+        ...(roleDialog.picker_label !== undefined ? { picker_label: roleDialog.picker_label } : {}),
+      };
+      if (roleDialog.id) await patchTaskTrackingRole(roleDialog.id, body);
+      else await postTaskTrackingRole({
+        ...body, category_ids: roleDialog.assign && selectedCategoryId ? [selectedCategoryId] : [],
       });
-      if (roleDialog.assign && res.data?.id) {
-        // already assigned via category_ids
-      }
       setRoleDialog(null);
       await loadRoles();
       await loadAssignments(selectedCategoryId);
@@ -230,7 +261,8 @@ export default function CategoryRoleMaintenancePage({ trackingEnabled: trackingF
 
   const selectedCategory = categories.find((c) => Number(c.id) === Number(selectedCategoryId));
   const unassignedRoles = roles.filter(
-    (r) => r.active && !assignments.some((a) => Number(a.role_id) === Number(r.id))
+    (r) => r.active && roleAllowedInPicker(r, organizationSlug) &&
+      !assignments.some((a) => Number(a.role_id) === Number(r.id))
   );
 
   return (
@@ -239,8 +271,9 @@ export default function CategoryRoleMaintenancePage({ trackingEnabled: trackingF
         Category & Role Maintenance
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        Categories and roles employees select during check-in. New categories get Operator and Folder; Sort is attached only to Rinse WF.
+        Set up work categories, roles and customers for clock-in, role changes and break resume.
       </Typography>
+      <Button sx={{ mb: 2 }} variant="outlined" onClick={openPreview}>Preview employee role picker</Button>
 
       {error ? (
         <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError("")}>
@@ -305,7 +338,10 @@ export default function CategoryRoleMaintenancePage({ trackingEnabled: trackingF
                       size="small"
                       onClick={(e) => {
                         e.stopPropagation();
-                        setCatDialog({ id: cat.id, name: cat.name, active: !!cat.active });
+                        setCatDialog({ id: cat.id, name: cat.name, active: !!cat.active,
+                          ...(cat.picker_group != null ? { picker_group: cat.picker_group } : {}),
+                          ...(cat.picker_logo_url != null ? { picker_logo_url: cat.picker_logo_url } : {}),
+                        });
                       }}
                     >
                       Edit
@@ -339,7 +375,7 @@ export default function CategoryRoleMaintenancePage({ trackingEnabled: trackingF
                 size="small"
                 startIcon={<AddIcon />}
                 disabled={!selectedCategoryId}
-                onClick={() => setRoleDialog({ name: "", assign: true })}
+                onClick={() => setRoleDialog({ name: "", active: true, assign: true })}
               >
                 New role
               </Button>
@@ -352,7 +388,12 @@ export default function CategoryRoleMaintenancePage({ trackingEnabled: trackingF
             <Typography color="text.secondary">No roles assigned yet.</Typography>
           ) : (
             <Stack spacing={0.75}>
-              {assignments.map((row, idx) => (
+              {assignments.map((row, idx) => {
+                const role = roles.find((r) => Number(r.id) === Number(row.role_id)) || row;
+                const allowed = roleAllowedInPicker(role, organizationSlug);
+                const visible = row.active && row.role_active && selectedCategory?.active && allowed;
+                const status = !row.active ? "Unlinked" : !allowed ? "Hidden from picker" : visible ? "Visible" : "Inactive";
+                return (
                 <Paper key={row.id} variant="outlined" sx={{ p: 1.25 }}>
                   <Stack direction="row" alignItems="center" spacing={1}>
                     <Stack direction="row" spacing={0}>
@@ -368,24 +409,45 @@ export default function CategoryRoleMaintenancePage({ trackingEnabled: trackingF
                       </IconButton>
                     </Stack>
                     <Box sx={{ flex: 1 }}>
-                      <Typography fontWeight={700}>{row.role_name}</Typography>
+                      <Typography fontWeight={700}>
+                        {displayRoleLabel(role)}
+                      </Typography>
                       <Typography variant="caption" color="text.secondary">
                         {selectedCategory?.name} — {row.role_name}
                       </Typography>
                     </Box>
                     <Chip
                       size="small"
-                      label={row.active ? "Active" : "Inactive"}
-                      color={row.active ? "success" : "default"}
-                      onClick={() => toggleAssignment(row)}
+                      label={status}
+                      color={visible ? "success" : "default"}
                     />
+                    <Button size="small" disabled={!row.active && !allowed} onClick={() => toggleAssignment(row)}>
+                      {row.active ? "Unlink" : "Relink"}
+                    </Button>
                   </Stack>
                 </Paper>
-              ))}
+                );
+              })}
             </Stack>
           )}
         </Paper>
       </Stack>
+      <Paper variant="outlined" sx={{ p: 2, mt: 2 }}>
+        <Stack direction="row" justifyContent="space-between">
+          <Typography fontWeight={800}>Role library</Typography>
+          <Button size="small" onClick={() => setRoleDialog({ name: "", active: true })}>Add role</Button>
+        </Stack>
+        {roles.map((role) => (
+          <Stack key={role.id} direction="row" spacing={1} alignItems="center">
+            <Typography sx={{ flex: 1 }}>{displayRoleLabel(role)} · {role.code}</Typography>
+            <Chip size="small" label={role.active ? "Active" : "Inactive"} />
+            <Button size="small" onClick={() => setRoleDialog({
+              id: role.id, name: role.name, active: !!role.active,
+              ...(role.picker_label != null ? { picker_label: role.picker_label } : {}),
+            })}>Edit</Button>
+          </Stack>
+        ))}
+      </Paper>
 
       <Dialog open={!!catDialog} onClose={() => !busy && setCatDialog(null)} fullWidth maxWidth="xs">
         <DialogTitle>{catDialog?.id ? "Edit category" : "Add category"}</DialogTitle>
@@ -397,8 +459,14 @@ export default function CategoryRoleMaintenancePage({ trackingEnabled: trackingF
               onChange={(e) => setCatDialog((p) => ({ ...p, name: e.target.value }))}
               fullWidth
               autoFocus
-              helperText={catDialog?.id ? "Code stays the same when renamed." : "Operator and Folder are assigned automatically (Sort only for Rinse WF)."}
+              helperText={catDialog?.id ? "Code stays the same when renamed." : "Assign roles after saving."}
             />
+            <TextField label="Employee section" value={catDialog?.picker_group || ""}
+              onChange={(e) => setCatDialog((p) => ({ ...p, picker_group: e.target.value }))}
+              helperText="Use Rinse or Washpro for the original logo. Categories with the same section appear together." />
+            <TextField label="Section logo URL" value={catDialog?.picker_logo_url || ""}
+              onChange={(e) => setCatDialog((p) => ({ ...p, picker_logo_url: e.target.value }))}
+              helperText="Optional. The first custom logo in section order is used; clear it to restore the original." />
             <Stack direction="row" alignItems="center" justifyContent="space-between">
               <Typography variant="body2">Active</Typography>
               <Switch
@@ -417,7 +485,7 @@ export default function CategoryRoleMaintenancePage({ trackingEnabled: trackingF
       </Dialog>
 
       <Dialog open={!!roleDialog} onClose={() => !busy && setRoleDialog(null)} fullWidth maxWidth="xs">
-        <DialogTitle>Create role</DialogTitle>
+        <DialogTitle>{roleDialog?.id ? "Edit role" : "Create role"}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ pt: 1 }}>
             <TextField
@@ -428,19 +496,25 @@ export default function CategoryRoleMaintenancePage({ trackingEnabled: trackingF
               autoFocus
               placeholder="e.g. Quality Control"
             />
-            <Stack direction="row" alignItems="center" justifyContent="space-between">
+            <TextField label="Employee display label" value={roleDialog?.picker_label || ""}
+              onChange={(e) => setRoleDialog((p) => ({ ...p, picker_label: e.target.value }))}
+              helperText="Optional; changes the picker without changing the role's code or name." />
+            <FormControlLabel label="Active"
+              control={<Switch checked={!!roleDialog?.active}
+                onChange={(e) => setRoleDialog((p) => ({ ...p, active: e.target.checked }))} />} />
+            {!roleDialog?.id && selectedCategoryId ? <Stack direction="row" alignItems="center" justifyContent="space-between">
               <Typography variant="body2">Assign to selected category</Typography>
               <Switch
                 checked={!!roleDialog?.assign}
                 onChange={(e) => setRoleDialog((p) => ({ ...p, assign: e.target.checked }))}
               />
-            </Stack>
+            </Stack> : null}
           </Stack>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setRoleDialog(null)} disabled={busy}>Cancel</Button>
-          <Button variant="contained" onClick={createAndAssignRole} disabled={busy || !roleDialog?.name?.trim()}>
-            Create
+          <Button variant="contained" onClick={saveRole} disabled={busy || !roleDialog?.name?.trim()}>
+            Save
           </Button>
         </DialogActions>
       </Dialog>
@@ -475,7 +549,21 @@ export default function CategoryRoleMaintenancePage({ trackingEnabled: trackingF
           </Button>
         </DialogActions>
       </Dialog>
-      <AttendanceCustomersPanel />
+      <AttendanceCustomersPanel roles={roles} categories={categories} />
+      <Dialog open={previewTree !== null} onClose={() => setPreviewTree(null)} fullWidth maxWidth="md">
+        <DialogTitle>Employee picker preview{previewRole ? ` — ${previewRole.roleLabel}` : ""}</DialogTitle>
+        <DialogContent>
+          {previewRole ? (
+            previewRole.customers.length ? <AttendanceCustomerList customers={previewRole.customers} /> :
+              <Typography>No customer selection. Employees can continue with this role.</Typography>
+          ) : <OpsRoleFirstSelector selectionTree={previewTree || []} markCurrent={false}
+            organizationSlug={organizationSlug} onSelectCombo={setPreviewRole} />}
+        </DialogContent>
+        <DialogActions>
+          {previewRole ? <Button onClick={() => setPreviewRole(null)}>Back to roles</Button> : null}
+          <Button onClick={() => setPreviewTree(null)}>Close</Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 }

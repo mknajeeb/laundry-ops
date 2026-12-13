@@ -391,6 +391,31 @@ describe("switchRoleFlowHelpers", () => {
     expect(labels).not.toContain("Wash-Dry-Fold");
   });
 
+  it("uses configured Washpro sections, category order, labels and exact customer scope", () => {
+    const wash = { role_id: 9, role_code: "OPERATOR", role_name: "Operator", picker_label: "Wash-Dry" };
+    const fold = { role_id: 11, role_code: "FOLDER", role_name: "Folder", picker_label: "Fold" };
+    const customers = [{ name: "YWCA" }, { name: "DHS" }, { name: "DropOff/PD" }];
+    const tree = [
+      { id: 8, picker_group: "Rinse", name: "Rinse Wash & Fold", roles: [wash, fold] },
+      { id: 12, picker_group: "Rinse", name: "Rinse Hang Dry", roles: [{ role_id: 18, picker_label: "Hang Dry" }] },
+      { id: 9, picker_group: "Washpro", name: "Washpro", roles: [{ ...wash, customers }, { ...fold, customers }] },
+    ];
+    const groups = groupCombosByFamily(flattenRoleCombos(tree), { organizationSlug: "washpro" });
+    expect(groups.map(({ familyLabel, roleGroups }) => [familyLabel, roleGroups.map((r) => r.roleLabel)])).toEqual([
+      ["Rinse", ["Wash-Dry", "Fold", "Hang Dry"]],
+      ["Washpro", ["Wash-Dry", "Fold"]],
+    ]);
+    expect(groups[0].roleGroups.every((r) => !r.workTypes[0].combo.customers.length)).toBe(true);
+    expect(groups[1].roleGroups.every((r) => r.workTypes[0].combo.customers === customers)).toBe(true);
+
+    tree[0] = { ...tree[0], roles: [fold, { ...wash, picker_label: "Rinse production" }], picker_logo_url: "/new.png" };
+    tree.push({ id: 22, picker_group: "Washpro", name: "Washpro extra", roles: [{ ...wash, customers }] });
+    const edited = groupCombosByFamily(flattenRoleCombos(tree), { organizationSlug: "washpro" });
+    expect(edited[0].logoUrl).toBe("/new.png");
+    expect(edited[0].roleGroups.map((r) => r.roleLabel)).toEqual(["Fold", "Rinse production", "Hang Dry"]);
+    expect(edited[1].roleGroups[0].workTypes.map((w) => w.label)).toEqual(["Washpro", "Washpro extra"]);
+  });
+
   it("prefers Drop Off when switching into Non-Rinse with no current Non-Rinse category", () => {
     const treeWithDrop = [
       ...multiCatTree,

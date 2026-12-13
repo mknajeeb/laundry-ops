@@ -264,6 +264,7 @@ def perform_pin_break_resume(
     hub_token: Optional[str] = None,
     category_id: Any = None,
     role_id: Any = None,
+    customer_id: Any = None,
     idempotency_key: Optional[str] = None,
 ) -> tuple[dict, int]:
     """
@@ -345,12 +346,13 @@ def perform_pin_break_resume(
     )
 
     if not has_assignment:
+        from backend.attendance_role_customers import attach_customers_to_tree
         from backend.shift_job_tracking import list_active_selection_tree, seed_default_categories_and_roles
 
         c = conn.cursor(dictionary=True)
         try:
             seed_default_categories_and_roles(c, org_id)
-            tree = list_active_selection_tree(c, org_id)
+            tree = attach_customers_to_tree(c, org_id, list_active_selection_tree(c, org_id))
         finally:
             try:
                 c.close()
@@ -384,6 +386,7 @@ def perform_pin_break_resume(
             user_id,
             category_id=category_id,
             role_id=role_id,
+            customer_id=customer_id,
             require_role_when_tracking=True,
         )
         record_pin_attempt(

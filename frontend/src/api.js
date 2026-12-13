@@ -435,6 +435,7 @@ export const attendancePinBreakResume = (organization_slug, pin, options = {}) =
       ...(hubToken ? { hub_token: hubToken } : { pin: String(pin || "").trim() }),
       ...(options.category_id != null ? { category_id: options.category_id } : {}),
       ...(options.role_id != null ? { role_id: options.role_id } : {}),
+      ...(options.customer_id != null ? { customer_id: options.customer_id } : {}),
       ...(idempotency_key ? { idempotency_key } : {}),
     },
     {

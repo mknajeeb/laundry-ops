@@ -2305,22 +2305,9 @@ def break_end():
                 int(g.ta_user["id"]),
                 category_id=category_id,
                 role_id=role_id,
+                customer_id=data.get("customer_id"),
                 require_role_when_tracking=True,
             )
-            if data.get("customer_id") not in (None, "") and segment:
-                try:
-                    from backend.attendance_role_customers import record_customer_choice
-
-                    record_customer_choice(
-                        c,
-                        oid,
-                        segment.get("id") or segment.get("segment_id"),
-                        int(data.get("customer_id")),
-                        int(role_id),
-                        category_id=int(category_id) if category_id not in (None, "") else None,
-                    )
-                except (TypeError, ValueError):
-                    pass
             conn.commit()
         except BreakOpError as e:
             conn.rollback()

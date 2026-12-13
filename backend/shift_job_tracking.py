@@ -389,7 +389,7 @@ def seed_default_job_names(cursor, organization_id: int) -> None:
     seed_default_categories_and_roles(cursor, organization_id)
 
 
-def _ensure_standard_roles(cursor, organization_id: int) -> dict[str, int]:
+def _ensure_standard_roles(cursor, organization_id: int, *, preserve_existing: bool = False) -> dict[str, int]:
     oid = int(organization_id)
     role_ids: dict[str, int] = {}
     for idx, (code, name) in enumerate(STANDARD_ROLES):
@@ -404,6 +404,9 @@ def _ensure_standard_roles(cursor, organization_id: int) -> dict[str, int]:
         if row:
             rid = int(row["id"] if isinstance(row, dict) else row[0])
             role_ids[code] = rid
+            if preserve_existing:
+                # Do not reactivate or rename existing roles when adding a category.
+                continue
             cursor.execute(
                 """
                 UPDATE ta_task_roles
@@ -511,14 +514,32 @@ def _ensure_standard_assignments(cursor, organization_id: int) -> None:
 # Category CRUD
 # ---------------------------------------------------------------------------
 
+def _picker_select(cursor, table, column, alias=""):
+    return f"{alias}{column}" if table_has_column(cursor, table, column) else f"NULL AS {column}"
+
+
+def _picker_value(cursor, table, column, value, limit):
+    if not table_has_column(cursor, table, column):
+        raise ValueError("Install attendance_picker_presentation_v1.sql before editing picker presentation")
+    text = str(value).strip()
+    if len(text) > limit:
+        raise ValueError(f"{column} is limited to {limit} characters")
+    if column == "picker_logo_url" and text and not (
+        text.startswith("https://") or (text.startswith("/") and not text.startswith("//"))
+    ):
+        raise ValueError("Logo URL must use HTTPS or a site-relative path")
+    return text or None
+
 
 def list_categories(
     cursor, organization_id: int, *, include_inactive: bool = False, include_usage: bool = False
 ) -> list[dict]:
     ensure_shift_job_tracking_schema(cursor)
     seed_default_categories_and_roles(cursor, organization_id)
-    q = """
-        SELECT id, organization_id, code, name, sort_order, active, created_at, updated_at
+    group = _picker_select(cursor, "ta_task_categories", "picker_group")
+    logo = _picker_select(cursor, "ta_task_categories", "picker_logo_url")
+    q = f"""
+        SELECT id, organization_id, code, name, sort_order, active, created_at, updated_at, {group}, {logo}
         FROM ta_task_categories
         WHERE organization_id=%s
     """
@@ -538,9 +559,11 @@ def list_categories(
 
 def get_category(cursor, organization_id: int, category_id: int) -> Optional[dict]:
     ensure_shift_job_tracking_schema(cursor)
+    group = _picker_select(cursor, "ta_task_categories", "picker_group")
+    logo = _picker_select(cursor, "ta_task_categories", "picker_logo_url")
     cursor.execute(
-        """
-        SELECT id, organization_id, code, name, sort_order, active
+        f"""
+        SELECT id, organization_id, code, name, sort_order, active, {group}, {logo}
         FROM ta_task_categories
         WHERE id=%s AND organization_id=%s
         """,
@@ -551,7 +574,8 @@ def get_category(cursor, organization_id: int, category_id: int) -> Optional[dic
 
 
 def create_category(
-    cursor, organization_id: int, name: str, *, code: Optional[str] = None, active: bool = True
+    cursor, organization_id: int, name: str, *, code: Optional[str] = None, active: bool = True,
+    assign_standard_roles: bool = True, picker_group: str | None = None, picker_logo_url: str | None = None,
 ) -> dict:
     ensure_shift_job_tracking_schema(cursor)
     oid = int(organization_id)
@@ -580,8 +604,7 @@ def create_category(
         (oid, code, name, sort_order, 1 if active else 0),
     )
     cat_id = int(cursor.lastrowid)
-    # Auto-assign standard roles for this category (Sort only when code is RINSE_WF).
-    role_ids = _ensure_standard_roles(cursor, oid)
+    role_ids = _ensure_standard_roles(cursor, oid, preserve_existing=True) if assign_standard_roles else {}
     for idx, role_code in enumerate(_standard_role_codes_for_category(code)):
         rid = role_ids.get(role_code)
         if not rid:
@@ -595,6 +618,8 @@ def create_category(
             (oid, cat_id, rid, idx),
         )
     invalidate_selection_tree_cache(oid)
+    if picker_group is not None or picker_logo_url is not None:
+        return update_category(cursor, oid, cat_id, picker_group=picker_group, picker_logo_url=picker_logo_url)
     return get_category(cursor, oid, cat_id) or {"id": cat_id, "code": code, "name": name}
 
 
@@ -609,6 +634,8 @@ def update_category(
     *,
     name: Optional[str] = None,
     active: Optional[bool] = None,
+    picker_group: str | None = None,
+    picker_logo_url: str | None = None,
 ) -> dict:
     existing = get_category(cursor, organization_id, category_id)
     if not existing:
@@ -624,6 +651,10 @@ def update_category(
     if active is not None:
         fields.append("active=%s")
         vals.append(1 if active else 0)
+    for column, value, limit in (("picker_group", picker_group, 128), ("picker_logo_url", picker_logo_url, 255)):
+        if value is not None:
+            fields.append(f"{column}=%s")
+            vals.append(_picker_value(cursor, "ta_task_categories", column, value, limit))
     if not fields:
         return existing
     vals.extend([int(category_id), int(organization_id)])
@@ -689,8 +720,9 @@ def list_roles(
 ) -> list[dict]:
     ensure_shift_job_tracking_schema(cursor)
     seed_default_categories_and_roles(cursor, organization_id)
-    q = """
-        SELECT id, organization_id, code, name, sort_order, active, created_at, updated_at
+    label = _picker_select(cursor, "ta_task_roles", "picker_label")
+    q = f"""
+        SELECT id, organization_id, code, name, sort_order, active, created_at, updated_at, {label}
         FROM ta_task_roles
         WHERE organization_id=%s
     """
@@ -709,9 +741,10 @@ def list_roles(
 
 
 def get_role(cursor, organization_id: int, role_id: int) -> Optional[dict]:
+    label = _picker_select(cursor, "ta_task_roles", "picker_label")
     cursor.execute(
-        """
-        SELECT id, organization_id, code, name, sort_order, active
+        f"""
+        SELECT id, organization_id, code, name, sort_order, active, {label}
         FROM ta_task_roles
         WHERE id=%s AND organization_id=%s
         """,
@@ -722,7 +755,8 @@ def get_role(cursor, organization_id: int, role_id: int) -> Optional[dict]:
 
 
 def create_role(
-    cursor, organization_id: int, name: str, *, code: Optional[str] = None, active: bool = True
+    cursor, organization_id: int, name: str, *, code: Optional[str] = None, active: bool = True,
+    picker_label: str | None = None,
 ) -> dict:
     ensure_shift_job_tracking_schema(cursor)
     oid = int(organization_id)
@@ -750,7 +784,10 @@ def create_role(
         """,
         (oid, code, name, sort_order, 1 if active else 0),
     )
-    return get_role(cursor, oid, int(cursor.lastrowid)) or {"code": code, "name": name}
+    rid = int(cursor.lastrowid)
+    if picker_label is not None:
+        return update_role(cursor, oid, rid, picker_label=picker_label)
+    return get_role(cursor, oid, rid) or {"code": code, "name": name}
 
 
 def update_role(
@@ -760,6 +797,7 @@ def update_role(
     *,
     name: Optional[str] = None,
     active: Optional[bool] = None,
+    picker_label: str | None = None,
 ) -> dict:
     existing = get_role(cursor, organization_id, role_id)
     if not existing:
@@ -775,6 +813,9 @@ def update_role(
     if active is not None:
         fields.append("active=%s")
         vals.append(1 if active else 0)
+    if picker_label is not None:
+        fields.append("picker_label=%s")
+        vals.append(_picker_value(cursor, "ta_task_roles", "picker_label", picker_label, 128))
     if not fields:
         return existing
     vals.extend([int(role_id), int(organization_id)])
@@ -782,6 +823,7 @@ def update_role(
         f"UPDATE ta_task_roles SET {', '.join(fields)} WHERE id=%s AND organization_id=%s",
         vals,
     )
+    invalidate_selection_tree_cache(int(organization_id))
     return get_role(cursor, organization_id, role_id) or existing
 
 
@@ -900,8 +942,11 @@ def _list_active_selection_tree_uncached(cursor, organization_id: int) -> list[d
         return []
     if not table_exists(cursor, "ta_task_roles"):
         return []
+    group = _picker_select(cursor, "ta_task_categories", "picker_group", "c.")
+    logo = _picker_select(cursor, "ta_task_categories", "picker_logo_url", "c.")
+    label = _picker_select(cursor, "ta_task_roles", "picker_label", "r.")
     cursor.execute(
-        """
+        f"""
         SELECT
           c.id AS category_id,
           c.organization_id,
@@ -911,12 +956,15 @@ def _list_active_selection_tree_uncached(cursor, organization_id: int) -> list[d
           c.active AS category_active,
           c.created_at AS category_created_at,
           c.updated_at AS category_updated_at,
+          {group},
+          {logo},
           cr.id AS assignment_id,
           cr.role_id,
           cr.sort_order AS role_sort_order,
           cr.active AS assignment_active,
           r.code AS role_code,
           r.name AS role_name,
+          {label},
           r.active AS role_active
         FROM ta_task_categories c
         INNER JOIN ta_task_category_roles cr
@@ -948,6 +996,8 @@ def _list_active_selection_tree_uncached(cursor, organization_id: int) -> list[d
                 "active": r.get("category_active"),
                 "created_at": r.get("category_created_at"),
                 "updated_at": r.get("category_updated_at"),
+                "picker_group": r.get("picker_group"),
+                "picker_logo_url": r.get("picker_logo_url"),
                 "roles": [],
             }
             order.append(cat_id)
@@ -963,6 +1013,7 @@ def _list_active_selection_tree_uncached(cursor, organization_id: int) -> list[d
             "category_active": r.get("category_active"),
             "role_code": r.get("role_code"),
             "role_name": r.get("role_name"),
+            "picker_label": r.get("picker_label"),
             "role_active": r.get("role_active"),
             "display_label": f"{r.get('category_name')} — {r.get('role_name')}",
         }
@@ -1077,6 +1128,7 @@ def reorder_category_roles(
             """,
             (idx, int(aid), int(category_id), int(organization_id)),
         )
+    invalidate_selection_tree_cache(int(organization_id))
     return list_category_roles(cursor, organization_id, category_id, include_inactive=True)
 
 

@@ -94,16 +94,16 @@ export default function OpsRoleFirstSelector({
       isCurrentRoleAssignment(c.categoryId, c.roleId, currentCategoryId, currentRoleId),
     );
   const localizedRole = (label) => translateCanonicalRoleLabel(label, t);
-  const localizedWork = (combo) => translateCanonicalWorkLabel(workTypeLabel(combo), t);
+  const localizedWork = (combo) => translateCanonicalWorkLabel(combo?.pickerWorkLabel || workTypeLabel(combo), t);
   const currentCaption = (() => {
     if (!currentCombo) return t("mobileOps.current");
     const work = localizedWork(currentCombo);
     return work ? t("mobileOps.currentDot", { work }) : t("mobileOps.current");
   })();
 
-  const tapRole = (familyLabel, roleLabel, workTypes) => {
+  const tapRole = (familyLabel, roleLabel, workTypes, groupKey) => {
     if (pending) return;
-    const key = expandKey(familyLabel, roleLabel);
+    const key = expandKey(familyLabel, groupKey ?? roleLabel);
     const result = resolvePrimaryRoleTap({
       workTypes,
       expandedRole: expandedKey === key ? roleLabel : null,
@@ -130,7 +130,7 @@ export default function OpsRoleFirstSelector({
     onSelectCombo?.(combo);
   };
 
-  if (!combos.length) {
+  if (!families.length) {
     return (
       <Typography sx={{ fontWeight: 700, color: OPS_MOBILE.muted, textAlign: "center" }}>
         {emptyMessage}
@@ -148,7 +148,11 @@ export default function OpsRoleFirstSelector({
       }}
     >
       {families.map((family) => {
-        const logo = logoForFamily(family.familyLabel, organizationSlug);
+        const logo = family.logoUrl
+          ? { src: family.logoUrl, alt: family.familyLabel, height: { xs: 44, sm: 52 }, maxWidth: 140 }
+          : family.familyLabel === "Rinse" || family.familyLabel === "Washpro" || family.familyLabel === "Non-Rinse"
+            ? logoForFamily(family.familyLabel, organizationSlug)
+            : null;
         return (
         <Box key={family.familyLabel} sx={{ width: "100%" }}>
           <Box
@@ -211,17 +215,13 @@ export default function OpsRoleFirstSelector({
             }}
           >
             {family.roleGroups.map((group) => {
-              const key = expandKey(family.familyLabel, group.roleLabel);
+              const key = expandKey(family.familyLabel, group.key ?? group.roleLabel);
               const isExpanded = expandedKey === key;
-              const isCurrentRole = Boolean(
-                currentCombo &&
-                  (group.roleLabel === "Wash-Dry-Fold"
-                    ? currentCombo.bucket === "Non-Rinse"
-                    : currentCombo.roleLabel === group.roleLabel &&
-                      (family.familyLabel === "Non-Rinse"
-                        ? currentCombo.bucket === "Non-Rinse"
-                        : currentCombo.bucket !== "Non-Rinse")),
-              );
+              const isCurrentRole = Boolean(currentCombo && group.workTypes.some(({ combo, nonRinseCombos }) =>
+                [combo, ...(nonRinseCombos || [])].some((option) =>
+                  isCurrentRoleAssignment(option.categoryId, option.roleId, currentCategoryId, currentRoleId),
+                ),
+              ));
               const canExpand = group.workTypes.length > 1;
               const pendingOnRole =
                 pending &&
@@ -237,7 +237,7 @@ export default function OpsRoleFirstSelector({
                   <Button
                     fullWidth
                     disabled={pending && !pendingOnRole}
-                    onClick={() => tapRole(family.familyLabel, group.roleLabel, group.workTypes)}
+                    onClick={() => tapRole(family.familyLabel, group.roleLabel, group.workTypes, group.key)}
                     aria-expanded={canExpand ? isExpanded : undefined}
                     aria-label={
                       isCurrentRole

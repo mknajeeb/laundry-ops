@@ -94,3 +94,17 @@ def test_break_end_starts_segment_on_resume():
     assert start_seg.call_args.kwargs["change_source"] == "break_resume"
     assert start_seg.call_args.args[4] == 1
     assert start_seg.call_args.args[5] == 9
+
+
+def test_break_end_attaches_the_selected_customer_to_the_new_segment():
+    from backend.shift_break_ops import end_break_on_session
+
+    conn = MagicMock()
+    conn.cursor.return_value.fetchone.return_value = {"id": 7}
+    with patch("backend.ta_routes.get_open_break", return_value={"id": 7}), patch(
+        "backend.category_role_tracking_settings.is_category_role_tracking_enabled", return_value=True
+    ), patch("backend.shift_job_tracking.start_category_role_segment", return_value={"id": 100}), patch(
+        "backend.attendance_role_customers.record_customer_choice"
+    ) as record:
+        end_break_on_session(conn, 55, 1, 23, category_id=8, role_id=9, customer_id=4)
+    record.assert_called_once_with(conn.cursor.return_value, 1, 100, 4, 9, category_id=8)

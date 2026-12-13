@@ -152,6 +152,9 @@ def job_tracking_create_category():
             data.get("name") or "",
             code=data.get("code"),
             active=bool(data.get("active", True)),
+            assign_standard_roles=bool(data.get("assign_standard_roles", True)),
+            picker_group=data.get("picker_group"),
+            picker_logo_url=data.get("picker_logo_url"),
         )
         write_audit(
             conn,
@@ -185,6 +188,8 @@ def job_tracking_update_category(cid: int):
             cid,
             name=data.get("name"),
             active=data.get("active") if "active" in data else None,
+            picker_group=data.get("picker_group"),
+            picker_logo_url=data.get("picker_logo_url"),
         )
         write_audit(
             conn,
@@ -415,6 +420,7 @@ def job_tracking_create_role():
             data.get("name") or "",
             code=data.get("code"),
             active=bool(data.get("active", True)),
+            picker_label=data.get("picker_label"),
         )
         # Optional: assign to categories on create
         category_ids = data.get("category_ids") or []
@@ -453,6 +459,7 @@ def job_tracking_update_role(rid: int):
             rid,
             name=data.get("name"),
             active=data.get("active") if "active" in data else None,
+            picker_label=data.get("picker_label"),
         )
         write_audit(
             conn,

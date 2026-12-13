@@ -20,6 +20,9 @@ export function resolveRoleName(role) {
  * Employee-facing role label. Stored value may remain "Folder" / "Operator" / "Sort".
  */
 export function displayRoleLabel(roleOrName) {
+  if (typeof roleOrName === "object" && roleOrName?.picker_label?.trim()) {
+    return roleOrName.picker_label.trim();
+  }
   const name =
     typeof roleOrName === "string" ? String(roleOrName || "").trim() : resolveRoleName(roleOrName);
   const code =
@@ -230,6 +233,13 @@ function nonRinseRolesStaySeparate(combos) {
   );
 }
 
+export function roleAllowedInPicker(role, organizationSlug) {
+  if (String(organizationSlug || "").toLowerCase() !== "washpro") return true;
+  const code = String(role?.role_code || role?.code || "").toUpperCase();
+  const label = displayRoleLabel(role).toLowerCase().replace(/[\s_-]+/g, "-");
+  return !["SORT", "WASH_DRY_FOLD"].includes(code) && !["sort", "wash-dry-fold"].includes(label);
+}
+
 /**
  * Family-first grouping for the shared selector:
  * Rinse → Wash-Dry / Sort / Fold (work types: Rinse Wash & Fold, Rinse Hang Dry)
@@ -241,9 +251,34 @@ export function groupCombosByFamily(
   { currentCategoryId = null, currentRoleId = null, organizationSlug = "" } = {},
 ) {
   const washpro = String(organizationSlug || "").toLowerCase() === "washpro";
-  const source = washpro
-    ? (combos || []).filter((combo) => combo?.roleLabel !== "Sort")
-    : combos || [];
+  const source = (combos || []).filter((combo) => roleAllowedInPicker(combo.role, organizationSlug));
+  if (washpro || source.some((combo) => combo.category?.picker_group || combo.category?.picker_logo_url)) {
+    // The tree is ordered by category and assignment. Never discard a work type
+    // because it happens to share a visual bucket or role label.
+    const groups = new Map();
+    for (const combo of source) {
+      const familyLabel = combo.category?.picker_group
+        || (comboFamily(combo) === "Rinse" ? "Rinse" : washpro && combo.category?.code === "WASHPRO"
+          ? "Washpro" : combo.categoryName);
+      if (!groups.has(familyLabel)) {
+        groups.set(familyLabel, { familyLabel, logoUrl: null, byRole: new Map() });
+      }
+      const group = groups.get(familyLabel);
+      group.logoUrl ||= combo.category?.picker_logo_url || null;
+      if (!group.byRole.has(combo.roleId)) {
+        group.byRole.set(combo.roleId, { key: combo.roleId, roleLabel: combo.roleLabel, workTypes: [] });
+      }
+      group.byRole.get(combo.roleId).workTypes.push({
+        key: `${combo.categoryId}:${combo.roleId}`,
+        label: combo.categoryName,
+        combo: { ...combo, pickerWorkLabel: combo.categoryName },
+      });
+    }
+    return [...groups.values()].map(({ byRole, ...group }) => ({
+      ...group,
+      roleGroups: [...byRole.values()],
+    }));
+  }
   const byFamily = { Rinse: [], "Non-Rinse": [] };
   for (const combo of source) {
     byFamily[comboFamily(combo)].push(combo);
@@ -259,7 +294,7 @@ export function groupCombosByFamily(
     });
   }
   if (byFamily["Non-Rinse"].length) {
-    if (washpro || nonRinseRolesStaySeparate(byFamily["Non-Rinse"])) {
+    if (nonRinseRolesStaySeparate(byFamily["Non-Rinse"])) {
       out.push({
         familyLabel: "Non-Rinse",
         roleGroups: groupCombosByPrimaryRole(byFamily["Non-Rinse"], {

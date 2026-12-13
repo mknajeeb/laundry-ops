@@ -80,6 +80,8 @@ def test_create_category_auto_assigns_operator_and_folder_not_sort_for_non_wf():
     cursor.lastrowid = 50
 
     with patch("backend.shift_job_tracking.ensure_shift_job_tracking_schema"), patch(
+        "backend.shift_job_tracking.table_has_column", return_value=False
+    ), patch(
         "backend.shift_job_tracking.json_safe", side_effect=lambda x: x
     ):
         cat = create_category(cursor, 1, "Commercial")
@@ -98,6 +100,7 @@ def test_create_category_auto_assigns_operator_and_folder_not_sort_for_non_wf():
         if "INSERT INTO ta_task_category_roles" in str(c.args[0])
     ]
     assert role_ids_assigned == [11, 12]
+    assert not any("UPDATE ta_task_roles" in call.args[0] for call in cursor.execute.call_args_list)
 
 
 def test_delete_category_rejects_when_used():

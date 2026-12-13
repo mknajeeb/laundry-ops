@@ -1,5 +1,6 @@
 """Washpro can end a break without assigning an operational role."""
 
+from contextlib import ExitStack
 from unittest.mock import MagicMock, patch
 
 from backend.attendance_pin_break import perform_pin_break_resume
@@ -68,3 +69,28 @@ def test_resume_with_role_tracking_still_asks_for_a_role():
     assert body["on_break"] is True
     assert body["selection_tree"] == tree
     end_break.assert_not_called()
+
+
+def test_pin_resume_offers_and_forwards_scoped_customers():
+    conn = MagicMock()
+    tree = [{"id": 8, "roles": [{"role_id": 9}]}]
+    with ExitStack() as stack:
+        for context in _patches(tracking=True):
+            stack.enter_context(context)
+        stack.enter_context(patch("backend.shift_job_tracking.seed_default_categories_and_roles"))
+        stack.enter_context(patch("backend.shift_job_tracking.list_active_selection_tree", return_value=tree))
+        stack.enter_context(patch("backend.attendance_role_customers.customers_by_role", return_value={
+            9: [{"id": 4, "name": "YWCA", "category_id": 8}, {"id": 5, "name": "DHS", "category_id": 10}],
+        }))
+        end_break = stack.enter_context(patch("backend.attendance_pin_break.end_break_on_session",
+                                              return_value=({"id": 4}, {"id": 100})))
+        args = conn, "washpro", "0000", lambda *_a, **_k: set(), "127.0.0.1"
+        body, status = perform_pin_break_resume(*args)
+        assert status == 200
+        assert [c["name"] for c in body["selection_tree"][0]["roles"][0]["customers"]] == ["YWCA"]
+        end_break.assert_not_called()
+        body, status = perform_pin_break_resume(
+            *args, category_id=8, role_id=9, customer_id=4, idempotency_key="resume-key",
+        )
+        assert status == 200
+        assert end_break.call_args.kwargs["customer_id"] == 4

@@ -68,6 +68,7 @@ def end_break_on_session(
     *,
     category_id: Any = None,
     role_id: Any = None,
+    customer_id: Any = None,
     now: Optional[datetime] = None,
     require_role_when_tracking: bool = True,
 ) -> tuple[dict[str, Any], Optional[dict]]:
@@ -79,6 +80,7 @@ def end_break_on_session(
     Returns (break_row, segment_or_none).
     """
     from backend.category_role_tracking_settings import is_category_role_tracking_enabled
+    from backend.attendance_role_customers import attach_customers_to_tree, record_customer_choice
     from backend.shift_job_tracking import (
         list_active_selection_tree,
         seed_default_categories_and_roles,
@@ -100,7 +102,7 @@ def end_break_on_session(
     if tracking_on and require_role_when_tracking and not has_assignment:
         c = conn.cursor(dictionary=True)
         seed_default_categories_and_roles(c, oid)
-        tree = list_active_selection_tree(c, oid)
+        tree = attach_customers_to_tree(c, oid, list_active_selection_tree(c, oid))
         raise BreakOpError(
             "Select a category and role to resume work",
             status=400,
@@ -126,6 +128,14 @@ def end_break_on_session(
             started_at=at,
             change_source="break_resume",
         )
+        if customer_id not in (None, ""):
+            try:
+                record_customer_choice(
+                    conn.cursor(dictionary=True), oid, segment.get("id"), int(customer_id),
+                    int(role_id), category_id=int(category_id),
+                )
+            except (TypeError, ValueError) as exc:
+                raise BreakOpError(str(exc), status=400) from exc
 
     c3 = conn.cursor(dictionary=True)
     c3.execute("SELECT * FROM shift_breaks WHERE id=%s", (int(ob["id"]),))

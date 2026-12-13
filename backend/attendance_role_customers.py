@@ -59,6 +59,7 @@ def list_customers(cursor, organization_id: int, *, include_inactive: bool = Fal
         for row in rows:
             row["role_ids"] = []
             row["category_ids"] = []
+            row["role_links"] = []
         return rows
     ids = [int(row["id"]) for row in rows]
     placeholders = ", ".join(["%s"] * len(ids))
@@ -74,6 +75,7 @@ def list_customers(cursor, organization_id: int, *, include_inactive: bool = Fal
     )
     by_customer: dict[int, list[int]] = {}
     categories: dict[int, list[int]] = {}
+    links: dict[int, list[dict]] = {}
     for link in cursor.fetchall() or []:
         if not isinstance(link, dict):
             continue
@@ -82,6 +84,9 @@ def list_customers(cursor, organization_id: int, *, include_inactive: bool = Fal
         if role_id not in by_customer.setdefault(customer_key, []):
             by_customer[customer_key].append(role_id)
         category_id = link.get("category_id")
+        pair = {"role_id": role_id, "category_id": category_id}
+        if pair not in links.setdefault(customer_key, []):
+            links[customer_key].append(pair)
         if category_id not in (None, ""):
             category_key = int(category_id)
             if category_key not in categories.setdefault(customer_key, []):
@@ -89,6 +94,7 @@ def list_customers(cursor, organization_id: int, *, include_inactive: bool = Fal
     for row in rows:
         row["role_ids"] = by_customer.get(int(row["id"]), [])
         row["category_ids"] = categories.get(int(row["id"]), [])
+        row["role_links"] = links.get(int(row["id"]), [])
         row["active"] = bool(row.get("active"))
     return rows
 
@@ -106,6 +112,8 @@ def save_customer(cursor, organization_id: int, payload: Mapping[str, Any], cust
     except (TypeError, ValueError):
         order = 0
     oid = int(organization_id)
+    if "role_links" in payload:
+        pairs = _validate_role_links(cursor, oid, payload["role_links"])
     if customer_id:
         cursor.execute(
             f"""
@@ -126,12 +134,61 @@ def save_customer(cursor, organization_id: int, payload: Mapping[str, Any], cust
         )
         saved_id = int(cursor.lastrowid)
     role_ids = payload.get("role_ids")
-    if isinstance(role_ids, Sequence) and not isinstance(role_ids, (str, bytes)):
+    if "role_links" in payload:
+        _save_role_links(cursor, oid, saved_id, pairs)
+    elif isinstance(role_ids, Sequence) and not isinstance(role_ids, (str, bytes)):
         _replace_role_links(cursor, oid, saved_id, role_ids, payload.get("category_ids"))
     found = next((row for row in list_customers(cursor, oid, include_inactive=True) if int(row["id"]) == saved_id), None)
     if not found:
         raise ValueError("Customer was not saved.")
     return found
+
+
+def _validate_role_links(cursor, oid: int, raw_links) -> list[tuple[int, int | None]]:
+    if not isinstance(raw_links, list):
+        raise ValueError("Customer role links must be a list.")
+    pairs = []
+    for link in raw_links:
+        try:
+            role_id = int(link["role_id"])
+            category_id = int(link["category_id"]) if link.get("category_id") is not None else None
+        except (TypeError, ValueError, KeyError) as exc:
+            raise ValueError("Invalid customer role link.") from exc
+        cursor.execute("SELECT id FROM ta_task_roles WHERE organization_id=%s AND id=%s", (oid, role_id))
+        if not cursor.fetchone():
+            raise ValueError("Customer role is not in this organization.")
+        if category_id is not None:
+            cursor.execute(
+                "SELECT id FROM ta_task_categories WHERE organization_id=%s AND id=%s", (oid, category_id),
+            )
+            if not cursor.fetchone():
+                raise ValueError("Customer work type is not in this organization.")
+        if (role_id, category_id) not in pairs:
+            pairs.append((role_id, category_id))
+    return pairs
+
+
+def _save_role_links(cursor, oid: int, customer_id: int, pairs) -> None:
+    cursor.execute(
+        f"SELECT id, role_id, category_id, active FROM {LINKS} WHERE organization_id=%s AND customer_id=%s ORDER BY id",
+        (oid, customer_id),
+    )
+    remaining = list(pairs)
+    for row in cursor.fetchall():
+        pair = (row["role_id"], row["category_id"])
+        active = pair in remaining
+        if active:
+            remaining.remove(pair)
+        if bool(row["active"]) != active:
+            cursor.execute(
+                f"UPDATE {LINKS} SET active=%s WHERE organization_id=%s AND id=%s",
+                (int(active), oid, row["id"]),
+            )
+    for role_id, category_id in remaining:
+        cursor.execute(
+            f"INSERT INTO {LINKS} (organization_id, customer_id, role_id, category_id) VALUES (%s,%s,%s,%s)",
+            (oid, customer_id, role_id, category_id),
+        )
 
 
 def _id_list(values: Sequence[Any] | None) -> list[int]:

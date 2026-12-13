@@ -13,6 +13,7 @@ export const ROLE_I18N_KEYS = {
   "Wash-Dry": "mobileOps.role.washDry",
   Sort: "mobileOps.role.sort",
   Fold: "mobileOps.role.fold",
+  "Hang Dry": "mobileOps.role.hangDry",
   "Wash-Dry-Fold": "mobileOps.role.washDryFold",
 };
 
