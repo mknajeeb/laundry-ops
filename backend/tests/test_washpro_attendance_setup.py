@@ -1,5 +1,6 @@
 import pytest
 
+from backend import attendance_role_customers
 from backend.scripts import washpro_attendance_setup as setup
 
 
@@ -35,3 +36,15 @@ def test_setup_refuses_ambiguous_role_identity():
     snapshot[setup.ROLES] = [{"code": "OPERATOR"}, {"code": "WASH_DRY"}]
     with pytest.raises(ValueError, match="Multiple matches"):
         setup.build_plan(snapshot)
+
+
+@pytest.mark.parametrize("org", [1, 3])
+def test_removed_customer_does_not_stick_in_cached_selection_tree(monkeypatch, org):
+    tree = [{"id": 8, "roles": [{"role_id": 18}]}]
+    grouped = {18: [{"id": 9, "category_id": 8, "name": "Customer"}]}
+    monkeypatch.setattr(attendance_role_customers, "customers_by_role", lambda cur, org_id: grouped)
+    with_customer = attendance_role_customers.attach_customers_to_tree(None, org, tree)
+    assert with_customer[0]["roles"][0]["customers"][0]["id"] == 9
+    grouped.clear()
+    without_customer = attendance_role_customers.attach_customers_to_tree(None, org, tree)
+    assert without_customer == [{"id": 8, "roles": [{"role_id": 18}]}]

@@ -276,6 +276,12 @@ def attach_customers_to_tree(cursor, organization_id: int, tree: list[dict[str, 
     grouped = customers_by_role(cursor, organization_id)
     if not grouped:
         return tree
+    # Selection trees are process-cached. Customer links are live configuration:
+    # do not leave a removed customer behind on the next request.
+    tree = [
+        {**category, "roles": [dict(role) for role in category.get("roles") or []]}
+        for category in tree
+    ]
     for category in tree:
         try:
             category_id = int(category.get("id"))
