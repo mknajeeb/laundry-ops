@@ -18,13 +18,9 @@ import {
   removeRoleSegment,
   resizeBreak,
   unscheduleBreak,
-  resizeEdge,
-  resizeSegment,
   roleColor,
   applyFlexibleRoleChanges,
-  applyRoleEdits,
   flexibleAssignedRole,
-  flexibleRoleChanges,
   roleIntervals,
   dayScheduleSummary,
   scheduleCardRows,
@@ -47,10 +43,12 @@ import {
   visualPieces,
 } from "./plannerGeometry";
 import { scheduleRoleCatalog, scheduleRoleLabel, scheduleRoleMark } from "../components/weeklySchedule/weeklyScheduleRoles";
+import { plannerTimedRoleChoices } from "./plannerRoleChoices";
 import { visibleTaskTitle } from "./plannerTaskStatus";
 import { CoverageBoard } from "./PlannerBoards";
 import TaskBoard from "./TaskBoard";
 import BreakBoard from "./BreakBoard";
+import ShiftRoleEditor from "./ShiftRoleEditor";
 
 const SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const DAY_ROLES = ["fold", "sort", "wash", "hd_folder", "hd_operator", "attendant"];
@@ -76,10 +74,6 @@ function nice(role) {
   if (label && label !== text) return label;
   const words = text.replace(/^agroup_/, "").replace(/[_-]+/g, " ").trim();
   return words.replace(/\b[a-z]/g, (letter) => letter.toUpperCase()) || "No role";
-}
-
-function staffingRoles() {
-  return scheduleRoleCatalog().filter((role) => role.active !== false && role.uses_time_slots !== false);
 }
 
 function taskRoles() {
@@ -196,18 +190,11 @@ function trackPointer(event, axis, apply) {
 }
 
 function changeStart(entry, minutes) {
-  const segments = storedSegments(entry);
-  const clock = minutesToClock(minutes);
-  if (!segments.length || hm(segments[0].start_time) === hm(entry.start_time)) return resizeEdge(entry, "start", minutes);
-  return { ...entry, start_time: clock };
+  return { ...entry, start_time: minutesToClock(minutes) };
 }
 
 function changeEnd(entry, minutes) {
-  const segments = storedSegments(entry);
-  const clock = minutesToClock(minutes);
-  const last = segments[segments.length - 1];
-  if (!segments.length || !last || hm(last.end_time) === hm(entry.end_time)) return resizeEdge(entry, "end", minutes);
-  return { ...entry, end_time: clock };
+  return { ...entry, end_time: minutesToClock(minutes) };
 }
 
 function moveSplit(entry, pieces, index, minutes) {
@@ -225,9 +212,7 @@ function moveSplit(entry, pieces, index, minutes) {
     const match = next.findIndex((segment) => segment.role === right.role && hm(segment.start_time) === minutesToClock(right.start));
     if (match >= 0) next[match] = { ...next[match], start_time: clock };
   }
-  const updated = { ...entry, role_assignments: next };
-  if (left.allocated && hm(segments[0]?.start_time) === hm(entry.start_time) && index === 0) return resizeSegment(updated, 0, "end", minutes);
-  return updated;
+  return { ...entry, role_assignments: next };
 }
 
 function coverageBands(role, dow, placed, requirements, axis) {
@@ -266,11 +251,11 @@ function breakOutside(entry) {
   if (!range) return false;
   return visibleBreaks(entry).some((slot) => {
     if (!slot.start_time) return false;
-    const start = clockMinutes(slot.start_time);
-    let end = clockMinutes(slot.end_time);
-    if (start == null || end == null || end === start) return true;
-    if (end <= start) end += 24 * 60;
-    return start < range.start || (!range.flexible && end > range.end);
+    const clock = clockMinutes(slot.start_time);
+    const duration = spanMinutes(slot.start_time, slot.end_time);
+    if (clock == null || !duration) return true;
+    const start = clock < range.start ? clock + 1440 : clock;
+    return start + duration > (range.flexible ? range.start + 1440 : range.end);
   });
 }
 
@@ -445,138 +430,47 @@ function appendSegment(entry, role, start, end) {
   };
 }
 
-function editorRows(entry) {
-  const stored = storedSegments(entry).filter((segment) => segment.role && spanMinutes(segment.start_time, segment.end_time));
-  if (stored.length) return stored;
-  const role = String(entry?.role || "").trim();
-  if (!role || role.includes(",") || !spanMinutes(entry?.start_time, entry?.end_time)) return [];
-  return [{ role, start_time: hm(entry.start_time), end_time: hm(entry.end_time) }];
-}
-
-/** Role edits set the shift to the earliest role start and the latest role end. */
-function scheduleFromRoles(entry, segments) {
-  return applyRoleEdits(entry, segments).entry;
-}
-
-function segmentsOverlap(segments) {
-  const pieces = segments.map((segment) => {
-    const start = clockMinutes(segment.start_time);
-    let end = clockMinutes(segment.end_time);
-    if (start == null || end == null) return null;
-    if (end <= start) end += 24 * 60;
-    return [start, end];
-  }).filter(Boolean).sort((a, b) => a[0] - b[0]);
-  return pieces.some((piece, index) => pieces.slice(index + 1).some((other) => piece[0] < other[1] && other[0] < piece[1]));
-}
-
-function FlexibleRoles({ entry, roles, onChange }) {
-  const [newRole, setNewRole] = useState("");
-  const [newStart, setNewStart] = useState("");
-  const [error, setError] = useState("");
-  const assigned = flexibleAssignedRole(entry);
-  const changes = flexibleRoleChanges(entry);
-  function options(selected) {
-    return <>
-      {selected && !roles.some((role) => role.code === selected) ? <option value={selected}>{nice(selected)}</option> : null}
-      {roles.map((role) => <option key={role.code} value={role.code}>{scheduleRoleLabel(role.code)}</option>)}
-    </>;
-  }
-  function save(role, next) {
-    const updated = applyFlexibleRoleChanges(entry, role, next);
-    if (!updated) {
-      setError("Each role change needs a different time after the shift starts.");
-      return false;
-    }
-    setError("");
-    onChange(updated);
-    return true;
-  }
-  return (
-    <div className="sec">
-      <h3>Roles</h3>
-      <label>Assigned role
-        <select aria-label="Assigned role" value={assigned} onChange={(event) => save(event.target.value, changes)}>
-          <option value="" disabled>Choose a role</option>
-          {options(assigned)}
-        </select>
-      </label>
-      <p className="quiet">The assigned role starts at the shift start. Add a role change only if the employee switches roles.</p>
-      {error ? <p role="alert" className="ops-warn">{error}</p> : null}
-      <ul className="segs">
-        {changes.map((change, index) => (
-          <li key={`${change.start_time}-${index}`} className="role-row">
-            <select aria-label={`Role change ${index + 1}`} value={change.role} onChange={(event) => save(assigned, changes.map((item, i) => i === index ? { ...item, role: event.target.value } : item))}>
-              {options(change.role)}
-            </select>
-            <input aria-label={`Role change ${index + 1} start`} type="time" step="900" value={hm(change.start_time)} onChange={(event) => save(assigned, changes.map((item, i) => i === index ? { ...item, start_time: event.target.value } : item))} />
-            <span className="quiet">{!change.end_time ? "Onwards" : ""}</span>
-            <button type="button" className="btn danger" onClick={() => save(assigned, changes.filter((_, i) => i !== index))}>Remove</button>
-          </li>
-        ))}
-      </ul>
-      <div className="role-row">
-        <select aria-label="Role to switch to" value={newRole} onChange={(event) => setNewRole(event.target.value)}>
-          <option value="">Choose a role</option>
-          {options(newRole)}
-        </select>
-        <input aria-label="New role change start" type="time" step="900" value={newStart} onChange={(event) => setNewStart(event.target.value)} />
-        <span />
-        <button type="button" className="btn" disabled={!assigned || !entry.start_time || !newRole || !newStart} onClick={() => {
-          if (save(assigned, [...changes, { role: newRole, start_time: newStart }])) {
-            setNewRole("");
-            setNewStart("");
-          }
-        }}>Add role change</button>
-      </div>
-    </div>
-  );
-}
-
-function Drawer({ entry, employees, tasks, dayLabel, dirty, saving, canUndo, canRedo, conflict, missingRole, badBreak, saveError, saveConflict, onReload, onClose, onCommit, onTasks, onReview, onUndo, onRedo, onDiscard, onCopyBreaks, onCopyTask, onDelete }) {
-  const range = entry ? shiftRange(entry) : null;
-  const [roleCode, setRoleCode] = useState("");
-  const [segStart, setSegStart] = useState(range ? minutesToClock(range.start) : "");
-  const [segEnd, setSegEnd] = useState(range ? minutesToClock(Math.min(range.end, range.start + 60)) : "");
+function Drawer({ entry, employees, tasks, roleChoices, dayLabel, dirty, saving, canUndo, canRedo, conflict, missingRole, badBreak, saveError, saveConflict, onReload, onClose, onCommit, onTasks, onReview, onUndo, onRedo, onDiscard, onCopyBreaks, onCopyTask, onDelete }) {
   const [breakStart, setBreakStart] = useState("");
   const [breakEnd, setBreakEnd] = useState("");
   const [breakMinutes, setBreakMinutes] = useState("30");
   const [editorBreakMode, setEditorBreakMode] = useState("timed");
   const [taskCode, setTaskCode] = useState("");
   const [taskQuery, setTaskQuery] = useState("");
-  const [roleQuery, setRoleQuery] = useState("");
-  const [openStart, setOpenStart] = useState("");
-  const [openEnd, setOpenEnd] = useState("");
-  const [shiftStartError, setShiftStartError] = useState("");
   useLayoutEffect(() => {
     if (!entry) return;
-    const next = shiftRange(entry);
-    const stored = storedSegments(entry);
-    const last = stored[stored.length - 1];
-    const start = last ? clockMinutes(last.end_time) : next?.start;
-    setSegStart(start == null ? "" : minutesToClock(start));
-    setSegEnd(next && start != null ? minutesToClock(Math.min(next.end, start + 60)) : "");
     const slots = visibleBreaks(entry).filter((slot) => slot.start_time);
     setEditorBreakMode(slots.length ? "timed" : "untimed");
-    setBreakStart(slots[0]?.start_time ? String(slots[0].start_time).slice(0, 5) : "");
-    setBreakEnd(slots[0]?.end_time ? String(slots[0].end_time).slice(0, 5) : "");
-    setBreakMinutes(String(visibleBreaks(entry).find((slot) => slot.unscheduled)?.minutes ?? entry?.break_minutes ?? 0));
-    setRoleCode("");
+    setBreakStart("");
+    setBreakEnd("");
+    setBreakMinutes("30");
     setTaskCode("");
-    setShiftStartError("");
   }, [entry?.id]);
   if (!entry) return null;
   const person = personName(employees, entry.user_id);
-  const stored = editorRows(entry);
   const booked = staffingFigures(entry);
   const mine = (tasks || []).filter((task) => !task.remove && Number(task.user_id) === Number(entry.user_id) && Number(task.day_of_week) === Number(entry.day_of_week));
-  const roles = staffingRoles();
+  const roles = plannerTimedRoleChoices(roleChoices, scheduleRoleCatalog());
   const tasksAvailable = taskRoles().filter((item) => `${item.name || ""} ${item.code}`.toLowerCase().includes(taskQuery.toLowerCase()));
   function patch(next, label) {
     const { envelopeConfirm, ...rest } = next || {};
     onCommit({ ...entry, ...rest, id: entry.id }, label);
   }
   function patchBreak(next, label) {
-    patch(entry.flexible_end ? next : scheduleFromRoles(next, editorRows(next)), label);
+    patch(next, label);
+  }
+  function patchShift(next, label) {
+    // Materialize the legacy implicit assignment before changing the shift envelope.
+    const role = String(entry.role || "").trim();
+    const implicit = !storedRoleSegments(entry).length && role && !role.includes(",") && entry.start_time
+      && (entry.flexible_end || entry.end_time);
+    patch({
+      ...(implicit ? { role_assignments: [{
+        role, start_time: entry.start_time, end_time: entry.flexible_end ? null : entry.end_time,
+        ...(entry.flexible_end ? { flexible_end: true } : {}),
+      }] } : {}),
+      ...next,
+    }, label);
   }
   return (
     <aside className="drawer" aria-label="Shift details">
@@ -611,125 +505,35 @@ function Drawer({ entry, employees, tasks, dayLabel, dirty, saving, canUndo, can
             <input
               type="checkbox"
               checked={Boolean(entry.flexible_end)}
-              onChange={(event) => patch({ flexible_end: event.target.checked, end_time: event.target.checked ? "" : entry.end_time }, event.target.checked ? "No fixed end time. Not saved." : "Fixed end time. Add an end before saving.")}
+              onChange={(event) => patchShift({ flexible_end: event.target.checked, end_time: event.target.checked ? "" : entry.end_time }, event.target.checked ? "No fixed end time. Not saved." : "Fixed end time. Add an end before saving.")}
             />
             No fixed end time
           </label>
-          <label>Start <input aria-label="Shift start" type="time" step="900" value={hm(entry.start_time)} onChange={(event) => {
-            const start = event.target.value;
-            const changes = entry.flexible_end ? flexibleRoleChanges(entry) : [];
-            if (changes.length && (clockMinutes(start) == null || clockMinutes(changes[0].start_time) <= clockMinutes(start))) {
-              setShiftStartError("The shift must start before its first role change.");
-              return;
-            }
-            setShiftStartError("");
-            const segments = entry.flexible_end ? storedRoleSegments(entry) : [];
-            patch({
-              start_time: start,
-              ...(segments.length ? { role_assignments: segments.map((segment) => (
-                hm(segment.start_time) === hm(entry.start_time) ? { ...segment, start_time: start } : segment
-              )) } : {}),
-            }, "Changed the start. Not saved.");
-          }} /></label>
-          {entry.flexible_end && shiftStartError ? <p className="ops-warn" role="alert">{shiftStartError}</p> : null}
+          <label>Start <input aria-label="Shift start" type="time" step="900" value={hm(entry.start_time)} onChange={(event) => patchShift({ start_time: event.target.value }, "Changed the start. Not saved.")} /></label>
           {entry.flexible_end ? <p className="quiet">{hm(entry.start_time) ? onwardsLabel(entry.start_time) : "Add a start time."}</p> : (
-            <label>End <input aria-label="Shift end" type="time" step="900" value={hm(entry.end_time)} onChange={(event) => {
-              const end = event.target.value;
-              const segments = storedRoleSegments(entry);
-              patch({
-                end_time: end,
-                flexible_end: false,
-                ...(end && segments.some((segment) => !segment.end_time)
-                  ? { role_assignments: segments.map((segment) => ({ ...segment, end_time: segment.end_time || end })) }
-                  : {}),
-              }, "Changed the end. Not saved.");
-            }} /></label>
+            <label>End <input aria-label="Shift end" type="time" step="900" value={hm(entry.end_time)} onChange={(event) => patchShift({ end_time: event.target.value }, "Changed the end. Not saved.")} /></label>
           )}
         </div>
-        {entry.flexible_end ? (
-          <FlexibleRoles key={shiftKey(entry)} entry={entry} roles={roles} onChange={(next) => patch(next, "Proposed a role change. Not saved.")} />
-        ) : (
-        <div className="sec">
-          <h3>Roles</h3>
-          <input aria-label="Find a role" value={roleQuery} placeholder="Find a role" onChange={(event) => setRoleQuery(event.target.value)} />
-          {!stored.length ? <p className="quiet">Add each role with its own start and end.</p> : null}
-          {segmentsOverlap(stored) ? <p className="ops-warn">These role times overlap.</p> : null}
-          <div className="role-head" aria-hidden="true"><span>Role</span><span>Start</span><span>End</span><span /></div>
-          <ul className="segs">
-            {stored.map((segment, index) => (
-              <li key={`${segment.role}-${segment.start_time}-${index}`} className="role-row">
-                <select aria-label={`Role ${index + 1}`} value={segment.role} onChange={(event) => {
-                  const next = stored.map((item, itemIndex) => (itemIndex === index ? { ...item, role: event.target.value } : item));
-                  patch(scheduleFromRoles(entry, next), "Proposed a role. Not saved.");
-                }}>
-                  {segment.role && !roles.some((role) => role.code === segment.role) ? <option value={segment.role}>{nice(segment.role)}</option> : null}
-                  {roles.filter((role) => `${role.name || ""} ${scheduleRoleLabel(role.code)}`.toLowerCase().includes(roleQuery.toLowerCase()) || role.code === segment.role).map((role) => <option key={role.code} value={role.code}>{scheduleRoleLabel(role.code)}</option>)}
-                </select>
-                <input aria-label={`${scheduleRoleLabel(segment.role)} start`} type="time" step="900" value={hm(segment.start_time)} onChange={(event) => {
-                  const next = stored.map((item, itemIndex) => (itemIndex === index ? { ...item, start_time: event.target.value } : item));
-                  patch(scheduleFromRoles(entry, next), "Proposed a role time. Not saved.");
-                }} />
-                <input aria-label={`${scheduleRoleLabel(segment.role)} end`} type="time" step="900" value={hm(segment.end_time)} onChange={(event) => {
-                  const next = stored.map((item, itemIndex) => (itemIndex === index ? { ...item, end_time: event.target.value } : item));
-                  patch(scheduleFromRoles(entry, next), "Proposed a role time. Not saved.");
-                }} />
-                <button type="button" className="btn danger" onClick={() => patch(scheduleFromRoles(entry, stored.filter((_, itemIndex) => itemIndex !== index)), "Proposed removing a role. Not saved.")}>Remove</button>
-              </li>
-            ))}
-          </ul>
-          <div className="role-row">
-            <select aria-label="Role to add" value={roleCode} onChange={(event) => setRoleCode(event.target.value)}>
-              <option value="">Add a role</option>
-              {roles.filter((role) => `${role.name || ""} ${scheduleRoleLabel(role.code)}`.toLowerCase().includes(roleQuery.toLowerCase())).map((role) => <option key={role.code} value={role.code}>{scheduleRoleLabel(role.code)}</option>)}
-            </select>
-            <input aria-label="Segment start" type="time" step="900" value={segStart} onChange={(event) => setSegStart(event.target.value)} />
-            <input aria-label="Segment end" type="time" step="900" value={segEnd} onChange={(event) => setSegEnd(event.target.value)} />
-            <button type="button" className="btn" onClick={() => patch(scheduleFromRoles(entry, [...stored, { role: roleCode, start_time: segStart, end_time: segEnd }].filter((item) => item.role && spanMinutes(item.start_time, item.end_time))), "Proposed a role segment. Not saved.")}>Add</button>
-          </div>
-          {booked.unallocated > 0.05 ? <p className="quiet">Unallocated {booked.unallocated.toFixed(1)}h is inside this shift and not on a role. A gap between roles stays. Open time below is the only extra interval.</p> : null}
-          {(entry.open_intervals || []).map((interval, index) => (
-            <div key={`${interval.start_time}-${index}`} className="role-row">
-              <b>Open</b>
-              <span>{hm(interval.start_time)}</span>
-              <span>{hm(interval.end_time)}</span>
-              <button type="button" className="btn danger" onClick={() => {
-                const next = { ...entry, open_intervals: entry.open_intervals.filter((_, itemIndex) => itemIndex !== index) };
-                patch(scheduleFromRoles(next, editorRows(next)), "Removed open time. Not saved.");
-              }}>Remove</button>
-            </div>
-          ))}
-          <div className="role-row">
-            <b>Open time</b>
-            <input aria-label="Open time start" type="time" step="900" value={openStart} onChange={(event) => setOpenStart(event.target.value)} />
-            <input aria-label="Open time end" type="time" step="900" value={openEnd} onChange={(event) => setOpenEnd(event.target.value)} />
-            <button type="button" className="btn" onClick={() => {
-              if (!spanMinutes(openStart, openEnd)) return;
-              const next = { ...entry, open_intervals: [...(entry.open_intervals || []), { start_time: openStart, end_time: openEnd }] };
-              patch(scheduleFromRoles(next, editorRows(next)), "Added open time. Not saved.");
-              setOpenStart("");
-              setOpenEnd("");
-            }}>Add</button>
-          </div>
-        </div>
-        )}
+        <ShiftRoleEditor key={shiftKey(entry)} entry={entry} roles={roles} onChange={(next) => patch(next, "Proposed a role change. Not saved.")} />
+        {!entry.flexible_end && booked.unallocated > 0.05 ? <p className="quiet">Time inside the shift that is not covered by a role stays unallocated.</p> : null}
         <div className="sec">
           <h3>Break</h3>
-          {!entry.flexible_end ? <div className="pick-row">
+          <div className="pick-row">
             <label><input type="radio" name="editor-break" checked={editorBreakMode === "timed"} onChange={() => setEditorBreakMode("timed")} /> Timed</label>
             <label><input type="radio" name="editor-break" checked={editorBreakMode === "untimed"} onChange={() => setEditorBreakMode("untimed")} /> Untimed</label>
-          </div> : null}
+          </div>
           {visibleBreaks(entry).map((slot, index) => (
-            <div key={`${slot.start_time || "untimed"}-${index}`} className="role-row">
-              {slot.start_time && entry.flexible_end ? (
-                <b>Break {hm(slot.start_time)}–{hm(slot.end_time)}</b>
-              ) : slot.start_time ? (
+            <div key={index} className="role-row">
+              {slot.start_time || slot.end_time ? (
                 <>
                   <b>Break</b>
                   <input aria-label={`Break ${index + 1} start`} type="time" step="900" value={hm(slot.start_time)} onChange={(event) => {
+                    if (!event.target.value) return;
                     const next = writeBreaks(entry, visibleBreaks(entry).map((item, itemIndex) => (itemIndex === index ? { ...item, start_time: event.target.value } : item)));
                     patchBreak(next, "Changed a break. Not saved.");
                   }} />
                   <input aria-label={`Break ${index + 1} end`} type="time" step="900" value={hm(slot.end_time)} onChange={(event) => {
+                    if (!event.target.value) return;
                     const next = writeBreaks(entry, visibleBreaks(entry).map((item, itemIndex) => (itemIndex === index ? { ...item, end_time: event.target.value } : item)));
                     patchBreak(next, "Changed a break. Not saved.");
                   }} />
@@ -741,27 +545,27 @@ function Drawer({ entry, employees, tasks, dayLabel, dirty, saving, canUndo, can
               }}>Remove</button>
             </div>
           ))}
-          {!entry.flexible_end && editorBreakMode === "timed" ? (
+          {editorBreakMode === "timed" ? (
             <div className="role-row">
               <b>Break</b>
               <input aria-label="Break start" type="time" step="900" value={breakStart} onChange={(event) => setBreakStart(event.target.value)} />
               <input aria-label="Break end" type="time" step="900" value={breakEnd} onChange={(event) => setBreakEnd(event.target.value)} />
-              <button type="button" className="btn" onClick={() => {
-                if (!breakStart || !breakEnd) return;
+              <button type="button" className="btn" disabled={!spanMinutes(breakStart, breakEnd)} onClick={() => {
                 const next = writeBreaks(entry, [...visibleBreaks(entry), { start_time: breakStart, end_time: breakEnd }]);
                 patchBreak(next, "Added a timed break. Not saved.");
-              }}>Add</button>
+                setBreakStart("");
+                setBreakEnd("");
+              }}>Add timed break</button>
             </div>
           ) : (
             <div className="role-row">
               <b>Duration</b>
-              <input aria-label="Untimed break minutes" type="number" min="0" step="5" value={breakMinutes} onChange={(event) => setBreakMinutes(event.target.value)} />
-              <button type="button" className="btn" onClick={() => {
-                const minutes = Number(breakMinutes) || 0;
-                if (!minutes) return;
+              <input aria-label="Untimed break minutes" type="number" min="1" step="1" value={breakMinutes} onChange={(event) => setBreakMinutes(event.target.value)} />
+              <button type="button" className="btn" disabled={!Number.isInteger(Number(breakMinutes)) || Number(breakMinutes) <= 0} onClick={() => {
+                const minutes = Number(breakMinutes);
                 const next = writeBreaks(entry, [...visibleBreaks(entry), { minutes }]);
                 patchBreak(next, "Added an untimed break. Not saved.");
-              }}>Add</button>
+              }}>Add untimed break</button>
             </div>
           )}
           {visibleBreaks(entry).length ? <button type="button" className="btn" onClick={() => onCopyBreaks?.(entry)}>Copy breaks</button> : null}
@@ -861,6 +665,7 @@ export default function PlannerWorkspace({
   onMove,
   onCopyRequest,
   catalog,
+  roleChoices,
   onMode,
   onDay,
   weekLabel,
@@ -1553,6 +1358,7 @@ export default function PlannerWorkspace({
             entry={selected}
             employees={employees}
             tasks={tasks}
+            roleChoices={roleChoices}
             dayLabel={`${SHORT[selected.day_of_week]} ${dayStamp(weekStart, selected.day_of_week)}`}
             dirty={dirty}
             saving={saving}

@@ -15,7 +15,7 @@ from backend import cleaning_task_activity_routes as pin_routes
 from backend import db as app_db
 from backend import operations_planner_v2_routes as routes
 from backend.scripts import ops_planner_isolated_db as local
-from backend.task_catalog import upsert_task_definition
+from backend.task_catalog import TaskCatalogError, upsert_task_definition
 from backend.task_recurrence import ensure_recurrence_tables
 
 MONDAY = date(2028, 4, 3)
@@ -41,8 +41,6 @@ def planner():
         # real activity schema here without changing that shared fixture.
         seed, rest = local.SEED.split("CREATE TABLE IF NOT EXISTS cleaning_task_activities (", 1)
         patch.setattr(local, "SEED", seed + rest.split(";", 1)[1])
-        patch.setattr(app_db, "get_db", app_db.get_db)
-        patch.setattr(routes, "get_db", routes.get_db)
         patch.setattr("backend.business_time.business_today", lambda: TODAY)
         patch.setattr(activity, "business_today", lambda: TODAY)
         patch.setattr(activity, "business_now", lambda: datetime.combine(TODAY, datetime.min.time()))
@@ -60,8 +58,17 @@ def planner():
                 ensure_responsibilities_table(cursor)
                 ensure_recurrence_tables(cursor)
                 activity.ensure_cleaning_task_activity_tables(cursor)
-                cursor.execute("INSERT INTO organizations (id,slug,name) VALUES (2,'second','Second')")
-                cursor.execute("INSERT INTO users (id,organization_id,display_name) VALUES (27,2,'Second Employee')")
+                cursor.execute("INSERT INTO organizations (id,slug,name) VALUES (2,'second','Second'),(3,'veewash','VeeWash Test')")
+                cursor.execute("""
+                    INSERT INTO users (id,organization_id,display_name) VALUES
+                    (27,2,'Second Employee'),(31,3,'VeeWash Manager'),
+                    (37,3,'VeeWash Employee'),(38,3,'VeeWash New Employee')
+                """)
+                cursor.execute("""
+                    INSERT INTO payroll_worker_profiles (organization_id, user_id, business_entity)
+                    VALUES (3,37,'veewash'),(3,38,'veewash')
+                """)
+                cursor.execute("INSERT INTO ops_planner_org_flags (organization_id, manager_pilot) VALUES (3,1)")
                 cursor.execute("""
                     CREATE TABLE tenant_entitlements (
                         organization_id INT NOT NULL,
@@ -71,10 +78,25 @@ def planner():
                     )
                 """)
                 cursor.execute(
-                    "INSERT INTO tenant_entitlements (organization_id, module_key, enabled) VALUES (1,'tasks',1),(2,'tasks',1)"
+                    "INSERT INTO tenant_entitlements (organization_id, module_key, enabled) VALUES (1,'tasks',1),(2,'tasks',1),(3,'tasks',1)"
                 )
                 conn.commit()
-            app = local.build_app()
+            from flask import Flask, request
+
+            app = Flask(__name__)
+            app.config["SECRET_KEY"] = "local-planner-recurrence-test"
+            patch.setattr(routes, "get_db", connect)
+            patch.setattr(app_db, "get_db", connect)
+
+            def manager(_cursor):
+                oid = 3 if request.headers.get("X-Test-Company") == "veewash" else 1
+                uid = 31 if oid == 3 else 1
+                return {"user_id": uid, "id": uid, "organization_id": oid, "roles": ["ADMIN", "OPS"]}, None, None
+
+            routes.register_operations_planner_v2_routes(
+                app, require_user=manager, require_admin=manager,
+                require_admin_or_ops=manager, user_org_id=lambda user: user["organization_id"],
+            )
             pin_routes.register_cleaning_task_activity_routes(
                 app, require_user=lambda _: (None, None, None), user_org_id=lambda user: user["organization_id"],
                 fetch_user_roles=lambda *_args: [], get_request_ip=lambda: "127.0.0.1",
@@ -342,60 +364,116 @@ def test_previously_removed_week_does_not_report_a_successful_ongoing_save(plann
     assert any(row["skip_reason"] == "Removed from series" for row in cancelled)
     response = _save(client, code, "ongoing")
     assert response.status_code == 400
-    assert "previously removed" in response.json["error"]
+    assert "Restart recurrence" in response.json["error"]
     assert _sql(connect, query, code) == cancelled
     assert not _pin(connect, code)["pending"]
 
 
-def test_explicit_replacement_starts_on_date_without_reopening_removed_slots(planner):
+@pytest.mark.parametrize("oid, employee, replacement", [(1, 7, 8), (3, 37, 38)])
+@pytest.mark.parametrize("cadence", ["ongoing", "weekdays"])
+def test_restart_existing_definition_preserves_cancellations_and_completions(planner, oid, employee, replacement, cadence):
     client, connect = planner
-    old, replacement = "custom_test_retired_series", "custom_test_new_series"
-    restart = MONDAY + timedelta(days=7)
-    cutoff = restart - timedelta(days=1)
-    for code in (old, replacement):
-        _define(connect, code)
-    assert _save(client, old, "weekdays", weekdays=[1, 3], weekly_frequency=2).status_code == 200
-    row = _week(client, MONDAY, old)[0]
-    removed = client.post(RECURRENCE + "/occurrence", json={
-        "task_code": old, "week_start": str(MONDAY), "action": "remove_series",
-        "recurrence_key": row["recurrence_key"], "user_ids": [7],
-        "calendar_date": str(MONDAY),
+    code = f"custom_test_restart_{oid}_{cadence}"
+    headers = {"X-Test-Company": "veewash"} if oid == 3 else {}
+    other_org = 3 if oid == 1 else 1
+    for business in (oid, other_org):
+        _define(connect, code, oid=business)
+    definitions = "SELECT id, organization_id FROM weekly_schedule_roles WHERE code=%s ORDER BY organization_id"
+    initial_definitions = _sql(connect, definitions, code)
+    rule = {"mode": "recurring", "cadence": cadence, "weekdays": [3, 5], "weekly_frequency": 2}
+
+    def save(start, person, *, week=MONDAY, **action):
+        return client.post(RECURRENCE, headers=headers, json={
+            "task_code": code, "week_start": str(week), **action,
+            "recurrence": {**rule, "assignee_user_ids": [person], "effective_start": str(start)},
+        })
+
+    def get_week(week):
+        response = client.get(f"/operations-planner/v2/week?week_start={week}", headers=headers)
+        assert response.status_code == 200, response.json
+        rows = [r for r in response.json["daily_responsibilities"] if r["role"] == code]
+        role = next(r for r in response.json["role_catalog"] if r["code"] == code)
+        return rows, role
+
+    assert save(MONDAY, employee).status_code == 200
+    row = next(r for r in get_week(MONDAY)[0] if r["day_of_week"] == (1 if cadence == "ongoing" else 3))
+    completed = _complete(connect, row["id"], "before-restart", oid=oid, user=employee)
+    removed = client.post(RECURRENCE + "/occurrence", headers=headers, json={
+        "task_code": code, "week_start": str(MONDAY), "action": "remove_series",
+        "recurrence_key": row["recurrence_key"], "user_ids": [employee],
+        "calendar_date": str(TODAY),
     })
     assert removed.status_code == 200, removed.json
     query = """
         SELECT id, recurrence_key, status, skip_reason FROM task_schedule_occurrences
-        WHERE organization_id=1 AND status='cancelled' AND skip_reason='Removed from series' ORDER BY id
+        WHERE organization_id=%s AND task_code=%s AND LOCATE(':run:', recurrence_key)=0 ORDER BY id
     """
-    cancelled = _sql(connect, query)
-    assert any(item["recurrence_key"].startswith(old + ":") for item in cancelled)
-    far_week = restart + timedelta(days=7)
+    previous = _sql(connect, query, oid, code)
+    assert any(item["skip_reason"] == "Removed from series" for item in previous)
+    far = MONDAY + timedelta(days=56)
+    assert get_week(far)[0] == []
+    assert get_week(MONDAY)[1]["stopped_recurrence"]["generation"] == 0
+    assert not _pin(connect, code, far, oid=oid, user=employee)["pending"]
+    assert save(TODAY, replacement, week=far).status_code == 400
+    with pytest.raises(TaskCatalogError, match="Restart recurrence"):
+        _define(connect, code, oid=oid, recurrence={**rule, "assignee_user_ids": [replacement]})
+    assert save(MONDAY, replacement, action="restart", restart_generation=0).status_code == 400
+    collision = save(TODAY, employee, action="restart", restart_generation=0)
+    assert collision.status_code == 400 and "already has this task" in collision.json["error"]
+    assert _sql(connect, query, oid, code) == previous
 
-    def save(code, week, **bounds):
-        return client.post(RECURRENCE, json={
-            "task_code": code, "week_start": str(week),
-            "recurrence": {"mode": "recurring", "cadence": "ongoing",
-                           "assignee_user_ids": [7], **bounds},
-        })
-
-    assert save(old, far_week, effective_start=str(MONDAY)).status_code == 200
-    assert len(_week(client, far_week, old)) == 1
-    blocked = save(old, restart, effective_start=str(restart))
-    assert blocked.status_code == 400 and "previously removed" in blocked.json["error"]
-    ended = client.post(RECURRENCE + "/occurrence", json={
-        "task_code": old, "week_start": str(restart), "action": "end",
-        "effective_end": str(cutoff),
+    one_time = client.post("/operations-planner/v2/task-assignments", headers=headers, json={
+        "week_start": str(MONDAY), "tasks": [{"role": code, "user_id": replacement, "day_of_week": 4}],
     })
-    assert ended.status_code == 200, ended.json
+    assert one_time.status_code == 200, one_time.json
+    assert get_week(MONDAY)[1]["stopped_recurrence"]["generation"] == 0
+    assert not get_week(far)[0]
+    other_employee = 37 if other_org == 3 else 7
+    assert save(TODAY, other_employee, action="restart", restart_generation=0).status_code == 400
     for _ in range(2):
-        created = save(replacement, restart, effective_start=str(restart))
+        created = save(TODAY, replacement, action="restart", restart_generation=0)
         assert created.status_code == 200, created.json
-    assert not _pin(connect, replacement, cutoff)["pending"]
-    for day in (restart, restart + timedelta(days=6), far_week):
-        assert not _pin(connect, old, day)["pending"]
-        assert len(_pin(connect, replacement, day)["pending"]) == 1
-    assert len(_week(client, restart, replacement)) == 1
-    assert not _week(client, far_week, old)
-    assert _sql(connect, query) == cancelled
+        assert created.json["recurrence"]["generation"] == 1
+    rows, role = get_week(MONDAY)
+    new = [r for r in rows if r.get("recurrence_key", "").endswith(":run:1")]
+    assert {r["user_id"] for r in new} == {replacement}
+    assert len(new) == (1 if cadence == "ongoing" else 2)
+    assert "stopped_recurrence" not in role
+    if cadence == "ongoing":
+        historical_row = next(r for r in rows if r["id"] == row["id"])
+        assert historical_row["open_week_history_only"] is True
+        assert [r["id"] for r in historical_row["completion_history"]] == [completed["id"]]
+    assert not _pin(connect, code, TODAY - timedelta(days=1), oid=oid, user=replacement)["pending"]
+    assert len(_pin(connect, code, TODAY, oid=oid, user=replacement)["pending"]) == 1
+    assert not _pin(connect, code, TODAY, oid=oid, user=employee)["pending"]
+    assert [r["activity"]["id"] for r in _pin(connect, code, oid=oid, user=employee)["completed"]] == [completed["id"]]
+    assert {r["user_id"] for r in get_week(far)[0]} == {replacement}
+    assert _sql(connect, query, oid, code) == previous
+    assert _sql(connect, definitions, code) == initial_definitions
+    assert not _pin(connect, code, TODAY, oid=other_org, user=other_employee)["pending"]
+    audit = _sql(connect, """
+        SELECT id FROM ops_planner_audit WHERE organization_id=%s
+          AND JSON_UNQUOTE(JSON_EXTRACT(detail_json,'$.task_code'))=%s
+          AND JSON_UNQUOTE(JSON_EXTRACT(detail_json,'$.action'))='recurrence_restored'
+    """, oid, code)
+    assert len(audit) == 1
+    assert save(TODAY, replacement).json["recurrence"]["generation"] == 1
+    assert save(MONDAY, replacement).status_code == 400
+
+    stopped_again = client.post(RECURRENCE + "/occurrence", headers=headers, json={
+        "task_code": code, "week_start": str(MONDAY), "action": "remove_series",
+        "recurrence_key": new[0]["recurrence_key"], "user_ids": [replacement],
+        "calendar_date": str(TODAY),
+    })
+    assert stopped_again.status_code == 200, stopped_again.json
+    assert save(TODAY, replacement, action="restart", restart_generation=0).status_code == 400
+    assert get_week(MONDAY)[1]["stopped_recurrence"]["generation"] == 1
+    assert get_week(far)[0] == []
+    restarted_again = save(MONDAY + timedelta(days=7), employee, action="restart", restart_generation=1)
+    assert restarted_again.status_code == 200, restarted_again.json
+    assert restarted_again.json["recurrence"]["generation"] == 2
+    assert {r["user_id"] for r in get_week(far)[0]} == {employee}
+    assert _sql(connect, query, oid, code) == previous
 
 
 def test_timed_repeats_keep_actual_durations_off_the_reserved_monday(planner, monkeypatch):

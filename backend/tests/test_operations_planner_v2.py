@@ -400,7 +400,7 @@ def test_duplicate_entry_is_an_update_not_a_second_insert():
     assert blocked["ok"] is False
 
 
-def test_the_same_role_cannot_overlap_itself():
+def test_explicit_role_ranges_cannot_overlap_even_for_different_roles():
     different = _apply(
         empty_state(),
         shift=_shift(
@@ -410,7 +410,8 @@ def test_the_same_role_cannot_overlap_itself():
             ]
         ),
     )
-    assert different["ok"] is True
+    assert different["ok"] is False
+    assert different["code"] == "invalid_shift"
     same = _apply(
         empty_state(),
         shift=_shift(

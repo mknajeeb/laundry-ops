@@ -342,6 +342,7 @@ def test_times_per_week_is_one_open_requirement():
     assert slots == [{
         "day_of_week": None,
         "slot_index": 1,
+        "generation": 0,
         "scheduled": False,
         "cadence": "times_per_week",
         "required_count": 3,

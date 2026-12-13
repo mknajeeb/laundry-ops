@@ -53,18 +53,21 @@ export function addMinutes(start, minutes) {
 }
 
 export function shiftHours(shift) {
-  const grossMin = spanMinutes(shift?.start_time, shift?.end_time) || 0;
+  const grossMin = shift?.flexible_end ? 0 : (spanMinutes(shift?.start_time, shift?.end_time) || 0);
   const slots = Array.isArray(shift?.break_slots) ? shift.break_slots : [];
   let timedMin = 0;
-  if (!slots.length) timedMin = Math.max(0, Number(shift?.break_minutes) || 0);
   for (const slot of slots) {
     if (slot?.timed === false) continue;
     timedMin += spanMinutes(slot.start_time, slot.end_time) || 0;
   }
+  const durations = slots.filter((slot) => !slot?.start_time && Number(slot?.minutes) > 0).map((slot) => Number(slot.minutes));
+  const untimed = durations.length && durations.every((minutes) => minutes === durations[0])
+    ? durations[0] : durations.reduce((sum, minutes) => sum + minutes, 0);
+  const deduction = Math.max(timedMin + untimed, Number(shift?.break_minutes) || 0);
   return {
     gross: Math.round((grossMin / 60) * 10000) / 10000,
-    net: Math.round((Math.max(0, grossMin - timedMin) / 60) * 10000) / 10000,
-    timedBreak: Math.round((timedMin / 60) * 10000) / 10000,
+    net: Math.round((Math.max(0, grossMin - deduction) / 60) * 10000) / 10000,
+    timedBreak: Math.round(((slots.length ? timedMin : deduction) / 60) * 10000) / 10000,
   };
 }
 

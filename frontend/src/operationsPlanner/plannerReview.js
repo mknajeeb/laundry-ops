@@ -232,6 +232,9 @@ export function draftIsUnchanged(baseline, draft) {
 }
 
 export function recurrenceSavedNotice(action) {
+  if (action === "restart") {
+    return "Restarted the repeating task. Earlier cancellations and completed work stay in history.";
+  }
   if (action === "remove_series") {
     return "Removed the repeating series. Completed work stays in history. This is already saved.";
   }

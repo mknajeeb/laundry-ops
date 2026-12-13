@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { copyDay, copyEmployeeDay, copyEmployeeWeek, copiedShift, copyWeekShifts } from "./plannerCopy";
+import { copyDay, copyEmployeeDay, copyEmployeeWeek, copyScheduleConflicts, copyScheduleRequest, copiedShift, copyWeekShifts } from "./plannerCopy";
 import { patternCells, reviewLines, scopeDecision, staffingChanges } from "./plannerReview";
 import { laborComparison } from "./plannerLabor";
 
@@ -31,6 +31,29 @@ describe("schedule copies", () => {
     expect(copyEmployeeWeek([shift, other], 4, 6).filter((entry) => entry.user_id === 6)).toHaveLength(1);
     expect(copyDay([shift, { ...shift, id: 11, user_id: 5 }], 1, 5).filter((entry) => entry.day_of_week === 5)).toHaveLength(2);
     expect(copyWeekShifts([shift, other])).toHaveLength(2);
+  });
+
+  it("uses a separate preview request and confirms exactly the reviewed calendar dates", () => {
+    const source = "2026-12-14";
+    expect(copyScheduleRequest(source, "next_week")).toEqual({ source_week: source, destination: "next_week", preview: true });
+    expect(copyScheduleRequest(source, "all_future")).toEqual({ source_week: source, destination: "all_future", preview: true });
+    expect(copyScheduleRequest(source, "selected_weeks", ["2027-01-04", "2026-12-21", "2027-01-04"], "preview-token")).toEqual({
+      source_week: source, destination: "selected_weeks", selected_weeks: ["2026-12-21", "2027-01-04"],
+      preview: false, preview_token: "preview-token",
+    });
+    expect(() => copyScheduleRequest(source, "selected_weeks", [source])).toThrow("after the source");
+    expect(() => copyScheduleRequest(source, "selected_weeks", ["2026-12-20"])).toThrow("Mondays");
+    expect(() => copyScheduleRequest(source, "selected_weeks", ["2026-02-30"])).toThrow("Mondays");
+  });
+
+  it("labels destination conflicts without treating a Sunday as a missing day", () => {
+    expect(copyScheduleConflicts([
+      { week: "2026-12-21", kind: "shift", user_id: 7, day_of_week: 0 },
+      { week: "2027-01-04", kind: "published" },
+    ], [{ user_id: 7, display_name: "Ana" }])).toEqual([
+      "2026-12-21 · Ana · Sunday · A shift already exists",
+      "2027-01-04 · This week is published",
+    ]);
   });
 });
 

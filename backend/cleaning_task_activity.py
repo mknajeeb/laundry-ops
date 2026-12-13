@@ -550,6 +550,7 @@ def _day_responsibilities(
             continue
         active = (
             rule["status"] in OPEN_STATUSES
+            and rule["current_generation"]
             and int(item["user_id"]) in rule.get("assignee_user_ids", [])
             and not open_week_assignee_excluded(rule, rule["recurrence_key"], item["user_id"])
             and open_week_overlaps(rule, business_date, business_date)

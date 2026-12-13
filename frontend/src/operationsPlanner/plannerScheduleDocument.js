@@ -1,7 +1,7 @@
 /** Visual employee and team schedules. Hours come from the planner's shiftHours helper. */
 
 import { scheduleRoleLabel } from "../components/weeklySchedule/weeklyScheduleRoles";
-import { scheduleCardRows } from "./plannerGeometry";
+import { effectiveRoleRows, visibleBreaks } from "./plannerGeometry";
 import { DAY_NAMES, DAY_ORDER, shiftHours } from "./plannerModel";
 import { visibleTaskTitle } from "./plannerTaskStatus";
 import { addIsoDays, formatLongDate, weekDate } from "./plannerRecurrence";
@@ -41,19 +41,16 @@ function statusCaption(model) {
 }
 
 function roleText(entry) {
-  const assigned = (entry.role_assignments || []).map((item) => item.role || item).filter(Boolean);
-  const roles = entry.flexible_end
-    ? [...new Set(scheduleCardRows(entry).map((row) => row.role))]
-    : assigned.length ? assigned : String(entry.role || "").split(",");
-  return roles.map((role) => scheduleRoleLabel(String(role).trim()) || String(role).trim()).filter(Boolean).join(", ");
+  const label = (role) => scheduleRoleLabel(String(role).trim()) || String(role).trim();
+  const roles = effectiveRoleRows(entry);
+  if (!roles.length) return String(entry.role || "").split(",").map(label).filter(Boolean).join(", ");
+  return roles.map((role) => `${label(role.role)} ${clock(role.start_time)}${role.end_time ? `–${clock(role.end_time)}` : role.flexible_end ? " onwards" : ""}`).join("; ");
 }
 
 function breakText(entry) {
-  const slots = Array.isArray(entry.break_slots) ? entry.break_slots : [];
-  const timed = slots.filter((slot) => slot.start_time && slot.end_time).map((slot) => `${clock(slot.start_time)}–${clock(slot.end_time)}`);
-  if (timed.length) return timed.join(", ");
-  const minutes = Number(entry.break_minutes) || 0;
-  return minutes > 0 ? `${minutes} min break` : "";
+  return visibleBreaks(entry).map((slot) => slot.timed
+    ? `${clock(slot.start_time)}–${clock(slot.end_time)}`
+    : `${slot.minutes} min untimed`).join(", ");
 }
 
 export function employeeWeekModel({
@@ -125,8 +122,8 @@ export function employeeWeekModel({
     weekStart,
     weekEnd,
     weekLabel: weekStart ? `${formatLongDate(weekStart)} – ${formatLongDate(weekEnd)}` : "",
-    status: status === "published" ? "Published" : (status === "approved" ? "Approved" : (status === "unpublished" ? "Unpublished changes" : "Draft")),
-    publishedRevision: status === "published" ? (Number(publishedRevision) || null) : null,
+    status: status === "published" || status === "snapshot" ? "Published" : (status === "approved" ? "Approved" : (status === "unpublished" ? "Unpublished changes" : "Draft")),
+    publishedRevision: status === "published" || status === "snapshot" ? (Number(publishedRevision) || null) : null,
     days,
     gross: days.reduce((sum, day) => sum + day.gross, 0),
     net: days.reduce((sum, day) => sum + day.net, 0),
@@ -150,12 +147,16 @@ export function employeeWeekSvg(model) {
       lines.push(`<text x="${x + 10}" y="${y}" font-size="14" font-weight="700" fill="#122033">${escapeXml(shift.when || `${shift.start} – ${shift.end}`)}</text>`);
       y += 22;
       if (shift.role) {
-        lines.push(`<text x="${x + 10}" y="${y}" font-size="13" fill="#175cd3">${escapeXml(shift.role)}</text>`);
-        y += 20;
+        shift.role.split("; ").flatMap((role) => wrapText(role, 21)).forEach((line) => {
+          lines.push(`<text x="${x + 10}" y="${y}" font-size="12" fill="#175cd3">${escapeXml(line)}</text>`);
+          y += 16;
+        });
       }
       if (shift.breaks) {
-        lines.push(`<text x="${x + 10}" y="${y}" font-size="12" fill="#b54708">Break ${escapeXml(shift.breaks)}</text>`);
-        y += 20;
+        shift.breaks.split(", ").flatMap((slot) => wrapText(`Break ${slot}`, 21)).forEach((line) => {
+          lines.push(`<text x="${x + 10}" y="${y}" font-size="12" fill="#b54708">${escapeXml(line)}</text>`);
+          y += 16;
+        });
       }
       y += 8;
     });
@@ -217,12 +218,12 @@ export function employeeWeekHtml(model) {
       header.banner h1 { margin: 0; font-size: 26px; font-weight: 500; }
       header.banner p { margin: 6px 0 0; color: #d5dde6; }
       header.banner .meta { text-align: right; }
-      .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; padding: 16px; }
+      .grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; padding: 16px; }
       article { border: 1px solid #d0d5dd; border-radius: 10px; min-height: 280px; padding: 10px; display: flex; flex-direction: column; break-inside: avoid; }
       article.off-day { background: #f8fafc; }
       article header strong { display: block; }
       article header span, .off, .break, .task span, footer { color: #667085; font-size: 12px; }
-      .when, .break, .task span { white-space: nowrap; }
+      .role, .break, .task { overflow-wrap: anywhere; }
       .when { margin: 10px 0 0; font-weight: 700; }
       .role { margin: 2px 0 0; color: #175cd3; }
       .break { margin: 2px 0 0; color: #b54708; }
@@ -283,6 +284,25 @@ function pdfEscape(value) {
     .replace(/\)/g, "\\)");
 }
 
+function wrapText(value, width) {
+  const lines = [];
+  let current = "";
+  for (const word of String(value || "").split(/\s+/).filter(Boolean)) {
+    if (current && current.length + word.length + 1 > width) {
+      lines.push(current);
+      current = "";
+    }
+    if (!current && word.length > width) {
+      const parts = word.match(new RegExp(`.{1,${width}}`, "g"));
+      current = parts.pop();
+      lines.push(...parts);
+    } else {
+      current = current ? `${current} ${word}` : word;
+    }
+  }
+  return current ? [...lines, current] : lines;
+}
+
 /** Letter-size schedule card with one column per day. */
 export function employeeWeekPdf(model) {
   const pageWidth = 792;
@@ -306,23 +326,7 @@ export function employeeWeekPdf(model) {
     let y = 482;
     const bits = day.off ? ["Day off"] : day.shifts.flatMap((shift) => [(shift.when || `${shift.start}-${shift.end}`).trim(), shift.role, shift.breaks ? `Break ${shift.breaks}` : ""].filter(Boolean));
     day.tasks.forEach((task) => bits.push(task.name, task.when));
-    const wrapped = bits.flatMap((line) => {
-      const words = String(line || "").split(/\s+/).filter(Boolean);
-      const rows = [];
-      let current = "";
-      words.forEach((word) => {
-        const piece = word.length > 16 ? word.slice(0, 16) : word;
-        const next = current ? `${current} ${piece}` : piece;
-        if (next.length > 20 && current) {
-          rows.push(current);
-          current = piece;
-        } else {
-          current = next;
-        }
-      });
-      if (current) rows.push(current);
-      return rows;
-    });
+    const wrapped = bits.flatMap((line) => wrapText(line, 20));
     wrapped.slice(0, 28).forEach((line) => {
       if (y < 78) return;
       commands.push(`BT /F1 8 Tf 0.07 0.13 0.2 rg ${x + 6} ${y} Td (${pdfEscape(line)}) Tj ET`);

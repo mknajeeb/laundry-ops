@@ -61,8 +61,9 @@ from backend.operations_planner_v2_store import (
     schedule_fingerprint,
     stop_legacy_template,
 )
+from backend.planner_role_choices import list_planner_role_choices
 from backend.ta_helpers import table_has_column
-from backend.weekly_schedule_week import current_schedule_monday, parse_schedule_date
+from backend.weekly_schedule_week import current_schedule_monday, parse_schedule_date, schedule_monday_containing
 
 PAYSTUB_SALT = "ops-planner-paystub-v2"
 PAYSTUB_MAX_AGE = 300
@@ -275,8 +276,90 @@ def register_operations_planner_v2_routes(
             cursor.close()
             conn.close()
 
+    @app.route("/operations-planner/v2/copy-schedule", methods=["POST"])
+    def operations_planner_v2_copy_schedule():
+        from backend.operations_planner_schedule_copy import (
+            apply_copy, copy_conflicts, copy_dates, copy_preview, copy_tasks_enabled, load_copy_source,
+            load_destination_rows, planned_task_conflicts,
+        )
+        from backend.payroll_schedule import worker_exists_in_schedule_grid
+
+        conn, cursor, me, denied = _manager()
+        if denied:
+            return denied
+        organization_id = user_org_id(me)
+        locked = allocation_locked = False
+        preview_only = True
+        try:
+            if not load_flags(cursor, organization_id)["manager_pilot"]:
+                return jsonify({"error": "Operations Planner pilot is off", "code": "manager_pilot_disabled"}), 403
+            blocked = _minutes_required(cursor)
+            if blocked:
+                return blocked
+            body = request.get_json(silent=True) or {}
+            if not isinstance(body, dict):
+                raise ValueError("A copy destination is required.")
+            source, weeks, future = copy_dates(body, business_today())
+            preview_only = body.get("preview") is not False
+            if not preview_only:
+                if not acquire_lock(cursor, organization_id):
+                    return jsonify({"error": "Another manager is saving this schedule.", "code": "busy"}), 409
+                locked = True
+                if future:
+                    allocation_locked = acquire_lock(cursor, PLANNER_ID_ALLOCATION_LOCK)
+                    if not allocation_locked:
+                        return jsonify({"error": "Another manager is saving a repeating schedule.", "code": "busy"}), 409
+                begin_locked_read(conn)
+            state = load_state(cursor, organization_id, allocate_ids=not preview_only and future)
+            tasks_enabled = copy_tasks_enabled(cursor, organization_id)
+            payload = load_copy_source(cursor, organization_id, source, lock=not preview_only, include_tasks=tasks_enabled)
+            payload["tasks_enabled"] = tasks_enabled
+            if payload["tasks"]:
+                _, forbidden, code = require_admin(cursor)
+                if forbidden:
+                    return jsonify({"error": "Only an administrator can copy a schedule that includes task assignments."}), code
+            if not payload["shifts"] and not payload["tasks"]:
+                raise ValueError("This saved week has no shifts or dated task assignments to copy.")
+            rows = load_destination_rows(cursor, organization_id, payload, weeks, future, lock=not preview_only)
+            conflicts = copy_conflicts(state, payload, weeks, future, *rows)
+            conflicts.extend(planned_task_conflicts(cursor, organization_id, payload, weeks, future))
+            if future and legacy_template_enabled(cursor, organization_id):
+                conflicts.append({"week": weeks[0].isoformat(), "kind": "legacy_template"})
+            users = {item["user_id"] for field in ("shifts", "tasks") for item in payload[field]}
+            for user_id in sorted(users):
+                if not worker_exists_in_schedule_grid(conn, organization_id, user_id):
+                    conflicts.append({"week": weeks[0].isoformat(), "kind": "unavailable_employee", "user_id": user_id})
+            preview = copy_preview(organization_id, source, weeks, future, payload, conflicts)
+            if preview_only:
+                return jsonify({"ok": True, "preview": preview})
+            if conflicts or body.get("preview_token") != preview["token"]:
+                conn.rollback()
+                return jsonify({
+                    "ok": False,
+                    "code": "copy_conflict" if conflicts else "copy_preview_changed",
+                    "error": "The destination has conflicts. Nothing was copied." if conflicts else "The schedule changed. Review the updated preview before copying.",
+                    "preview": preview,
+                }), 409
+            apply_copy(cursor, organization_id, state, source, weeks, future, payload, _actor_id(me))
+            conn.commit()
+            return jsonify({"ok": True, "preview": preview})
+        except ValueError as exc:
+            conn.rollback()
+            return jsonify({"error": str(exc)}), 400
+        except Exception as exc:
+            conn.rollback()
+            return _error_response(exc, rolled_back=not preview_only)
+        finally:
+            if allocation_locked:
+                release_lock(cursor, PLANNER_ID_ALLOCATION_LOCK)
+            if locked:
+                release_lock(cursor, organization_id)
+            cursor.close()
+            conn.close()
+
     @app.route("/operations-planner/v2/week", methods=["GET"])
     def operations_planner_v2_week():
+        from backend.operations_planner_schedule_copy import load_pending_copy_week, materialize_copy_week
         from backend.planned_weekly_schedule import build_week_payload
 
         conn, cursor, me, denied = _manager()
@@ -290,7 +373,23 @@ def register_operations_planner_v2_routes(
             blocked = _minutes_required(cursor)
             if blocked:
                 return blocked
-            monday = _monday_arg(request.args.get("week_start")) or current_schedule_monday(business_today())
+            current_week = current_schedule_monday(business_today())
+            monday = _monday_arg(request.args.get("week_start")) or current_week
+            copy_conflicts = []
+            if monday >= current_week:
+                copy_state = load_state(cursor, org)
+                if any(load_pending_copy_week(cursor, org, copy_state, monday).values()):
+                    if not acquire_lock(cursor, org):
+                        return jsonify({"error": "Another manager is saving this schedule.", "code": "busy"}), 409
+                    try:
+                        begin_locked_read(conn)
+                        copy_conflicts = materialize_copy_week(conn, cursor, org, load_state(cursor, org), monday, _actor_id(me))
+                        conn.commit()
+                    except Exception:
+                        conn.rollback()
+                        raise
+                    finally:
+                        release_lock(cursor, org)
             payload = build_week_payload(
                 conn, cursor, org, week_start=monday, user_roles=me.get("roles"), display_week=True
             )
@@ -325,14 +424,23 @@ def register_operations_planner_v2_routes(
                 )
                 roles.append(row)
             from backend.planned_weekly_schedule_responsibilities import attach_role_names
+            from backend.task_recurrence import stopped_library_series
 
             payload["daily_responsibilities"] = attach_role_names(
                 cursor, org, payload.get("daily_responsibilities") or []
             )
+            catalog = payload.get("role_catalog") or []
+            if catalog:
+                stopped = stopped_library_series(cursor, org)
+                payload["role_catalog"] = [
+                    {**role, "stopped_recurrence": stopped[role["code"]]} if role.get("code") in stopped else role
+                    for role in catalog
+                ]
             sunday = monday + timedelta(days=6)
             payload["week_label"] = (
                 f"{monday.strftime('%b')} {monday.day} – {sunday.strftime('%b')} {sunday.day}, {sunday.year}"
             )
+            organization_slug = me.get("organization_slug") or (payload.get("entity_scope") or {}).get("organization_slug")
             payload["planner"] = {
                 "week_monday": monday.isoformat(),
                 "status": status.get("status") or "draft",
@@ -341,8 +449,10 @@ def register_operations_planner_v2_routes(
                 "unpublished_changes": unpublished_schedule_changes(status.get("published_snapshot"), payload),
                 "schedule_token": schedule_fingerprint(cursor, org, monday),
                 "recurring_cells": recurring_cells(state, monday),
+                "schedule_copy_conflicts": copy_conflicts,
                 "flags": flags,
                 "legacy_template": legacy_template_enabled(cursor, org),
+                "role_choices": list_planner_role_choices(cursor, org, organization_slug, catalog),
                 "role_settings": roles,
                 "staffing_requirements": load_staffing_requirements(cursor, org),
             }
@@ -577,6 +687,8 @@ def register_operations_planner_v2_routes(
             conn.close()
 
     def _lifecycle(kind: str):
+        from backend.operations_planner_schedule_copy import materialize_copy_week
+
         conn, cursor, me, denied = _manager()
         if denied:
             return denied
@@ -595,6 +707,11 @@ def register_operations_planner_v2_routes(
                 actor = _actor_id(me)
                 stamp = datetime.now(timezone.utc).replace(tzinfo=None)
                 if kind == "approve":
+                    current_week = current_schedule_monday(business_today())
+                    for raw in weeks:
+                        monday = _monday_arg(str(raw))
+                        if monday and monday >= current_week:
+                            materialize_copy_week(conn, cursor, org, state, monday, actor)
                     result = approve_weeks(state, weeks, actor_id=actor, acted_at=stamp)
                 else:
                     from backend.planned_weekly_schedule import build_week_payload
@@ -815,21 +932,38 @@ def register_operations_planner_v2_routes(
 
             ensure_recurrence_tables(cursor)
             code = str(body.get("task_code") or body.get("role") or "")
+            restart_generation = None
+            if body.get("action") == "restart":
+                restart_generation = body.get("restart_generation")
+                if type(restart_generation) is not int or restart_generation < 0:
+                    raise ValueError("Reload the planner before restarting this series.")
             rule = save_task_recurrence(
                 cursor,
                 org,
                 code,
                 body.get("recurrence") or {},
+                restart_generation=restart_generation,
                 actor_id=_actor_id(me),
             )
             monday = _monday_arg(body.get("week_start")) or current_schedule_monday(business_today())
             created = 0
             if rule.get("mode") == "recurring":
-                created = materialize_schedule_weeks(cursor, org, monday)
+                restart_monday = (
+                    schedule_monday_containing(rule["restart_start"])
+                    if restart_generation is not None else monday
+                )
+                created = materialize_schedule_weeks(cursor, org, monday, restart_monday)
                 if rule.get("cadence") in OPEN_WEEK_CADENCES:
                     reconcile_materialized_task_weeks(cursor, org, code, rule)
-                missing = missing_opened_week_assignees(cursor, org, code, monday, rule)
-                if missing:
+                for opened_monday in dict.fromkeys((monday, restart_monday)):
+                    missing = missing_opened_week_assignees(cursor, org, code, opened_monday, rule)
+                    if not missing:
+                        continue
+                    if restart_generation is not None:
+                        raise ValueError(
+                            "An employee already has this task in the restart week. "
+                            "Choose a different employee or a later start date. No changes were saved."
+                        )
                     if any(item.get("previously_removed") for item in missing):
                         raise ValueError(
                             "This week was previously removed from the series. No changes were saved."

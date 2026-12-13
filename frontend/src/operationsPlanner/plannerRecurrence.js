@@ -117,6 +117,16 @@ export function describeRecurrence({
 
 const OPEN_WEEK = new Set(["times_per_week", "ongoing"]);
 
+export function restartRepeatSettings(stopped, selectedDate, today) {
+  const frequency = stopped.cadence === "weekdays" ? "weekly" : stopped.cadence;
+  return {
+    frequency,
+    start: selectedDate > today ? selectedDate : today,
+    days: (stopped.weekdays || []).map(String),
+    timesPerWeek: String(stopped.weekly_frequency || 1),
+  };
+}
+
 export function recurrencePreview({
   frequency = "once",
   weekdays = [],
@@ -158,6 +168,7 @@ export function recurrencePayload({
   endTime,
   frequency = "weekly",
   timesPerWeek = 1,
+  stopped = null,
 }) {
   const openWeek = frequency === "times_per_week" || frequency === "ongoing";
   const cadence = frequency === "daily"
@@ -171,6 +182,7 @@ export function recurrencePayload({
   return {
     task_code: taskCode,
     week_start: weekStart,
+    ...(stopped ? { action: "restart", restart_generation: stopped.generation } : {}),
     recurrence: {
       mode: "recurring",
       cadence,

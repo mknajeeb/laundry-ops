@@ -408,6 +408,17 @@
 }
 .ops-v2 .role-head { color: var(--faint); font-size: 11px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; }
 .ops-v2 .segs li.role-row { background: transparent; padding: 2px 0; }
+.ops-v2 .role-timing, .ops-v2 .segs li.role-timing {
+  display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 8px;
+  padding: 10px; border: 1px solid var(--line); border-radius: 8px;
+}
+.ops-v2 .role-timing-fields {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  align-items: end; gap: 8px;
+}
+.ops-v2 .role-timing-fields label { min-width: 0; }
+.ops-v2 .role-timing-fields :is(select, input[type="time"]) { width: 100%; }
+.ops-v2 .role-timing > .btn { justify-self: start; }
 .ops-v2 .segs li.task-row { grid-template-columns: minmax(240px, 1.8fr) auto 124px 124px auto; }
 .ops-v2 .task-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ops-v2 .segs li.role-row .btn { min-height: 36px; height: auto; padding: 0 10px; }

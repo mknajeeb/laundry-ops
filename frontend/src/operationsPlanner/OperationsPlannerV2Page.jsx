@@ -26,7 +26,8 @@ import { companyDisplayName } from "./plannerClipboard";
 import { employeeWeekHtml, employeeWeekModel, employeeWeekPdf, employeeWeekSvg, teamScheduleHtml } from "./plannerScheduleDocument";
 import PlannerWorkspace from "./PlannerWorkspace";
 import { asList, draftOperations, operationsWereSaved, relocateShift, shiftKey, splitHalves, untouchedAdd } from "./plannerGeometry";
-import { copyDay, copyEmployeeDay, copyEmployeeWeek, copyWeekShifts, copiedShift, entryShift } from "./plannerCopy";
+import { copyDay, copyEmployeeDay, copyEmployeeWeek, copiedShift, entryShift } from "./plannerCopy";
+import PlannerScheduleCopyDialog from "./PlannerScheduleCopyDialog";
 import { laborComparison } from "./plannerLabor";
 import { affectedShiftCount, draftIsUnchanged, explainSaveError, incompleteShiftLines, interpretSaveResponse, patternCells, recurrenceSavedNotice, removedTaskIds, reviewLines, scopeDecision, staffingChanges, taskChanges } from "./plannerReview";
 import { refreshPlannerTaskDraft } from "./plannerTaskSections";
@@ -151,7 +152,6 @@ export default function OperationsPlannerV2Page() {
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [conflict, setConflict] = useState("");
-  const weekCopyRef = useRef(null);
   const seenWeekRef = useRef("");
   const fullscreenScroll = useRef(null);
   const commandRef = useRef(null);
@@ -333,21 +333,6 @@ export default function OperationsPlannerV2Page() {
   const responsibilities = draftBundle ? draftBundle.tasks : loadedTasks;
   useEffect(() => {
     const monday = payload?.planner?.week_monday || "";
-    const pendingCopy = weekCopyRef.current;
-    if (pendingCopy && !pendingCopy.applied && monday && monday === pendingCopy.target) {
-      pendingCopy.applied = true;
-      const base = (payload.entries || []).map(entryShift);
-      const clones = copyWeekShifts(pendingCopy.entries);
-      setHistory([null]);
-      setDraftBundle({
-        entries: [...base, ...clones],
-        requirements: payload.planner?.staffing_requirements || [],
-        tasks: payload.daily_responsibilities || [],
-      });
-      setNotice(`Copied ${clones.length} shifts onto the week of ${pendingCopy.target}. Completed tasks were not copied. Save changes before anything is written.`);
-      seenWeekRef.current = monday;
-      return;
-    }
     if (monday && monday !== seenWeekRef.current) {
       seenWeekRef.current = monday;
       setDraftBundle(null);
@@ -561,11 +546,19 @@ export default function OperationsPlannerV2Page() {
       applyDraft(copyEmployeeWeek(entries, job.userId, job.toUser), "Copied that employee's week onto another employee. Tasks were not copied. Not saved.");
     } else if (job.kind === "day") {
       applyDraft(copyDay(entries, job.fromDay, job.toDay), "Copied the day. Tasks were not copied. Not saved.");
-    } else if (job.kind === "week") {
-      weekCopyRef.current = { entries, target: job.target };
-      setWeek(job.target);
     }
     setCopyJob(null);
+  }
+
+  function openScheduleCopy() {
+    if (draftBundle) {
+      setError("Save or discard this week's draft before copying the saved schedule.");
+      return;
+    }
+    if (!snapshot && !weekPending && planner.week_monday) {
+      setError("");
+      setCopyJob({ kind: "week", source: planner.week_monday });
+    }
   }
 
   function addShift(userId, dayOfWeek) {
@@ -1007,6 +1000,7 @@ export default function OperationsPlannerV2Page() {
   const statusName = snapshot ? "snapshot" : (planner.status || "draft");
   const unpublishedChanges = Boolean(planner.unpublished_changes);
   const displayStatus = unpublishedChanges ? "unpublished" : statusName;
+  const badgeLabel = snapshot ? "Published snapshot" : statusName === "published" && !unpublishedChanges ? "Published" : "Draft";
   const monday = week || planner.week_monday || "";
   const loadedMonday = planner.week_monday || "";
   const weekPending = Boolean(week && loadedMonday && week !== loadedMonday);
@@ -1085,15 +1079,20 @@ export default function OperationsPlannerV2Page() {
           <button type="button" aria-label="Next week" disabled={snapshot} onClick={() => requestWeek(shiftIso(monday, 7))}>›</button>
           <button type="button" disabled={snapshot} onClick={() => requestWeek(easternMonday())}>Today</button>
         </div>
-        <span className={`status-pill ${unpublishedChanges ? "unpublished" : statusName}`}>{unpublishedChanges ? "Unpublished changes" : statusName}{!unpublishedChanges && planner.revision ? ` · rev ${planner.revision}` : ""}{planner.published_revision ? ` · published ${planner.published_revision}` : ""}</span>
+        <span className={`status-pill ${unpublishedChanges ? "unpublished" : statusName}`}>{payload && !weekPending ? badgeLabel : "Loading week…"}</span>
         <div className="spacer" />
         <button type="button" className="btn primary" disabled={!draftBundle || saving || snapshot} onClick={() => reviewDraft()}>{saving ? "Saving…" : "Save draft"}</button>
         <details className="menu">
           <summary>Review</summary>
           <div className="menu-panel" onClick={(event) => { if (event.target.closest("button")) event.currentTarget.closest("details")?.removeAttribute("open"); }}>
             <p className="menu-note">Save draft writes this week. Approve marks a saved draft ready. Publish is what employees can see.</p>
-            <button type="button" disabled={snapshot || (statusName === "published" && !unpublishedChanges)} onClick={() => setLifecycle("approve")}>Approve week</button>
-            <button type="button" disabled={snapshot || statusName !== "approved"} onClick={() => setLifecycle("publish")}>Publish week</button>
+            {!weekPending && payload ? <p className="menu-note">
+              Saved status: {statusName}. {planner.revision ? `Working revision ${planner.revision}. ` : ""}
+              {planner.published_revision != null ? `Published revision ${planner.published_revision}.` : "No published revision."}
+            </p> : null}
+            {draftBundle ? <p className="menu-note">Save your changes before approving or publishing.</p> : null}
+            <button type="button" disabled={!payload || weekPending || saving || draftBundle || snapshot || statusName === "approved" || (statusName === "published" && !unpublishedChanges)} onClick={() => setLifecycle("approve")}>Approve week</button>
+            <button type="button" disabled={!payload || weekPending || saving || draftBundle || snapshot || statusName !== "approved"} onClick={() => setLifecycle("publish")}>Publish week</button>
           </div>
         </details>
         <details className="menu">
@@ -1153,31 +1152,19 @@ export default function OperationsPlannerV2Page() {
         <details className="menu">
           <summary>More</summary>
           <div className="menu-panel" onClick={(event) => { if (event.target.closest("button")) event.currentTarget.closest("details")?.removeAttribute("open"); }}>
-            <button type="button" onClick={() => setCopyJob({ kind: "week", target: shiftIso(monday, 7), toDay: day, userId: employees[0]?.user_id, toUser: employees[0]?.user_id })}>Copy this week into a draft</button>
-            <label>
-              New shifts
-              <select
-                aria-label="Default shift end"
-                value={payload?.display?.org_settings?.planner_shift_end_default === "flexible" ? "flexible" : "fixed"}
-                onChange={(event) => saveShiftEndDefault(event.target.value)}
-              >
-                <option value="fixed">Fixed end time</option>
-                <option value="flexible">No fixed end time</option>
-              </select>
-            </label>
-            <p className="quiet">Applies to new shifts only. Saved schedules are not changed.</p>
-            <button type="button" onClick={() => setPinOpen(true)}>Schedule access</button>
+            <button type="button" disabled={snapshot || weekPending || !planner.week_monday} onClick={openScheduleCopy}>Copy Schedule</button>
             <button type="button" onClick={toggleFull}>{full ? "Exit full screen" : "Full screen"}</button>
             <label>Week starting <input aria-label="Week starting" type="date" value={monday} disabled={snapshot} onChange={(event) => requestWeek(event.target.value)} /></label>
             {flags && !flags.manager_pilot ? <button type="button" onClick={() => saveFlags({ manager_pilot: true }).catch((err) => setError(err.response?.data?.error || err.message))}>Enable manager pilot</button> : null}
           </div>
         </details>
+        {!snapshot ? <button type="button" className="btn" onClick={() => setPinOpen(true)}>Planner Settings</button> : null}
         </div>
       </header>
       {unpublishedChanges ? (
         <p className="ops-note ops-warn" role="status">
           This working schedule has assignments that are not in the last published revision. Employees will not see them until you publish a new revision.
-          <button type="button" className="btn primary" onClick={() => setLifecycle(statusName === "approved" ? "publish" : "approve")}>Review</button>
+          <button type="button" className="btn primary" disabled={Boolean(draftBundle || saving || weekPending)} onClick={() => setLifecycle(statusName === "approved" ? "publish" : "approve")}>Review</button>
         </p>
       ) : null}
       {payload && lens === "schedule" ? (
@@ -1210,6 +1197,9 @@ export default function OperationsPlannerV2Page() {
         </p>
       ) : null}
       {notice ? <p className="ops-note">{notice}</p> : null}
+      {planner.schedule_copy_conflicts?.length && !weekPending ? (
+        <p className="ops-note ops-warn" role="status">A repeating schedule copy was not applied to this week because an existing schedule or assignment would conflict. Existing records were left unchanged.</p>
+      ) : null}
       {weekPending ? <p className="ops-note">Loading the schedule…</p> : payload ? (
         <PlannerWorkspace
           lens={lens}
@@ -1255,8 +1245,12 @@ export default function OperationsPlannerV2Page() {
           onSaveRecurrence={saveRecurrence}
           onMove={moveDraft}
           onCopyRequest={(kind, target) => {
+            if (kind === "week") {
+              openScheduleCopy();
+              return;
+            }
             const chosen = target?.entry || entries.find((entry) => shiftKey(entry) === selectedKey);
-            if (!chosen && kind !== "week" && kind !== "day") return;
+            if (!chosen && kind !== "day") return;
             const fromDay = Number.isFinite(Number(target?.day)) ? Number(target.day) : (chosen ? Number(chosen.day_of_week) : day);
             const userId = Number(target?.userId) || (chosen ? Number(chosen.user_id) : employees[0]?.user_id);
             setCopyJob({
@@ -1266,10 +1260,10 @@ export default function OperationsPlannerV2Page() {
               fromDay,
               toDay: DAY_ORDER[(DAY_ORDER.indexOf(fromDay) + 1) % 7],
               toUser: employees.find((employee) => Number(employee.user_id) !== Number(userId))?.user_id || "",
-              target: shiftIso(monday, 7),
             });
           }}
           catalog={payload?.role_catalog || []}
+          roleChoices={payload?.planner?.role_choices}
           saveError={error}
           saveConflict={conflict}
           onReload={reloadWeek}
@@ -1279,11 +1273,16 @@ export default function OperationsPlannerV2Page() {
         <div className="ops-dialog-back">
           <form className="ops-dialog" onSubmit={(event) => {
             event.preventDefault();
+            if (saving || draftBundle || weekPending) return;
             const path = lifecycle === "approve" ? "/operations-planner/v2/weeks/approve" : "/operations-planner/v2/weeks/publish";
-            api(path, { method: "POST", data: { weeks: [week] } }).then(() => {
+            setSaving(true);
+            api(path, { method: "POST", data: { weeks: [monday] } }).then(async () => {
               setLifecycle(null);
-              load(week);
-            });
+              await load(monday);
+            }).catch((err) => {
+              setLifecycle(null);
+              setError(err.response?.data?.error || err.message);
+            }).finally(() => setSaving(false));
           }}>
             <h2>{lifecycle === "approve" ? "Approve this week?" : "Publish this week?"}</h2>
             <p>{lifecycle === "approve"
@@ -1353,36 +1352,61 @@ export default function OperationsPlannerV2Page() {
       ) : null}
       {pinOpen && !snapshot ? (
         <div className="ops-dialog-back">
-          <div className="ops-dialog pin-box">
-            <h2>Schedule access</h2>
+          <div className="ops-dialog pin-box" role="dialog" aria-modal="true" aria-labelledby="planner-settings-title">
+            <h2 id="planner-settings-title">Planner Settings</h2>
+            <label>
+              Default end time for new shifts
+              <select
+                aria-label="Default shift end"
+                value={payload?.display?.org_settings?.planner_shift_end_default === "flexible" ? "flexible" : "fixed"}
+                onChange={(event) => saveShiftEndDefault(event.target.value)}
+              >
+                <option value="fixed">Fixed end time</option>
+                <option value="flexible">No fixed end time</option>
+              </select>
+            </label>
+            <p className="quiet">Applies to new shifts only. Saved schedules are not changed.</p>
+            <h3>Employee schedule and hours access</h3>
             <AccessEditor employees={employees} onSaved={() => load(week)} onError={setError} />
             {planner.legacy_template ? <p className="ops-warn">The old repeating template is still on. A recurring save will ask to stop it.</p> : null}
             <button type="button" className="btn" onClick={() => setPinOpen(false)}>Close</button>
           </div>
         </div>
       ) : null}
-      {copyJob ? (
+      {copyJob?.kind === "week" ? (
+        <PlannerScheduleCopyDialog
+          source={copyJob.source}
+          nextWeek={shiftIso(copyJob.source, 7)}
+          employees={employees}
+          onClose={() => setCopyJob(null)}
+          onCheck={async (body) => {
+            const response = await api("/operations-planner/v2/copy-schedule", { method: "POST", data: body, validateStatus: () => true });
+            return response.data;
+          }}
+          onCopied={(result) => {
+            setCopyJob(null);
+            setNotice(result.future
+              ? `Saved a repeating schedule starting ${result.weeks[0]}. Nothing was published.`
+              : `Copied the schedule to ${result.weeks.join(", ")}. Nothing was published.`);
+          }}
+        />
+      ) : copyJob ? (
         <div className="ops-dialog-back">
           <form className="ops-dialog" onSubmit={(event) => { event.preventDefault(); runCopy(copyJob); }}>
-            <h2>{copyJob.kind === "week" ? "Copy this week" : copyJob.kind === "day" ? "Copy this day" : copyJob.kind === "employee-week" ? "Copy this employee's week" : copyJob.kind === "employee-day" ? "Copy this employee's day" : "Duplicate this shift"}</h2>
+            <h2>{copyJob.kind === "day" ? "Copy this day" : copyJob.kind === "employee-week" ? "Copy this employee's week" : copyJob.kind === "employee-day" ? "Copy this employee's day" : "Duplicate this shift"}</h2>
             <p>The copy stays in the draft. Completed tasks and pay records are not copied. Nothing is written until you save changes.</p>
-            {copyJob.kind !== "week" && copyJob.kind !== "day" ? (
+            {copyJob.kind !== "day" ? (
               <label>Employee
                 <select aria-label="Copy target employee" value={String(copyJob.kind === "employee-week" ? copyJob.toUser : copyJob.userId)} onChange={(event) => setCopyJob({ ...copyJob, userId: Number(event.target.value), toUser: Number(event.target.value) })}>
                   {employees.filter((employee) => employee.assignable !== false).map((employee) => <option key={employee.user_id} value={employee.user_id}>{employee.display_name}</option>)}
                 </select>
               </label>
             ) : null}
-            {copyJob.kind !== "week" && copyJob.kind !== "employee-week" ? (
+            {copyJob.kind !== "employee-week" ? (
               <label>Day
                 <select aria-label="Copy target day" value={String(copyJob.toDay)} onChange={(event) => setCopyJob({ ...copyJob, toDay: Number(event.target.value), day: Number(event.target.value) })}>
                   {DAY_ORDER.map((value) => <option key={value} value={value}>{DAY_NAMES[value]}</option>)}
                 </select>
-              </label>
-            ) : null}
-            {copyJob.kind === "week" ? (
-              <label>Week starting Monday
-                <input aria-label="Target week" type="date" value={copyJob.target} onChange={(event) => setCopyJob({ ...copyJob, target: event.target.value })} />
               </label>
             ) : null}
             <div style={{ display: "flex", gap: 8 }}>
@@ -1520,7 +1544,7 @@ function ShareSchedule({ employees, employeeId, onEmployee, includeTasks, includ
 }
 
 function AccessEditor({ employees, onSaved, onError }) {
-  const [rows, setRows] = useState([]);
+  const [rows, setRows] = useState(null);
   const [query, setQuery] = useState("");
   useEffect(() => {
     let cancel = false;
@@ -1529,13 +1553,13 @@ function AccessEditor({ employees, onSaved, onError }) {
         if (!cancel) setRows(response.data.access || []);
       })
       .catch(() => {
-        if (!cancel) setRows([]);
+        if (!cancel) onError("Employee access could not be loaded.");
       });
     return () => {
       cancel = true;
     };
   }, []);
-  const byId = new Map(rows.map((row) => [Number(row.user_id), row]));
+  const byId = new Map((rows || []).map((row) => [Number(row.user_id), row]));
   const shown = employees.filter((employee) => String(employee.display_name || "").toLowerCase().includes(query.trim().toLowerCase()));
 
   function save(employee, patch) {
@@ -1558,10 +1582,10 @@ function AccessEditor({ employees, onSaved, onError }) {
 
   return (
     <div className="access-list">
-      <p>PIN schedule access uses the existing company access record. It does not change clock-in, and it does not show pay. An employee sees only their own published week. Drafts stay hidden. Completing assigned work still uses the existing task permissions.</p>
+      <p>Schedule grants employees PIN access to their own published schedule. Hours controls access to their own recorded hours. Drafts, pay and other employees’ schedules stay private. These settings do not change clock-in or task permissions.</p>
       <input aria-label="Find employee access" placeholder="Search employees" value={query} onChange={(event) => setQuery(event.target.value)} />
       <ul>
-        {shown.map((employee) => {
+        {rows ? shown.map((employee) => {
           const access = byId.get(Number(employee.user_id)) || {};
           return (
             <li key={employee.user_id}>
@@ -1570,7 +1594,7 @@ function AccessEditor({ employees, onSaved, onError }) {
               <label><input type="checkbox" checked={Boolean(access.hours_enabled)} onChange={(event) => save(employee, { hours_enabled: event.target.checked })} /> Hours</label>
             </li>
           );
-        })}
+        }) : null}
       </ul>
     </div>
   );

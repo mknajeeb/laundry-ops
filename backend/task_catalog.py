@@ -735,25 +735,35 @@ def upsert_task_definition(cursor, organization_id: int, code: str, data: Mappin
         input_schema = json.dumps(input_schema)
     checklist_id = data.get("checklist_id")
     display_order = int(data.get("display_order") or 0)
-    from backend.task_recurrence import normalize_recurrence
+    from backend.task_recurrence import normalize_recurrence, preserve_recurrence_lifecycle
 
     recurrence_provided = "recurrence" in data or "recurrence_json" in data
+    rule = None
     recurrence_json = None
     if recurrence_provided:
         raw_recurrence = data.get("recurrence") if "recurrence" in data else data.get("recurrence_json")
         if isinstance(raw_recurrence, str):
             raw_recurrence = _parse_json(raw_recurrence, {})
-        recurrence_json = json.dumps(normalize_recurrence(raw_recurrence))
+        rule = normalize_recurrence(raw_recurrence)
 
     cursor.execute(
         """
-        SELECT id FROM weekly_schedule_roles
+        SELECT id, recurrence_json FROM weekly_schedule_roles
         WHERE organization_id = %s AND code = %s
-        LIMIT 1
+        LIMIT 1 FOR UPDATE
         """,
         (oid, code_clean),
     )
     existing = cursor.fetchone()
+    if rule is not None:
+        current = (existing or {}).get("recurrence_json")
+        previous = normalize_recurrence(current if isinstance(current, dict) else _parse_json(current, {}))
+        try:
+            preserve_recurrence_lifecycle(previous, rule)
+        except ValueError as exc:
+            raise TaskCatalogError(str(exc)) from exc
+        rule["open_week_exclusions"] = previous["open_week_exclusions"]
+        recurrence_json = json.dumps(rule)
     if existing:
         cursor.execute(
             """

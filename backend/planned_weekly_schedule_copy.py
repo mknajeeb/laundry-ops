@@ -203,6 +203,7 @@ def _shift_payload(source: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "start_time": source.get("start_time"),
         "end_time": source.get("end_time"),
+        "flexible_end": source.get("flexible_end", False),
         "break_slots": list(source.get("break_slots") or []),
         "unscheduled_break_minutes": int(source.get("unscheduled_break_minutes") or 0),
     }
@@ -506,6 +507,7 @@ def _source_summary(source: Mapping[str, Any], tasks: Sequence[Mapping[str, Any]
         "week_start": str(source.get("week_start") or "")[:10],
         "start_time": source.get("start_time"),
         "end_time": source.get("end_time"),
+        "flexible_end": source.get("flexible_end", False),
         "break_minutes": int(source.get("break_minutes") or 0),
         "break_slots": list(source.get("break_slots") or []),
         "unscheduled_break_minutes": int(source.get("unscheduled_break_minutes") or 0),
@@ -981,6 +983,7 @@ def _copy_entry_data(source: Mapping[str, Any], *, user_id: int, day: int) -> di
         "assignments": list(source.get("assignments") or []),
         "start_time": source.get("start_time"),
         "end_time": source.get("end_time"),
+        "flexible_end": source.get("flexible_end", False),
         "break_minutes": source.get("break_minutes") or 0,
         "break_slots": list(source.get("break_slots") or []),
         "unscheduled_break_minutes": int(source.get("unscheduled_break_minutes") or 0),
