@@ -128,18 +128,29 @@ def lab(monkeypatch, request):
                         (oid * 10 + n, oid, f"user{n}", f"{oid} Employee {n}"),
                     )
             ensure_employee_mobile_pin_access_tables(cur)
+            for oid in (1, 3):
+                # Exercise the migrations with existing tenant ADMIN memberships.
+                cur.execute("INSERT INTO roles VALUES (%s, %s, 'ADMIN', 'Existing admin')", (oid * 10 + 6, oid))
+                cur.execute("INSERT INTO user_roles VALUES (%s, %s)", (oid * 10 + 6, oid * 10 + 6))
+                cur.execute("INSERT INTO employee_mobile_pin_access (organization_id, user_id) VALUES (%s, %s)",
+                            (oid, oid * 10 + 1))
             for _ in range(2):
                 for version in (1, 2):
                     migration = Path(__file__).parents[1] / "sql" / f"recording_equipment_v{version}.sql"
                     cur.execute(migration.read_text())
                     for _result in cur.fetchsets():
                         pass
+            cur.execute("SELECT perm_key FROM permissions")
+            assert {row["perm_key"] for row in cur.fetchall()} == perms.PERMISSION_KEYS
+            cur.execute("SELECT role_id FROM role_permissions")
+            assert cur.fetchall() == []
+            cur.execute("SELECT allow_recording_equipment FROM employee_mobile_pin_access ORDER BY organization_id")
+            assert cur.fetchall() == [{"allow_recording_equipment": 0}] * 2
             for oid in (1, 3):
                 for n, code, grant in (
                     (3, "SUPERVISOR", perms.VIEW),
                     (4, "ADMIN", perms.MANAGE),
                     (5, "OPS", perms.RETURNS),
-                    (6, "ADMIN", None),
                 ):
                     uid = oid * 10 + n
                     cur.execute("INSERT INTO roles VALUES (%s, %s, %s, %s)", (uid, oid, code, code))
@@ -232,6 +243,41 @@ def _auth(oid, profile):
 
 def _management(client, oid, url=None):
     return client.get(url or routes.MANAGEMENT_PATH, headers=_auth(oid, "manager"))
+
+
+def test_register_seed_is_exactly_scoped_and_preserves_existing_mapping(lab):
+    _, connect = lab
+    with connect() as db, db.cursor() as cur:
+        cur.execute(
+            """INSERT INTO recording_equipment_register
+               (organization_id,phone_number,recording_username,serial_number,active)
+               VALUES (1,2,'already-mapped','original-serial',0), (2,1,NULL,NULL,0)"""
+        )
+        db.commit()
+        cur.execute("SELECT * FROM role_permissions ORDER BY role_id, permission_id")
+        role_grants = cur.fetchall()
+        seed = Path(__file__).parents[1] / "sql" / "recording_equipment_register_seed_v1.sql"
+        for _ in range(2):
+            cur.execute(seed.read_text())
+            for _result in cur.fetchsets():
+                pass
+        cur.execute(
+            """SELECT organization_id,phone_number,recording_username,serial_number,active
+               FROM recording_equipment_register ORDER BY organization_id,phone_number"""
+        )
+        expected = [(oid, n, None, None, 1) for oid in (1, 3) for n in range(1, 21)]
+        expected[1] = (1, 2, "already-mapped", "original-serial", 0)
+        expected.insert(20, (2, 1, None, None, 0))
+        assert cur.fetchall() == expected
+        cur.execute("SELECT * FROM role_permissions ORDER BY role_id, permission_id")
+        assert cur.fetchall() == role_grants
+        cur.execute("SELECT organization_id FROM tenant_entitlements")
+        assert cur.fetchall() == []
+        cur.execute("SELECT organization_id, allow_recording_equipment, clock_in_required_json "
+                    "FROM employee_mobile_pin_access ORDER BY organization_id")
+        assert cur.fetchall() == [(1, 0, None), (3, 0, None)]
+        cur.execute("SELECT id FROM recording_equipment_assignments")
+        assert cur.fetchall() == []
 
 
 @pytest.mark.parametrize("oid,other", [(1, 3), (3, 1)])

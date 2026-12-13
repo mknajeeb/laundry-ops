@@ -1,4 +1,5 @@
--- Apply after recording_equipment_v1.sql. Catalog keys only: no grants.
+-- Apply after recording_equipment_v1.sql. Catalog definitions only: never
+-- populate role_permissions or use the legacy bulk ADMIN grant script.
 CREATE TABLE IF NOT EXISTS recording_equipment_register (
   organization_id INT NOT NULL,
   phone_number TINYINT UNSIGNED NOT NULL,
