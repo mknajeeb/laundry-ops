@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { HUB_DESTINATIONS, MANAGEMENT_BUCKETS } from "./ManagementHubNav";
 
 describe("Management Hub destinations", () => {
-  it("exposes compartments with Today landing + Rinse WF live", () => {
+  it("lists Management compartments including Recording Equipment", () => {
     expect(HUB_DESTINATIONS.map((d) => d.id)).toEqual([
       "today",
       "rinse_wf",
@@ -13,6 +13,7 @@ describe("Management Hub destinations", () => {
       "tasks",
       "revenue",
       "issues",
+      "recording_equipment",
       "rinse_flow",
       "analysis",
       "bag_search",
@@ -26,6 +27,7 @@ describe("Management Hub destinations", () => {
       "tasks",
       "revenue",
       "issues",
+      "recording_equipment",
     ]);
     expect(HUB_DESTINATIONS.find((d) => d.id === "supervisor").enabled).toBe(true);
   });

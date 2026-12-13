@@ -33,6 +33,7 @@ import {
   Login,
   Logout,
   RequestQuote,
+  SmartphoneOutlined,
   SwapHoriz,
   Timeline,
 } from "@mui/icons-material";
@@ -86,6 +87,7 @@ import {
 } from "../opsMobile/pinNotificationSettings.js";
 import { safePinIssuesPath } from "../opsMobile/pinIssuesDeepLink";
 import { employeeIssueReportTile, employeeMayReportIssues, resumeNeedsRole } from "../opsMobile/employeeReleaseGates";
+import { recordingReturnFromBreak } from "../opsMobile/recordingEquipment";
 import {
   clearPinHubAppSession,
   clearPinHubSession,
@@ -123,6 +125,7 @@ const TILE_ICONS = {
   scan: Timeline,
   payroll: PaymentsOutlined,
   machines: LocalLaundryServiceOutlined,
+  recording_equipment: SmartphoneOutlined,
 };
 
 function sanitizeSlug(raw) {
@@ -674,11 +677,12 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
   const openFeature = async (tile) => {
     const featureId = tile?.id || tile;
     if (!hub || !slug || featureLoading) return;
-    // Break Mode is exclusive — only Resume Work may leave this surface.
+    // Break Mode does not re-open working apps. A pending equipment return is allowed.
     if (
       hub?.attendance?.on_break === true &&
       featureId !== "resume_work" &&
-      featureId !== "lost_found_report"
+      featureId !== "lost_found_report" &&
+      !(featureId === "recording_equipment" && recordingReturnFromBreak(hub.features?.recording_equipment))
     ) {
       setError(t("mobileOps.break.modeOnlyResume"));
       return;
@@ -772,6 +776,12 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
           return;
         }
         navigate(`/attendance/lost-found/${encodeURIComponent(slug)}`);
+        return;
+      }
+      if (featureId === "recording_equipment") {
+        const feature = hub.features?.recording_equipment;
+        if (tile?.disabled || !feature?.allowed || feature.disabled || feature.hidden) return;
+        navigate(`/attendance/recording-equipment/${encodeURIComponent(slug)}`);
         return;
       }
       if (featureId === "my_training") {
@@ -1050,6 +1060,12 @@ export default function EmployeePinHubPage({ onLoggedIn }) {
               ? () => void openFeature({ id: "lost_found_report" })
               : undefined
           }
+          onReturnEquipment={
+            recordingReturnFromBreak(hub.features?.recording_equipment)
+              ? () => void openFeature({ id: "recording_equipment" })
+              : undefined
+          }
+          returnEquipmentLabel={t("recordingEquipment.return")}
           onLock={lockSession}
           resumeLabel={
             slug === "washpro" ? t("mobileOps.tile.endBreak") : t("mobileOps.tile.resumeWork")

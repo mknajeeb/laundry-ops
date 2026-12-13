@@ -35,6 +35,7 @@ def test_feature_defs_include_revenue_and_inventory_labels():
         "checkout",
         "rush_checkout",
         "team_status",
+        "recording_equipment",
         "issues",
         "ops_dashboard",
         "scan_chronology",
@@ -50,6 +51,7 @@ def test_feature_defs_include_revenue_and_inventory_labels():
     assert by_id["inventory"]["label"] == "Inventory"
     assert by_id["team_status"]["label"] == "Team Status"
     assert by_id["team_status"]["path"] == "/team-status"
+    assert by_id["recording_equipment"]["label"] == "Recording Equipment"
     assert "hang_dry" not in ids
 
 

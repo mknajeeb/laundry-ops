@@ -11,6 +11,7 @@ export const TENANT_MODULES = [
   { key: "inventory", labelKey: "nav.inventory", path: "/inventory" },
   { key: "clock", labelKey: "nav.clock", path: "/clock" },
   { key: "issues", labelKey: "nav.issues", path: "/issues" },
+  { key: "recording_equipment", labelKey: "shell.hub.recording_equipment", path: "/management/recording-equipment", explicitOnly: true },
   { key: "production", labelKey: "nav.production", path: "/production" },
   { key: "scoreboard", labelKey: "nav.scoreboard", path: "/scoreboard" },
   { key: "maintenance", labelKey: "nav.maintenance", path: "/maintenance" },

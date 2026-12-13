@@ -29,7 +29,7 @@ import Sidebar from "./components/Sidebar";
 import PlatformSidebar from "./components/PlatformSidebar";
 import { useI18n } from "./i18n/I18nContext";
 import { dedicatedHostEntry } from "./companyOrigins";
-import { hasPlatformAdminRole, isPayrollManagementOnlyUser, isPlatformOnlyUser, isRinsePartnerOnlyUser, isRinseScheduleOnlyUser, isTenantModuleEnabled, tenantDefaultRoute, userMayUseKioskLock, userSatisfiesRoleGate } from "./utils/platformAccess";
+import { hasPlatformAdminRole, isPayrollManagementOnlyUser, isPlatformOnlyUser, isRinsePartnerOnlyUser, isRinseScheduleOnlyUser, isTenantModuleEnabled, MANAGEMENT_HUB_ROLES, tenantDefaultRoute, userMayUseKioskLock, userSatisfiesRoleGate } from "./utils/platformAccess";
 
 import ProductionPage from "./pages/ProductionPage";
 import ScoreboardPage from "./pages/ScoreboardPage";
@@ -71,6 +71,7 @@ import MaintenanceTaskListPinPage from "./pages/MaintenanceTaskListPinPage";
 import CleaningTasksPinPage from "./pages/CleaningTasksPinPage";
 import CleaningTaskReviewPinPage from "./pages/CleaningTaskReviewPinPage";
 import LostFoundReportPinPage from "./pages/LostFoundReportPinPage";
+import RecordingEquipmentPinPage from "./pages/RecordingEquipmentPinPage";
 import PinTrainingPage from "./pages/PinTrainingPage";
 import LostFoundReconcilePinPage from "./pages/LostFoundReconcilePinPage";
 import LostFoundDesktopPage from "./pages/LostFoundDesktopPage";
@@ -110,6 +111,7 @@ import {
 import DevPinIssuesPreviewPage from "./pages/DevPinIssuesPreviewPage";
 import DailyOperationsPage from "./pages/DailyOperationsPage";
 import ManagementHubPage from "./pages/ManagementHubPage";
+import ManagementRecordingEquipmentPage from "./pages/ManagementRecordingEquipmentPage";
 import ManagementRinseWfPage from "./pages/ManagementRinseWfPage";
 import ManagementSupplyMasterPage from "./pages/ManagementSupplyMasterPage";
 import ManagementSuppliesDashboardPage from "./pages/ManagementSuppliesDashboardPage";
@@ -993,6 +995,7 @@ function AppShell() {
         <Route path="/attendance/lost-found/reconcile/:orgSlug" element={<LostFoundReconcilePinPage />} />
         <Route path="/attendance/training/:orgSlug" element={<PinTrainingPage />} />
         <Route path="/attendance/lost-found/:orgSlug" element={<LostFoundReportPinPage />} />
+        <Route path="/attendance/recording-equipment/:orgSlug" element={<RecordingEquipmentPinPage />} />
         <Route path="/attendance/cleaning-tasks/review/:orgSlug" element={<CleaningTaskReviewPinPage />} />
         <Route path="/attendance/cleaning-tasks/review" element={<CleaningTaskReviewPinPage />} />
         <Route path="/attendance/cleaning-tasks/:orgSlug" element={<CleaningTasksPinPage />} />
@@ -1497,7 +1500,7 @@ function AppShell() {
               path="/management"
               element={
                 <TenantOnlyRoute user={user}>
-                  <GuardedRoute user={user} roles={["ADMIN", "OPS", "MANAGER"]}>
+                  <GuardedRoute user={user} roles={MANAGEMENT_HUB_ROLES}>
                     <ManagementHubPage />
                   </GuardedRoute>
                 </TenantOnlyRoute>
@@ -1628,6 +1631,16 @@ function AppShell() {
                 <TenantOnlyRoute user={user}>
                   <GuardedRoute user={user} roles={["ADMIN", "OPS", "MANAGER"]}>
                     <ManagementIssuesPage />
+                  </GuardedRoute>
+                </TenantOnlyRoute>
+              }
+            />
+            <Route
+              path="/management/recording-equipment"
+              element={
+                <TenantOnlyRoute user={user}>
+                  <GuardedRoute user={user} roles={MANAGEMENT_HUB_ROLES}>
+                    <ManagementRecordingEquipmentPage key={user?.organization_id ?? user?.organization_slug} />
                   </GuardedRoute>
                 </TenantOnlyRoute>
               }

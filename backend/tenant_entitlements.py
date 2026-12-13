@@ -34,6 +34,9 @@ PLANT_MODULE_KEYS = frozenset({"production", "scoreboard", "upload", "finance"})
 # A company with no rows must not inherit Rinse, finance, or issues.
 FAIL_CLOSED_MODULES = frozenset({"scoreboard", "production", "finance", "issues"})
 
+# These also stay off in the legacy zero-row session/menu maps.
+EXPLICIT_ONLY_MODULES = frozenset({"recording_equipment"})
+
 
 def resolve_tenant_modules(
     rows: Sequence[Mapping[str, Any]] | None,
@@ -41,7 +44,7 @@ def resolve_tenant_modules(
 ) -> dict[str, bool]:
     key_list = list(keys)
     if not rows:
-        return {k: True for k in key_list}
+        return {k: k not in EXPLICIT_ONLY_MODULES for k in key_list}
     out = {k: False for k in key_list}
     for row in rows:
         key = str(row.get("module_key") or "").strip()

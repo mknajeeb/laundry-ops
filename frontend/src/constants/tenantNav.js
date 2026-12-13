@@ -4,6 +4,7 @@ import {
   isRinsePartnerOnlyUser,
   isRinseScheduleOnlyUser,
   isTenantModuleEnabled,
+  MANAGEMENT_HUB_ROLES,
   TENANT_PORTAL_ROLES,
   TENANT_STANDARD_OPS_ROLES,
   userSatisfiesRoleGate,
@@ -69,8 +70,9 @@ export const TENANT_NAV_ITEMS = [
   {
     to: "/management",
     labelKey: "nav.managementHub",
-    roles: ["ADMIN", "OPS", "MANAGER"],
+    roles: MANAGEMENT_HUB_ROLES,
     moduleKey: "dashboard",
+    alternativeModuleKey: "recording_equipment",
   },
   {
     to: "/management/issues?source=employee",
@@ -170,6 +172,7 @@ export const ROUTE_MODULE_GATES = [
   { prefix: "/management/rinse-hd", moduleKey: "scoreboard" },
   { prefix: "/management/revenue", moduleKey: "finance" },
   { prefix: "/management/issues", moduleKey: "issues" },
+  { prefix: "/management/recording-equipment", moduleKey: "recording_equipment" },
   { prefix: "/management/lost-found", moduleKey: "issues" },
   { prefix: "/pin-issues", moduleKey: "issues" },
   { prefix: "/report-issue", moduleKey: "issues" },
@@ -210,7 +213,8 @@ export function tenantNavItemVisible(user, item, payrollNavVisible = true, hasPe
   if (item.skipModuleCheck) return hasPlatformAdminRole(user);
   if (item.anyTenantUser) return isTenantModuleEnabled(user, item.moduleKey || "home");
 
-  const moduleOk = () => isTenantModuleEnabled(user, item.moduleKey || "home");
+  const moduleOk = () => isTenantModuleEnabled(user, item.moduleKey || "home") ||
+    (item.alternativeModuleKey != null && isTenantModuleEnabled(user, item.alternativeModuleKey));
   const permKeys = item.permissionsAnyOf;
   if (permKeys?.length && typeof hasPerm === "function") {
     if (permKeys.some((k) => hasPerm(k))) return moduleOk();

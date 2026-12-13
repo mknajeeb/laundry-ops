@@ -401,7 +401,7 @@ export default function PlatformAdminPage() {
   const moduleDefaults = useMemo(() => {
     const o = {};
     TENANT_MODULES.forEach((m) => {
-      o[m.key] = true;
+      o[m.key] = !m.explicitOnly;
     });
     return o;
   }, []);

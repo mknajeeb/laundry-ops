@@ -49,7 +49,7 @@ function scopedUserKey(slug) {
 export function orgSlugFromLocation() {
   if (typeof window === "undefined") return "";
   const path = String(window.location.pathname || "");
-  const nested = path.match(/^\/attendance\/(?:role|maintenance)\/([a-z0-9-]+)\/?$/i);
+  const nested = path.match(/^\/attendance\/(?:role|maintenance|recording-equipment)\/([a-z0-9-]+)\/?$/i);
   if (nested) return nested[1].toLowerCase();
   const top = path.match(/^\/(?:login|pin|attendance|kiosk)\/([a-z0-9-]+)\/?$/i);
   return top ? top[1].toLowerCase() : "";
@@ -173,7 +173,8 @@ axios.interceptors.request.use((config) => {
     url.includes("/api/public/attendance/pin-lost-found") ||
     url.includes("/api/public/attendance/pin-maintenance-tasks") ||
     url.includes("/api/public/attendance/pin-hub") ||
-    url.includes("/api/public/attendance/pin-planner/")
+    url.includes("/api/public/attendance/pin-planner/") ||
+    url.includes("/api/employee-pin/recording-equipment")
   ) {
     return config;
   }
@@ -472,6 +473,37 @@ export const attendancePinHub = (organization_slug, pin) =>
       validateStatus: (status) => status >= 200 && status < 600,
     },
   );
+
+const recordingEquipmentPinUrl = `${API_BASE}/api/employee-pin/recording-equipment`;
+const recordingEquipmentPinConfig = (hubToken, signal) => ({
+  headers: { "X-Pin-Hub-Token": hubToken },
+  timeout: 15000,
+  signal,
+});
+
+export const getPinRecordingEquipment = (hubToken, signal) =>
+  axios.get(recordingEquipmentPinUrl, recordingEquipmentPinConfig(hubToken, signal));
+
+export const checkInPinRecordingEquipment = (hubToken, phoneNumber, requestId) =>
+  axios.post(
+    `${recordingEquipmentPinUrl}/check-in`,
+    { phone_number: phoneNumber, request_id: requestId },
+    recordingEquipmentPinConfig(hubToken),
+  );
+
+export const checkOutPinRecordingEquipment = (hubToken, assignmentId) =>
+  axios.post(
+    `${recordingEquipmentPinUrl}/check-out`,
+    { assignment_id: assignmentId },
+    recordingEquipmentPinConfig(hubToken),
+  );
+
+export const getManagementRecordingEquipment = (beforeId, signal) =>
+  axios.get(`${API_BASE}/api/management/recording-equipment`, {
+    params: beforeId == null ? undefined : { before_id: beforeId },
+    timeout: 15000,
+    signal,
+  });
 
 function _pinCleaningBody(organization_slug, pin, options = {}, extra = {}) {
   const hubToken = options.hubToken ? String(options.hubToken) : "";

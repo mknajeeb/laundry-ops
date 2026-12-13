@@ -32,6 +32,7 @@ CLOCK_FEATURE_KEYS = (
     "issues",
     "ops_dashboard",
     "payroll",
+    "recording_equipment",
 )
 
 # Matches production before this setting existed.

@@ -1,3 +1,9 @@
+import { TENANT_MODULES } from "../constants/tenantModules.js";
+
+const EXPLICIT_TENANT_MODULE_KEYS = new Set(
+  TENANT_MODULES.filter((module) => module.explicitOnly).map((module) => module.key),
+);
+
 /**
  * Operational roles that may use rinse-flow / production modules (not limited “desk only” roles).
  * e.g. CHECKOUT-only staff should see Checkout + Clock, not Dashboard/Orders for everyone.
@@ -10,6 +16,8 @@ export const TENANT_STANDARD_OPS_ROLES = [
   "SUPERVISOR",
   "PAYROLL_ADMIN",
 ];
+
+export const MANAGEMENT_HUB_ROLES = ["ADMIN", "OPS", "MANAGER"];
 
 /** All roles that may sign in to the tenant Laundry Ops app (includes narrow roles like CHECKOUT). */
 export const TENANT_PORTAL_ROLES = [
@@ -137,6 +145,7 @@ export function isPlatformOnlyUser(user) {
 
 export function isTenantModuleEnabled(user, moduleKey) {
   const tm = user?.tenant_modules;
+  if (EXPLICIT_TENANT_MODULE_KEYS.has(moduleKey)) return tm?.[moduleKey] === true;
   if (!tm || typeof tm !== "object") return true;
   if (moduleKey in tm) return tm[moduleKey] !== false;
   return true;

@@ -56,6 +56,7 @@ MODULE_KEYS = (
     "report_issue",
     "ops_dashboard",
     "payroll",
+    "recording_equipment",
 )
 
 # People → Mobile PIN Access checkboxes (and required PUT body fields).
@@ -75,6 +76,7 @@ PEOPLE_MOBILE_PIN_ACCESS_KEYS = (
     "report_issue",
     "ops_dashboard",
     "payroll",
+    "recording_equipment",
 )
 
 # Hub / PIN enforcement AND-gates. Clock is never employee-enforced.
@@ -91,6 +93,7 @@ ENFORCED_EMPLOYEE_MOBILE_PIN_MODULES = frozenset(
         "cleaning_task_review",
         "checkout",
         "rush_checkout",
+        "recording_equipment",
     }
 )
 
@@ -124,6 +127,7 @@ DEFAULT_OFF_EVEN_WHEN_UNMARKED = frozenset(
         "report_issue",
         "ops_dashboard",
         "payroll",
+        "recording_equipment",
     }
 )
 
@@ -145,6 +149,7 @@ COLUMN_BY_KEY = {
     "report_issue": "allow_report_issue",
     "ops_dashboard": "allow_ops_dashboard",
     "payroll": "allow_payroll",
+    "recording_equipment": "allow_recording_equipment",
 }
 
 KEY_BY_COLUMN = {v: k for k, v in COLUMN_BY_KEY.items()}
@@ -848,6 +853,12 @@ def get_access_row(cursor, organization_id: int, user_id: int) -> Optional[dict]
         ", allow_checkout, allow_rush_checkout, allow_scan_chronology, "
         "allow_machines, allow_report_issue, allow_ops_dashboard, allow_payroll"
     )
+    # This module uses an explicitly applied migration, never hot-path DDL.
+    equipment_sql = (
+        ", allow_recording_equipment"
+        if table_has_column(cursor, ACCESS_TABLE, "allow_recording_equipment")
+        else ""
+    )
     cursor.execute(
         f"""
         SELECT organization_id, user_id,
@@ -855,7 +866,7 @@ def get_access_row(cursor, organization_id: int, user_id: int) -> Optional[dict]
                allow_inventory, allow_revenue_cost, allow_team_status,
                allow_cleaning_tasks, allow_cleaning_task_review
                {issues_sql}
-               {lane_sql},
+               {lane_sql}{equipment_sql},
                updated_at, updated_by_user_id, created_at
         FROM {ACCESS_TABLE}
         WHERE organization_id = %s AND user_id = %s
@@ -1202,13 +1213,15 @@ def _coerce_bool(value: Any, field: str) -> bool:
     raise ValueError(f"{field} must be a boolean")
 
 
-def _clock_json_param(raw: Any):
+def _clock_json_param(raw: Any, *, previous: Optional[dict] = None):
     if not isinstance(raw, dict):
         return None
     import json
 
     from backend.mobile_pin_clock import normalize_clock_requirements
 
+    if "recording_equipment" not in raw and previous is not None:
+        raw = {**raw, "recording_equipment": previous["recording_equipment"]}
     return json.dumps(normalize_clock_requirements(raw))
 
 
@@ -1259,6 +1272,10 @@ def save_employee_mobile_pin_access(
     before = serialize_mobile_pin_access(cursor, oid, uid)
     after: dict[str, bool] = {}
     for key in PEOPLE_MOBILE_PIN_ACCESS_KEYS:
+        if key == "recording_equipment" and grants.get(key) is None:
+            # An older People client must not reset the new permission.
+            after[key] = before[key]
+            continue
         if key not in grants or (
             key in DEFAULT_OFF_EVEN_WHEN_UNMARKED and grants.get(key) is None
         ):
@@ -1288,6 +1305,23 @@ def save_employee_mobile_pin_access(
     else:
         issues_update = "allow_issues = COALESCE(VALUES(allow_issues), allow_issues)"
 
+    equipment_ready = table_has_column(cursor, ACCESS_TABLE, "allow_recording_equipment")
+    if not equipment_ready and after["recording_equipment"]:
+        raise ValueError("Recording Equipment access requires the Recording Equipment migration.")
+    equipment_column = ", allow_recording_equipment" if equipment_ready else ""
+    equipment_placeholder = ", %s" if equipment_ready else ""
+    equipment_update = (
+        "allow_recording_equipment = VALUES(allow_recording_equipment),"
+        if equipment_ready else ""
+    )
+    clock_values = grants.get("clock_in_required")
+    from backend.mobile_pin_clock import load_clock_requirements
+
+    previous_clock = (
+        load_clock_requirements(cursor, oid, uid)
+        if equipment_ready and isinstance(clock_values, dict) and "recording_equipment" not in clock_values
+        else None
+    )
     cursor.execute(
         f"""
         INSERT INTO {ACCESS_TABLE}
@@ -1296,9 +1330,9 @@ def save_employee_mobile_pin_access(
            allow_inventory, allow_revenue_cost, allow_team_status,
            allow_cleaning_tasks, allow_cleaning_task_review, allow_issues,
            allow_checkout, allow_rush_checkout, allow_scan_chronology, allow_machines,
-           allow_report_issue, allow_ops_dashboard, allow_payroll, clock_in_required_json,
+           allow_report_issue, allow_ops_dashboard, allow_payroll, clock_in_required_json{equipment_column},
            updated_by_user_id, created_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s{equipment_placeholder}, %s, NOW())
         ON DUPLICATE KEY UPDATE
           allow_clock = VALUES(allow_clock),
           allow_switch_role = VALUES(allow_switch_role),
@@ -1318,6 +1352,7 @@ def save_employee_mobile_pin_access(
           allow_ops_dashboard = VALUES(allow_ops_dashboard),
           allow_payroll = VALUES(allow_payroll),
           clock_in_required_json = COALESCE(VALUES(clock_in_required_json), clock_in_required_json),
+          {equipment_update}
           updated_by_user_id = VALUES(updated_by_user_id),
           updated_at = NOW()
         """,
@@ -1341,7 +1376,8 @@ def save_employee_mobile_pin_access(
             1 if after["report_issue"] else 0,
             1 if after["ops_dashboard"] else 0,
             1 if after["payroll"] else 0,
-            _clock_json_param(grants.get("clock_in_required")),
+            _clock_json_param(clock_values, previous=previous_clock),
+            *((int(after["recording_equipment"]),) if equipment_ready else ()),
             int(actor_user_id) if actor_user_id is not None else None,
         ),
     )

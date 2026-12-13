@@ -84,6 +84,11 @@ export const PIN_LAUNCHER_META = {
     color: "#0f2744",
     iconKey: "machines",
   },
+  recording_equipment: {
+    label: "Recording Equipment",
+    color: "#0e7490",
+    iconKey: "recording_equipment",
+  },
   my_schedule: {
     label: "My Schedule",
     color: "#0f2744",
@@ -149,6 +154,7 @@ export const PIN_HOME_FEATURE_ORDER = [
   "inventory",
   "checkout",
   "rush_checkout",
+  "recording_equipment",
   "my_schedule",
   "my_hours",
   "my_paystubs",
@@ -174,6 +180,7 @@ export const PIN_LAUNCHER_I18N = {
   scan_chronology: "mobileOps.tile.scanChronology",
   payroll: "mobileOps.tile.payroll",
   machines: "mobileOps.tile.machines",
+  recording_equipment: "shell.hub.recording_equipment",
   revenue_cost: "mobileOps.tile.revenueCash",
   checklist: "mobileOps.tile.checklist",
   inventory: "mobileOps.tile.inventory",
@@ -268,7 +275,9 @@ export function buildPinLauncherTiles({
     if (id === "resume_work") {
       tile.resumeFromBreak = true;
     }
-    const needsClock = feat.clock_in_required === true && att.clocked_in !== true;
+    // Recording Equipment's server tile state accounts for returns off the clock.
+    const needsClock = id !== "recording_equipment" &&
+      feat.clock_in_required === true && att.clocked_in !== true;
     if (feat.disabled || needsClock) {
       tile.disabled = true;
       const helper = feat.disabled_helper ||

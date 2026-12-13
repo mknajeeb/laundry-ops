@@ -1,0 +1,182 @@
+"""Employee PIN collection/return and tenant-scoped Management history."""
+
+from uuid import UUID
+
+from flask import jsonify, request
+from mysql.connector import IntegrityError, errorcode
+
+from backend import recording_equipment as equipment
+from backend.db import get_db
+from backend.employee_mobile_pin_access import get_access_row
+from backend.employee_pin_hub import verify_hub_session_token
+from backend.management_pin_access import is_hub_manager
+from backend.mobile_pin_clock import employee_is_clocked_in, load_clock_requirements, pin_clock_error
+from backend.ta_helpers import table_exists
+from backend.tenant_entitlements import organization_module_enabled
+
+EMPLOYEE_PATH = "/api/employee-pin/recording-equipment"
+MANAGEMENT_PATH = "/api/management/recording-equipment"
+
+
+def _private_json(body):
+    response = jsonify(body)
+    response.cache_control.no_store = True
+    return response
+
+
+def _error(code, message, status):
+    return _private_json({"code": code, "error": message}), status
+
+
+def _positive_id(value):
+    return type(value) is int and 0 < value <= 2**64 - 1
+
+
+def _pin_identity():
+    token = request.headers.get("X-Pin-Hub-Token", "").strip()
+    if not token:
+        return None, _error("pin_required", "Enter your PIN to continue.", 401)
+    try:
+        return verify_hub_session_token(token), None
+    except ValueError:
+        return None, _error("session_expired", "Enter your PIN again.", 401)
+
+
+def _company_gate(cursor, organization_id):
+    if not organization_module_enabled(cursor, organization_id, equipment.MODULE, explicit_only=True):
+        return _error("module_disabled", "Recording Equipment is not enabled for this company.", 403)
+    if not table_exists(cursor, equipment.TABLE):
+        return _error("equipment_unavailable", "Recording Equipment is unavailable.", 503)
+    return None
+
+
+def _pin_grant(cursor, organization_id, employee_id):
+    cursor.execute(
+        """SELECT COALESCE(NULLIF(TRIM(display_name), ''), username) AS employee_name
+           FROM users WHERE organization_id=%s AND id=%s AND active=1""",
+        (organization_id, employee_id),
+    )
+    employee = cursor.fetchone()
+    grant = get_access_row(cursor, organization_id, employee_id) if employee else None
+    if not grant or not grant.get("allow_recording_equipment"):
+        return None
+    return employee
+
+
+def _can_collect(cursor, organization_id, employee_id):
+    required = load_clock_requirements(cursor, organization_id, employee_id)
+    return not required[equipment.MODULE] or employee_is_clocked_in(cursor, employee_id)
+
+
+def _check_in(conn, cursor, organization_id, employee_id, employee_name, data, can_collect):
+    phone = data.get("phone_number")
+    if type(phone) is not int or not 1 <= phone <= 20:
+        return _error("invalid_phone", "Select a phone number from 1 to 20.", 400)
+    try:
+        request_id = str(UUID(data.get("request_id", "")))
+    except (AttributeError, TypeError, ValueError):
+        return _error("invalid_request_id", "A request ID is required.", 400)
+    prior = equipment.request_phone(cursor, organization_id, employee_id, request_id)
+    if prior is not None:
+        if prior != phone:
+            return _error("request_conflict", "This request was already used for a different phone.", 409)
+        return None
+    if not can_collect:
+        return pin_clock_error(equipment.MODULE, True, clocked_in=False)
+    try:
+        equipment.collect(cursor, organization_id, employee_id, employee_name, phone, request_id)
+        conn.commit()
+    except IntegrityError as exc:
+        if exc.errno != errorcode.ER_DUP_ENTRY:
+            raise
+        # Release the old read snapshot before inspecting the winning transaction.
+        conn.rollback()
+        prior = equipment.request_phone(cursor, organization_id, employee_id, request_id)
+        if prior == phone:
+            return None
+        if prior is not None:
+            return _error("request_conflict", "This request was already used for a different phone.", 409)
+        if equipment.has_active_assignment(cursor, organization_id, employee_id):
+            return _error("already_assigned", "Return your current phone first.", 409)
+        return _error("phone_unavailable", "That phone is already assigned.", 409)
+    return None
+
+
+def _check_out(conn, cursor, organization_id, employee_id, data):
+    assignment_id = data.get("assignment_id")
+    if not _positive_id(assignment_id):
+        return _error("invalid_assignment", "An assignment ID is required.", 400)
+    if not equipment.return_assignment(cursor, organization_id, employee_id, assignment_id):
+        return _error("assignment_not_found", "Assignment not found.", 404)
+    conn.commit()
+    return None
+
+
+def register_recording_equipment_routes(app, *, require_user):
+    @app.get(EMPLOYEE_PATH, defaults={"action": None})
+    @app.post(f"{EMPLOYEE_PATH}/check-in", defaults={"action": "check-in"})
+    @app.post(f"{EMPLOYEE_PATH}/check-out", defaults={"action": "check-out"})
+    def recording_equipment_pin(action):
+        claims, denied = _pin_identity()
+        if denied:
+            return denied
+        oid, uid = claims["organization_id"], claims["employee_id"]
+        conn = get_db()
+        cursor = conn.cursor(dictionary=True)
+        try:
+            denied = _company_gate(cursor, oid)
+            if denied:
+                return denied
+            employee = _pin_grant(cursor, oid, uid)
+            if not employee:
+                return _error("access_denied", "Recording Equipment is not available for this employee.", 403)
+            data = request.get_json(silent=True) if action else None
+            if action and not isinstance(data, dict):
+                return _error("invalid_request", "Expected a JSON object.", 400)
+
+            if action == "check-out":
+                # The return is never conditional on attendance.
+                denied = _check_out(conn, cursor, oid, uid, data)
+                if denied:
+                    return denied
+            can_collect = _can_collect(cursor, oid, uid)
+            if action == "check-in":
+                denied = _check_in(conn, cursor, oid, uid, employee["employee_name"], data, can_collect)
+                if denied:
+                    return denied
+            return _private_json(equipment.employee_status(cursor, oid, uid, can_check_in=can_collect))
+        finally:
+            try:
+                cursor.close()
+            finally:
+                conn.close()
+
+    @app.get(MANAGEMENT_PATH)
+    def recording_equipment_management():
+        conn = get_db()
+        cursor = conn.cursor(dictionary=True)
+        try:
+            me, error, status = require_user(cursor)
+            if error is not None:
+                return error, status
+            oid = int(me.get("organization_id") or 0)
+            if oid <= 0 or not is_hub_manager(me):
+                return _error("access_denied", "Management access required.", 403)
+            denied = _company_gate(cursor, oid)
+            if denied:
+                return denied
+            raw = request.args.get("before_id")
+            before_id = None
+            if raw is not None:
+                try:
+                    before_id = int(raw)
+                except ValueError:
+                    before_id = None
+                if not _positive_id(before_id):
+                    return _error("invalid_history_cursor", "Invalid history cursor.", 400)
+            return _private_json(equipment.management_status(cursor, oid, before_id=before_id))
+        finally:
+            try:
+                cursor.close()
+            finally:
+                conn.close()

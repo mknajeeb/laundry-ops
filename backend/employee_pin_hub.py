@@ -29,6 +29,8 @@ from backend.attendance_pin_punch import (
 from backend.category_role_tracking_settings import is_category_role_tracking_enabled
 from backend.maintenance_task_list_pin import issue_pin_session_token
 from backend.payroll_identity import payroll_profiles_active
+from backend import recording_equipment
+from backend.tenant_entitlements import resolve_tenant_modules
 
 HUB_SESSION_SALT = "employee-pin-hub-v1"
 HUB_SESSION_MAX_AGE_SECONDS = 8 * 60 * 60
@@ -94,6 +96,11 @@ PIN_HUB_FEATURE_DEFS = (
         "id": "team_status",
         "label": "Team Status",
         "path": "/team-status",
+    },
+    {
+        "id": recording_equipment.MODULE,
+        "label": "Recording Equipment",
+        "path": "/attendance/recording-equipment",
     },
     {
         "id": "issues",
@@ -198,7 +205,7 @@ def _tenant_modules_enabled(conn, org_id: int, module_keys: tuple[str, ...]) -> 
     """Resolve several tenant entitlements in one short path (cached schema checks)."""
     from backend.ta_helpers import table_exists
 
-    out = {str(k): True for k in module_keys}
+    out = resolve_tenant_modules([], module_keys)
     c = conn.cursor(dictionary=True)
     try:
         if not table_exists(c, "tenant_entitlements"):
@@ -426,6 +433,8 @@ def apply_attendance_gates_to_features(
             continue
         if not isinstance(feat, dict) or not feat.get("allowed"):
             continue
+        if fid == recording_equipment.MODULE and feat.get("has_active_assignment"):
+            continue
         if not feat.get("clock_in_required"):
             continue
         if clocked_in:
@@ -519,7 +528,7 @@ def default_pin_feature_map(org_id: int | None = None) -> dict[str, bool]:
     A saved menu can turn a feature off. ``org_id`` is accepted for callers.
     """
     del org_id
-    return {d["id"]: True for d in PIN_HUB_FEATURE_DEFS}
+    return {d["id"]: True for d in PIN_HUB_FEATURE_DEFS if d["id"] != recording_equipment.MODULE}
 
 
 def pin_feature_map(org_id: int | None, stored_pin_menu: dict | None) -> dict[str, bool]:
@@ -530,10 +539,11 @@ def pin_feature_map(org_id: int | None, stored_pin_menu: dict | None) -> dict[st
     """
     if not isinstance(stored_pin_menu, dict):
         return default_pin_feature_map(org_id)
-    feats = {d["id"]: True for d in PIN_HUB_FEATURE_DEFS}
+    feats = default_pin_feature_map(org_id)
     raw_feats = stored_pin_menu.get("features") if isinstance(stored_pin_menu.get("features"), dict) else {}
     for key, value in raw_feats.items():
-        feats[str(key)] = bool(value)
+        if key != recording_equipment.MODULE:
+            feats[str(key)] = bool(value)
     return feats
 
 
@@ -647,6 +657,9 @@ def _user_may_use_feature(
         # Manager/supervisor roster — gated only by Mobile PIN Access grant.
         return True
 
+    if feature_id == recording_equipment.MODULE:
+        return bool((tenant_modules or {}).get(recording_equipment.MODULE))
+
     if feature_id == "machines":
         if isinstance(tenant_modules, dict) and tenant_modules.get("maintenance") is False:
             return False
@@ -710,7 +723,9 @@ def resolve_hub_features(
                 pass
 
     tenant_modules = _tenant_modules_enabled(
-        conn, org_id, ("inventory", "finance", "checkout", "issues", "scoreboard", "payroll", "maintenance")
+        conn, org_id,
+        ("inventory", "finance", "checkout", "issues", "scoreboard", "payroll", "maintenance",
+         recording_equipment.MODULE),
     )
     tenant_modules.update(_planner_module_flags(conn, org_id))
     # Task Review is its own grant. It does not open Dashboard, Scan Chronology,
@@ -720,6 +735,9 @@ def resolve_hub_features(
     for defn in PIN_HUB_FEATURE_DEFS:
         fid = defn["id"]
         org_on = _org_feature_enabled(pin_menu_settings, fid)
+        if fid == recording_equipment.MODULE:
+            # There is no separate per-tile organization setting.
+            org_on = bool(pin_menu_settings.get("enabled", True) and tenant_modules.get(fid))
         emp_on = (
             bool(emp_access.get(fid))
             if fid in ENFORCED_EMPLOYEE_MOBILE_PIN_MODULES and emp_access is not None
@@ -879,6 +897,21 @@ def perform_pin_hub_open(
     for fid, feat in list(features.items()):
         if isinstance(feat, dict):
             feat["clock_in_required"] = bool(clock_required.get(fid, False))
+    equipment_feature = features.get(recording_equipment.MODULE, {})
+    if equipment_feature.get("allowed") and (
+        attendance.get("on_break")
+        or (equipment_feature.get("clock_in_required") and not attendance.get("clocked_in"))
+    ):
+        from backend.ta_helpers import table_exists
+
+        cursor = conn.cursor(dictionary=True)
+        try:
+            equipment_feature["has_active_assignment"] = bool(
+                table_exists(cursor, recording_equipment.TABLE)
+                and recording_equipment.has_active_assignment(cursor, org_id, employee_id)
+            )
+        finally:
+            cursor.close()
     features = apply_attendance_gates_to_features(
         features,
         attendance,
@@ -990,8 +1023,9 @@ def perform_pin_hub_open(
     # Stable button order for the client (dynamic attendance tiles injected after Role).
     feature_order = [d["id"] for d in PIN_HUB_FEATURE_DEFS]
     if features.get("resume_work", {}).get("allowed"):
-        # Break Mode: only Resume Work is meaningful; other tiles are gated hidden.
         feature_order = ["resume_work"]
+        if equipment_feature.get("has_active_assignment"):
+            feature_order.append(recording_equipment.MODULE)
     elif features.get("take_break", {}).get("allowed"):
         feature_order = ["switch_role", "take_break"] + [
             x for x in feature_order if x not in ("switch_role", "take_break")

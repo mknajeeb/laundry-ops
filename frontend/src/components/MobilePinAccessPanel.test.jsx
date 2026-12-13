@@ -23,6 +23,7 @@ describe("MobilePinAccessPanel contracts", () => {
       "scan_chronology",
       "machines",
       "report_issue",
+      "recording_equipment",
       "ops_dashboard",
       "payroll",
       "issues",
@@ -41,6 +42,7 @@ describe("MobilePinAccessPanel contracts", () => {
       "Scan Chronology",
       "Machines",
       "Report Issue",
+      "Recording Equipment",
       "Dashboard",
       "Payroll",
       "Issues",
@@ -83,6 +85,7 @@ describe("MobilePinAccessPanel contracts", () => {
       scan_chronology: false,
       machines: false,
       report_issue: false,
+      recording_equipment: false,
       ops_dashboard: false,
       payroll: false,
       issues_access: "inherited",
@@ -101,6 +104,7 @@ describe("MobilePinAccessPanel contracts", () => {
         scan_chronology: false,
         machines: false,
         report_issue: false,
+        recording_equipment: false,
         ops_dashboard: false,
         payroll: false,
         issues: false,
@@ -129,6 +133,7 @@ describe("MobilePinAccessPanel contracts", () => {
       scan_chronology: false,
       machines: false,
       report_issue: false,
+      recording_equipment: false,
       ops_dashboard: false,
       payroll: false,
       clock_in_required: {
@@ -145,6 +150,7 @@ describe("MobilePinAccessPanel contracts", () => {
         scan_chronology: false,
         machines: false,
         report_issue: false,
+        recording_equipment: false,
         ops_dashboard: false,
         payroll: false,
         issues: false,
@@ -162,5 +168,17 @@ describe("MobilePinAccessPanel contracts", () => {
     expect(issuesAccessHelp("inherited", true)).toMatch(/Inherited/);
     expect(issuesAccessHelp("allow", false)).toMatch(/Explicit allow/);
     expect(issuesAccessHelp("deny", true)).toMatch(/Explicit deny/);
+  });
+
+  it("round-trips an independent Recording Equipment grant and its clock-in requirement", () => {
+    const body = mobilePinAccessSaveBody(normalizeMobilePinAccess({
+      recording_equipment: true,
+      report_issue: false,
+      clock_in_required: { recording_equipment: true, report_issue: false },
+    }));
+    expect(body.recording_equipment).toBe(true);
+    expect(body.clock_in_required.recording_equipment).toBe(true);
+    expect(body.report_issue).toBe(false);
+    expect(body.clock_in_required.report_issue).toBe(false);
   });
 });

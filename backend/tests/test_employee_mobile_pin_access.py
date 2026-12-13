@@ -565,6 +565,7 @@ def test_migration_pin_employee_gets_all_true():
         "report_issue": False,
         "ops_dashboard": False,
         "payroll": False,
+        "recording_equipment": False,
     }
     # Idempotent
     report2 = _legacy_backfill(cur, 3)
@@ -635,6 +636,7 @@ def test_new_org_marker_then_new_employee_role_default_on():
         "report_issue": False,
         "ops_dashboard": False,
         "payroll": False,
+        "recording_equipment": False,
     }
 
 
@@ -660,6 +662,7 @@ def test_new_employee_after_backfill_gets_role_default_on():
         "report_issue": False,
         "ops_dashboard": False,
         "payroll": False,
+        "recording_equipment": False,
     }
 
 
@@ -718,6 +721,7 @@ def test_enable_switch_role_for_org_active_users_preserves_other_modules():
         "report_issue": False,
         "ops_dashboard": False,
         "payroll": False,
+        "recording_equipment": False,
     }
     assert resolve_employee_mobile_pin_access(cur, 3, 11)["inventory"] is True
     assert resolve_employee_mobile_pin_access(cur, 3, 12) == {
@@ -737,6 +741,7 @@ def test_enable_switch_role_for_org_active_users_preserves_other_modules():
         "report_issue": False,
         "ops_dashboard": False,
         "payroll": False,
+        "recording_equipment": False,
     }
 
 
@@ -1057,6 +1062,7 @@ def test_assert_denies_module():
             "cleaning_task_review",
             "checkout",
             "rush_checkout",
+            "recording_equipment",
         }
     )
     cur = FakeCursor()

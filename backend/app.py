@@ -80,6 +80,7 @@ from backend.management_revenue_accounts_routes import register_management_reven
 from backend.management_issues_routes import register_management_issues_routes
 from backend.supervisor_portal.routes import register_supervisor_portal_routes
 from backend.team_status_routes import register_team_status_routes
+from backend.recording_equipment_routes import register_recording_equipment_routes
 from backend.inventory_routes import register_inventory_routes
 from backend.maintenance_task_list_routes import register_maintenance_task_list_routes
 from backend.cleaning_task_activity_routes import register_cleaning_task_activity_routes
@@ -138,6 +139,8 @@ CORS(
         "X-Hr-Form-Format",
         # Employee Maintenance Task List PIN session (public MTL APIs).
         "X-Maintenance-Session",
+        # Scoped employee hub session for Recording Equipment and PIN self-service.
+        "X-Pin-Hub-Token",
         # Public PIN role-switch confirm (also accepted in JSON body).
         "Idempotency-Key",
     ],
@@ -1386,6 +1389,7 @@ TENANT_MODULE_KEYS = frozenset(
         "organization",
         "permissions",
         "notifications",
+        "recording_equipment",
     )
 )
 
@@ -1652,7 +1656,9 @@ def bootstrap_organization_supporting_rows(cursor, conn, org_id: int, slug: str)
 
 
 def _default_tenant_modules():
-    return {k: True for k in TENANT_MODULE_KEYS}
+    from backend.tenant_entitlements import resolve_tenant_modules
+
+    return resolve_tenant_modules([], TENANT_MODULE_KEYS)
 
 
 def load_tenant_modules_map(cursor, org_id):
@@ -11725,6 +11731,7 @@ register_team_status_routes(
     user_org_id=user_org_id,
     parse_date_value=parse_date_value,
 )
+register_recording_equipment_routes(app, require_user=require_user)
 register_inventory_routes(
     app,
     require_user=require_user,

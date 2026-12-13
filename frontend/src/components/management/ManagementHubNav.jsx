@@ -3,7 +3,7 @@ import { Box } from "@mui/material";
 import { useI18n } from "../../i18n/I18nContext";
 import { VEEWASH_DASHBOARD } from "../../theme/veewashDashboard";
 import { SUPERVISOR_MANAGEMENT_NAV } from "../../supervisor/pilotAccess";
-import { isTenantModuleEnabled } from "../../utils/platformAccess";
+import { isTenantModuleEnabled, MANAGEMENT_HUB_ROLES, userSatisfiesRoleGate } from "../../utils/platformAccess";
 import { useAuth } from "../../context/AuthContext";
 
 /** Hub compartments. Only Rinse WF (+ transitional Today landing) are live. */
@@ -17,6 +17,7 @@ export const HUB_DESTINATIONS = [
   { to: "/management/tasks", id: "tasks", label: "Task Review", enabled: true, moduleKey: "task_review" },
   { to: "/management/revenue", id: "revenue", label: "Revenue", enabled: true, moduleKey: "finance" },
   { to: "/management/issues", id: "issues", label: "Issues", enabled: true, moduleKey: "issues" },
+  { to: "/management/recording-equipment", id: "recording_equipment", label: "Recording Equipment", enabled: true, moduleKey: "recording_equipment", roles: MANAGEMENT_HUB_ROLES },
   { to: "/management/rinse-flow", id: "rinse_flow", label: "Rinse Flow", enabled: false, moduleKey: "scoreboard" },
   { to: "/management/analysis", id: "analysis", label: "Analysis", enabled: false },
   { to: "/management/bag-search", id: "bag_search", label: "Bag Search", enabled: false },
@@ -24,20 +25,20 @@ export const HUB_DESTINATIONS = [
 
 export const MANAGEMENT_BUCKETS = ["rinse_wf", "rinse_hd", "non_rinse"];
 
+function hubDestinationAuthorized(item, user) {
+  return userSatisfiesRoleGate(user, item.roles) &&
+    (!item.moduleKey || isTenantModuleEnabled(user, item.moduleKey));
+}
+
 export function hubDestinationVisible(item, user) {
-  if (!item?.enabled) return false;
-  if (!item.moduleKey) return true;
-  return isTenantModuleEnabled(user, item.moduleKey);
+  return !!item?.enabled && hubDestinationAuthorized(item, user);
 }
 
 export default function ManagementHubNav({ activeId = "today" }) {
   const navigate = useNavigate();
   const { t } = useI18n();
   const { user } = useAuth();
-  const destinations = HUB_DESTINATIONS.filter((item) => {
-    if (item.moduleKey && !isTenantModuleEnabled(user, item.moduleKey)) return false;
-    return true;
-  });
+  const destinations = HUB_DESTINATIONS.filter((item) => hubDestinationAuthorized(item, user));
   return (
     <Box
       component="nav"

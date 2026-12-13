@@ -1,0 +1,142 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import { HUB_DESTINATIONS, hubDestinationVisible } from "../components/management/ManagementHubNav";
+import { routeModuleGate } from "../constants/tenantNav";
+import { TRANSLATIONS } from "../i18n/translations";
+import { displayMachineNumber } from "../utils/lostFoundLocation";
+import { isTenantModuleEnabled, MANAGEMENT_HUB_ROLES } from "../utils/platformAccess";
+import OpsNumberPad from "./OpsNumberPad";
+import { buildPinLauncherTiles, shapeWashproPinHomeTiles } from "./buildPinLauncherTiles";
+import {
+  activeRecordingAssignment,
+  createRecordingActionState,
+  RECORDING_PHONE_NUMBERS,
+  recordingPhoneAvailable,
+  recordingReturnFromBreak,
+} from "./recordingEquipment";
+
+const availability = { assignment: null, occupied_phone_numbers: [3, 20], can_check_in: true };
+const assignment = { id: 41, phone_number: 4, collected_at: "2026-12-13T14:00:00-05:00", returned_at: null };
+const errorWithStatus = (status) => ({ response: { status } });
+
+describe.each(["washpro", "veewash"])("Recording Equipment access for %s", (slug) => {
+  const attendance = { clocked_in: false };
+  const build = (features) => shapeWashproPinHomeTiles(
+    buildPinLauncherTiles({ features, attendance }),
+    { organizationSlug: slug, attendance },
+  );
+  const recordingTile = (feature) => build({ recording_equipment: feature })
+    .find(({ id }) => id === "recording_equipment");
+
+  it("uses the server's off-clock return exception and keeps equipment independent of Issues", () => {
+    expect(recordingTile({ allowed: false })).toBeUndefined();
+    expect(recordingTile({ allowed: true, hidden: true })).toBeUndefined();
+    expect(recordingTile({ allowed: true, disabled: true, clock_in_required: true })).toMatchObject({ disabled: true });
+    expect(recordingTile({ allowed: true, clock_in_required: true, has_active_assignment: true })).toMatchObject({
+      label: "Recording Equipment",
+      group: "work",
+    });
+    expect(recordingTile({ allowed: true, clock_in_required: true, has_active_assignment: true }).disabled)
+      .toBeUndefined();
+    expect(build({ issues: { allowed: true } }).some(({ id }) => id === "recording_equipment")).toBe(false);
+    expect(recordingReturnFromBreak({ allowed: true })).toBe(false);
+    expect(recordingReturnFromBreak({ allowed: true, has_active_assignment: true })).toBe(true);
+    expect(recordingReturnFromBreak({ allowed: false, has_active_assignment: true })).toBe(false);
+  });
+
+  it("keeps the Management compartment off without an explicit entitlement and restricts it to hub roles", () => {
+    const destination = HUB_DESTINATIONS.find(({ id }) => id === "recording_equipment");
+    const user = { roles: ["MANAGER"], organization_slug: slug };
+    const enabled = { ...user, tenant_modules: { recording_equipment: true, issues: false, scoreboard: false } };
+    expect(hubDestinationVisible(destination, user)).toBe(false);
+    expect(hubDestinationVisible(destination, { ...user, tenant_modules: { issues: true } })).toBe(false);
+    expect(hubDestinationVisible(destination, { ...user, tenant_modules: { recording_equipment: false } })).toBe(false);
+    expect(hubDestinationVisible(destination, enabled)).toBe(true);
+    expect(hubDestinationVisible(destination, { ...enabled, roles: ["FRONT_DESK"] })).toBe(false);
+    const routeGate = routeModuleGate("/management/recording-equipment");
+    expect(destination.roles).toEqual(MANAGEMENT_HUB_ROLES);
+    expect(routeGate.moduleKey).toBe(destination.moduleKey);
+    expect(isTenantModuleEnabled(user, routeGate.moduleKey)).toBe(false);
+  });
+});
+
+it("renders 1–20 with unavailable numbers disabled and preserves Report Issue formatting", () => {
+  const html = renderToStaticMarkup(
+    <OpsNumberPad
+      label="Phone"
+      options={RECORDING_PHONE_NUMBERS}
+      value={4}
+      onChange={() => {}}
+      isDisabled={(number) => !recordingPhoneAvailable(availability, number)}
+    />,
+  );
+  expect(html).toContain('role="group" aria-label="Phone"');
+  expect(html.match(/<button\b/g)).toHaveLength(20);
+  expect(html).toMatch(/<button[^>]* disabled=""[^>]*>3<\/button>/);
+  expect(html).toMatch(/<button[^>]* disabled=""[^>]*>20<\/button>/);
+  expect(html).toMatch(/<button[^>]*aria-pressed="true"[^>]*>4<\/button>/);
+  const report = renderToStaticMarkup(
+    <OpsNumberPad label="Folding Table" options={["F004"]} value="F004" onChange={() => {}} formatNumber={displayMachineNumber} />,
+  );
+  expect(report).toMatch(/<button[^>]*aria-pressed="true"[^>]*>4<\/button>/);
+  expect(TRANSLATIONS.es).toMatchObject({
+    "shell.hub.recording_equipment": "Equipo de grabación",
+    "recordingEquipment.phone": "Teléfono",
+    "recordingEquipment.collect": "Recoger equipo",
+    "recordingEquipment.return": "Devolver equipo",
+  });
+});
+
+describe("Recording Equipment actions", () => {
+  it("blocks collection when clock-in is required but returns an active assignment by ID", async () => {
+    const status = { ...availability, assignment, can_check_in: false };
+    expect(recordingPhoneAvailable(status, 1)).toBe(false);
+    expect(activeRecordingAssignment(status)).toBe(assignment);
+    const checkOut = vi.fn().mockResolvedValue(availability);
+    const result = await createRecordingActionState().run({ assignment, checkOut });
+    expect(checkOut).toHaveBeenCalledWith(41);
+    expect(activeRecordingAssignment(result)).toBeNull();
+  });
+
+  it("uses one UUID through duplicate taps and an uncertain result, then starts a new intent", async () => {
+    let rejectInFlight;
+    const first = new Promise((_, reject) => { rejectInFlight = reject; });
+    const checkIn = vi.fn()
+      .mockReturnValueOnce(first)
+      .mockResolvedValue({ ...availability, assignment });
+    const nextUuid = vi.fn().mockReturnValueOnce("first").mockReturnValueOnce("second");
+    const action = createRecordingActionState(nextUuid);
+    const request = action.run({ phoneNumber: 4, checkIn });
+    expect(action.pending).toBe(true);
+    expect(await action.run({ phoneNumber: 4, checkIn })).toBeUndefined();
+    expect(checkIn).toHaveBeenCalledTimes(1);
+    rejectInFlight(new Error("network disconnected"));
+    await expect(request).rejects.toThrow("network disconnected");
+    expect(await action.run({ phoneNumber: 4, checkIn })).toHaveProperty("assignment", assignment);
+    await action.run({ phoneNumber: 4, checkIn });
+    expect(checkIn.mock.calls).toEqual([[4, "first"], [4, "first"], [4, "second"]]);
+  });
+
+  it("reissues after a definite conflict or changing phones, but preserves an uncertain same-phone intent", async () => {
+    const action = createRecordingActionState(vi.fn()
+      .mockReturnValueOnce("a").mockReturnValueOnce("b").mockReturnValueOnce("c"));
+    const checkIn = vi.fn()
+      .mockRejectedValueOnce(errorWithStatus(409))
+      .mockRejectedValueOnce(errorWithStatus(503))
+      .mockResolvedValue(availability);
+    await expect(action.run({ phoneNumber: 4, checkIn })).rejects.toEqual(errorWithStatus(409));
+    await expect(action.run({ phoneNumber: 4, checkIn })).rejects.toEqual(errorWithStatus(503));
+    action.selecting(7);
+    action.selecting(4);
+    await action.run({ phoneNumber: 4, checkIn });
+    expect(checkIn.mock.calls).toEqual([[4, "a"], [4, "b"], [4, "c"]]);
+  });
+
+  it("creates an actual UUID for the backend", async () => {
+    const checkIn = vi.fn().mockResolvedValue(availability);
+    await createRecordingActionState().run({ phoneNumber: 4, checkIn });
+    expect(checkIn).toHaveBeenCalledWith(4, expect.stringMatching(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    ));
+  });
+});

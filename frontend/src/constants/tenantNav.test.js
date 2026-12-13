@@ -204,6 +204,18 @@ describe("Washpro manager without the scoreboard", () => {
     expect(visible).not.toContain("/issues");
   });
 
+  it.each(["washpro", "veewash"])("shows Management for %s equipment managers without Dashboard", (slug) => {
+    const management = TENANT_NAV_ITEMS.find(({ to }) => to === "/management");
+    const manager = {
+      ...washproManager,
+      organization_slug: slug,
+      tenant_modules: { dashboard: false, recording_equipment: true },
+    };
+    expect(tenantNavItemVisible(manager, management)).toBe(true);
+    expect(tenantNavItemVisible({ ...manager, roles: ["CHECKOUT"] }, management)).toBe(false);
+    expect(tenantNavItemVisible({ ...manager, tenant_modules: { dashboard: false } }, management)).toBe(false);
+  });
+
   it("hides the planner only for the company whose own row is off", () => {
     const washproWithoutPlanner = {
       ...washproManager,

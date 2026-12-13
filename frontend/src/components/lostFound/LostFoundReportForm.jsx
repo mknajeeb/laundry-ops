@@ -12,6 +12,7 @@ import SwapHorizIcon from "@mui/icons-material/SwapHoriz";
 import { Alert, Box, Button, Stack, TextField, Tooltip, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import OpsChoiceCard from "../../opsMobile/OpsChoiceCard";
+import OpsNumberPad from "../../opsMobile/OpsNumberPad";
 import OpsStickyActionBar from "../../opsMobile/OpsStickyActionBar";
 import { OPS_MOBILE } from "../../opsMobile/tokens";
 import { useI18n } from "../../i18n/I18nContext";
@@ -115,33 +116,16 @@ function NumberPicker({ label, options, value, onChange, optional = false }) {
           onChange={(event) => setQuery(event.target.value)}
         />
       ) : null}
-      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5, maxHeight: 112, overflowY: "auto" }}>
-        {shown.map((id) => {
-          const selected = value === id;
-          return (
-            <Button
-              key={id}
-              type="button"
-              onClick={() => onChange(id)}
-              aria-pressed={selected}
-              sx={{
-                minWidth: 48,
-                minHeight: 44,
-                px: 1.1,
-                borderRadius: `${OPS_MOBILE.radius.button}px`,
-                fontWeight: 800,
-                textTransform: "none",
-                color: selected ? "#fff" : OPS_MOBILE.navy,
-                bgcolor: selected ? OPS_MOBILE.cobalt : "#fff",
-                border: `2px solid ${selected ? OPS_MOBILE.cobalt : alpha(OPS_MOBILE.blue, 0.28)}`,
-              }}
-            >
-              {displayMachineNumber(id)}
-            </Button>
-          );
-        })}
-        {!shown.length ? <Typography variant="caption">{t("lostFound.noMatches")}</Typography> : null}
-      </Box>
+      {shown.length ? (
+        <OpsNumberPad
+          label={label}
+          options={shown}
+          value={value}
+          onChange={onChange}
+          formatNumber={displayMachineNumber}
+          sx={{ maxHeight: 112, overflowY: "auto" }}
+        />
+      ) : <Typography variant="caption">{t("lostFound.noMatches")}</Typography>}
     </Stack>
   );
 }

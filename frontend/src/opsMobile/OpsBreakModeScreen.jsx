@@ -27,7 +27,7 @@ function formatElapsed(breakStartedAt, nowMs) {
 }
 
 /**
- * Persistent Break Mode — only Resume Work + Lock for shared-device handoff.
+ * Persistent Break Mode — Resume Work, Lock and authorized non-work actions.
  * Elapsed time is derived from server break_started_at, not a local start.
  */
 export default function OpsBreakModeScreen({
@@ -36,9 +36,11 @@ export default function OpsBreakModeScreen({
   localeTag = "en-US",
   onResume,
   onReport,
+  onReturnEquipment,
   onLock,
   resumeLabel = "Resume Work",
   reportLabel = "Report Issue",
+  returnEquipmentLabel = "Return Equipment",
   lockLabel = "Lock",
   title = "On Break",
   startedLabel = "Break started",
@@ -183,6 +185,21 @@ export default function OpsBreakModeScreen({
             }}
           >
             {reportLabel}
+          </Button>
+        ) : null}
+        {onReturnEquipment ? (
+          <Button
+            fullWidth
+            variant="outlined"
+            onClick={onReturnEquipment}
+            sx={{
+              minHeight: 52,
+              borderRadius: `${OPS_MOBILE.radius.button}px`,
+              textTransform: "none",
+              fontWeight: 800,
+            }}
+          >
+            {returnEquipmentLabel}
           </Button>
         ) : null}
 

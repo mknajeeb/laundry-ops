@@ -2,6 +2,7 @@ import { useNavigate } from "react-router-dom";
 import { Box, Button, Typography } from "@mui/material";
 import ManagementHubNav, { HUB_DESTINATIONS, hubDestinationVisible } from "../components/management/ManagementHubNav";
 import { useAuth } from "../context/AuthContext";
+import { useI18n } from "../i18n/I18nContext";
 import { isTenantModuleEnabled } from "../utils/platformAccess";
 import { VEEWASH_DASHBOARD } from "../theme/veewashDashboard";
 
@@ -12,6 +13,7 @@ import { VEEWASH_DASHBOARD } from "../theme/veewashDashboard";
 export default function ManagementHubPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { t } = useI18n();
   const live = HUB_DESTINATIONS.filter((d) => hubDestinationVisible(d, user) && d.id !== "today");
 
   return (
@@ -54,13 +56,17 @@ export default function ManagementHubPage() {
             }}
           >
             <Box>
-              <Typography sx={{ fontSize: 15, fontWeight: 800 }}>{item.label}</Typography>
+              <Typography sx={{ fontSize: 15, fontWeight: 800 }}>
+                {item.id === "recording_equipment" ? t("shell.hub.recording_equipment") : item.label}
+              </Typography>
               <Typography sx={{ fontSize: 12, color: "#64748b", fontWeight: 600 }}>
                 {item.id === "rinse_wf"
                   ? "Workload · Completed · Pending · Review · Specialty · PRE/POST lbs"
                   : item.id === "rinse_hd"
                     ? "Open / Completed · items · revenue · new HD model"
-                    : "Coming next"}
+                    : item.id === "recording_equipment"
+                      ? t("recordingEquipment.hubDescription")
+                      : "Coming next"}
               </Typography>
             </Box>
             <Button
