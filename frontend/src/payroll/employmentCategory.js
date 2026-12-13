@@ -1,5 +1,7 @@
 /** Employment category helpers for Employee Profile and payroll UI. */
 
+import { businessTodayYmd } from "../utils/businessTime";
+
 export const WORKER_CATEGORY_OPTIONS = [
   { value: "w2", label: "W-2" },
   { value: "contractor_1099", label: "1099" },
@@ -9,6 +11,19 @@ export const WORKER_CATEGORY_OPTIONS = [
 
 export const VENDOR_RECEIPT_CATEGORIES = new Set(["temp", "contractor_1099", "tryout"]);
 export const CONVERT_TRYOUT_TARGETS = ["temp", "w2", "contractor_1099"];
+
+const CANONICAL_CATEGORY_CODES = new Set(["EC_W2", "EC_1099", "EC_TEMP", "EC_TRYOUT", "EC_SYSTEM"]);
+
+/** Leave assigned legacy values visible without offering them for reassignment. */
+export function employmentCategoryOptions(catalog, assignedId) {
+  return (catalog || []).filter((category) => {
+    if (assignedId && String(category.id) === String(assignedId)) return true;
+    return (
+      ![false, 0, "0"].includes(category.active) &&
+      CANONICAL_CATEGORY_CODES.has(String(category.code || "").trim().toUpperCase())
+    );
+  });
+}
 
 export function classifyEmploymentCategory(cat) {
   const code = String(cat?.code || "").toUpperCase();
@@ -66,15 +81,7 @@ export function formatYmdFriendly(value) {
 }
 
 export function currentAssignment(rows, onYmd) {
-  const today =
-    parseYmd(onYmd) ||
-    (() => {
-      const d = new Date();
-      const y = d.getFullYear();
-      const m = String(d.getMonth() + 1).padStart(2, "0");
-      const day = String(d.getDate()).padStart(2, "0");
-      return `${y}-${m}-${day}`;
-    })();
+  const today = parseYmd(onYmd) || businessTodayYmd();
   const covering = (rows || []).filter((r) => {
     const start = parseYmd(r.effective_from);
     const end = parseYmd(r.effective_to);

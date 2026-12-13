@@ -1529,12 +1529,9 @@ def _lookup_name(c, table: str, row_id: Optional[int]) -> Optional[str]:
 
 
 def apply_profile_to_entry(
-    conn, organization_id: int, entry: dict, worker_profile: dict
+    conn, organization_id: int, entry: dict, worker_profile: dict, *, stamp_category: bool = True
 ) -> dict[str, Any]:
-    """
-    Pull rate + snapshot labels from worker profile at save time.
-    Client-sent rate/category fields are ignored — profile is source of truth.
-    """
+    """Use the profile rate and the employment history for a new ET work-date stamp."""
     from backend.payroll_workflow import resolve_worker_hourly_rate
 
     c = _cursor(conn)
@@ -1550,8 +1547,11 @@ def apply_profile_to_entry(
     hours = _d(merged.get("scheduled_hours") or 0)
     if hours > 0 and rate_d > 0:
         merged["estimated_cost"] = _q2(hours * rate_d)
-    cat = prof.get("worker_category") or worker_category_for_user(conn, uid)
-    merged["worker_category_snapshot"] = str(cat)[:32] if cat else None
+    if stamp_category:
+        # work_date is an Eastern calendar date, not a stored UTC timestamp.
+        work_date = merged.get("work_date")
+        on_day = date.fromisoformat(str(work_date)[:10]) if work_date else None
+        merged["worker_category_snapshot"] = worker_category_for_user(conn, uid, on=on_day)
     merged["shift_snapshot"] = _lookup_name(c, "payroll_shifts", merged.get("shift_id"))
     merged["role_snapshot"] = _lookup_name(c, "payroll_roles", merged.get("role_id"))
     merged["work_stream_snapshot"] = _lookup_name(c, "payroll_work_streams", merged.get("work_stream_id"))
@@ -1774,16 +1774,20 @@ def _enrich_entry(conn, organization_id: int, row: dict) -> dict[str, Any]:
     c = _cursor(conn)
     out = dict(row)
     wpid = int(out["worker_profile_id"])
-    c.execute("SELECT * FROM payroll_worker_profiles WHERE id=%s", (wpid,))
+    c.execute(
+        "SELECT * FROM payroll_worker_profiles WHERE id=%s AND organization_id=%s",
+        (wpid, int(organization_id)),
+    )
     prof = c.fetchone() or {}
     out["user_id"] = prof.get("user_id")
-    out["worker_category"] = prof.get("worker_category")
+    category = out.get("worker_category_snapshot") or prof.get("worker_category")
+    out["worker_category"] = category
     out["worker_category_label"] = {
         "w2": "W-2",
         "contractor_1099": "1099",
         "temp": "Temp",
         "system": "System",
-    }.get(str(prof.get("worker_category")), str(prof.get("worker_category")))
+    }.get(str(category), str(category))
     out["worker_name"] = _worker_display_name(c, int(prof.get("user_id") or 0))
     out["start_time"] = _time_to_str(_parse_time(out.get("start_time")))
     out["end_time"] = _time_to_str(_parse_time(out.get("end_time")))
@@ -1970,7 +1974,11 @@ def create_schedule_entry(conn, organization_id: int, body: dict, *, created_by:
     c.execute("SELECT * FROM payroll_worker_profiles WHERE id=%s AND organization_id=%s", (wpid, oid))
     prof = c.fetchone()
     if not prof and body.get("user_id"):
-        prof = ensure_worker_profile(conn, oid, int(body["user_id"]))
+        uid = int(body["user_id"])
+        c.execute("SELECT id FROM users WHERE id=%s AND organization_id=%s", (uid, oid))
+        if c.fetchone():
+            prof = ensure_worker_profile(conn, oid, uid)
+            wpid = int(prof["id"])
     if not prof:
         raise ValueError("worker_profile_id required")
     shift_id = int(body["shift_id"])
@@ -2059,10 +2067,13 @@ def update_schedule_entry(conn, organization_id: int, entry_id: int, body: dict)
     if start_t and end_t:
         hours = compute_scheduled_hours(start_t, end_t, break_m)
         merged["scheduled_hours"] = _q2(hours)
-    c.execute("SELECT * FROM payroll_worker_profiles WHERE id=%s", (int(merged["worker_profile_id"]),))
+    c.execute(
+        "SELECT * FROM payroll_worker_profiles WHERE id=%s AND organization_id=%s",
+        (int(merged["worker_profile_id"]), int(organization_id)),
+    )
     prof = c.fetchone() or {}
     if prof:
-        merged = apply_profile_to_entry(conn, organization_id, merged, prof)
+        merged = apply_profile_to_entry(conn, organization_id, merged, prof, stamp_category=False)
     if body.get("status") and body["status"] not in SCHEDULE_STATUSES:
         raise ValueError("Invalid status")
     upd = conn.cursor()
@@ -2077,7 +2088,6 @@ def update_schedule_entry(conn, organization_id: int, entry_id: int, body: dict)
         "break_minutes",
         "scheduled_hours",
         "hourly_rate_snapshot",
-        "worker_category_snapshot",
         "role_snapshot",
         "work_stream_snapshot",
         "shift_snapshot",

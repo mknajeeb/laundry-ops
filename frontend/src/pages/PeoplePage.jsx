@@ -50,7 +50,9 @@ import FutureScheduleReleaseDialog from "../components/worker/FutureScheduleRele
 import SchedulingReadinessChip from "../components/worker/SchedulingReadinessChip";
 import { useAuth } from "../context/AuthContext";
 import { useI18n } from "../i18n/I18nContext";
-import { catalogLabel, emptyAssignmentRow, mapAssignmentRow } from "../payroll/employmentCategory";
+import {
+  catalogLabel, emptyAssignmentRow, employmentCategoryOptions, mapAssignmentRow,
+} from "../payroll/employmentCategory";
 import { userSatisfiesRoleGate } from "../utils/platformAccess";
 
 function formatEmploymentStatusCell(ta, wpActive, t) {
@@ -280,7 +282,7 @@ function PeoplePage({ user }) {
         if (top !== filterCategoryId) return false;
       }
       if (filterRole.trim()) {
-        const blob = [ta?.role_name, ...(u.roles || [])].join(" ").toLowerCase();
+        const blob = (u.roles || []).join(" ").toLowerCase();
         if (!blob.includes(filterRole.trim().toLowerCase())) return false;
       }
       if (filterDept && String(ta?.dept_code || "") !== filterDept) return false;
@@ -452,7 +454,6 @@ function PeoplePage({ user }) {
           last_name: taForm.last_name,
           email: taForm.email,
           password: taForm.password,
-          role_id: taForm.role_id ? Number(taForm.role_id) : undefined,
           employee_id: taForm.employee_id || null,
           mobile: taForm.mobile || null,
           address: taForm.address || null,
@@ -704,7 +705,7 @@ function PeoplePage({ user }) {
                     <TableCell>{t("profile.firstName")}</TableCell>
                     <TableCell>{t("profile.lastName")}</TableCell>
                     <TableCell>{t("people.colEmail")}</TableCell>
-                    <TableCell>{t("people.colRole")}</TableCell>
+                    <TableCell>{t("people.colRoles")}</TableCell>
                     <TableCell>Scheduling</TableCell>
                     <TableCell>{t("people.colStatus")}</TableCell>
                     <TableCell align="right" sx={{ width: 48 }}>
@@ -724,7 +725,7 @@ function PeoplePage({ user }) {
                         <TableCell>{ta?.email || "—"}</TableCell>
                         <TableCell>
                           <Typography variant="body2" color="text.secondary">
-                            {ta?.role_name || (u.roles || []).join(", ") || "—"}
+                            {(u.roles || []).join(", ") || "—"}
                           </Typography>
                         </TableCell>
                         <TableCell>
@@ -1115,18 +1116,20 @@ function PeoplePage({ user }) {
               onChange={(e) => setTaForm({ ...taForm, password: e.target.value })}
               required
             />
-            <TextField
-              select
-              label="Role"
-              value={taForm.role_id || ""}
-              onChange={(e) => setTaForm({ ...taForm, role_id: e.target.value })}
-            >
-              {taRoles.map((r) => (
-                <MenuItem key={r.id} value={r.id}>
-                  {r.name}
-                </MenuItem>
-              ))}
-            </TextField>
+            {!payrollUnified && (
+              <TextField
+                select
+                label="Role"
+                value={taForm.role_id || ""}
+                onChange={(e) => setTaForm({ ...taForm, role_id: e.target.value })}
+              >
+                {taRoles.map((r) => (
+                  <MenuItem key={r.id} value={r.id}>
+                    {r.name}
+                  </MenuItem>
+                ))}
+              </TextField>
+            )}
             <TextField
               label="Employee ID"
               value={taForm.employee_id}
@@ -1211,7 +1214,7 @@ function PeoplePage({ user }) {
               !taForm.last_name ||
               !taForm.email ||
               !taForm.password ||
-              !taForm.role_id ||
+              (!payrollUnified && !taForm.role_id) ||
               (payrollUnified && !taForm.washpro_user_id)
             }
           >
@@ -1429,7 +1432,7 @@ function PeoplePage({ user }) {
                   }}
                   sx={{ minWidth: 180 }}
                 >
-                  {cats.map((c) => (
+                  {employmentCategoryOptions(cats, row.employment_category_id).map((c) => (
                     <MenuItem key={c.id} value={c.id}>
                       {catalogLabel(c)}
                     </MenuItem>

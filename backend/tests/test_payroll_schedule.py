@@ -1,7 +1,10 @@
 """Tests for payroll scheduling Phase 1."""
 
-from datetime import time
+from datetime import date, time
 from decimal import Decimal
+from unittest.mock import MagicMock
+
+import pytest
 
 from backend.payroll_schedule import (
     compute_scheduled_hours,
@@ -119,18 +122,50 @@ def test_users_list_filter_without_users_active_column():
         assert _users_list_filter(c) == "pp.user_id IS NOT NULL"
 
 
-def test_apply_profile_to_entry_uses_profile_rate():
-    from decimal import Decimal
-    from unittest.mock import MagicMock
-
+@pytest.mark.parametrize("org, user", [(1, 45), (3, 69)])
+def test_new_schedule_stamp_uses_work_date_history_and_profile_rate(monkeypatch, org, user):
     from backend.payroll_schedule import apply_profile_to_entry
 
-    entry = {"scheduled_hours": 8, "shift_id": 1, "role_id": 2, "work_stream_id": 3}
-    prof = {"user_id": 1, "default_hourly_rate": Decimal("18.00"), "worker_category": "w2"}
+    entry = {
+        "work_date": "2027-01-03", "scheduled_hours": 8, "shift_id": 1, "role_id": 2,
+        "work_stream_id": 3, "worker_category_snapshot": "temp",
+    }
+    prof = {"user_id": user, "default_hourly_rate": Decimal("18.00"), "worker_category": "contractor_1099"}
     conn = MagicMock()
     c = conn.cursor.return_value
     c.fetchone.return_value = None
-    merged = apply_profile_to_entry(conn, 1, entry, prof)
+    history = [
+        {"effective_from": date(2026, 12, 1), "effective_to": date(2027, 1, 2),
+         "worker_category": "contractor_1099"},
+        {"effective_from": date(2027, 1, 3), "effective_to": None, "worker_category": "w2"},
+    ]
+    monkeypatch.setattr("backend.portal_system_users.is_portal_system_user", lambda *_: False)
+    load = MagicMock(return_value=history)
+    monkeypatch.setattr("backend.employment_category_history.load_user_employment_assignments", load)
+    merged = apply_profile_to_entry(conn, org, entry, prof)
     assert float(merged["hourly_rate_snapshot"]) == 18.0
     assert merged["worker_category_snapshot"] == "w2"
     assert float(merged["estimated_cost"]) == 144.0
+    load.assert_called_once_with(conn, user)
+    assert prof["worker_category"] == "contractor_1099"
+
+
+@pytest.mark.parametrize("org", [1, 3])
+def test_saving_existing_schedule_does_not_rewrite_category_snapshot(monkeypatch, org):
+    from backend.payroll_schedule import update_schedule_entry
+
+    conn = MagicMock()
+    cursor = conn.cursor.return_value
+    original = {"id": 91, "worker_profile_id": 14, "worker_category_snapshot": "contractor_1099",
+                "start_time": "08:00", "end_time": "16:00", "work_date": "2026-10-10"}
+    cursor.fetchone.side_effect = [
+        original, {"user_id": 36, "default_hourly_rate": Decimal("18.00")}, original,
+    ]
+    monkeypatch.setattr("backend.payroll_schedule._enrich_entry", lambda _, __, row: row)
+    resolve = MagicMock(return_value="w2")
+    monkeypatch.setattr("backend.payroll_schedule.worker_category_for_user", resolve)
+    result = update_schedule_entry(conn, org, 91, {"notes": "Review", "worker_category_snapshot": "w2"})
+    assert result["worker_category_snapshot"] == "contractor_1099"
+    resolve.assert_not_called()
+    updates = [args[0] for args, _ in cursor.execute.call_args_list if args[0].startswith("UPDATE")]
+    assert len(updates) == 1 and "worker_category_snapshot" not in updates[0]

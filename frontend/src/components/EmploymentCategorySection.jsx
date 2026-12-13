@@ -19,6 +19,7 @@ import {
   classifyEmploymentCategory,
   currentAssignment,
   emptyAssignmentRow,
+  employmentCategoryOptions,
   formatYmdFriendly,
   mapAssignmentRow,
   parseYmd,
@@ -52,7 +53,7 @@ export default function EmploymentCategorySection({
   const isTryOut = currentKind === "tryout";
   const convertTargets = useMemo(
     () =>
-      (cats || []).filter((c) =>
+      employmentCategoryOptions(cats).filter((c) =>
         CONVERT_TRYOUT_TARGETS.includes(classifyEmploymentCategory(c)),
       ),
     [cats],
@@ -129,7 +130,7 @@ export default function EmploymentCategorySection({
           }
         >
           <MenuItem value="">—</MenuItem>
-          {(cats || []).map((c) => (
+          {employmentCategoryOptions(cats, current?.employment_category_id).map((c) => (
             <MenuItem key={c.id} value={String(c.id)}>
               {catalogLabel(c)}
             </MenuItem>

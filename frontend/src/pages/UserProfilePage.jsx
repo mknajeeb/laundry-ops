@@ -37,7 +37,6 @@ import {
   getPlatformOrganizations,
   getPlatformUserProfile,
   getRoles,
-  getTaRoles,
   getTaUser,
   putPlatformUserProfile,
   putUserEmploymentCategories,
@@ -87,6 +86,7 @@ import {
   classifyEmploymentCategory,
   currentAssignment,
   emptyAssignmentRow,
+  employmentCategoryOptions,
   mapAssignmentRow,
   validateTryOutDates,
 } from "../payroll/employmentCategory";
@@ -466,7 +466,6 @@ export default function UserProfilePage({ user: sessionUser }) {
   const [wpPassword, setWpPassword] = useState("");
 
   const [washproRoleChoices, setWashproRoleChoices] = useState([]);
-  const [taRoleChoices, setTaRoleChoices] = useState([]);
   const [geofences, setGeofences] = useState([]);
   const [cats, setCats] = useState([]);
 
@@ -499,7 +498,6 @@ export default function UserProfilePage({ user: sessionUser }) {
   const [clockGeofenceExempt, setClockGeofenceExempt] = useState(false);
   /** Skip mandatory clock-in gate (redirect to /clock) when tenant gate is enabled. */
   const [clockInGateExempt, setClockInGateExempt] = useState(false);
-  const [roleId, setRoleId] = useState("");
   const [payrollPassword, setPayrollPassword] = useState("");
   /** Shared tablet unlock; never loaded from API (hash-only server-side). */
   const [attendancePin, setAttendancePin] = useState("");
@@ -695,7 +693,6 @@ export default function UserProfilePage({ user: sessionUser }) {
     setClockInGateExempt(
       !!ta.clock_in_gate_exempt || ta.clock_in_gate_exempt === 1 || ta.clock_in_gate_exempt === "1",
     );
-    setRoleId(ta.role_id != null ? String(ta.role_id) : "");
     setRehireParentId(
       ta.rehire_parent_user_id != null && ta.rehire_parent_user_id !== ""
         ? String(ta.rehire_parent_user_id)
@@ -960,24 +957,21 @@ export default function UserProfilePage({ user: sessionUser }) {
 
       if (!skipHeavyCatalogs) {
         try {
-          const [d, j, st, lg, tr] = await Promise.all([
+          const [d, j, st, lg] = await Promise.all([
             getOrgHrLookups({ category: "department" }),
             getOrgHrLookups({ category: "job_title" }),
             getOrgHrLookups({ category: "employment_status" }),
             getOrgHrLookups({ category: "language_pref" }),
-            getTaRoles().catch(() => ({ data: [] })),
           ]);
           setLkDept(d.data || []);
           setLkJob(j.data || []);
           setLkStatus(st.data || []);
           setLkLang(lg.data || []);
-          setTaRoleChoices(tr.data || []);
         } catch {
           setLkDept([]);
           setLkJob([]);
           setLkStatus([]);
           setLkLang([]);
-          setTaRoleChoices([]);
         }
         catalogsPrimedRef.current = true;
       }
@@ -1097,14 +1091,18 @@ export default function UserProfilePage({ user: sessionUser }) {
 
       const emailTrim = email.trim();
       const mobileDigits = normalizeUsPhoneDigits(mobile);
+      const appRoleCodes = permissionRoleCodes(wpRoles, washproRoleChoices);
       const wantsNewProfile =
         !hasPayroll &&
         canTaAdd &&
         firstName.trim() &&
         lastName.trim() &&
         emailTrim &&
-        payrollPassword.trim() &&
-        roleId;
+        payrollPassword.trim();
+      if (wantsNewProfile && !appRoleCodes.length) {
+        setError(t("profile.errAppRoleRequired"));
+        return;
+      }
       const payrollLinkedAfterSave = hasPayroll || wantsNewProfile;
       const payrollBeingSaved = (hasPayroll && canEditPayrollRecords) || wantsNewProfile;
 
@@ -1208,7 +1206,7 @@ export default function UserProfilePage({ user: sessionUser }) {
         username: wpUsername.trim(),
         display_name: wpDisplay.trim(),
         active: wpActive,
-        roles: permissionRoleCodes(wpRoles, washproRoleChoices),
+        roles: appRoleCodes,
         password: wpPassword.trim() || undefined,
       });
 
@@ -1346,7 +1344,6 @@ export default function UserProfilePage({ user: sessionUser }) {
             last_name: lastName.trim(),
             email: emailTrim.toLowerCase(),
             password: payrollPassword.trim(),
-            role_id: Number(roleId),
             employee_id: employeeId || null,
             mobile: mobileDigits || null,
             address: formattedAddr,
@@ -1777,27 +1774,6 @@ export default function UserProfilePage({ user: sessionUser }) {
                     name="tel"
                     autoComplete="tel-national"
                   />
-                  <TextField
-                    select
-                    label={t("people.colRole")}
-                    value={roleId}
-                    onChange={(e) => {
-                      const nextId = e.target.value;
-                      setRoleId(nextId);
-                      const picked = taRoleChoices.find((r) => String(r.id) === String(nextId));
-                      const code = String(picked?.code || "").trim().toUpperCase();
-                      if (code) setWpRoles([code]);
-                    }}
-                    size="small"
-                    required={!!hasPayroll || !!canTaAdd}
-                  >
-                    <MenuItem value="">—</MenuItem>
-                    {taRoleChoices.map((r) => (
-                      <MenuItem key={r.id} value={String(r.id)}>
-                        {r.name || r.code}
-                      </MenuItem>
-                    ))}
-                  </TextField>
                   <EmploymentCategorySection
                     userId={uid}
                     cats={cats}
@@ -1903,7 +1879,7 @@ export default function UserProfilePage({ user: sessionUser }) {
                             disabled={!canEditPayrollRecords}
                           >
                             <MenuItem value="">—</MenuItem>
-                            {cats.map((c) => (
+                            {employmentCategoryOptions(cats, row.employment_category_id).map((c) => (
                               <MenuItem key={c.id} value={String(c.id)}>
                                 {catalogLabel(c)}
                               </MenuItem>

@@ -10,6 +10,8 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Optional
 
+from backend.employment_category_history import load_employment_assignments_for_users
+from backend.payroll_operations import worker_category_for_user
 from backend.payroll_schedule import (
     _d,
     _enrich_entry,
@@ -224,9 +226,11 @@ def _score_worker_for_slot(
 
 
 def _build_proposed_entry(
+    conn,
     worker: dict,
     *,
     work_date: date,
+    employment_assignments: list[dict],
     shift: dict,
     target: dict,
     settings: dict,
@@ -237,6 +241,9 @@ def _build_proposed_entry(
     et = _time_to_str(_parse_time(shift.get("end_time_default")))
     hours = compute_scheduled_hours(_parse_time(st), _parse_time(et), break_minutes)
     rate = _d(worker.get("default_hourly_rate") or 0)
+    worker_category = worker_category_for_user(
+        conn, int(worker["user_id"]), on=work_date, assignments=employment_assignments, known_not_system=True
+    )
     return json_safe(
         {
             "id": f"gen-{gen_id}",
@@ -251,7 +258,7 @@ def _build_proposed_entry(
             "break_minutes": break_minutes,
             "scheduled_hours": _q2(hours),
             "hourly_rate_snapshot": _q2(rate) if rate > 0 else None,
-            "worker_category_snapshot": worker.get("worker_category"),
+            "worker_category_snapshot": worker_category,
             "shift_snapshot": shift.get("name"),
             "work_stream_snapshot": target.get("work_stream_name"),
             "role_snapshot": target.get("role_name"),
@@ -277,6 +284,9 @@ def generate_roster_draft(conn, organization_id: int, body: dict) -> dict[str, A
     bundle = load_plan_bundle(conn, oid, start_date=start_date, end_date=end_date)
     settings = bundle["settings"]
     workers = bundle["workers"]
+    employment_by_user = load_employment_assignments_for_users(
+        conn, [int(worker["user_id"]) for worker in workers]
+    )
     coverage = list_coverage_targets(conn, oid)
     shift_ids = body.get("shift_ids") or []
     stream_ids = body.get("work_stream_ids") or []
@@ -411,8 +421,10 @@ def generate_roster_draft(conn, organization_id: int, body: dict) -> dict[str, A
                     break
 
                 entry = _build_proposed_entry(
+                    conn,
                     best,
                     work_date=work_date,
+                    employment_assignments=employment_by_user.get(int(best["user_id"]), []),
                     shift=shift,
                     target=target,
                     settings=settings,

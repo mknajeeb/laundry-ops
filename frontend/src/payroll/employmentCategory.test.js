@@ -1,7 +1,8 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
   classifyEmploymentCategory,
   currentAssignment,
+  employmentCategoryOptions,
   isVendorReceiptCategory,
   validateTryOutDates,
 } from "./employmentCategory";
@@ -52,5 +53,34 @@ describe("employmentCategory", () => {
     ];
     expect(currentAssignment(rows, "2026-08-12").id).toBe(1);
     expect(currentAssignment(rows, "2026-08-15").id).toBe(2);
+  });
+
+  test("current assignment follows the Eastern date after UTC midnight", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-13T03:30:00Z"));
+      expect(currentAssignment([
+        { id: 1, effective_from: "2026-12-01", effective_to: "2026-12-12" },
+        { id: 2, effective_from: "2026-12-13" },
+      ]).id).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("allows canonical categories and preserves only the assigned legacy value", () => {
+    const catalog = [
+      { id: 1, code: "EC_W2", active: 1 },
+      { id: 2, code: "EC_1099", active: true },
+      { id: 3, code: "WASHPRO_W2", active: 1 },
+      { id: 4, code: "WPW2", active: 1 },
+      { id: 5, code: "WASHPRO_1099", active: 1 },
+      { id: 6, code: "XYZ", active: 0 },
+      { id: 7, code: "EC_TEMP", active: "0" },
+    ];
+    expect(employmentCategoryOptions(catalog).map(({ id }) => id)).toEqual([1, 2]);
+    expect(employmentCategoryOptions(catalog, "6").map(({ id }) => id)).toEqual([1, 2, 6]);
+    expect(employmentCategoryOptions(catalog, 4).map(({ id }) => id)).toEqual([1, 2, 4]);
+    expect(catalog).toHaveLength(7);
   });
 });

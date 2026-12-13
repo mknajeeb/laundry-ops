@@ -5,6 +5,7 @@ from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 from backend.payroll_roster_generator import (
+    _build_proposed_entry,
     _score_worker_for_slot,
     _stream_matches_filter,
     _worker_eligible,
@@ -73,3 +74,15 @@ def test_generate_roster_empty_range_raises():
         assert "start_date" in str(e)
     else:
         raise AssertionError("expected ValueError")
+
+
+def test_roster_preview_stamps_employment_for_the_proposed_work_date():
+    worker = {"id": 8, "user_id": 30, "worker_category": "contractor_1099", "default_hourly_rate": 18}
+    entry = _build_proposed_entry(
+        None, worker, work_date=date(2027, 1, 3),
+        employment_assignments=[{"effective_from": date(2027, 1, 3), "worker_category": "w2"}],
+        shift={"id": 1, "start_time_default": "07:00:00", "end_time_default": "15:00:00"},
+        target={"work_stream_id": 1, "role_id": 2}, settings={}, break_minutes=0, gen_id="test",
+    )
+    assert entry["worker_category_snapshot"] == "w2"
+    assert worker["worker_category"] == "contractor_1099"

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { permissionRoleCodes } from "../authRoles";
 import { mobilePinAccessSaveBody } from "../components/MobilePinAccessPanel.jsx";
 
 const srcRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -37,6 +38,21 @@ describe("people session release gate", () => {
   it("submits geofences and employment categories only when those lists changed", () => {
     expect(profileSource).toContain("canEditPayrollRecords && geofencesChanged");
     expect(profileSource).toContain("canEditPayrollRecords && categoriesChanged");
+  });
+
+  it("uses the App Roles list as the only role editor when linking payroll", () => {
+    const choices = [
+      { code: "CLOCK", name: "Clock" },
+      { code: "UPLOAD", name: "Upload" },
+      { code: "CHECKOUT", name: "Checkout" },
+    ];
+    const selected = permissionRoleCodes(["Clock", "UPLOAD"], choices);
+    expect(permissionRoleCodes([...selected, "Checkout"], choices)).toEqual([
+      "CLOCK", "UPLOAD", "CHECKOUT",
+    ]);
+    expect(profileSource).toMatch(/roles:\s*appRoleCodes\b/);
+    expect(profileSource).toContain("wantsNewProfile && !appRoleCodes.length");
+    expect(profileSource).not.toMatch(/\b(?:role_id\s*:|setRoleId\b|setTaRoleChoices\b)/);
   });
 });
 
