@@ -6,6 +6,7 @@ import {
 import { getManagementRecordingEquipment } from "../api";
 import ManagementHubNav from "../components/management/ManagementHubNav";
 import RecordingEquipmentDetail from "../components/management/RecordingEquipmentDetail";
+import RecordingAssignedEmployee from "../components/RecordingAssignedEmployee";
 import RecordingPhoneStatus from "../components/RecordingPhoneStatus";
 import { canAccessRecordingEquipment } from "../constants/recordingEquipmentAccess";
 import { useAuth } from "../context/AuthContext";
@@ -15,7 +16,8 @@ import { VEEWASH_DASHBOARD } from "../theme/veewashDashboard";
 import { formatIsoEtWall } from "../utils/rinseTimeFormat";
 import {
   EMPTY_RECORDING_HISTORY_FILTERS, formatRecordingDuration, RECORDING_EQUIPMENT_HISTORY_STATUSES,
-  RECORDING_EQUIPMENT_SUMMARY, recordingHistoryParams, recordingPhones,
+  RECORDING_EQUIPMENT_SUMMARY, recordingAssignedEmployee, recordingAssignmentModeKey,
+  recordingHistoryParams, recordingPhones,
 } from "../utils/recordingEquipment";
 
 const cardBorders = { available: "success.light", in_use: "warning.light", overdue: "error.light", inactive: "grey.400" };
@@ -213,9 +215,20 @@ export default function ManagementRecordingEquipmentPage({ user }) {
                           {phone.recording_username}
                         </Typography>
                       ) : null}
+                      <Typography component="span" variant="caption" color="text.secondary">
+                        {t("recordingEquipment.assignedEmployee")} · {t(recordingAssignmentModeKey(phone.fixed_assignment))}
+                      </Typography>
+                      <Typography component="span" variant="caption">
+                        <RecordingAssignedEmployee employee={recordingAssignedEmployee(phone)} />
+                      </Typography>
+                      <Typography component="span" variant="caption" color="text.secondary">
+                        {t("recordingEquipment.currentHolder")}: {phone.assignment
+                          ? phone.assignment.employee_name || "—"
+                          : t("recordingEquipment.noCurrentHolder")}
+                      </Typography>
                       {phone.assignment ? (
                         <Typography component="span" variant="caption" color="text.secondary">
-                          {phone.assignment.employee_name} · {formatIsoEtWall(phone.assignment.collected_at)}
+                          {formatIsoEtWall(phone.assignment.collected_at)}
                         </Typography>
                       ) : null}
                     </Stack>

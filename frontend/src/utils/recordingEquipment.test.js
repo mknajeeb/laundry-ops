@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { canAccessRecordingEquipment, RECORDING_EQUIPMENT_PERMISSIONS } from "../constants/recordingEquipmentAccess";
 import {
   canEditRecordingPhone, EMPTY_RECORDING_HISTORY_FILTERS, formatRecordingDuration,
-  isOpenEquipmentAssignment, recordingHistoryParams, recordingPhones,
+  isOpenEquipmentAssignment, recordingAssignedEmployee, recordingAssignmentModeKey,
+  recordingHistoryParams, recordingPhones,
 } from "./recordingEquipment";
 
 describe("equipment register and board", () => {
@@ -12,8 +13,27 @@ describe("equipment register and board", () => {
     const rows = recordingPhones([inactive], [overdue]);
     expect(rows.map(({ phone_number }) => phone_number)).toEqual(Array.from({ length: 20 }, (_, i) => i + 1));
     expect(rows[0]).toMatchObject({ active: true, recording_username: "", serial_number: "", status: "available", assignment: null });
+    expect(rows[0]).toMatchObject({
+      assigned_employee_id: null, assigned_employee_name: null, assigned_employee_active: null, fixed_assignment: false,
+    });
     expect(rows[3]).toBe(inactive);
     expect(rows[19]).toMatchObject({ assignment: overdue, status: "overdue" });
+  });
+
+  it("uses the mapping even when inactive and never infers it from the current pickup", () => {
+    const mapped = {
+      phone_number: 4, status: "available", assigned_employee_id: 23, assigned_employee_name: "Ana",
+      assigned_employee_active: false, fixed_assignment: true,
+    };
+    const [checkedOut, , , available] = recordingPhones([mapped], [{
+      phone_number: 1, id: 21, employee_name: "Mario", status: "in_use",
+    }]);
+    expect(recordingAssignedEmployee(checkedOut)).toBeNull();
+    expect(recordingAssignedEmployee(available)).toEqual({ id: 23, name: "Ana", active: false });
+    expect(recordingAssignedEmployee({ ...mapped, assigned_employee_name: null, assigned_employee_active: null }))
+      .toEqual({ id: 23, name: null, active: null });
+    expect(recordingAssignmentModeKey(checkedOut.fixed_assignment)).toBe("recordingEquipment.assignmentShared");
+    expect(recordingAssignmentModeKey(available.fixed_assignment)).toBe("recordingEquipment.assignmentFixed");
   });
 
   it("blocks register edits even when assignment details were redacted by the server", () => {

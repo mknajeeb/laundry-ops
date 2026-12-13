@@ -27,9 +27,26 @@ export function recordingPhones(phones, current = []) {
       status: assignment?.status ?? (assignment ? "in_use" : "available"),
       recording_username: "",
       serial_number: "",
+      assigned_employee_id: null,
+      assigned_employee_name: null,
+      assigned_employee_active: null,
+      fixed_assignment: false,
       assignment,
     };
   });
+}
+
+export function recordingAssignedEmployee(phone) {
+  if (phone.assigned_employee_id == null) return null;
+  return {
+    id: phone.assigned_employee_id,
+    name: phone.assigned_employee_name,
+    active: phone.assigned_employee_active,
+  };
+}
+
+export function recordingAssignmentModeKey(fixed) {
+  return fixed ? "recordingEquipment.assignmentFixed" : "recordingEquipment.assignmentShared";
 }
 
 export function isOpenEquipmentAssignment(assignment) {

@@ -6,8 +6,12 @@ import { getManagementRecordingEquipment, recordExceptionalEquipmentReturn } fro
 import { useI18n } from "../../i18n/I18nContext";
 import { ambiguousRecordingFailure } from "../../opsMobile/recordingEquipment";
 import { formatIsoEtWall } from "../../utils/rinseTimeFormat";
-import { formatRecordingDuration, isOpenEquipmentAssignment } from "../../utils/recordingEquipment";
+import {
+  formatRecordingDuration, isOpenEquipmentAssignment, recordingAssignedEmployee, recordingAssignmentModeKey,
+} from "../../utils/recordingEquipment";
+import RecordingAssignedEmployee from "../RecordingAssignedEmployee";
 import RecordingPhoneStatus from "../RecordingPhoneStatus";
+import RecordingReservationAudit from "./RecordingReservationAudit";
 
 export default function RecordingEquipmentDetail({
   phone, assignment, canReturn, onClose, onReturn, onOpenAssignment, onViewHistory,
@@ -22,6 +26,7 @@ export default function RecordingEquipmentDetail({
   const [historyFailed, setHistoryFailed] = useState(false);
   const pending = useRef(false);
   const number = phone?.phone_number;
+  const phoneNumber = number ?? assignment?.phone_number;
   useEffect(() => {
     if (number == null) return undefined;
     const request = new AbortController();
@@ -39,8 +44,13 @@ export default function RecordingEquipmentDetail({
   const detail = [
     ["recordingEquipment.username", phone ? phone.recording_username : assignment?.recording_username],
     ["recordingEquipment.serial", phone ? phone.serial_number : assignment?.serial_number],
+    ...(phone ? [
+      ["recordingEquipment.assignedEmployee", <RecordingAssignedEmployee employee={recordingAssignedEmployee(phone)} />],
+      ["recordingEquipment.assignmentMode", t(recordingAssignmentModeKey(phone.fixed_assignment))],
+      ["recordingEquipment.currentHolder", assignment ? assignment.employee_name : t("recordingEquipment.noCurrentHolder")],
+    ] : []),
     ...(assignment ? [
-      ["pinMgmt.employee", assignment.employee_name],
+      ...(!phone ? [["pinMgmt.employee", assignment.employee_name]] : []),
       ["recordingEquipment.collectedAt", formatIsoEtWall(assignment.collected_at)],
       ["recordingEquipment.returnedAt", assignment.returned_at ? formatIsoEtWall(assignment.returned_at) : t("recordingEquipment.notReturned")],
       ["recordingEquipment.duration", formatRecordingDuration(assignment.duration_seconds, t)],
@@ -76,7 +86,7 @@ export default function RecordingEquipmentDetail({
   return (
     <Dialog open onClose={saving ? undefined : onClose} fullWidth maxWidth="xs" aria-labelledby={titleId}>
       <Box component="form" onSubmit={submit}>
-        <DialogTitle id={titleId}>{t("recordingEquipment.phone")} {phone?.phone_number ?? assignment?.phone_number}</DialogTitle>
+        <DialogTitle id={titleId}>{t("recordingEquipment.phone")} {phoneNumber}</DialogTitle>
         <DialogContent>
           <Stack spacing={1.5} alignItems="flex-start">
             <RecordingPhoneStatus status={status} />
@@ -105,6 +115,7 @@ export default function RecordingEquipmentDetail({
                 </Button>
               </Stack>
             ) : null}
+            {phoneNumber != null && !recording ? <RecordingReservationAudit key={phoneNumber} phoneNumber={phoneNumber} /> : null}
             {canRecord && recording ? (
               <>
                 <Typography variant="body2">{t("recordingEquipment.returnHint")}</Typography>

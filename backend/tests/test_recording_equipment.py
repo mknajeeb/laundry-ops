@@ -103,6 +103,8 @@ def lab(monkeypatch, request):
             )
             cur.execute("""CREATE TABLE roles (
                          id INT PRIMARY KEY, organization_id INT, code VARCHAR(64), name VARCHAR(64))""")
+            cur.execute("""CREATE TABLE payroll_profiles (
+                           user_id INT PRIMARY KEY, first_name VARCHAR(80), last_name VARCHAR(80), active TINYINT)""")
             cur.execute("CREATE TABLE user_roles (user_id INT, role_id INT)")
             cur.execute(
                 """CREATE TABLE permissions (id INT AUTO_INCREMENT PRIMARY KEY,
@@ -127,6 +129,9 @@ def lab(monkeypatch, request):
                         "INSERT INTO users VALUES (%s, %s, %s, %s, 1)",
                         (oid * 10 + n, oid, f"user{n}", f"{oid} Employee {n}"),
                     )
+                    if n < 6:
+                        cur.execute("INSERT INTO payroll_profiles VALUES (%s,%s,%s,1)",
+                                    (oid * 10 + n, f"Payroll{n}", f"Tenant{oid}"))
             ensure_employee_mobile_pin_access_tables(cur)
             for oid in (1, 3):
                 # Exercise the migrations with existing tenant ADMIN memberships.
@@ -135,7 +140,7 @@ def lab(monkeypatch, request):
                 cur.execute("INSERT INTO employee_mobile_pin_access (organization_id, user_id) VALUES (%s, %s)",
                             (oid, oid * 10 + 1))
             for _ in range(2):
-                for version in (1, 2):
+                for version in (1, 2, 3):
                     migration = Path(__file__).parents[1] / "sql" / f"recording_equipment_v{version}.sql"
                     cur.execute(migration.read_text())
                     for _result in cur.fetchsets():
@@ -190,8 +195,9 @@ def lab(monkeypatch, request):
         invalidate_schema_cache()
         with connect() as db, db.cursor() as cur:
             for table in (
-                store.REGISTER, store.TABLE, "role_permissions", "permissions", "user_roles", "roles",
+                store.RESERVATION_AUDIT, store.REGISTER, store.TABLE, "role_permissions", "permissions", "user_roles", "roles",
                 "shift_sessions", "payroll_sentinel", "tenant_entitlements", "users",
+                "payroll_profiles",
                 "employee_mobile_pin_access", "employee_mobile_pin_access_backfill",
                 "employee_mobile_pin_access_migrations",
             ):
@@ -356,10 +362,18 @@ def test_permissions_clock_out_return_and_company_history(lab, monkeypatch, oid,
         db.commit()
     clock_state["clocked_in"] = False
     assert launcher()["has_active_assignment"] and not launcher().get("disabled")
-    assert _return(client, employee, assignment["id"]).get_json() == {
-        "assignment": None, "can_check_in": False, "occupied_phone_numbers": [], "inactive_phone_numbers": [],
+    returned = _return(client, employee, assignment["id"]).get_json()
+    receipt = returned.pop("returned_assignment")
+    assert returned == {
+        "assignment": None, "can_check_in": False, "occupied_phone_numbers": [],
+        "inactive_phone_numbers": [], "reserved_phone_numbers": [],
     }
-    assert _return(client, employee, assignment["id"]).status_code == 200
+    assert receipt["id"] == assignment["id"] and receipt["phone_number"] == 20
+    assert receipt["employee_name"] == f"{oid} Employee 1"
+    assert receipt["collected_at"] == assignment["collected_at"]
+    assert receipt["returned_at"] and receipt["duration_seconds"] >= 0
+    assert set(receipt) == {"id", "employee_name", "phone_number", "collected_at", "returned_at", "duration_seconds"}
+    assert _return(client, employee, assignment["id"]).get_json()["returned_assignment"] == receipt
     assert _collect(client, employee, 20, req).get_json()["assignment"] is None
     assert launcher()["disabled"]
     board = _management(client, oid).get_json()
@@ -484,11 +498,11 @@ def test_people_saves_still_work_before_explicit_schema_migration(lab):
             save_employee_mobile_pin_access(cur, 1, 11, grants={**body, store.MODULE: True})
 
 
-def _mapping(client, oid, number, *, active=True, username=None, serial=None, profile="admin"):
+def _mapping(client, oid, number, *, active=True, username=None, serial=None, profile="admin", **reservation):
     return client.put(
         f"{routes.MAINTENANCE_PATH}/{number}?organization_id={4 - oid}",
         headers=_auth(oid, profile),
-        json={"active": active, "recording_username": username, "serial_number": serial},
+        json={"active": active, "recording_username": username, "serial_number": serial, **reservation},
     )
 
 
@@ -641,3 +655,126 @@ def test_duration_uses_elapsed_instants_across_fall_back():
     assert serialized["collected_at"].endswith("-04:00")
     assert serialized["returned_at"].endswith("-05:00")
     assert serialized["duration_seconds"] == 1200
+    assert store._return_receipt(row)["duration_seconds"] == 1200
+
+
+@pytest.mark.parametrize("oid", [1, 3])
+def test_fixed_assignment_directory_and_persistent_reservation(lab, oid):
+    app, connect = lab
+    c, other = app.test_client(), 4 - oid
+    assigned_id, peer_id = oid * 10 + 1, oid * 10 + 2
+    assigned, peer = _headers(app, oid, assigned_id), _headers(app, oid, peer_id)
+    for company in (oid, other):
+        _enable(connect, company)
+    _grant(connect, oid, peer_id)
+    directory = routes.MAINTENANCE_PATH + "/employees"
+    audit = f"{routes.MANAGEMENT_PATH}/5/reservation-history"
+    assert c.get(directory, headers=peer).status_code == 401
+    assert c.get(directory, headers=_auth(oid, "manager")).status_code == 403
+    assert c.get(audit, headers=_auth(oid, "admin")).status_code == 403
+    people = c.get(f"{directory}?q=Payroll1&organization_id={other}", headers=_auth(oid, "admin")).get_json()
+    assert people == {"employees": [{"id": assigned_id, "name": f"{oid} Employee 1", "active": True}]}
+    all_people = c.get(directory, headers=_auth(oid, "admin")).get_json()["employees"]
+    assert {row["id"] for row in all_people} == set(range(assigned_id, assigned_id + 5))
+
+    def save(employee, fixed, **kwargs):
+        return _mapping(c, oid, 5, assigned_employee_id=employee, fixed_assignment=fixed, **kwargs)
+
+    for invalid in (None, other * 10 + 1, oid * 10 + 6, True):
+        assert save(invalid, True).status_code == 400
+    assert save(assigned_id, True).status_code == 200
+    assert save(assigned_id, True).status_code == 200
+    assert _collect(c, assigned, 5).get_json()["code"] == "access_denied"
+    blocked = c.get(routes.EMPLOYEE_PATH, headers=peer).get_json()
+    assert blocked["reserved_phone_numbers"] == [5] and not blocked["occupied_phone_numbers"]
+    assert "Employee 1" not in str(blocked) and _collect(c, peer, 5).get_json()["code"] == "phone_reserved"
+
+    _grant(connect, oid, assigned_id)
+    state = c.get(routes.EMPLOYEE_PATH, headers=assigned).get_json()
+    assert state["reserved_phone_numbers"] == [] and state["assignment"] is None
+    assignment = _collect(c, assigned, 5).get_json()["assignment"]
+    board = _management(c, oid).get_json()["phones"][4]
+    assert board["fixed_assignment"] and board["assigned_employee_id"] == assigned_id
+    assert board["assignment"]["employee_id"] == assigned_id
+    assert save(peer_id, True).get_json()["code"] == "phone_in_use"
+    assert save(assigned_id, False).get_json()["code"] == "phone_in_use"
+    assert _return(c, assigned, assignment["id"]).status_code == 200
+    assert _collect(c, peer, 5).get_json()["code"] == "phone_reserved"
+    assert _mapping(c, oid, 5, username="Legacy edit").get_json()["phone"]["fixed_assignment"]
+    with connect() as db, db.cursor() as cur:
+        cur.execute("UPDATE payroll_profiles SET active=0 WHERE user_id=%s", (assigned_id,))
+        db.commit()
+    assert _collect(c, assigned, 5).get_json()["code"] == "phone_inactive"
+    assert c.get(routes.EMPLOYEE_PATH, headers=assigned).get_json()["inactive_phone_numbers"] == [5]
+    assert _collect(c, peer, 5).get_json()["code"] == "phone_reserved"
+    assert "employees" in c.get(directory, headers=_auth(oid, "admin")).get_json()
+    assert not c.get(f"{directory}?q=Payroll1", headers=_auth(oid, "admin")).get_json()["employees"]
+    board = _management(c, oid).get_json()["phones"][4]
+    assert board["status"] == "available" and not board["assigned_employee_active"]
+    assert save(assigned_id, False, username="Legacy edit").status_code == 200
+    assignment = _collect(c, peer, 5).get_json()["assignment"]
+    assert _return(c, peer, assignment["id"]).status_code == 200
+    assert save(None, False, username="Legacy edit").status_code == 200
+    assert not _management(c, other).get_json()["phones"][4]["fixed_assignment"]
+    assert c.get(audit, headers=_auth(other, "manager")).get_json()["history"] == []
+    events = c.get(audit, headers=_auth(oid, "manager")).get_json()["history"]
+    assert [(r["previous_employee_id"], r["previous_fixed_assignment"], r["assigned_employee_id"], r["fixed_assignment"])
+            for r in events] == [
+        (assigned_id, False, None, False),
+        (assigned_id, True, assigned_id, False),
+        (None, False, assigned_id, True),
+    ]
+    assert all(r["changed_by_user_id"] == oid * 10 + 4 and
+               r["changed_at"].endswith(("-04:00", "-05:00")) for r in events)
+    assert c.get(f"{audit}?before_id={events[0]['id']}", headers=_auth(oid, "manager")).get_json()["history"] == events[1:]
+    assert c.get(f"{audit}?before_id=0", headers=_auth(oid, "manager")).status_code == 400
+    assert len(_management(c, oid).get_json()["history"]) == 2  # audit is separate from the assignment ledger
+
+
+@pytest.mark.parametrize("oid", [1, 3])
+def test_collection_and_reserving_for_someone_else_cannot_both_win(lab, monkeypatch, oid):
+    app, connect = lab
+    _enable(connect, oid)
+    _grant(connect, oid, oid * 10 + 1)
+    employee = _headers(app, oid, oid * 10 + 1)
+    barrier = Barrier(2, timeout=10)
+    lock = store._lock_phone
+
+    def race(*args):
+        barrier.wait()
+        return lock(*args)
+
+    monkeypatch.setattr(store, "_lock_phone", race)
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        collect = ex.submit(_collect, app.test_client(), employee, 4)
+        reserve = ex.submit(_mapping, app.test_client(), oid, 4,
+                            assigned_employee_id=oid * 10 + 2, fixed_assignment=True)
+        assert sorted((collect.result(timeout=15).status_code, reserve.result(timeout=15).status_code)) == [200, 409]
+    phone = _management(app.test_client(), oid).get_json()["phones"][3]
+    assert phone["fixed_assignment"] != (phone["assignment"] is not None)
+
+
+def test_v3_migration_preserves_existing_register_and_open_collection(lab):
+    app, connect = lab
+    c = app.test_client()
+    for oid in (1, 3):
+        _enable(connect, oid)
+        _grant(connect, oid, oid * 10 + 1)
+        assert _mapping(c, oid, 9, username=f"rec{oid}", serial=f"serial{oid}").status_code == 200
+        assert _collect(c, _headers(app, oid, oid * 10 + 1), 9).status_code == 200
+    with connect() as db, db.cursor() as cur:
+        cur.execute(f"DROP TABLE {store.RESERVATION_AUDIT}")
+        cur.execute(f"ALTER TABLE {store.REGISTER} DROP COLUMN assigned_employee_id, DROP COLUMN fixed_assignment")
+        for _ in range(2):
+            cur.execute((Path(__file__).parents[1] / "sql" / "recording_equipment_v3.sql").read_text())
+            for _result in cur.fetchsets():
+                pass
+        db.commit()
+    invalidate_schema_cache()
+    for oid in (1, 3):
+        board = _management(c, oid).get_json()
+        phone = board["phones"][8]
+        assert not phone["fixed_assignment"] and phone["assigned_employee_id"] is None
+        assert phone["recording_username"] == f"rec{oid}" and phone["serial_number"] == f"serial{oid}"
+        assert phone["assignment"]["recording_username"] == f"rec{oid}"
+        assert phone["assignment"]["returned_at"] is None

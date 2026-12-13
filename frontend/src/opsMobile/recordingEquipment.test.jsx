@@ -1,12 +1,16 @@
 import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { HUB_DESTINATIONS, hubDestinationVisible } from "../components/management/ManagementHubNav";
 import { RECORDING_EQUIPMENT_PERMISSIONS } from "../constants/recordingEquipmentAccess";
 import { routeModuleGate } from "../constants/tenantNav";
+import { I18nProvider } from "../i18n/I18nContext";
 import { TRANSLATIONS } from "../i18n/translations";
 import { displayMachineNumber } from "../utils/lostFoundLocation";
 import { isTenantModuleEnabled } from "../utils/platformAccess";
 import OpsNumberPad from "./OpsNumberPad";
+import RecordingEquipmentPhonePad from "./RecordingEquipmentPhonePad";
+import RecordingEquipmentReturnConfirmation from "./RecordingEquipmentReturnConfirmation";
 import { buildPinLauncherTiles, shapeWashproPinHomeTiles } from "./buildPinLauncherTiles";
 import {
   activeRecordingAssignment,
@@ -16,9 +20,21 @@ import {
   recordingReturnFromBreak,
 } from "./recordingEquipment";
 
-const availability = { assignment: null, occupied_phone_numbers: [3, 20], inactive_phone_numbers: [8], can_check_in: true };
+const availability = {
+  assignment: null, occupied_phone_numbers: [3, 20], inactive_phone_numbers: [8],
+  reserved_phone_numbers: [5], can_check_in: true,
+};
 const assignment = { id: 41, phone_number: 4, collected_at: "2026-12-13T14:00:00-05:00", returned_at: null };
 const errorWithStatus = (status) => ({ response: { status } });
+
+function renderLocalized(element, locale) {
+  vi.stubGlobal("localStorage", { getItem: () => locale });
+  try {
+    return renderToStaticMarkup(<I18nProvider><MemoryRouter>{element}</MemoryRouter></I18nProvider>);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}
 
 describe.each(["washpro", "veewash"])("Recording Equipment access for %s", (slug) => {
   const attendance = { clocked_in: false };
@@ -76,6 +92,7 @@ it("renders 1–20 with unavailable numbers disabled and preserves Report Issue 
   expect(html).toContain('role="group" aria-label="Phone"');
   expect(html.match(/<button\b/g)).toHaveLength(20);
   expect(html).toMatch(/<button[^>]* disabled=""[^>]*>3<\/button>/);
+  expect(html).toMatch(/<button[^>]* disabled=""[^>]*>5<\/button>/);
   expect(html).toMatch(/<button[^>]* disabled=""[^>]*>8<\/button>/);
   expect(html).toMatch(/<button[^>]* disabled=""[^>]*>20<\/button>/);
   expect(html).toMatch(/<button[^>]*aria-pressed="true"[^>]*>4<\/button>/);
@@ -89,6 +106,53 @@ it("renders 1–20 with unavailable numbers disabled and preserves Report Issue 
     "recordingEquipment.collect": "Recoger equipo",
     "recordingEquipment.return": "Devolver equipo",
   });
+});
+
+it.each(["en", "es"])("renders distinct employee phone states and no assignee details in %s", (locale) => {
+  const html = renderLocalized(
+    <RecordingEquipmentPhonePad
+      status={{ ...availability, reserved_assignments: [{ phone_number: 5, employee_name: "Hidden Name" }] }}
+      value={4}
+      onChange={() => {}}
+    />,
+    locale,
+  );
+  const buttons = html.match(/<button\b[\s\S]*?<\/button>/g);
+  expect(buttons).toHaveLength(20);
+  const states = [[4, "available", "✓"], [3, "occupied", "●"], [5, "reserved", "◆"], [8, "inactive", "–"]];
+  for (const [number, state, marker] of states) {
+    expect(buttons[number - 1]).toContain(TRANSLATIONS[locale][`recordingEquipment.pinPhone.${state}`]);
+    expect(buttons[number - 1]).toContain(marker);
+    expect(buttons[number - 1].includes('disabled=""')).toBe(state !== "available");
+  }
+  expect(buttons[3]).toContain('aria-pressed="true"');
+  expect(html).not.toContain("Hidden Name");
+  for (const [status, saving] of [[availability, true], [{ ...availability, can_check_in: false }, false]]) {
+    const disabled = renderLocalized(<RecordingEquipmentPhonePad status={status} saving={saving} />, locale);
+    expect(disabled.match(/<button[^>]* disabled=""/g)).toHaveLength(20);
+  }
+});
+
+it.each(["en", "es"])("renders the confirmed return and only offers a PIN exit in %s", (locale) => {
+  const html = renderLocalized(
+    <RecordingEquipmentReturnConfirmation
+      slug="washpro"
+      receipt={{
+        ...assignment, employee_name: "Ana Smith", returned_at: "2026-12-13T20:01:07Z", duration_seconds: 3667,
+      }}
+    />,
+    locale,
+  );
+  expect(html).toContain(TRANSLATIONS[locale]["recordingEquipment.returned"]);
+  expect(html).toContain("Ana Smith");
+  expect(html).toContain("2:00:00");
+  expect(html).toContain("3:01:07");
+  expect(html).toContain("ET");
+  expect(html).toContain("1 min 7 s");
+  expect(html).toContain('role="timer"');
+  expect(html).toContain(TRANSLATIONS[locale]["recordingEquipment.pinReturn.countdown"].replace("{seconds}", "5"));
+  expect(html).toContain(TRANSLATIONS[locale]["recordingEquipment.pinReturn.lock"]);
+  expect(html).not.toContain(TRANSLATIONS[locale]["recordingEquipment.collect"]);
 });
 
 describe("Recording Equipment actions", () => {

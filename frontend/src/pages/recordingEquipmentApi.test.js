@@ -6,7 +6,9 @@ import {
   getManagementRecordingEquipment,
   getMaintenanceRecordingEquipment,
   getPinRecordingEquipment,
+  getRecordingEquipmentReservationHistory,
   recordExceptionalEquipmentReturn,
+  searchRecordingEquipmentEmployees,
   updateMaintenanceRecordingPhone,
 } from "../api";
 import { formatIsoEtWall } from "../utils/rinseTimeFormat";
@@ -82,16 +84,59 @@ describe("Recording Equipment API contracts", () => {
     await recordExceptionalEquipmentReturn(42, "Back at the desk");
     await getMaintenanceRecordingEquipment();
     await updateMaintenanceRecordingPhone(8, {
-      active: false, recording_username: "capture8", serial_number: "SN08", status: "available", password: "omitted",
+      active: false, recording_username: "capture8", serial_number: "SN08",
+      assigned_employee_id: 17, fixed_assignment: true, status: "available", password: "omitted",
+    });
+    await updateMaintenanceRecordingPhone(8, {
+      active: true, recording_username: "capture8", serial_number: "SN08",
+      assigned_employee_id: null, fixed_assignment: false,
     });
     expect(requests.map(({ method, url }) => [method, url])).toEqual([
       ["post", "/api/management/recording-equipment/exceptional-return"],
       ["get", register],
       ["put", `${register}/8`],
+      ["put", `${register}/8`],
     ]);
     expect(requests.every(({ headers }) => headers.get("Authorization") === "Bearer manager-session")).toBe(true);
     expect(JSON.parse(requests[0].data)).toEqual({ assignment_id: 42, reason: "Back at the desk" });
-    expect(JSON.parse(requests[2].data)).toEqual({ active: false, recording_username: "capture8", serial_number: "SN08" });
+    expect(JSON.parse(requests[2].data)).toEqual({
+      active: false, recording_username: "capture8", serial_number: "SN08",
+      assigned_employee_id: 17, fixed_assignment: true,
+    });
+    expect(JSON.parse(requests[3].data)).toEqual({
+      active: true, recording_username: "capture8", serial_number: "SN08",
+      assigned_employee_id: null, fixed_assignment: false,
+    });
+  });
+
+  it("uses the scoped employee directory without attendance filters", async () => {
+    const requests = trackRequests();
+    const { signal } = new AbortController();
+    await searchRecordingEquipmentEmployees("  Ana Pérez ", signal);
+    await searchRecordingEquipmentEmployees("", signal);
+    expect(requests[0]).toMatchObject({
+      method: "get", url: "/api/maintenance/recording-equipment/employees", params: { q: "Ana Pérez" }, signal,
+    });
+    expect(requests[1].params).toEqual({ q: "" });
+    expect(requests[0].headers.get("Authorization")).toBe("Bearer manager-session");
+    expect(requests[0].headers.has("X-Pin-Hub-Token")).toBe(false);
+  });
+
+  it("requests reservation audit by phone and only sends a cursor for older pages", async () => {
+    const requests = trackRequests();
+    const { signal } = new AbortController();
+    await getRecordingEquipmentReservationHistory(8, null, signal);
+    await getRecordingEquipmentReservationHistory(8, 41, signal);
+    expect(requests).toHaveLength(2);
+    for (const request of requests) {
+      expect(request).toMatchObject({
+        method: "get", url: "/api/management/recording-equipment/8/reservation-history", signal,
+      });
+      expect(request.headers.get("Authorization")).toBe("Bearer manager-session");
+      expect(request.headers.has("X-Pin-Hub-Token")).toBe(false);
+    }
+    expect(requests[0].params).toBeUndefined();
+    expect(requests[1].params).toEqual({ before_id: 41 });
   });
 
   it("renders collection and return timestamps as Eastern time across a UTC day boundary", () => {

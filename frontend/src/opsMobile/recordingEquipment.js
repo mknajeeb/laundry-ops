@@ -19,12 +19,18 @@ export function recordingReturnFromBreak(feature) {
     feature.has_active_assignment === true;
 }
 
+export function recordingPhoneStatus(status, number) {
+  if (status?.inactive_phone_numbers?.includes(number)) return "inactive";
+  if (status?.occupied_phone_numbers?.includes(number)) return "occupied";
+  if (status?.reserved_phone_numbers?.includes(number)) return "reserved";
+  return "available";
+}
+
 export function recordingPhoneAvailable(status, number) {
   return status?.can_check_in === true &&
     !activeRecordingAssignment(status) &&
     RECORDING_PHONE_NUMBERS.includes(number) &&
-    !status.inactive_phone_numbers?.includes(number) &&
-    !status.occupied_phone_numbers?.includes(number);
+    recordingPhoneStatus(status, number) === "available";
 }
 
 export function ambiguousRecordingFailure(error) {

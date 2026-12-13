@@ -52,10 +52,14 @@ def _company_gate(cursor, organization_id):
 
 
 def _schema_gate(cursor):
-    if not table_exists(cursor, equipment.TABLE) or not table_exists(cursor, equipment.REGISTER):
+    if not all(table_exists(cursor, table) for table in (equipment.TABLE, equipment.REGISTER, equipment.RESERVATION_AUDIT)):
         return _error("equipment_unavailable", "Recording Equipment is unavailable.", 503)
     if not all(table_has_column(cursor, equipment.TABLE, field) for field in (
         "recording_username", "serial_number", "returned_by_user_id", "returned_by_name", "return_reason",
+    )):
+        return _error("equipment_unavailable", "Recording Equipment is unavailable.", 503)
+    if not all(table_has_column(cursor, equipment.REGISTER, field) for field in (
+        "assigned_employee_id", "fixed_assignment",
     )):
         return _error("equipment_unavailable", "Recording Equipment is unavailable.", 503)
     return None
@@ -100,6 +104,9 @@ def _check_in(conn, cursor, organization_id, employee_id, employee_name, data, c
     except equipment.InactivePhone:
         conn.rollback()
         return _error("phone_inactive", "That phone is inactive.", 409)
+    except equipment.ReservedPhone:
+        conn.rollback()
+        return _error("phone_reserved", "That phone is reserved for another employee.", 409)
     except IntegrityError as exc:
         if exc.errno != errorcode.ER_DUP_ENTRY:
             raise
@@ -119,11 +126,12 @@ def _check_in(conn, cursor, organization_id, employee_id, employee_name, data, c
 def _check_out(conn, cursor, organization_id, employee_id, data):
     assignment_id = data.get("assignment_id")
     if not _positive_id(assignment_id):
-        return _error("invalid_assignment", "An assignment ID is required.", 400)
-    if not equipment.return_assignment(cursor, organization_id, employee_id, assignment_id):
-        return _error("assignment_not_found", "Assignment not found.", 404)
+        return None, _error("invalid_assignment", "An assignment ID is required.", 400)
+    receipt = equipment.return_assignment(cursor, organization_id, employee_id, assignment_id)
+    if not receipt:
+        return None, _error("assignment_not_found", "Assignment not found.", 404)
     conn.commit()
-    return None
+    return receipt, None
 
 
 @contextmanager
@@ -189,6 +197,10 @@ def _history_filters(args):
     return filters
 
 
+def _actor_name(me, uid):
+    return (me.get("display_name") or "").strip() or me.get("username") or str(uid)
+
+
 def _mapping_input(data):
     if not isinstance(data, dict) or type(data.get("active")) is not bool:
         raise ValueError()
@@ -200,6 +212,13 @@ def _mapping_input(data):
         if value is not None and (not isinstance(value, str) or len(value.strip()) > 191):
             raise ValueError()
         mapping[field] = (value.strip() or None) if value is not None else None
+    if "fixed_assignment" in data or "assigned_employee_id" in data:
+        fixed, assignee = data.get("fixed_assignment"), data.get("assigned_employee_id")
+        if type(fixed) is not bool or "assigned_employee_id" not in data:
+            raise ValueError()
+        if assignee is not None and not (type(assignee) is int and 0 < assignee <= 2**31 - 1):
+            raise ValueError()
+        mapping.update(assigned_employee_id=assignee, fixed_assignment=fixed)
     return mapping
 
 
@@ -226,9 +245,10 @@ def register_recording_equipment_routes(app, *, require_user):
             if action and not isinstance(data, dict):
                 return _error("invalid_request", "Expected a JSON object.", 400)
 
+            receipt = None
             if action == "check-out":
                 # The return is never conditional on attendance.
-                denied = _check_out(conn, cursor, oid, uid, data)
+                receipt, denied = _check_out(conn, cursor, oid, uid, data)
                 if denied:
                     return denied
             can_collect = _can_collect(cursor, oid, uid)
@@ -236,7 +256,10 @@ def register_recording_equipment_routes(app, *, require_user):
                 denied = _check_in(conn, cursor, oid, uid, employee["employee_name"], data, can_collect)
                 if denied:
                     return denied
-            return _private_json(equipment.employee_status(cursor, oid, uid, can_check_in=can_collect))
+            state = equipment.employee_status(cursor, oid, uid, can_check_in=can_collect)
+            if receipt is not None:
+                state["returned_assignment"] = receipt
+            return _private_json(state)
 
     @app.get(MANAGEMENT_PATH)
     def recording_equipment_management():
@@ -264,14 +287,41 @@ def register_recording_equipment_routes(app, *, require_user):
             reason = data.get("reason")
             if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 500:
                 return _error("invalid_reason", "Enter a return reason (1–500 characters).", 400)
-            name = (me.get("display_name") or "").strip() or me.get("username") or str(uid)
-            result = equipment.exceptional_return(cursor, oid, data["assignment_id"], uid, name, reason.strip())
+            result = equipment.exceptional_return(cursor, oid, data["assignment_id"], uid, _actor_name(me, uid), reason.strip())
             if result == "missing":
                 return _error("assignment_not_found", "Assignment not found.", 404)
             if result == "already_returned":
                 return _error("already_returned", "This assignment was already returned.", 409)
             conn.commit()
             return _private_json({"ok": True})
+
+    @app.get(f"{MANAGEMENT_PATH}/<int:phone>/reservation-history")
+    def recording_equipment_reservations(phone):
+        with _connection() as (_, cursor):
+            identity, denied = _staff_identity(cursor, require_user, permissions.VIEW)
+            if denied:
+                return denied
+            if not 1 <= phone <= 20:
+                return _error("invalid_phone", "Select a phone number from 1 to 20.", 400)
+            raw_before_id = request.args.get("before_id")
+            try:
+                before_id = int(raw_before_id) if raw_before_id is not None else None
+                if before_id is not None and not _positive_id(before_id):
+                    raise ValueError()
+            except ValueError:
+                return _error("invalid_history_filter", "Invalid history filter.", 400)
+            return _private_json(equipment.reservation_history(cursor, identity[0], phone, before_id))
+
+    @app.get(f"{MAINTENANCE_PATH}/employees")
+    def recording_equipment_employees():
+        with _connection() as (_, cursor):
+            identity, denied = _staff_identity(cursor, require_user, permissions.MANAGE)
+            if denied:
+                return denied
+            search = request.args.get("q", "").strip()
+            if len(search) > 255:
+                return _error("invalid_employee_search", "Employee search is too long.", 400)
+            return _private_json({"employees": equipment.employee_options(cursor, identity[0], search)})
 
     @app.get(MAINTENANCE_PATH)
     @app.put(f"{MAINTENANCE_PATH}/<int:phone>")
@@ -280,7 +330,7 @@ def register_recording_equipment_routes(app, *, require_user):
             identity, denied = _staff_identity(cursor, require_user, permissions.MANAGE)
             if denied:
                 return denied
-            oid, _, _ = identity
+            oid, uid, me = identity
             if phone is None:
                 return _private_json({"phones": equipment.phone_status(cursor, oid, include_assignment=False)})
             if not 1 <= phone <= 20:
@@ -290,11 +340,14 @@ def register_recording_equipment_routes(app, *, require_user):
             except ValueError:
                 return _error("invalid_mapping", "Provide active status and valid mapping fields.", 400)
             try:
-                equipment.save_mapping(cursor, oid, phone, **mapping)
+                equipment.save_mapping(cursor, oid, phone, manager_id=uid, manager_name=_actor_name(me, uid), **mapping)
                 conn.commit()
             except equipment.PhoneInUse:
                 conn.rollback()
                 return _error("phone_in_use", "Return this phone before changing its configuration.", 409)
+            except equipment.InvalidAssignee:
+                conn.rollback()
+                return _error("invalid_assignee", "Select an active employee from this company.", 400)
             except IntegrityError as exc:
                 conn.rollback()
                 if exc.errno != errorcode.ER_DUP_ENTRY:

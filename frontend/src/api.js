@@ -508,6 +508,13 @@ export const getManagementRecordingEquipment = (params, signal) =>
     signal,
   });
 
+export const getRecordingEquipmentReservationHistory = (phoneNumber, beforeId, signal) =>
+  axios.get(`${recordingEquipmentManagementUrl}/${phoneNumber}/reservation-history`, {
+    params: beforeId == null ? undefined : { before_id: beforeId },
+    timeout: 15000,
+    signal,
+  });
+
 export const recordExceptionalEquipmentReturn = (assignmentId, reason, signal) =>
   axios.post(`${recordingEquipmentManagementUrl}/exceptional-return`, {
     assignment_id: assignmentId,
@@ -517,11 +524,20 @@ export const recordExceptionalEquipmentReturn = (assignmentId, reason, signal) =
 export const getMaintenanceRecordingEquipment = (signal) =>
   axios.get(recordingEquipmentMaintenanceUrl, { timeout: 15000, signal });
 
+export const searchRecordingEquipmentEmployees = (query, signal) =>
+  axios.get(`${recordingEquipmentMaintenanceUrl}/employees`, {
+    params: { q: query.trim() },
+    timeout: 15000,
+    signal,
+  });
+
 export const updateMaintenanceRecordingPhone = (phoneNumber, fields, signal) =>
   axios.put(`${recordingEquipmentMaintenanceUrl}/${phoneNumber}`, {
     active: fields.active,
     recording_username: fields.recording_username,
     serial_number: fields.serial_number,
+    assigned_employee_id: fields.assigned_employee_id ?? null,
+    fixed_assignment: fields.fixed_assignment ?? false,
   }, { timeout: 15000, signal });
 
 function _pinCleaningBody(organization_slug, pin, options = {}, extra = {}) {

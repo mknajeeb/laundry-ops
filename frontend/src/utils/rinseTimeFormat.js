@@ -37,23 +37,25 @@ export function formatNaiveEtWallDateTime(value) {
 export const formatSystemDateTime = formatBusinessDateTime;
 
 /** Laundry Ops business display: America/New_York with explicit ET label. */
-export function formatBusinessDateTime(value, { withYear = false } = {}) {
+export function formatBusinessDateTime(value, { withYear = false, withSeconds = false, locale = "en-US" } = {}) {
   if (!value) return "—";
   const s = String(value).trim();
   if (/\bGMT\b/i.test(s)) return "—";
   if (!hasExplicitTzOffset(s)) return "—";
   const d = new Date(s);
   if (Number.isNaN(d.getTime())) return "—";
-  const formatted = d.toLocaleString("en-US", {
+  const formatted = d.toLocaleString(locale, {
     timeZone: ET,
     month: "short",
     day: "numeric",
     ...(withYear ? { year: "numeric" } : {}),
     hour: "numeric",
     minute: "2-digit",
-    timeZoneName: "short",
+    ...(withSeconds ? { second: "2-digit" } : {}),
+    ...(locale === "en-US" ? { timeZoneName: "short" } : {}),
   });
-  return normalizeEtSuffix(formatted);
+  // Some locales render the timezone as GMT−4/GMT−5. Keep the business label explicit.
+  return locale === "en-US" ? normalizeEtSuffix(formatted) : `${formatted} ET`;
 }
 
 /** Force EDT/EST labels to ET for consistent Eastern display. */

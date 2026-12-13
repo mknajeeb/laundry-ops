@@ -11,20 +11,30 @@ import { useI18n } from "../i18n/I18nContext";
 import { readDeviceClass, releaseSharedDeviceNotifications } from "../onesignalUser";
 import MobilePinHeader from "../opsMobile/MobilePinHeader";
 import OpsMobileShell from "../opsMobile/OpsMobileShell";
-import OpsNumberPad from "../opsMobile/OpsNumberPad";
+import RecordingEquipmentPhonePad from "../opsMobile/RecordingEquipmentPhonePad";
+import RecordingEquipmentReturnConfirmation from "../opsMobile/RecordingEquipmentReturnConfirmation";
 import {
   activeRecordingAssignment,
   ambiguousRecordingFailure,
   createRecordingActionState,
-  RECORDING_PHONE_NUMBERS,
   recordingPhoneAvailable,
 } from "../opsMobile/recordingEquipment";
-import { clearPinHubAppSession, clearPinHubSession, loadPinHubSession, pinHubMenuPath } from "../utils/pinHubSession";
+import { clearRecordingPinCredentials, confirmedRecordingReturn } from "../opsMobile/recordingEquipmentConfirmation";
+import { loadPinHubSession, pinHubMenuPath } from "../utils/pinHubSession";
 import { formatFriendlyEtWall } from "../utils/rinseTimeFormat";
 
 const primarySx = { minHeight: 52, borderRadius: 2, textTransform: "none", fontWeight: 800 };
 
-function EquipmentSession({ slug, token, returnOnly }) {
+function endEquipmentPinSession(token) {
+  if (!clearRecordingPinCredentials(token)) return false;
+  if (readDeviceClass() === "shared_operational") {
+    suspendPinPushDevice({ hub_token: token }).catch(() => {});
+    releaseSharedDeviceNotifications();
+  }
+  return true;
+}
+
+function EquipmentSession({ slug, token, employeeName, returnOnly, onReturned }) {
   const { t } = useI18n();
   const navigate = useNavigate();
   const [status, setStatus] = useState(null);
@@ -33,9 +43,14 @@ function EquipmentSession({ slug, token, returnOnly }) {
   const [loadVersion, setLoadVersion] = useState(0);
   const [saving, setSaving] = useState(false);
   const [errorKey, setErrorKey] = useState("");
-  const [noticeKey, setNoticeKey] = useState("");
   const action = useRef(null);
+  const mounted = useRef(false);
   const home = pinHubMenuPath(slug);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   useEffect(() => {
     const request = new AbortController();
@@ -60,23 +75,18 @@ function EquipmentSession({ slug, token, returnOnly }) {
     setLoadVersion((version) => version + 1);
   };
   const lock = () => {
-    if (readDeviceClass() === "shared_operational") {
-      suspendPinPushDevice({ hub_token: token }).catch(() => {});
-      releaseSharedDeviceNotifications();
-    }
-    clearPinHubSession();
-    clearPinHubAppSession();
+    endEquipmentPinSession(token);
     navigate(home, { replace: true });
   };
 
   const assignment = activeRecordingAssignment(status);
   const canCollect = !returnOnly && recordingPhoneAvailable(status, selected);
+  const sessionIsCurrent = () => mounted.current && loadPinHubSession()?.token === token;
   const applyAction = async () => {
-    if (loading || saving || action.current?.pending || (!assignment && !canCollect)) return;
+    if (loading || saving || action.current?.pending || (!assignment && !canCollect) || !sessionIsCurrent()) return;
     action.current ??= createRecordingActionState();
     setSaving(true);
     setErrorKey("");
-    setNoticeKey("");
     try {
       const { data } = await action.current.run({
         assignment,
@@ -84,10 +94,17 @@ function EquipmentSession({ slug, token, returnOnly }) {
         checkIn: (number, id) => checkInPinRecordingEquipment(token, number, id),
         checkOut: (id) => checkOutPinRecordingEquipment(token, id),
       });
+      if (!sessionIsCurrent()) return;
+      if (assignment) {
+        const receipt = confirmedRecordingReturn(assignment, data, employeeName);
+        if (receipt) onReturned(receipt);
+        else setErrorKey("recordingEquipment.uncertain");
+        return;
+      }
       setStatus(data);
       setSelected(null);
-      if (assignment) setNoticeKey("recordingEquipment.returned");
     } catch (error) {
+      if (!sessionIsCurrent()) return;
       const code = error?.response?.status;
       if (ambiguousRecordingFailure(error)) {
         setErrorKey("recordingEquipment.uncertain");
@@ -96,7 +113,7 @@ function EquipmentSession({ slug, token, returnOnly }) {
         setErrorKey("lostFound.pinAgain");
       } else if (code === 409 || code === 403 || code === 404) {
         setSelected(null);
-        setErrorKey(["phone_unavailable", "phone_inactive"].includes(error?.response?.data?.code)
+        setErrorKey(["phone_unavailable", "phone_inactive", "phone_reserved"].includes(error?.response?.data?.code)
           ? "recordingEquipment.phoneUnavailable"
           : "recordingEquipment.changed");
         reload();
@@ -104,7 +121,7 @@ function EquipmentSession({ slug, token, returnOnly }) {
         setErrorKey("recordingEquipment.saveError");
       }
     } finally {
-      setSaving(false);
+      if (sessionIsCurrent()) setSaving(false);
     }
   };
 
@@ -119,7 +136,6 @@ function EquipmentSession({ slug, token, returnOnly }) {
         onLock={lock}
       />
       {errorKey ? <Alert severity="error">{t(errorKey)}</Alert> : null}
-      {noticeKey ? <Alert severity="success">{t(noticeKey)}</Alert> : null}
       {loading ? <LinearProgress aria-label={t("recordingEquipment.loading")} /> : null}
       {!loading && !status ? (
         <Button onClick={errorKey === "lostFound.pinAgain" ? lock : () => {
@@ -146,19 +162,16 @@ function EquipmentSession({ slug, token, returnOnly }) {
               {status.can_check_in !== true ? (
                 <Alert severity="info" sx={{ mb: 1 }}>{t("mobileOps.kioskClockFirst")}</Alert>
               ) : null}
-              <OpsNumberPad
-                label={phoneLabel}
-                options={RECORDING_PHONE_NUMBERS}
+              <RecordingEquipmentPhonePad
+                status={status}
                 value={selected}
+                saving={saving}
                 onChange={(number) => {
                   if (action.current?.pending) return;
                   action.current?.selecting(number);
                   setSelected(number);
                   setErrorKey("");
-                  setNoticeKey("");
                 }}
-                isDisabled={(number) => saving || !recordingPhoneAvailable(status, number)}
-                sx={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: 0.75 }}
               />
             </Box>
           )}
@@ -178,10 +191,28 @@ function EquipmentSession({ slug, token, returnOnly }) {
   );
 }
 
+function RecordingEquipmentRoute({ slug }) {
+  const [receipt, setReceipt] = useState(null);
+  if (receipt) return <RecordingEquipmentReturnConfirmation receipt={receipt} slug={slug} />;
+
+  const hub = loadPinHubSession();
+  if (!hub?.token || hub.organization_slug !== slug) return <Navigate to={pinHubMenuPath(slug)} replace />;
+  return (
+    <EquipmentSession
+      key={hub.token}
+      slug={slug}
+      token={hub.token}
+      employeeName={hub.employee_name || hub.employee_first_name}
+      returnOnly={hub.attendance?.on_break === true}
+      onReturned={(confirmed) => {
+        if (endEquipmentPinSession(hub.token)) setReceipt(confirmed);
+      }}
+    />
+  );
+}
+
 export default function RecordingEquipmentPinPage() {
   const { orgSlug } = useParams();
   const slug = String(orgSlug || "").trim().toLowerCase();
-  const hub = loadPinHubSession();
-  if (!hub?.token || hub.organization_slug !== slug) return <Navigate to={pinHubMenuPath(slug)} replace />;
-  return <EquipmentSession key={hub.token} slug={slug} token={hub.token} returnOnly={hub.attendance?.on_break === true} />;
+  return <RecordingEquipmentRoute key={slug} slug={slug} />;
 }
