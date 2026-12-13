@@ -24,20 +24,39 @@ VALID_WEEK_START_DAYS = frozenset(
 
 
 def _get_setting(cursor, organization_id: int, key: str) -> str | None:
-    if not table_exists(cursor, "system_settings"):
-        return None
+    found = _get_settings(cursor, organization_id, (key,))
+    return found.get(key)
+
+
+def _get_settings(cursor, organization_id: int, keys: tuple[str, ...] | list[str]) -> dict[str, str | None]:
+    """One read for several org settings. Missing keys are None."""
+    wanted = tuple(keys)
+    out: dict[str, str | None] = {key: None for key in wanted}
+    if not wanted or not table_exists(cursor, "system_settings"):
+        return out
+    placeholders = ",".join(["%s"] * len(wanted))
     cursor.execute(
-        "SELECT svalue FROM system_settings WHERE organization_id=%s AND skey=%s LIMIT 1",
-        (int(organization_id), key),
+        f"""
+        SELECT skey, svalue
+        FROM system_settings
+        WHERE organization_id=%s AND skey IN ({placeholders})
+        """,
+        (int(organization_id), *wanted),
     )
-    row = cursor.fetchone()
-    if not row:
-        return None
-    if isinstance(row, dict):
-        v = row.get("svalue")
-    else:
-        v = row[0] if row else None
-    return None if v is None else str(v)
+    rows = cursor.fetchall()
+    if not isinstance(rows, (list, tuple)):
+        rows = []
+    for row in rows:
+        if isinstance(row, dict):
+            key = row.get("skey")
+            value = row.get("svalue")
+        elif isinstance(row, (list, tuple)) and len(row) >= 2:
+            key, value = row[0], row[1]
+        else:
+            continue
+        if key in out and value is not None:
+            out[str(key)] = str(value)
+    return out
 
 
 def _set_setting(cursor, organization_id: int, key: str, value: str) -> None:
@@ -66,23 +85,58 @@ def _week_start_day_setting(raw: Any) -> str:
     return val
 
 
+_BENCHMARK_CACHE_ATTR = "_rinse_folding_benchmark_cache"
+
+
 def get_rinse_folding_benchmarks(cursor, organization_id: int) -> dict[str, Any]:
     org = int(organization_id)
-    bags = _float_setting(_get_setting(cursor, org, KEY_BAGS_PER_HOUR), DEFAULT_BAGS_PER_HOUR)
-    lbs = _float_setting(_get_setting(cursor, org, KEY_LBS_PER_HOUR), DEFAULT_LBS_PER_HOUR)
+    cache = getattr(cursor, _BENCHMARK_CACHE_ATTR, None)
+    if isinstance(cache, dict) and org in cache:
+        return dict(cache[org])
+    raw = _get_settings(
+        cursor,
+        org,
+        (
+            KEY_BAGS_PER_HOUR,
+            KEY_LBS_PER_HOUR,
+            KEY_MINUTES_PER_BAG,
+            KEY_ISSUE_FREE_PERCENT,
+            KEY_WEEK_START_DAY,
+        ),
+    )
+    bags = _float_setting(raw.get(KEY_BAGS_PER_HOUR), DEFAULT_BAGS_PER_HOUR)
+    lbs = _float_setting(raw.get(KEY_LBS_PER_HOUR), DEFAULT_LBS_PER_HOUR)
     minutes = _float_setting(
-        _get_setting(cursor, org, KEY_MINUTES_PER_BAG),
+        raw.get(KEY_MINUTES_PER_BAG),
         DEFAULT_MINUTES_PER_BAG if bags <= 0 else round(60.0 / bags, 2),
     )
-    return {
+    result = {
         "bags_per_hour_target": bags,
         "lbs_per_hour_target": lbs,
         "minutes_per_bag_target": minutes,
         "issue_free_percent_target": _float_setting(
-            _get_setting(cursor, org, KEY_ISSUE_FREE_PERCENT), DEFAULT_ISSUE_FREE_PERCENT
+            raw.get(KEY_ISSUE_FREE_PERCENT), DEFAULT_ISSUE_FREE_PERCENT
         ),
-        "week_start_day": _week_start_day_setting(_get_setting(cursor, org, KEY_WEEK_START_DAY)),
+        "week_start_day": _week_start_day_setting(raw.get(KEY_WEEK_START_DAY)),
     }
+    try:
+        if not isinstance(cache, dict):
+            cache = {}
+            setattr(cursor, _BENCHMARK_CACHE_ATTR, cache)
+        cache[org] = dict(result)
+    except Exception:
+        pass
+    return result
+
+
+def clear_folding_benchmark_cursor_cache(cursor, organization_id: int | None = None) -> None:
+    cache = getattr(cursor, _BENCHMARK_CACHE_ATTR, None)
+    if not isinstance(cache, dict):
+        return
+    if organization_id is None:
+        cache.clear()
+        return
+    cache.pop(int(organization_id), None)
 
 
 def put_rinse_folding_benchmarks(
@@ -108,4 +162,5 @@ def put_rinse_folding_benchmarks(
         _set_setting(cursor, org, KEY_ISSUE_FREE_PERCENT, str(issue_free_percent))
     if week_start_day is not None:
         _set_setting(cursor, org, KEY_WEEK_START_DAY, _week_start_day_setting(week_start_day))
+    clear_folding_benchmark_cursor_cache(cursor, org)
     return get_rinse_folding_benchmarks(cursor, org)

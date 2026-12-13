@@ -247,6 +247,8 @@ def attach_publication_status_to_day(
     cursor,
     organization_id: int,
     day: dict[str, Any],
+    *,
+    folder_benchmark: float | None = None,
 ) -> dict[str, Any]:
     """Annotate sessions + derive employee-day publication status (set-based)."""
     from backend.rinse_performance_approvals import derive_employee_day_publication_status
@@ -290,7 +292,10 @@ def attach_publication_status_to_day(
     from backend.rinse_performance_employee_day import apply_publication_and_day_metrics
 
     apply_publication_and_day_metrics(cursor, organization_id, day)
-    day["folder_benchmark_lbs_hr"] = get_folder_benchmark(cursor, organization_id)
+    if folder_benchmark is None:
+        day["folder_benchmark_lbs_hr"] = get_folder_benchmark(cursor, organization_id)
+    else:
+        day["folder_benchmark_lbs_hr"] = float(folder_benchmark)
     return day
 
 

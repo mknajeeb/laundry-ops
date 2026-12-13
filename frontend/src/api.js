@@ -3356,7 +3356,7 @@ export const runManagementRinseHdFreshStart = (body = {}) =>
   axios.post(`${API_BASE}/api/management/rinse-hd/fresh-start`, body);
 
 /** Management → Performance → WF Folder Performance */
-export const getManagementWfFolderPerformance = (dateEt, params = {}) =>
+export const getManagementWfFolderPerformance = (dateEt, params = {}, config = {}) =>
   axios.get(`${API_BASE}/api/management/performance/wf-folder`, {
     params: {
       date_et: dateEt,
@@ -3366,6 +3366,7 @@ export const getManagementWfFolderPerformance = (dateEt, params = {}) =>
       ...params,
     },
     timeout: 120000,
+    signal: config.signal,
   });
 
 export const getManagementWfFolderSessionOrders = (sessionId, dateEt, params = {}) =>

@@ -14,7 +14,7 @@ from datetime import date, datetime
 from typing import Any, Mapping, Sequence
 
 from backend.business_time import business_now
-from backend.rinse_folding_settings import _get_setting, _set_setting
+from backend.rinse_folding_settings import _get_setting, _get_settings, _set_setting
 from backend.rinse_performance_approvals import (
     ACTION_EXCLUDE,
     ACTION_INVALIDATE,
@@ -68,13 +68,32 @@ def auto_approve_enabled_at(cursor, organization_id: int) -> datetime | None:
     return None
 
 
-def get_auto_approve_setting(cursor, organization_id: int) -> dict[str, Any]:
-    enabled = auto_approve_enabled(cursor, organization_id)
-    enabled_at = auto_approve_enabled_at(cursor, organization_id)
+def get_auto_approve_setting(
+    cursor,
+    organization_id: int,
+    *,
+    target_lbs_per_hour: float | None = None,
+) -> dict[str, Any]:
+    org = int(organization_id)
+    raws = _get_settings(cursor, org, (KEY_ENABLED, KEY_ENABLED_AT))
+    enabled = str(raws.get(KEY_ENABLED) or "").strip().lower() in {"1", "true", "yes", "on"}
+    enabled_at = None
+    raw_at = raws.get(KEY_ENABLED_AT)
+    if raw_at:
+        text = str(raw_at).strip().replace("Z", "")
+        try:
+            if "T" in text or " " in text:
+                enabled_at = datetime.fromisoformat(text[:19])
+        except ValueError:
+            enabled_at = None
+    if target_lbs_per_hour is None:
+        target = get_folder_benchmark(cursor, org)
+    else:
+        target = float(target_lbs_per_hour)
     return {
         "auto_approve_at_target": enabled,
         "auto_approve_enabled_at": enabled_at.isoformat(sep=" ") if enabled_at else None,
-        "target_lbs_per_hour": get_folder_benchmark(cursor, int(organization_id)),
+        "target_lbs_per_hour": target,
         "target_setting_key": "rinse_folding_lbs_per_hour_target",
     }
 

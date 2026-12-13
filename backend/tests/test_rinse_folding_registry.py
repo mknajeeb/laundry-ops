@@ -113,15 +113,15 @@ class TestBenchmarks(unittest.TestCase):
     def test_put_round_trip(self):
         store: dict[tuple[int, str], str] = {}
 
-        def _get(cursor, org, key):
-            return store.get((org, key))
+        def _get_many(cursor, org, keys):
+            return {key: store.get((org, key)) for key in keys}
 
         def _set(cursor, org, key, value):
             store[(org, key)] = value
 
         with (
             patch("backend.rinse_folding_settings.table_exists", return_value=True),
-            patch("backend.rinse_folding_settings._get_setting", side_effect=_get),
+            patch("backend.rinse_folding_settings._get_settings", side_effect=_get_many),
             patch("backend.rinse_folding_settings._set_setting", side_effect=_set),
         ):
             out = put_rinse_folding_benchmarks(

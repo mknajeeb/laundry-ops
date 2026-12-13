@@ -364,9 +364,12 @@ class FakeCursor:
             return
 
         if "from system_settings" in s:
-            key = params[1] if len(params) > 1 else None
-            val = self.settings.get(key)
-            self._last = [{"svalue": val}] if val is not None else []
+            keys = [str(k) for k in (params[1:] if params else [])]
+            self._last = [
+                {"skey": key, "svalue": self.settings[key]}
+                for key in keys
+                if key in self.settings and self.settings[key] is not None
+            ]
             return
 
         if "insert into system_settings" in s:

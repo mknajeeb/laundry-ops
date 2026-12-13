@@ -41,9 +41,12 @@ class AnalyticsCursor:
             self._last = [{"cnt": 1}]
             return
         if "from system_settings" in s:
-            key = params[1] if len(params) > 1 else None
-            val = self.settings.get(str(key))
-            self._last = [{"svalue": val}] if val is not None else []
+            keys = [str(k) for k in (params[1:] if params else [])]
+            self._last = [
+                {"skey": key, "svalue": self.settings[key]}
+                for key in keys
+                if key in self.settings and self.settings[key] is not None
+            ]
             return
 
         def pubs(org, rk, start, end, *, rankable_only=True, uid=None, name=None):

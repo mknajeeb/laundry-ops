@@ -142,10 +142,13 @@ def _annotate_dashboard(cursor, oid: int, payload: dict, selected: date) -> dict
     )
 
     ensure_employee_day_override_tables(cursor)
+    folder_benchmark = get_folder_benchmark(cursor, oid)
     stashed_baseline = (
         payload.pop(_BASELINE_DAY_STASH, None) if isinstance(payload, dict) else None
     )
-    attach_publication_status_to_day(cursor, oid, payload)
+    attach_publication_status_to_day(
+        cursor, oid, payload, folder_benchmark=folder_benchmark
+    )
     try:
         from backend.rinse_performance_supervisor_adjustments import (
             attach_supervisor_adjustments,
@@ -202,11 +205,15 @@ def _annotate_dashboard(cursor, oid: int, payload: dict, selected: date) -> dict
                 ),
             }
 
-    payload["folder_benchmark_lbs_hr"] = get_folder_benchmark(cursor, oid)
+    payload["folder_benchmark_lbs_hr"] = folder_benchmark
     try:
         from backend.rinse_performance_auto_approve import get_auto_approve_setting
 
-        payload.update(get_auto_approve_setting(cursor, oid))
+        payload.update(
+            get_auto_approve_setting(
+                cursor, oid, target_lbs_per_hour=folder_benchmark
+            )
+        )
     except Exception:
         payload["auto_approve_at_target"] = False
     payload["performance_unit"] = "employee_day"

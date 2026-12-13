@@ -608,6 +608,8 @@ export default function ManagementWfFolderPerformanceSection({
 
   const loadInFlight = useRef(false);
   const loadGen = useRef(0);
+  const loadAbortRef = useRef(null);
+  const baselineAbortRef = useRef(null);
   const mountedRef = useRef(true);
   const reconcilerRef = useRef(null);
 
@@ -680,6 +682,10 @@ export default function ManagementWfFolderPerformanceSection({
         return;
       }
       const gen = ++loadGen.current;
+      loadAbortRef.current?.abort();
+      if (!silent) baselineAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      loadAbortRef.current = ctrl;
       loadInFlight.current = true;
       if (!silent) {
         setLoading(true);
@@ -692,11 +698,15 @@ export default function ManagementWfFolderPerformanceSection({
           opts.include_baseline != null
             ? Boolean(Number(opts.include_baseline))
             : false;
-        const res = await getManagementWfFolderPerformance(dateEt, {
-          compare: nextCompare,
-          last_n: nextLastN,
-          include_baseline: wantBaseline ? 1 : 0,
-        });
+        const res = await getManagementWfFolderPerformance(
+          dateEt,
+          {
+            compare: nextCompare,
+            last_n: nextLastN,
+            include_baseline: wantBaseline ? 1 : 0,
+          },
+          { signal: ctrl.signal },
+        );
         const next = res.data || null;
         if (gen !== loadGen.current) return;
         if (
@@ -730,10 +740,19 @@ export default function ManagementWfFolderPerformanceSection({
           !wantBaseline &&
           !(opts && opts.skip_lazy_baseline)
         ) {
-          getManagementWfFolderPerformance(dateEt, {
-            baseline_only: 1,
-          })
+          const baselineGen = gen;
+          const requestedDate = String(dateEt || "").slice(0, 10);
+          const baselineCtrl = new AbortController();
+          baselineAbortRef.current = baselineCtrl;
+          getManagementWfFolderPerformance(
+            dateEt,
+            {
+              baseline_only: 1,
+            },
+            { signal: baselineCtrl.signal },
+          )
             .then((deltaRes) => {
+              if (baselineGen !== loadGen.current) return;
               const base = deltaRes?.data;
               if (!base?.baseline_date_et) return;
               const pct = (current, baseline) => {
@@ -742,6 +761,8 @@ export default function ManagementWfFolderPerformanceSection({
               };
               setData((prev) => {
                 if (!prev) return prev;
+                const anchor = String(prev.anchor_date_et || "").slice(0, 10);
+                if (anchor && anchor !== requestedDate) return prev;
                 const summary = prev.summary || {};
                 return {
                   ...prev,
@@ -759,6 +780,7 @@ export default function ManagementWfFolderPerformanceSection({
             });
         }
       } catch (err) {
+        if (err?.code === "ERR_CANCELED" || err?.name === "CanceledError") return;
         if (!silent) {
           setError(apiErr(err, "Unable to load Folder Performance"));
           setData(null);
