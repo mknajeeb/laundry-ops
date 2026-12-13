@@ -51,7 +51,7 @@ function matchesKnownSystemUser(user) {
 }
 
 export function isPortalSystemOnlyUser(user) {
-  const roles = userRoleCodes(user);
+  const roles = userRoleCodes(user).filter((role) => role !== "EXTERNAL_PARTNER_RINSE_EQUIPMENT");
   if (!roles.length) return false;
   if (roles.some((r) => !PORTAL_SYSTEM_ONLY_ROLES.has(r))) return false;
   return roles.some((r) => PORTAL_SYSTEM_ONLY_ROLES.has(r));

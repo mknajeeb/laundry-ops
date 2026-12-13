@@ -42,7 +42,17 @@ describe.each(["washpro", "veewash"])("%s equipment direct navigation", (organiz
     const limited = { ...user, roles: ["CHECKOUT"] };
     expect(attemptedMount(`${management}/`, limited, [view])).toBe(1);
     expect(attemptedMount(maintenance, limited, [manage])).toBe(1);
-    expect(attemptedMount(management, { ...user, roles: ["RINSE"] }, [view])).toBe(1);
+    expect(attemptedMount(management, { ...user, roles: ["RINSE"] }, [view])).toBe(0);
+  });
+
+  it("uses only the effective external grant for the direct equipment route", () => {
+    const partner = { ...user, roles: ["RINSE"], partnerModules: { recording_equipment: true } };
+    expect(attemptedMount(management, partner)).toBe(organization_slug === "veewash" ? 1 : 0);
+    expect(attemptedMount(maintenance, partner, [manage])).toBe(0);
+    expect(attemptedMount("/management", partner, [view])).toBe(0);
+    expect(attemptedMount("/management/tasks", partner)).toBe(organization_slug === "veewash" ? 0 : 1);
+    expect(attemptedMount(management, { ...partner, partnerAccessLoading: true })).toBe(0);
+    expect(attemptedMount(management, { ...partner, partnerModules: {} }, [view])).toBe(0);
   });
 
   it("does not mount a gated parent, sibling, or equipment screen before bootstrap", () => {

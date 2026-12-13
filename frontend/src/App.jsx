@@ -26,12 +26,14 @@ import ClockInGate from "./components/ClockInGate";
 import MobileTenantDrawer from "./components/MobileTenantDrawer";
 import TenantNavAccessBoundary from "./components/TenantNavAccessBoundary";
 import { canAccessRecordingEquipment, RECORDING_EQUIPMENT_ROUTES } from "./constants/recordingEquipmentAccess";
+import { PARTNER_ACCESS_HOME } from "./constants/externalPartnerAccess";
+import useExternalPartnerSession from "./context/useExternalPartnerSession";
 import { recordingEquipmentParentRedirect, routeModuleGate } from "./constants/tenantNav";
 import Sidebar from "./components/Sidebar";
 import PlatformSidebar from "./components/PlatformSidebar";
 import { useI18n } from "./i18n/I18nContext";
 import { dedicatedHostEntry } from "./companyOrigins";
-import { hasPlatformAdminRole, isPayrollManagementOnlyUser, isPlatformOnlyUser, isRinsePartnerOnlyUser, isRinseScheduleOnlyUser, isTenantModuleEnabled, MANAGEMENT_HUB_ROLES, tenantDefaultRoute, userMayUseKioskLock, userSatisfiesRoleGate } from "./utils/platformAccess";
+import { hasPlatformAdminRole, isPayrollManagementOnlyUser, isPlatformOnlyUser, isRinseScheduleOnlyUser, MANAGEMENT_HUB_ROLES, tenantDefaultRoute, userMayUseKioskLock, userSatisfiesRoleGate, usesExternalPartnerAccess } from "./utils/platformAccess";
 
 import ProductionPage from "./pages/ProductionPage";
 import ScoreboardPage from "./pages/ScoreboardPage";
@@ -463,8 +465,10 @@ function AppShell() {
     idleLockEnabled: true,
     idleLockSeconds: 30,
   });
-  const [user, setUser] = useState(getSavedUser());
+  const [account, setUser] = useState(getSavedUser());
   const [authLoading, setAuthLoading] = useState(true);
+  const user = useExternalPartnerSession(account, !authLoading);
+  const isPartner = usesExternalPartnerAccess(user);
   /** Avoid calling GET /auth/me on every client-side navigation (was a major local slowness). */
   const washproSessionSyncedRef = useRef(false);
   const mainScrollRef = useRef(null);
@@ -607,7 +611,7 @@ function AppShell() {
   }, [pathname, user?.id]);
 
   useEffect(() => {
-    if (!user?.id || isPlatformOnlyUser(user)) return undefined;
+    if (!user?.id || isPlatformOnlyUser(user) || isPartner) return undefined;
     let cancelled = false;
     getClockPayrollUiSettings()
       .then((res) => {
@@ -628,7 +632,7 @@ function AppShell() {
     return () => {
       cancelled = true;
     };
-  }, [user?.id]);
+  }, [user?.id, isPartner]);
 
   const kioskRoleExcluded = useMemo(() => !userMayUseKioskLock(user), [user]);
 
@@ -694,7 +698,7 @@ function AppShell() {
 
   const onRecordingEquipment = Boolean(routeModuleGate(pathname)?.recordingAction);
   useEffect(() => {
-    if (!user?.id || onRecordingEquipment) return;
+    if (!user?.id || onRecordingEquipment || isPartner) return;
     let cancelled = false;
     let intervalId;
     /** Stagger after auth / TA identity calls so the first paint does fewer parallel DB round-trips. */
@@ -711,7 +715,7 @@ function AppShell() {
       if (intervalId) window.clearInterval(intervalId);
       window.removeEventListener("washpro-upload-batch-changed", onBatchChanged);
     };
-  }, [user?.id, onRecordingEquipment, refreshUploadBatchBadge]);
+  }, [user?.id, onRecordingEquipment, isPartner, refreshUploadBatchBadge]);
 
   useEffect(() => {
     if (authLoading || isLoginRoute(pathname) || !user) return;
@@ -731,21 +735,6 @@ function AppShell() {
     ) {
       navigate("/payroll", { replace: true });
       return;
-    }
-    if (isRinsePartnerOnlyUser(user)) {
-      // Task Dashboard is read-only for Rinse (API sets read_only); config stays hub-only.
-      const path = String(pathname || "").replace(/\/+$/, "") || "/";
-      const allowed =
-        path === "/rinse/performance" ||
-        path.startsWith("/rinse/performance/") ||
-        path === "/performance/weekly-schedule" ||
-        path.startsWith("/performance/weekly-schedule/") ||
-        path === "/management/tasks" ||
-        path.startsWith("/management/tasks/") ||
-        (isInventoryRoute(path) && isTenantModuleEnabled(user, "inventory"));
-      if (!allowed) {
-        navigate("/rinse/performance", { replace: true });
-      }
     }
   }, [authLoading, bootstrapLoading, hasPerm, pathname, user, navigate]);
 
@@ -1201,6 +1190,20 @@ function AppShell() {
             <Route path="/login/:orgSlug" element={<LoginWithOrgSlugRoute user={user} setUser={setUser} />} />
             <Route path="/login" element={user ? <Navigate to={tenantDefaultRoute(user)} replace /> : <LoginPage onLoggedIn={setUser} />} />
             <Route path="/ta-login" element={<Navigate to={tenantDefaultRoute(user)} replace />} />
+            <Route
+              path={PARTNER_ACCESS_HOME}
+              element={isPartner ? (
+                <Box sx={{ p: 2 }}>
+                  <Alert severity={user.partnerAccessFailed ? "error" : "info"} action={
+                    <Button color="inherit" onClick={() => window.dispatchEvent(new Event("external-partner-access-changed"))}>
+                      {t("common.refresh")}
+                    </Button>
+                  }>
+                    {t(user.partnerAccessFailed ? "partnerAccess.loadError" : "partnerAccess.noModules")}
+                  </Alert>
+                </Box>
+              ) : <Navigate to={tenantDefaultRoute(user)} replace />}
+            />
             <Route path="/time-clock" element={<Navigate to="/clock" replace />} />
             <Route path="/" element={<TenantOnlyRoute user={user}><GuardedRoute user={user}><HomePage user={user} /></GuardedRoute></TenantOnlyRoute>} />
             <Route path="/dashboard" element={<TenantOnlyRoute user={user}><GuardedRoute user={user}><Dashboard /></GuardedRoute></TenantOnlyRoute>} />

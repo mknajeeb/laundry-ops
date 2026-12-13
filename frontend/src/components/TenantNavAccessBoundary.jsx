@@ -3,8 +3,9 @@ import { useAuth } from "../context/AuthContext";
 import { isTenantModuleEnabled } from "../utils/platformAccess";
 import { recordingEquipmentParentRedirect, routeModuleGate, tenantNavItemForPath, tenantNavItemVisible } from "../constants/tenantNav";
 import { canAccessRecordingEquipment, recordingEquipmentBootstrapMatches } from "../constants/recordingEquipmentAccess";
-import { isPayrollManagementOnlyUser, isRinseScheduleOnlyUser, tenantDefaultRoute, userSatisfiesRoleGate } from "../utils/platformAccess";
+import { isPayrollManagementOnlyUser, isRinseScheduleOnlyUser, tenantDefaultRoute, userSatisfiesRoleGate, usesExternalPartnerAccess } from "../utils/platformAccess";
 import { isPinHubAppSessionActive } from "../utils/pinHubSession";
+import { PARTNER_ACCESS_HOME, partnerLanding, partnerModuleForPath, partnerModuleVisible } from "../constants/externalPartnerAccess";
 
 function isLoginPath(path) {
   const p = path || "";
@@ -24,6 +25,16 @@ export default function TenantNavAccessBoundary({ user, payrollNavVisible = true
 
   const gate = routeModuleGate(p);
   const path = p.replace(/\/+$/, "") || "/";
+  if (isRinseScheduleOnlyUser(user)) {
+    const centralized = usesExternalPartnerAccess(user);
+    if (centralized && user.partnerAccessLoading) return null;
+    if (centralized && path === PARTNER_ACCESS_HOME) return children;
+    const target = partnerModuleForPath(path);
+    if (!target || !partnerModuleVisible(user, target.module)) {
+      return <Navigate to={centralized ? partnerLanding(user) : "/rinse/performance"} replace />;
+    }
+    return children;
+  }
   // The app session and the bootstrap can briefly belong to different logins during a switch.
   const hasEquipmentPerm = recordingEquipmentBootstrapMatches(user, bootstrapUser) ? hasPerm : null;
   if (gate?.recordingAction) {
@@ -53,22 +64,6 @@ export default function TenantNavAccessBoundary({ user, payrollNavVisible = true
     const onKiosk = p === "/kiosk" || p.startsWith("/kiosk/");
     if (onKiosk || !onPayroll) {
       return <Navigate to="/payroll" replace />;
-    }
-    return children;
-  }
-
-  if (isRinseScheduleOnlyUser(user)) {
-    const onInventory = path === "/inventory" || path.startsWith("/inventory/");
-    const onRinseHub =
-      path === "/rinse/performance" ||
-      path.startsWith("/rinse/performance/") ||
-      path === "/performance/weekly-schedule" ||
-      path.startsWith("/performance/weekly-schedule/") ||
-      path === "/management/tasks" ||
-      path.startsWith("/management/tasks/") ||
-      (onInventory && isTenantModuleEnabled(user, "inventory"));
-    if (!onRinseHub) {
-      return <Navigate to="/rinse/performance" replace />;
     }
     return children;
   }

@@ -6,7 +6,7 @@ import { getClockPayrollUiSettings } from "../api";
 import { useAuth } from "../context/AuthContext";
 import { useI18n } from "../i18n/I18nContext";
 import { tenantShellNavItems } from "../constants/tenantNav";
-import { isRinsePartnerOnlyUser } from "../utils/platformAccess";
+import { isRinsePartnerOnlyUser, usesExternalPartnerAccess } from "../utils/platformAccess";
 import TenantLogo from "./TenantLogo";
 
 import { VEEWASH_DASHBOARD } from "../theme/veewashDashboard";
@@ -209,16 +209,17 @@ function Sidebar({ activeBatch, user, onLogout, showKioskLock, onKioskLock }) {
   const { loading: authLoading, hasPerm } = useAuth();
   const [payrollNavVisible, setPayrollNavVisible] = useState(true);
   const rinseOnly = isRinsePartnerOnlyUser(user);
+  const centralizedPartner = usesExternalPartnerAccess(user);
 
   useEffect(() => {
-    if (authLoading || !user?.id) return;
+    if (authLoading || !user?.id || centralizedPartner) return;
     getClockPayrollUiSettings()
       .then((res) => {
         const v = res.data?.payroll?.nav_payroll_visible;
         setPayrollNavVisible(v !== false);
       })
       .catch(() => setPayrollNavVisible(true));
-  }, [authLoading, user?.id]);
+  }, [authLoading, user?.id, centralizedPartner]);
 
   const navItems = tenantShellNavItems(user, payrollNavVisible, hasPerm);
 

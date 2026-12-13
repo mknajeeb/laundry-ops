@@ -8,6 +8,8 @@ const TONES = {
   overdue: "danger",
   inactive: "default",
   returned: "info",
+  unavailable: "default",
+  unknown: "default",
 };
 
 export default function RecordingPhoneStatus({ status }) {
@@ -16,7 +18,8 @@ export default function RecordingPhoneStatus({ status }) {
     <OpsStatusChip
       component="span"
       tone={TONES[status]}
-      label={Object.hasOwn(TONES, status) ? t(`recordingEquipment.status.${status}`) : "—"}
+      label={Object.hasOwn(TONES, status)
+        ? t(`recordingEquipment.status.${status === "unknown" ? "unavailable" : status}`) : "—"}
     />
   );
 }

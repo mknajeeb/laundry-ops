@@ -14,7 +14,7 @@ import RecordingPhoneStatus from "../RecordingPhoneStatus";
 import RecordingReservationAudit from "./RecordingReservationAudit";
 
 export default function RecordingEquipmentDetail({
-  phone, assignment, canReturn, onClose, onReturn, onOpenAssignment, onViewHistory,
+  phone, assignment, canReturn, partnerReadOnly = false, onClose, onReturn, onOpenAssignment, onViewHistory,
 }) {
   const { t } = useI18n();
   const titleId = useId();
@@ -34,27 +34,40 @@ export default function RecordingEquipmentDetail({
       .then(({ data }) => {
         if (!request.signal.aborted) setHistory(data.history ?? []);
       })
-      .catch(() => {
-        if (!request.signal.aborted) setHistoryFailed(true);
+      .catch((error) => {
+        if (request.signal.aborted) return;
+        if (partnerReadOnly && [401, 403, 404].includes(error?.response?.status)) {
+          onClose();
+          window.dispatchEvent(new Event("external-partner-access-changed"));
+          return;
+        }
+        setHistoryFailed(true);
       });
     return () => request.abort();
-  }, [number]);
-  const canRecord = canReturn && isOpenEquipmentAssignment(assignment);
+  }, [number, partnerReadOnly, onClose]);
+  const canRecord = !partnerReadOnly && canReturn && isOpenEquipmentAssignment(assignment);
   const status = phone?.status ?? assignment?.status;
   const detail = [
     ["recordingEquipment.username", phone ? phone.recording_username : assignment?.recording_username],
-    ["recordingEquipment.serial", phone ? phone.serial_number : assignment?.serial_number],
-    ...(phone ? [
+    ...(!partnerReadOnly ? [
+      ["recordingEquipment.serial", phone ? phone.serial_number : assignment?.serial_number],
+    ] : []),
+    ...(phone && !partnerReadOnly ? [
       ["recordingEquipment.assignedEmployee", <RecordingAssignedEmployee employee={recordingAssignedEmployee(phone)} />],
       ["recordingEquipment.assignmentMode", t(recordingAssignmentModeKey(phone.fixed_assignment))],
       ["recordingEquipment.currentHolder", assignment ? assignment.employee_name : t("recordingEquipment.noCurrentHolder")],
     ] : []),
+    ...(phone && partnerReadOnly ? [
+      ["recordingEquipment.partnerAssigned", phone.assigned_employee_name],
+    ] : []),
     ...(assignment ? [
-      ...(!phone ? [["pinMgmt.employee", assignment.employee_name]] : []),
+      ...(partnerReadOnly || !phone ? [
+        [partnerReadOnly && !assignment.returned_at ? "recordingEquipment.partnerHolder" : "pinMgmt.employee", assignment.employee_name],
+      ] : []),
       ["recordingEquipment.collectedAt", formatIsoEtWall(assignment.collected_at)],
       ["recordingEquipment.returnedAt", assignment.returned_at ? formatIsoEtWall(assignment.returned_at) : t("recordingEquipment.notReturned")],
       ["recordingEquipment.duration", formatRecordingDuration(assignment.duration_seconds, t)],
-      ...(assignment.returned_at ? [
+      ...(assignment.returned_at && !partnerReadOnly ? [
         ["recordingEquipment.returnedBy", assignment.returned_by_name],
         ["recordingEquipment.returnReason", assignment.return_reason],
       ] : []),
@@ -115,7 +128,8 @@ export default function RecordingEquipmentDetail({
                 </Button>
               </Stack>
             ) : null}
-            {phoneNumber != null && !recording ? <RecordingReservationAudit key={phoneNumber} phoneNumber={phoneNumber} /> : null}
+            {!partnerReadOnly && phoneNumber != null && !recording
+              ? <RecordingReservationAudit key={phoneNumber} phoneNumber={phoneNumber} /> : null}
             {canRecord && recording ? (
               <>
                 <Typography variant="body2">{t("recordingEquipment.returnHint")}</Typography>

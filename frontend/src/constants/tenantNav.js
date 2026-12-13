@@ -8,20 +8,17 @@ import {
   TENANT_PORTAL_ROLES,
   TENANT_STANDARD_OPS_ROLES,
   userSatisfiesRoleGate,
+  usesExternalPartnerAccess,
 } from "../utils/platformAccess";
 import { canAccessRecordingEquipment, RECORDING_EQUIPMENT_ROUTES } from "./recordingEquipmentAccess";
+import { PARTNER_MODULE_ROUTES, partnerModuleForPath, partnerModuleVisible } from "./externalPartnerAccess";
 
 const OPS = [...TENANT_STANDARD_OPS_ROLES];
 /** Checkout counter + clock + notifications for front-line staff without full ops roles. */
 const PORTAL = [...TENANT_PORTAL_ROLES];
 
-/** Rinse partner shell destinations (Phase 1: Performance + Schedule). */
-export const RINSE_HUB_NAV_ITEMS = [
-  { to: "/rinse/performance", labelKey: "nav.rinsePerformance", label: "Performance" },
-  { to: "/performance/weekly-schedule", labelKey: "nav.weeklySchedule", label: "Weekly Schedule" },
-  { to: "/management/tasks", labelKey: "nav.taskReview", label: "Task Review" },
-  { to: "/inventory", labelKey: "nav.inventory", label: "Inventory" },
-];
+/** Legacy route list retained for callers that display the original catalog. */
+export const RINSE_HUB_NAV_ITEMS = PARTNER_MODULE_ROUTES.filter(({ module }) => module !== "recording_equipment");
 
 /** Future modules reserved in architecture — not shown in Phase 1 nav. */
 export const RINSE_HUB_RESERVED = [
@@ -211,6 +208,10 @@ export function recordingEquipmentParentRedirect(pathname, user, hasPerm) {
 }
 
 export function tenantNavItemVisible(user, item, payrollNavVisible = true, hasPerm = null) {
+  if (isRinsePartnerOnlyUser(user) || isRinseScheduleOnlyUser(user)) {
+    const target = partnerModuleForPath(item.to);
+    return Boolean(target && partnerModuleVisible(user, target.module));
+  }
   if (recordingEquipmentParentRedirect(item.to, user, hasPerm)) return true;
   if (item.recordingAction) return canAccessRecordingEquipment(user, hasPerm, item.recordingAction) &&
     !recordingEquipmentParentRedirect("/maintenance", user, hasPerm);
@@ -218,12 +219,6 @@ export function tenantNavItemVisible(user, item, payrollNavVisible = true, hasPe
     if (item.to !== "/payroll") return false;
     if (payrollNavVisible === false) return false;
     return isTenantModuleEnabled(user, item.moduleKey || "payroll");
-  }
-  if (isRinsePartnerOnlyUser(user) || isRinseScheduleOnlyUser(user)) {
-    const onHub = RINSE_HUB_NAV_ITEMS.some((x) => x.to === item.to);
-    if (!onHub) return false;
-    if (item.to === "/inventory") return isTenantModuleEnabled(user, "inventory");
-    return true;
   }
   if (item.to === "/payroll" && payrollNavVisible === false) return false;
   if (item.skipModuleCheck) return hasPlatformAdminRole(user);
@@ -242,9 +237,10 @@ export function tenantNavItemVisible(user, item, payrollNavVisible = true, hasPe
 
 export function tenantShellNavItems(user, payrollNavVisible, hasPerm) {
   if (isRinsePartnerOnlyUser(user)) {
-    return [...RINSE_HUB_NAV_ITEMS, ...TENANT_NAV_ITEMS.filter(
-      (item) => recordingEquipmentParentRedirect(item.to, user, hasPerm),
-    )];
+    if (!usesExternalPartnerAccess(user)) {
+      return RINSE_HUB_NAV_ITEMS;
+    }
+    return PARTNER_MODULE_ROUTES.filter(({ module }) => partnerModuleVisible(user, module));
   }
   return TENANT_NAV_ITEMS.filter((item) => tenantNavItemVisible(user, item, payrollNavVisible, hasPerm));
 }

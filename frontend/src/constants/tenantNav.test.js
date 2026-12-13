@@ -229,8 +229,13 @@ describe("Washpro manager without the scoreboard", () => {
     expect(recordingEquipmentParentRedirect("/maintenance", { ...manager, tenant_modules: {
       ...manager.tenant_modules, maintenance: true,
     } }, manage)).toBeNull();
-    expect(tenantShellNavItems({ ...manager, roles: ["RINSE"] }, true, view).map(({ to }) => to))
-      .toContain("/management");
+    const partner = { ...manager, roles: ["RINSE"] };
+    expect(tenantShellNavItems(partner, true, view).map(({ to }) => to)
+      .filter((to) => to.startsWith("/management/recording-equipment") || to === "/management")).toEqual([]);
+    expect(tenantShellNavItems({ ...partner, partnerModules: { recording_equipment: true } }, true, null)
+      .map(({ to }) => to)).toEqual(slug === "veewash"
+      ? [RECORDING_EQUIPMENT_ROUTES.management]
+      : RINSE_HUB_NAV_ITEMS.map(({ to }) => to));
   });
 
   it("hides the planner only for the company whose own row is off", () => {

@@ -81,6 +81,8 @@ from backend.management_issues_routes import register_management_issues_routes
 from backend.supervisor_portal.routes import register_supervisor_portal_routes
 from backend.team_status_routes import register_team_status_routes
 from backend.recording_equipment_routes import register_recording_equipment_routes
+from backend.external_partner_access import register_external_partner_access_routes
+from backend.external_partner_gate import register_external_partner_gate
 from backend.inventory_routes import register_inventory_routes
 from backend.maintenance_task_list_routes import register_maintenance_task_list_routes
 from backend.cleaning_task_activity_routes import register_cleaning_task_activity_routes
@@ -1750,6 +1752,9 @@ def _pin_entitlement_org_id(cursor):
         return None
     org_id = identity.get("organization_id") if isinstance(identity, dict) else None
     return int(org_id) if org_id else None
+
+
+register_external_partner_gate(app, get_db=get_db, require_user=require_user)
 
 
 @app.before_request
@@ -11732,6 +11737,7 @@ register_team_status_routes(
     parse_date_value=parse_date_value,
 )
 register_recording_equipment_routes(app, require_user=require_user)
+register_external_partner_access_routes(app, require_user=require_user, require_admin=require_admin)
 register_inventory_routes(
     app,
     require_user=require_user,

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Alert, Box, Button, ButtonBase, LinearProgress, MenuItem, Paper, Stack, Table, TableBody,
   TableCell, TableContainer, TableHead, TableRow, TextField, Typography,
@@ -14,6 +14,7 @@ import { useI18n } from "../i18n/I18nContext";
 import { RECORDING_PHONE_NUMBERS } from "../opsMobile/recordingEquipment";
 import { VEEWASH_DASHBOARD } from "../theme/veewashDashboard";
 import { formatIsoEtWall } from "../utils/rinseTimeFormat";
+import { usesExternalPartnerAccess } from "../utils/platformAccess";
 import {
   EMPTY_RECORDING_HISTORY_FILTERS, formatRecordingDuration, RECORDING_EQUIPMENT_HISTORY_STATUSES,
   RECORDING_EQUIPMENT_SUMMARY, recordingAssignedEmployee, recordingAssignmentModeKey,
@@ -22,7 +23,7 @@ import {
 
 const cardBorders = { available: "success.light", in_use: "warning.light", overdue: "error.light", inactive: "grey.400" };
 
-function HistoryFilters({ draft, setDraft, applied, loading, onSearch }) {
+function HistoryFilters({ draft, setDraft, applied, loading, onSearch, phoneNumbers }) {
   const { t } = useI18n();
   const change = (event) => {
     const { name, value } = event.target;
@@ -38,7 +39,7 @@ function HistoryFilters({ draft, setDraft, applied, loading, onSearch }) {
           onChange={change} slotProps={{ htmlInput: { maxLength: 255 } }} />
         <TextField size="small" name="phone_number" select label={t("recordingEquipment.phone")} value={draft.phone_number} onChange={change}>
           <MenuItem value="">{t("recordingEquipment.allPhones")}</MenuItem>
-          {RECORDING_PHONE_NUMBERS.map((number) => <MenuItem key={number} value={number}>{number}</MenuItem>)}
+          {phoneNumbers.map((number) => <MenuItem key={number} value={number}>{number}</MenuItem>)}
         </TextField>
         <TextField size="small" name="status" select label={t("recordingEquipment.status")} value={draft.status} onChange={change}>
           <MenuItem value="">{t("recordingEquipment.allStatuses")}</MenuItem>
@@ -56,7 +57,7 @@ function HistoryFilters({ draft, setDraft, applied, loading, onSearch }) {
   );
 }
 
-function HistoryTable({ history, open }) {
+function HistoryTable({ history, open, partnerReadOnly }) {
   const { t } = useI18n();
   if (!history.length) return <Typography color="text.secondary">{t("recordingEquipment.emptyHistory")}</Typography>;
   return (
@@ -67,7 +68,7 @@ function HistoryTable({ history, open }) {
             <TableCell>{t("recordingEquipment.phone")}</TableCell>
             <TableCell>{t("pinMgmt.employee")}</TableCell>
             <TableCell>{t("recordingEquipment.username")}</TableCell>
-            <TableCell>{t("recordingEquipment.serial")}</TableCell>
+            {!partnerReadOnly && <TableCell>{t("recordingEquipment.serial")}</TableCell>}
             <TableCell>{t("recordingEquipment.status")}</TableCell>
             <TableCell>{t("recordingEquipment.collectedAt")}</TableCell>
             <TableCell>{t("recordingEquipment.returnedAt")}</TableCell>
@@ -82,7 +83,7 @@ function HistoryTable({ history, open }) {
               </TableCell>
               <TableCell>{assignment.employee_name || "—"}</TableCell>
               <TableCell>{assignment.recording_username || "—"}</TableCell>
-              <TableCell>{assignment.serial_number || "—"}</TableCell>
+              {!partnerReadOnly && <TableCell>{assignment.serial_number || "—"}</TableCell>}
               <TableCell><RecordingPhoneStatus status={assignment.status} /></TableCell>
               <TableCell>{formatIsoEtWall(assignment.collected_at)}</TableCell>
               <TableCell>{assignment.returned_at ? formatIsoEtWall(assignment.returned_at) : t("recordingEquipment.notReturned")}</TableCell>
@@ -98,13 +99,15 @@ function HistoryTable({ history, open }) {
 export default function ManagementRecordingEquipmentPage({ user }) {
   const { t } = useI18n();
   const { hasPerm } = useAuth();
-  const canReturn = canAccessRecordingEquipment(user, hasPerm, "return");
+  const partnerReadOnly = usesExternalPartnerAccess(user);
+  const canReturn = !partnerReadOnly && canAccessRecordingEquipment(user, hasPerm, "return");
   const [draft, setDraft] = useState(EMPTY_RECORDING_HISTORY_FILTERS);
   const [query, setQuery] = useState({ filters: EMPTY_RECORDING_HISTORY_FILTERS, cursors: [null], history: false });
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [selected, setSelected] = useState(null);
+  const closeDetails = useCallback(() => setSelected(null), []);
   const [notice, setNotice] = useState(null);
   const cursor = query.cursors.at(-1);
 
@@ -117,19 +120,25 @@ export default function ManagementRecordingEquipmentPage({ user }) {
       .then(({ data: result }) => {
         if (!request.signal.aborted) setData(result);
       })
-      .catch(() => {
-        if (!request.signal.aborted) setFailed(true);
+      .catch((error) => {
+        if (request.signal.aborted) return;
+        if (partnerReadOnly && [401, 403].includes(error?.response?.status)) {
+          setData(null);
+          setSelected(null);
+          window.dispatchEvent(new Event("external-partner-access-changed"));
+        }
+        setFailed(true);
       })
       .finally(() => {
         if (!request.signal.aborted) setLoading(false);
       });
     return () => request.abort();
-  }, [query]);
+  }, [query, partnerReadOnly]);
 
   // Keep the small status board current while visible. Do not fetch history
   // in the background or change the assignment during a return dialog.
   useEffect(() => {
-    if (selected || loading || failed) return undefined;
+    if ((!partnerReadOnly && selected) || loading || failed) return undefined;
     const request = new AbortController();
     let pending = false;
     const refresh = async () => {
@@ -137,9 +146,21 @@ export default function ManagementRecordingEquipmentPage({ user }) {
       pending = true;
       try {
         const { data: { phones, summary, current } } = await getManagementRecordingEquipment({ summary_only: 1 }, request.signal);
-        if (!request.signal.aborted) setData((old) => old && ({ ...old, phones, summary, current }));
-      } catch {
-        // A foreground Refresh can retry and show an explicit error.
+        if (!request.signal.aborted) {
+          setData((old) => {
+            if (!old) return old;
+            const shared = new Set(phones?.map((phone) => phone.phone_number));
+            const history = partnerReadOnly ? old.history?.filter((row) => shared.has(row.phone_number)) : old.history;
+            return { ...old, phones, summary, current, history };
+          });
+        }
+      } catch (error) {
+        if (!request.signal.aborted && partnerReadOnly && [401, 403].includes(error?.response?.status)) {
+          setData(null);
+          setSelected(null);
+          setFailed(true);
+          window.dispatchEvent(new Event("external-partner-access-changed"));
+        }
       } finally {
         pending = false;
       }
@@ -149,31 +170,38 @@ export default function ManagementRecordingEquipmentPage({ user }) {
       request.abort();
       window.clearInterval(timer);
     };
-  }, [selected, loading, failed]);
+  }, [selected, loading, failed, partnerReadOnly]);
 
   const load = (filters = query.filters, cursors = query.cursors, history = query.history) => {
     setLoading(true);
     setFailed(false);
     setQuery({ filters, cursors, history });
   };
-  const phones = data ? recordingPhones(data.phones ?? [], data.current ?? []) : [];
+  const phones = partnerReadOnly ? (data?.phones ?? [])
+    : data ? recordingPhones(data.phones ?? [], data.current ?? []) : [];
+  const summaryStatuses = partnerReadOnly
+    ? RECORDING_EQUIPMENT_SUMMARY.map((status) => status === "available" ? "unavailable" : status)
+    : RECORDING_EQUIPMENT_SUMMARY;
   const next = data?.next_before_id;
   const currentPhone = phones.find((phone) => phone.phone_number === selected?.phoneNumber);
   const currentAssignment = phones.find((phone) => phone.phone_number === selected?.assignment?.phone_number)?.assignment;
   const historyAssignment = currentAssignment && currentAssignment.id === selected?.assignment?.id
     ? currentAssignment : selected?.assignment;
+  const selectedInScope = !partnerReadOnly || phones.some((phone) =>
+    phone.phone_number === (selected?.phoneNumber ?? selected?.assignment?.phone_number));
 
   return (
     <Box className="page" sx={{
       width: "100%", maxWidth: 1050, minHeight: "100%", mx: "auto",
       px: { xs: 1.5, sm: 2 }, pb: 3, bgcolor: VEEWASH_DASHBOARD.pageBackground,
     }}>
-      <ManagementHubNav activeId="recording_equipment" shellUser={user} />
+      {!partnerReadOnly && <ManagementHubNav activeId="recording_equipment" shellUser={user} />}
       <Stack spacing={2.25} sx={{ mt: 2 }}>
         <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1}>
           <Typography component="h1" variant="h5" fontWeight={800}>{t("shell.hub.recording_equipment")}</Typography>
           <Button size="small" disabled={loading} onClick={() => load()}>{t("common.refresh")}</Button>
         </Stack>
+        {partnerReadOnly && <Typography color="text.secondary">{t("recordingEquipment.partnerReadOnly")}</Typography>}
         {loading ? <LinearProgress aria-label={t("recordingEquipment.loading")} /> : null}
         {notice ? <Alert severity={notice.severity} onClose={() => setNotice(null)}>{t(notice.key)}</Alert> : null}
         {failed ? (
@@ -185,7 +213,7 @@ export default function ManagementRecordingEquipmentPage({ user }) {
           <Stack component="section" aria-labelledby="recording-current" spacing={1} aria-busy={loading}>
             <Typography id="recording-current" component="h2" variant="h6">{t("recordingEquipment.current")}</Typography>
             <Box component="ul" sx={{ display: "flex", flexWrap: "wrap", listStyle: "none", p: 0, m: 0, gap: 0.75 }}>
-              {RECORDING_EQUIPMENT_SUMMARY.map((status) => (
+              {summaryStatuses.map((status) => (
                 <Paper component="li" key={status} variant="outlined" sx={{ px: 1, py: 0.6 }}>
                   <Stack direction="row" spacing={0.75} alignItems="center">
                     <RecordingPhoneStatus status={status} />
@@ -215,19 +243,29 @@ export default function ManagementRecordingEquipmentPage({ user }) {
                           {phone.recording_username}
                         </Typography>
                       ) : null}
-                      <Typography component="span" variant="caption" color="text.secondary">
-                        {t("recordingEquipment.assignedEmployee")} · {t(recordingAssignmentModeKey(phone.fixed_assignment))}
-                      </Typography>
-                      <Typography component="span" variant="caption">
-                        <RecordingAssignedEmployee employee={recordingAssignedEmployee(phone)} />
-                      </Typography>
-                      <Typography component="span" variant="caption" color="text.secondary">
-                        {t("recordingEquipment.currentHolder")}: {phone.assignment
-                          ? phone.assignment.employee_name || "—"
-                          : t("recordingEquipment.noCurrentHolder")}
-                      </Typography>
+                      {partnerReadOnly && phone.assigned_employee_name && (
+                        <Typography component="span" variant="caption" color="text.secondary">
+                          {t("recordingEquipment.partnerAssigned")}: {phone.assigned_employee_name}
+                        </Typography>
+                      )}
+                      {!partnerReadOnly && (
+                        <>
+                          <Typography component="span" variant="caption" color="text.secondary">
+                            {t("recordingEquipment.assignedEmployee")} · {t(recordingAssignmentModeKey(phone.fixed_assignment))}
+                          </Typography>
+                          <Typography component="span" variant="caption">
+                            <RecordingAssignedEmployee employee={recordingAssignedEmployee(phone)} />
+                          </Typography>
+                          <Typography component="span" variant="caption" color="text.secondary">
+                            {t("recordingEquipment.currentHolder")}: {phone.assignment
+                              ? phone.assignment.employee_name || "—"
+                              : t("recordingEquipment.noCurrentHolder")}
+                          </Typography>
+                        </>
+                      )}
                       {phone.assignment ? (
                         <Typography component="span" variant="caption" color="text.secondary">
+                          {partnerReadOnly ? `${t("recordingEquipment.partnerHolder")}: ${phone.assignment.employee_name} · ` : ""}
                           {formatIsoEtWall(phone.assignment.collected_at)}
                         </Typography>
                       ) : null}
@@ -242,8 +280,11 @@ export default function ManagementRecordingEquipmentPage({ user }) {
           <Typography id="recording-history" component="h2" variant="h6">{t("recordingEquipment.history")}</Typography>
           {query.history ? (
             <>
-              <HistoryFilters draft={draft} setDraft={setDraft} applied={query.filters} loading={loading} onSearch={(filters) => load(filters, [null])} />
-              {!loading && !failed && data ? <HistoryTable history={data.history ?? []} open={(assignment) => setSelected({ assignment })} /> : null}
+              <HistoryFilters draft={draft} setDraft={setDraft} applied={query.filters} loading={loading}
+                phoneNumbers={partnerReadOnly ? phones.map((phone) => phone.phone_number) : RECORDING_PHONE_NUMBERS}
+                onSearch={(filters) => load(filters, [null])} />
+              {!loading && !failed && data ? <HistoryTable history={data.history ?? []} partnerReadOnly={partnerReadOnly}
+                open={(assignment) => setSelected({ assignment })} /> : null}
               <Stack direction="row" spacing={1}>
                 <Button variant="outlined" disabled={loading || query.cursors.length < 2}
                   onClick={() => load(query.filters, query.cursors.slice(0, -1))}>{t("recordingEquipment.newer")}</Button>
@@ -257,14 +298,15 @@ export default function ManagementRecordingEquipmentPage({ user }) {
           )}
         </Stack>
       </Stack>
-      {selected && (currentPhone || selected.assignment) ? (
+      {selected && selectedInScope && (currentPhone || selected.assignment) ? (
         <RecordingEquipmentDetail
           key={currentPhone ? `phone-${currentPhone.phone_number}` : `assignment-${selected.assignment.id}`}
           phone={currentPhone}
           assignment={currentPhone?.assignment ?? historyAssignment}
+          partnerReadOnly={partnerReadOnly}
           canReturn={canReturn && !loading && !failed &&
             (Boolean(currentPhone) || Boolean(currentAssignment && currentAssignment === historyAssignment))}
-          onClose={() => setSelected(null)}
+          onClose={closeDetails}
           onOpenAssignment={(assignment) => setSelected({ assignment })}
           onViewHistory={(phoneNumber) => {
             const filters = { ...EMPTY_RECORDING_HISTORY_FILTERS, phone_number: phoneNumber };

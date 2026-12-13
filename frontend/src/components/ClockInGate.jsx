@@ -4,7 +4,7 @@ import { Navigate, useLocation } from "react-router-dom";
 import { getTaBootstrap, getTaSessionCurrent } from "../api";
 import { useAuth } from "../context/AuthContext";
 import { asBool } from "../utils/bool";
-import { isPayrollManagementOnlyUser } from "../utils/platformAccess";
+import { isPayrollManagementOnlyUser, usesExternalPartnerAccess } from "../utils/platformAccess";
 
 function isLoginPath(path) {
   const p = path || "";
@@ -19,6 +19,7 @@ export default function ClockInGate({ user, children }) {
   const location = useLocation();
   const { hasPerm, loading: authLoading, user: taIdentity } = useAuth();
   const path = location.pathname || "/";
+  const externalPartner = usesExternalPartnerAccess(user);
 
   const [ui, setUi] = useState(null);
   const [sessionOk, setSessionOk] = useState(false);
@@ -35,7 +36,7 @@ export default function ClockInGate({ user, children }) {
 
   /** Users who might be blocked by the gate — parallel-fetch UI + session for latency; gate-off wins over session. */
   const needsUiForGate = useMemo(() => {
-    if (!user) return false;
+    if (!user || externalPartner) return false;
     const roles = Array.isArray(user.roles)
       ? user.roles.map((r) => String(r).toUpperCase())
       : user.role_code
@@ -45,11 +46,11 @@ export default function ClockInGate({ user, children }) {
     if (!hasPerm("ta.clock")) return false;
     if (hasPerm("ta.monitor") || hasPerm("ta.settings")) return false;
     return true;
-  }, [user, hasPerm]);
+  }, [user, hasPerm, externalPartner]);
 
   const exempt = useMemo(() => {
     if (!user) return true;
-    if (isPayrollManagementOnlyUser(user)) return true;
+    if (externalPartner || isPayrollManagementOnlyUser(user)) return true;
     if (!gateEnabled) return true;
     if (!hasPerm("ta.clock")) return true;
     if (asBool(taIdentity?.clock_in_gate_exempt, false)) return true;
@@ -62,7 +63,7 @@ export default function ClockInGate({ user, children }) {
     if (roles.includes("ADMIN")) return true;
     if (hasPerm("ta.monitor") || hasPerm("ta.settings")) return true;
     return false;
-  }, [user, gateEnabled, hasPerm, strictGate, taIdentity?.clock_in_gate_exempt]);
+  }, [user, externalPartner, gateEnabled, hasPerm, strictGate, taIdentity?.clock_in_gate_exempt]);
 
   const pollSession = useCallback(() => {
     if (exempt || !hasPerm("ta.clock")) {
@@ -109,7 +110,7 @@ export default function ClockInGate({ user, children }) {
 
   /** Load clock UI (strict gate, toggles) for anyone with ta.clock so exemptions stay accurate. */
   useEffect(() => {
-    if (authLoading || !user || isLoginPath(path)) return;
+    if (authLoading || !user || externalPartner || isLoginPath(path)) return;
     if (!hasPerm("ta.clock")) return;
     getTaBootstrap({})
       .then((res) => {
@@ -122,7 +123,7 @@ export default function ClockInGate({ user, children }) {
         }
       })
       .catch(() => {});
-  }, [authLoading, user?.id, hasPerm, path]);
+  }, [authLoading, user?.id, externalPartner, hasPerm, path]);
 
   /**
    * Poll session on first load, when leaving /clock, or when path/user changes meaningfully —
@@ -156,7 +157,7 @@ export default function ClockInGate({ user, children }) {
     return () => document.removeEventListener("visibilitychange", onVis);
   }, [exempt, pollSession]);
 
-  if (!user || isLoginPath(path)) return children;
+  if (!user || externalPartner || isLoginPath(path)) return children;
 
   // Phone PIN menu → Inventory: skip clock-in gate (not a shared-tablet shift session).
   if (path === "/inventory" || path.startsWith("/inventory/")) {

@@ -37,7 +37,7 @@ def normalized_role_codes(role_codes: Sequence[str] | None) -> set[str]:
 
 def is_portal_system_only_user(role_codes: Sequence[str] | None) -> bool:
     """True when the login exists only for an external/partner portal role (not payroll)."""
-    codes = normalized_role_codes(role_codes)
+    codes = normalized_role_codes(role_codes) - {"EXTERNAL_PARTNER_RINSE_EQUIPMENT"}
     if not codes:
         return False
     if codes - PORTAL_SYSTEM_ONLY_ROLES:

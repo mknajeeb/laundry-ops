@@ -334,6 +334,9 @@ export const putAuthPassword = (body) =>
 export const authLogout = () =>
   axios.post(`${API_BASE}/auth/logout`);
 
+export const getExternalPartnerModules = (signal) =>
+  axios.get(`${API_BASE}/auth/external-partner-access/me`, { signal });
+
 /** Public: branding for login when user enters organization slug */
 export const getPublicOrgBranding = (slug) =>
   axios.get(`${API_BASE}/api/public/organization/branding`, {

@@ -31,6 +31,7 @@ import { useI18n } from "../i18n/I18nContext";
 import { isValidEmail, isValidUsPhone10, normalizeUsPhoneDigits } from "../utils/validation";
 import { resolveOrgLogoUrl } from "../utils/resolveOrgLogoUrl";
 import { companyAbsoluteUrl } from "../companyOrigins";
+import ExternalPartnerAccessPanel from "../components/ExternalPartnerAccessPanel";
 import MobilePinMenuSettingsPanel from "../components/MobilePinMenuSettingsPanel";
 
 function normalizeEin(s) {
@@ -236,6 +237,7 @@ function OrganizationSettingsPage() {
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
         {t("organization.tenantOnlyBlurb")}
       </Typography>
+      {row?.slug === "veewash" && <ExternalPartnerAccessPanel />}
       {error ? (
         <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError("")}>
           {error}

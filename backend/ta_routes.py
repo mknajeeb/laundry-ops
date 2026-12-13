@@ -693,6 +693,23 @@ def _ensure_ta_user_for_washpro(conn, wp: dict):
         return c.fetchone()
 
 
+def _ta_identity_is_external_partner(conn, washpro_user_id):
+    from backend.app import fetch_user_roles
+    from backend.external_partner_access import COMPANY_ID, partner_for_user
+
+    if not washpro_user_id:
+        # A standalone legacy TA user with no app identity is not enrolled
+        # in centralized access; leave its original authentication intact.
+        return False
+    with conn.cursor(dictionary=True) as cursor:
+        cursor.execute("SELECT organization_id FROM users WHERE id=%s", (int(washpro_user_id),))
+        account = cursor.fetchone()
+        if not account or account["organization_id"] != COMPANY_ID:
+            return False
+        roles = fetch_user_roles(cursor, int(washpro_user_id))
+    return bool(partner_for_user({"roles": roles}))
+
+
 def resolve_user_from_token():
     """
     Accepts (1) legacy TA signed JWT, or (2) Washpro session token (same Bearer as /auth/login).
@@ -711,10 +728,15 @@ def resolve_user_from_token():
         if uid:
             conn = get_db()
             try:
-                if not payroll_profiles_active(conn) and not _ta_users_table_exists(conn):
+                unified = payroll_profiles_active(conn)
+                if not unified and not _ta_users_table_exists(conn):
                     return None
                 u = fetch_user_row(conn, int(uid))
                 if u and as_bool(u.get("active"), default=False):
+                    if _ta_identity_is_external_partner(
+                        conn, int(uid) if unified else u.get("washpro_user_id"),
+                    ):
+                        return None
                     u.pop("password_hash", None)
                     return u
             finally:
@@ -729,6 +751,8 @@ def resolve_user_from_token():
             return None
         wp = _washpro_session_row(conn, token)
         if not wp:
+            return None
+        if _ta_identity_is_external_partner(conn, wp["user_id"]):
             return None
         if payroll_profiles_active(conn):
             u = ensure_payroll_profile_for_washpro(conn, wp)
@@ -1329,6 +1353,8 @@ def login():
             if not verify_password(row["password_hash"], password):
                 return jsonify({"error": "Invalid credentials"}), 401
             uid = int(row["washpro_user_id"])
+            if _ta_identity_is_external_partner(conn, uid):
+                return jsonify({"error": "Invalid credentials"}), 401
             u = fetch_payroll_profile_row(conn, uid)
             u.pop("password_hash", None)
             token = create_token(uid)
@@ -1346,6 +1372,8 @@ def login():
         if not u or not u.get("active"):
             return jsonify({"error": "Invalid credentials"}), 401
         if not verify_password(u["password_hash"], password):
+            return jsonify({"error": "Invalid credentials"}), 401
+        if _ta_identity_is_external_partner(conn, u.get("washpro_user_id")):
             return jsonify({"error": "Invalid credentials"}), 401
 
         u.pop("password_hash", None)
@@ -5693,10 +5721,14 @@ def admin_role_permissions_put(role_id):
             return jsonify({"error": "Role not found"}), 404
         if table_has_column(c, "roles", "organization_id"):
             c.execute(
-                "SELECT organization_id FROM roles WHERE id=%s",
+                "SELECT organization_id, code FROM roles WHERE id=%s",
                 (role_id,),
             )
             rrow = c.fetchone()
+            from backend.external_partner_access import EQUIPMENT_ROLE
+
+            if str(rrow.get("code") or "").upper() == EQUIPMENT_ROLE:
+                return jsonify({"error": "This role is managed under Organization → External Partner Access."}), 403
             oid = int(rrow.get("organization_id") or 0)
             if oid == 0:
                 auth = request.headers.get("Authorization", "")

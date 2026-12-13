@@ -1,4 +1,5 @@
 import { TENANT_MODULES } from "../constants/tenantModules.js";
+import { isExternalPartnerCompany, partnerLanding } from "../constants/externalPartnerAccess.js";
 
 const EXPLICIT_TENANT_MODULE_KEYS = new Set(
   TENANT_MODULES.filter((module) => module.explicitOnly).map((module) => module.key),
@@ -59,13 +60,20 @@ export function isRinseScheduleOnlyUser(user) {
   return isRinsePartnerOnlyUser(user);
 }
 
-/** Rinse partner login: Performance + Schedule shell; no Management/Payroll. */
+/** Rinse partner login: the external shell uses the server's effective module list. */
 export function isRinsePartnerOnlyUser(user) {
   const r = normalizedRoles(user);
+  const centralized = isExternalPartnerCompany(user);
+  if (centralized && r.includes("EXTERNAL_PARTNER_RINSE_EQUIPMENT")) return true;
   if (!r.includes("RINSE")) return false;
   if (hasPlatformAdminRole(user)) return false;
   const elevated = TENANT_PORTAL_ROLES.filter((role) => role !== "RINSE");
+  if (centralized) elevated.push("MANAGER");
   return !r.some((role) => elevated.includes(role));
+}
+
+export function usesExternalPartnerAccess(user) {
+  return isExternalPartnerCompany(user) && isRinsePartnerOnlyUser(user);
 }
 
 /** True when the user only has FINANCE (payroll management workspace, no ops modules). */
@@ -93,6 +101,7 @@ export function isPayrollManagementOnlyUser(user) {
 
 /** Post-login / blocked-route landing path for tenant users. */
 export function tenantDefaultRoute(user) {
+  if (usesExternalPartnerAccess(user)) return partnerLanding(user);
   if (isPayrollManagementOnlyUser(user)) return "/payroll";
   if (isRinsePartnerOnlyUser(user)) return "/rinse/performance";
   const roles = normalizedRoles(user);
