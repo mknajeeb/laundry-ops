@@ -216,7 +216,7 @@ const COPY_TEXT = {
     locale: "en-US",
     week: (range) => `Week of ${range}`,
     off: "Day off",
-    onwards: (clock) => `${clock} onwards`,
+    startsAt: (clock) => clock ? `Starts at ${clock}` : "Start not set",
     role: "Role",
     roleChange: "Role change",
     breakTimed: "Break",
@@ -233,7 +233,7 @@ const COPY_TEXT = {
     locale: "es",
     week: (range) => `Semana del ${range}`,
     off: "Día libre",
-    onwards: (clock) => `${clock} en adelante`,
+    startsAt: (clock) => clock ? `Empieza a las ${clock}` : "Hora de inicio sin definir",
     role: "Rol",
     roleChange: "Cambio de rol",
     breakTimed: "Descanso",
@@ -249,7 +249,7 @@ const COPY_TEXT = {
 };
 
 function copyPhrase(locale) {
-  return COPY_TEXT[locale] || COPY_TEXT.en;
+  return /^es\b/i.test(String(locale)) ? COPY_TEXT.es : COPY_TEXT.en;
 }
 
 function utcWeekDate(weekStart, dayOfWeek) {
@@ -284,9 +284,8 @@ function dayHeading(weekStart, dayOfWeek, locale) {
   }).format(date);
 }
 
-export function onwardsLabel(start) {
-  const clock = formatTime12(start);
-  return clock ? `${clock} onwards` : "Onwards";
+export function startsAtLabel(start, locale = "en") {
+  return copyPhrase(locale).startsAt(formatTime12(start));
 }
 
 function openWeekKind(task) {
@@ -331,8 +330,10 @@ function roleLines(entry, phrase, locale, roleChoices) {
   }
   return segments.map((segment, index) => {
     const when = segment.end_time ? formatRange12(segment.start_time, segment.end_time)
-      : segment.flexible_end ? phrase.onwards(formatTime12(segment.start_time)) : formatTime12(segment.start_time);
-    return `${index ? phrase.roleChange : phrase.role}: ${roleText(segment.role, locale, roleChoices)} ${when}`;
+      : segment.flexible_end ? startsAtLabel(segment.start_time, locale) : formatTime12(segment.start_time);
+    const role = roleText(segment.role, locale, roleChoices);
+    const separator = !segment.end_time && segment.flexible_end ? " — " : " ";
+    return `${index ? phrase.roleChange : phrase.role}: ${role}${when ? `${separator}${when}` : ""}`;
   });
 }
 
@@ -367,7 +368,7 @@ export function employeeScheduleText({
   catalog = [],
   roleChoices,
 } = {}) {
-  const phrase = copyPhrase(locale === "es" ? "es" : "en");
+  const phrase = copyPhrase(locale);
   const selected = (row) => userId == null || Number(row?.user_id) === Number(userId);
   const mine = (entries || []).filter((entry) => entry && !entry.remove && selected(entry));
   const visibleTasks = (tasks || []).filter((task) => task && !task.remove && !hiddenTask(task) && selected(task));
@@ -393,8 +394,7 @@ export function employeeScheduleText({
       return;
     }
     shifts.forEach((entry) => {
-      const start = formatTime12(entry.start_time);
-      if (entry.flexible_end || !entry.end_time) lines.push(start ? phrase.onwards(start) : phrase.onwards(""));
+      if (entry.flexible_end || !entry.end_time) lines.push(startsAtLabel(entry.start_time, phrase.locale));
       else lines.push(formatRange12(entry.start_time, entry.end_time));
       roleLines(entry, phrase, phrase.locale, roleChoices).forEach((line) => lines.push(line));
       visibleBreaks(entry).forEach((slot) => {

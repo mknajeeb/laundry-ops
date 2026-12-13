@@ -1,0 +1,25 @@
+# Operations Planner: scheduling roles, save scope and layout
+
+W1 handoff. Candidate branch: `work/planner-role-scope-layout`. Production base verified December 13, 2026 ET: `62e4dedcbd975519b7c6661739789d6de4775af5`. Live API revision stamps agreed; the deployed Washpro and VeeWash JS bundles were `index-Ute7zClQ.js` and `index-DipSr8X0.js`, respectively, matching W1's deployment record. Recording Equipment is not part of this candidate.
+
+## What changed
+
+- **Planner Settings → Scheduling Role Maintenance:** authorized Planner managers can add, rename, reorder, change abbreviations and colors, and deactivate roles. Both companies use one tenant-scoped implementation. VeeWash keeps its current timed scheduling catalog. Washpro starts with the existing scheduling codes for Wash-Dry, Fold and Hang Dry, plus its active custom timed roles. Other existing codes remain readable on historical schedules; they do not automatically become available for new shifts. Clock-in roles and customers, application access roles, employment categories and payroll are not changed. Washpro Role Selection stays disabled.
+- **Save draft / Save draft and close:** both offer this week only, this week and all future weeks, or specific selected weeks. Selected weeks change only the checked Mondays. For all future weeks, the source and compatible existing weeks are saved now; the open-ended shift pattern fills later empty weeks on demand. No recurring task series is created or changed by a shift-scope save. If a draft also contains task edits, those edits are scoped only to the open week.
+- **Conflict handling:** multi-week saves require a preview. Conflicting shifts, one-time exceptions, later patterns, repeating schedule copies and approved/published destinations are reported with dates; the multi-week operation writes nothing while conflicts exist. Narrow the scope or edit conflicting weeks individually. The server rechecks the preview under the company lock before writing. A change to a reviewed destination requires a fresh confirmation. A single-week edit keeps its existing explicit approval/publication confirmation.
+- **Layout and wording:** cards keep roles, clocks, breaks, tasks and Actions inside their day. A missing end is shown as “Starts at 5:00 AM” or “Empieza a las 5:00 AM”; no shift hours or artificial end are added. Published PIN schedules use only the signed-in employee's snapshot and that company's role names.
+
+## Release and rollback
+
+After approval, apply additive `backend/sql/planner_scheduling_roles_v1.sql` before using Scheduling Role Maintenance. It creates one organization/code-keyed table, makes no existing data changes, and is safe to rerun. A missing table does not prevent normal Planner reads; the maintenance endpoint reports that the migration is required. No role activation, clock-in setting, access grant or data backfill is part of rollout.
+
+If rollback is needed, roll back the application; leave the table, role IDs, stable registry codes, existing shifts, task records, publish/approval audit history and recurrence data intact. The older app does not read the new Planner metadata overlay and will resume its old picker rules. Scoped future patterns use the existing schedule-copy storage format so their stored shift data is retained. Verify affected dates after rollback and keep the metadata available for rolling forward. Do not drop the table or restore an older full database over newer work.
+
+## Validation
+
+- Authenticated local browser sessions as managers in organizations 1 and 3 saved and reloaded all three scopes; verified selected destinations and a later on-demand recurrence, using fixed and flexible shifts, role times, timed and duration-only breaks. Both completed role add, edit, reorder and deactivate. Permission and company-isolation tests compare attendance configuration before and after role maintenance.
+- Authenticated API sessions checked stale previews, conflicts beyond 16 weeks, non-materialization before opening a distant week, idempotent navigation, and that shift scope leaves tasks in place and does not propagate them. Employee PIN sessions in both companies read their own published records and the open-ended wording.
+- Chrome checks covered viewport widths of 390, 1024 and 1440 CSS pixels with 100%, 125% and 150% layout zoom. The mixed role/break/task cards and Actions stayed within their assigned day cells. Manual schedule sharing and Spanish clipboard wording were also checked.
+- Focused test runs: 139 frontend tests and production build; 75 Planner backend tests; 40 attendance and recurring-task regressions; 28 isolated MySQL tests (some overlap). All writes in validation targeted disposable loopback fixtures, not production.
+
+Local screenshot evidence (disposable fixture data): `/tmp/ops-planner-scheduling-qa.LlE4Pn/followup-selected-save-scope.png`, `followup-scheduling-role-maintenance.png`, `followup-washpro-week-390-1.5.png`, `followup-washpro-daily-schedule.png`, and `followup-published-employee.png` in the same folder.

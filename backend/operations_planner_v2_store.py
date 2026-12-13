@@ -528,12 +528,13 @@ def materialize_shift_set(
     only that id. Any other shift for the same employee and day stays as stored.
     """
     from backend.operations_planner_v2 import plan_shift_set
-    from backend.planned_weekly_schedule import ScheduleWriteContext, create_entry, delete_entry, update_entry
+    from backend.planned_weekly_schedule import create_entry, delete_entry, update_entry
+    from backend.planner_role_choices import PlannerSchedulingRoleWriteContext
 
     planned = plan_shift_set(operations)
     if not planned.get("ok"):
         raise ValueError(planned.get("error") or "could not save the shifts")
-    context = ScheduleWriteContext(conn, cursor, organization_id)
+    context = PlannerSchedulingRoleWriteContext(conn, cursor, organization_id)
     created: list[int] = []
     updated: list[int] = []
     deleted: list[int] = []
@@ -621,7 +622,7 @@ def _prefetch_cell_rows(cursor, organization_id: int, plans: Sequence[Mapping[st
     cursor.execute(
         f"""
         SELECT id, week_start, user_id, day_of_week, role, start_time, end_time,
-               break_minutes, break_slots, role_assignments
+               break_minutes, break_slots, role_assignments, employer_affiliation
         FROM planned_weekly_schedule_entries
         WHERE organization_id=%s AND week_start IN ({week_marks}) AND user_id IN ({user_marks})
         ORDER BY id
@@ -654,11 +655,24 @@ def _replace_cell_shifts(
     *,
     existing: Sequence[Mapping[str, Any]] | None = None,
     context=None,
+    preserve_matching=False,
 ) -> None:
     """Write every shift on one employee-day. Extra stored rows are removed. Missing rows are created."""
     from backend.planned_weekly_schedule import create_entry, delete_entry, update_entry
 
     rows = list(existing) if existing is not None else _entry_rows(cursor, organization_id, storage, user_id, day)
+    if preserve_matching:
+        # A scoped day may have unrelated shifts whose position changed when one
+        # shift was moved or deleted. Keep those rows and their IDs untouched.
+        remaining_shifts = []
+        for shift in shifts:
+            match = next((index for index, row in enumerate(rows) if shift_already_stored(row, shift)
+                          and ("employer_affiliation" not in shift or row.get("employer_affiliation") == shift["employer_affiliation"])), None)
+            if match is None:
+                remaining_shifts.append(shift)
+            else:
+                rows.pop(match)
+        shifts = remaining_shifts
     for index, shift in enumerate(shifts):
         body = dict(shift)
         body["user_id"] = user_id
@@ -685,10 +699,11 @@ def _replace_cell_shifts(
 
 def materialize_plans(conn, cursor, organization_id: int, plans: list[Mapping[str, Any]]) -> None:
     """Write planned entries for the cells a confirmed change named."""
-    from backend.planned_weekly_schedule import ScheduleWriteContext, create_entry, delete_entry, update_entry
+    from backend.planned_weekly_schedule import create_entry, delete_entry, update_entry
+    from backend.planner_role_choices import PlannerSchedulingRoleWriteContext
 
     require_schema(cursor)
-    context = ScheduleWriteContext(conn, cursor, organization_id)
+    context = PlannerSchedulingRoleWriteContext(conn, cursor, organization_id)
     context.ensure_schema()
     prefetched = _prefetch_cell_rows(cursor, organization_id, plans)
     for plan in plans:
@@ -704,7 +719,7 @@ def materialize_plans(conn, cursor, organization_id: int, plans: list[Mapping[st
         if isinstance(plan.get("shifts"), list):
             _replace_cell_shifts(
                 conn, cursor, organization_id, storage, user_id, day, plan.get("shifts") or [],
-                existing=existing, context=context,
+                existing=existing, context=context, preserve_matching=bool(plan.get("_preserve_matching_shifts")),
             )
             continue
         decision = plan_entry_write(existing, plan.get("shift"))

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { breakScheduleText, companyDisplayName, employeeScheduleText, taskScheduleText } from "./plannerClipboard";
+import { breakScheduleText, companyDisplayName, employeeScheduleText, startsAtLabel, taskScheduleText } from "./plannerClipboard";
 
 const employees = [
   { user_id: 1, display_name: "Amna Yousaf" },
@@ -130,7 +130,7 @@ describe("one employee schedule message", () => {
     });
     expect(text.startsWith("Amina Cole\nWashpro")).toBe(true);
     expect(text).toContain("Week of December 7–13, 2026");
-    expect(text).toContain("6:00 AM onwards");
+    expect(text).toMatch(/^Starts at 6:00 AM$/m);
     expect(text).toContain("Role: fold 6:00–10:00 AM");
     expect(text).toContain("Role change: wash 10:00 AM–2:00 PM");
     expect(text).toContain("Break: 12:00–12:30 PM");
@@ -168,7 +168,7 @@ describe("one employee schedule message", () => {
       catalog,
     });
     expect(text).toContain("Semana del 7 al 13 de diciembre de 2026");
-    expect(text).toContain("6:00 AM en adelante");
+    expect(text).toMatch(/^Empieza a las 6:00 AM$/m);
     expect(text).toContain("Rol: Doblar 6:00–10:00 AM");
     expect(text).toContain("Cambio de rol: Lavar-Secar 10:00 AM–2:00 PM");
     expect(text).toContain("Tarea: Restock supplies — En cualquier momento");
@@ -179,5 +179,12 @@ describe("one employee schedule message", () => {
     expect(text).toContain("En curso");
     expect(text).not.toContain("Day off");
     expect(text).not.toContain("user 8");
+  });
+
+  it("uses the same start wording for a known clock and never fabricates a missing clock", () => {
+    expect(startsAtLabel("05:00:00")).toBe("Starts at 5:00 AM");
+    expect(startsAtLabel("05:00", "es-US")).toBe("Empieza a las 5:00 AM");
+    expect(startsAtLabel("")).toBe("Start not set");
+    expect(startsAtLabel(null, "es")).toBe("Hora de inicio sin definir");
   });
 });

@@ -1,6 +1,7 @@
 import { DAY_NAMES } from "./plannerModel";
 import { draftOperations, incompleteNewShift, saveableShift, storedRoleSegments } from "./plannerGeometry";
 import { scheduleRoleLabel } from "../components/weeklySchedule/weeklyScheduleRoles";
+import { startsAtLabel } from "./plannerClipboard";
 
 function roleText(role) {
   const names = String(role || "").split(",").map((part) => part.trim()).filter(Boolean).map((code) => {
@@ -72,7 +73,7 @@ export function affectedShiftCount({ scope = "this_week", cells = [], selectedWe
 export function scopeDecision(before, after, recurringCells = []) {
   const operations = draftOperations(before, after);
   const covered = new Set((recurringCells || []).map((cell) => cellKey(cell.user_id, cell.day_of_week)));
-  const recurring = operations.some((op) => covered.has(cellKey(op.user_id, op.day_of_week)));
+  const recurring = patternCells(before, after).some((cell) => covered.has(cellKey(cell.user_id, cell.day_of_week)));
   return {
     operations,
     recurring,
@@ -84,7 +85,11 @@ export function scopeDecision(before, after, recurringCells = []) {
 export function patternCells(before, after) {
   const operations = draftOperations(before, after);
   if (!operations.length) return [];
-  const keys = [...new Set(operations.map((op) => cellKey(op.user_id, op.day_of_week)))];
+  const keys = [...new Set(operations.flatMap((op) => {
+    const saved = op.op === "update" && (before || []).find((entry) => String(entry.id) === String(op.id));
+    const destination = cellKey(op.user_id, op.day_of_week);
+    return saved ? [cellKey(saved.user_id, saved.day_of_week), destination] : [destination];
+  }))];
   return keys.map((key) => {
     const [userId, day] = key.split(":").map(Number);
     const shifts = (after || []).filter((entry) => cellKey(entry.user_id, entry.day_of_week) === key && saveableShift(entry));
@@ -99,11 +104,12 @@ function clockLabel(entry) {
   const breakText = timed.length ? `break ${timed.join(", ")}` : (Number(entry.break_minutes) > 0 ? `break ${entry.break_minutes} min, no clock time` : "no break");
   const segments = storedRoleSegments(entry).map((segment) => {
     const start = String(segment.start_time || "").slice(0, 5);
-    return `${roleText(segment.role)} ${start}${entry.flexible_end && !segment.end_time ? " onwards" : `–${String(segment.end_time || "").slice(0, 5)}`}`;
+    return `${roleText(segment.role)} ${!segment.end_time && (segment.flexible_end || entry.flexible_end)
+      ? startsAtLabel(start) : `${start}–${String(segment.end_time || "").slice(0, 5)}`}`;
   });
   const roles = segments.length ? segments.join(", ") : roleText(entry.role);
   const when = entry.flexible_end || !entry.end_time
-    ? `${String(entry.start_time || "").slice(0, 5)} onwards`
+    ? startsAtLabel(entry.start_time)
     : `${String(entry.start_time || "").slice(0, 5)}–${String(entry.end_time || "").slice(0, 5)}`;
   return `${when} · ${roles} · ${breakText}`;
 }

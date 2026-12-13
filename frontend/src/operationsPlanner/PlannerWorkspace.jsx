@@ -11,7 +11,7 @@ import {
   staffingHours,
 } from "./plannerModel";
 import { copiedShift } from "./plannerCopy";
-import { employeeScheduleText, onwardsLabel } from "./plannerClipboard";
+import { employeeScheduleText, startsAtLabel } from "./plannerClipboard";
 import {
   asList,
   relocateShift,
@@ -43,6 +43,7 @@ import {
   visualPieces,
 } from "./plannerGeometry";
 import { scheduleRoleCatalog, scheduleRoleLabel, scheduleRoleMark } from "../components/weeklySchedule/weeklyScheduleRoles";
+import { currentLocale } from "../i18n/I18nContext";
 import { plannerConfiguredRoleLabel, plannerTimedRoleChoices } from "./plannerRoleChoices";
 import { visibleTaskTitle } from "./plannerTaskStatus";
 import { CoverageBoard } from "./PlannerBoards";
@@ -76,6 +77,14 @@ function nice(role, roleChoices) {
   return words.replace(/\b[a-z]/g, (letter) => letter.toUpperCase()) || "No role";
 }
 
+function schedulingColor(role, catalog) {
+  return catalog?.find((row) => row.code === role)?.color || roleColor(role);
+}
+
+function schedulingMark(role, catalog) {
+  return catalog?.find((row) => row.code === role)?.short_code || scheduleRoleMark(role);
+}
+
 function taskRoles() {
   return scheduleRoleCatalog().filter((role) => role.active !== false && role.uses_time_slots === false && role.company_defined === true);
 }
@@ -89,7 +98,7 @@ function shiftRange(entry) {
   const start = clockMinutes(entry.start_time);
   if (entry?.flexible_end) {
     if (start == null) return null;
-    return { start, end: start + 45, flexible: true };
+    return { start, end: start + 1, flexible: true };
   }
   let end = clockMinutes(entry.end_time);
   if (start == null || end == null) return null;
@@ -138,6 +147,28 @@ function widthOf(start, end, axis) {
   return Math.max(((end - start) / axis.span) * 100, 0.6);
 }
 
+function workspaceTimelineAxis(entries, tasks) {
+  const timedBreaks = entries.flatMap((entry) => visibleBreaks(entry).filter((slot) => slot.timed));
+  const timedTasks = (tasks || []).filter((task) => !task.remove && task.timing_mode === "specific_time" && task.end_time);
+  const base = timelineAxis([...entries.filter((entry) => !entry.flexible_end), ...timedBreaks, ...timedTasks]);
+  // An open shift contributes only its known start to the axis, not a stored end placeholder.
+  const starts = entries.filter((entry) => entry.flexible_end)
+    .map((entry) => clockMinutes(entry.start_time))
+    .filter((minute) => minute != null);
+  const startMin = Math.floor(Math.min(base.startMin, ...starts) / 60) * 60;
+  const endMin = Math.ceil(Math.max(base.endMin, ...starts) / 60) * 60;
+  return { startMin, endMin, span: endMin - startMin };
+}
+
+function timelineBar(start, end, axis) {
+  const left = Math.max(0, Math.min(100, leftOf(start, axis)));
+  const width = Math.min(100, leftOf(end, axis)) - left;
+  return {
+    left: `${left}%`,
+    width: `${width > 0 ? Math.min(100 - left, Math.max(width, 0.6)) : 0}%`,
+  };
+}
+
 function hourLabel(minute, compact) {
   const hour = Math.floor(minute / 60) % 24;
   const shown = hour % 12 || 12;
@@ -158,10 +189,6 @@ function guideImage(axis, marks) {
     if (at <= 0 || at >= 100) return "";
     return `linear-gradient(to right, transparent calc(${at}% - .5px), #e7eaee calc(${at}% - .5px), #e7eaee calc(${at}% + .5px), transparent calc(${at}% + .5px))`;
   }).filter(Boolean).join(",");
-}
-
-function untimed(entry) {
-  return visibleBreaks(entry).some((slot) => slot.unscheduled);
 }
 
 function pieceLabel(role, roleChoices) {
@@ -259,26 +286,26 @@ function breakOutside(entry) {
   });
 }
 
-function ShiftFace({ entry, axis, lane, bar, stacked, selected, peer, showGrips, muted, onSelect, onCommit, onHover, onDragShift, onEdit, onMenu, roleChoices }) {
+function ShiftFace({ entry, axis, lane, bar, stacked, selected, peer, showGrips, muted, onSelect, onCommit, onHover, onDragShift, onEdit, onMenu, roleChoices, locale }) {
   const range = shiftRange(entry);
   if (!range) return null;
   const pieces = visualPieces(entry);
   const split = pieces.length > 1 || pieces.some((piece) => piece.allocated);
   const labelRole = (range.flexible ? flexibleAssignedRole(entry) : entry.role) || pieces[0]?.role || "No role";
-  const breakText = untimed(entry) ? `. ${entry.break_minutes} minute break with no clock time` : "";
-  const when = range.flexible ? onwardsLabel(entry.start_time) : `${hm(entry.start_time)} to ${hm(entry.end_time)}`;
-  const label = `${nice(labelRole, roleChoices)}. ${when}${breakText}`;
-  const timed = range.flexible ? [] : visibleBreaks(entry).filter((slot) => slot.start_time);
+  const slots = visibleBreaks(entry);
+  const breakNotes = slots.filter((slot) => slot.unscheduled).map((slot) => `${slot.minutes} minute break with no clock time`);
+  const when = range.flexible ? startsAtLabel(entry.start_time, locale) : `${hm(entry.start_time)} to ${hm(entry.end_time)}`;
+  const label = [nice(labelRole, roleChoices), when, ...breakNotes].join(". ");
+  const timed = range.flexible ? [] : slots.filter((slot) => slot.timed);
   return (
     <div
       role="button"
       tabIndex={0}
-      className={`shift${selected ? " is-on" : ""}${peer ? " is-peer" : ""}${stacked ? " is-stacked" : ""}${untimed(entry) ? " has-break" : ""}${muted ? " is-work" : ""}`}
+      className={`shift${range.flexible ? " is-start-marker" : ""}${selected ? " is-on" : ""}${peer ? " is-peer" : ""}${stacked ? " is-stacked" : ""}${breakNotes.length ? " has-break" : ""}${muted ? " is-work" : ""}`}
       data-shift-key={shiftKey(entry)}
       aria-label={label}
       style={{
-        left: `${leftOf(range.start, axis)}%`,
-        width: `${widthOf(range.start, range.end, axis)}%`,
+        ...(range.flexible ? { "--marker-start": `${leftOf(range.start, axis)}%` } : timelineBar(range.start, range.end, axis)),
         top: 4 + lane * (bar + 3),
         height: bar,
       }}
@@ -318,12 +345,12 @@ function ShiftFace({ entry, axis, lane, bar, stacked, selected, peer, showGrips,
             style={{
               left: `${((piece.start - range.start) / span) * 100}%`,
               width: `${((piece.end - piece.start) / span) * 100}%`,
-              background: roleColor(piece.role),
+              background: schedulingColor(piece.role, roleChoices),
             }}
           />
         );
       }) : (
-        <span className={`txt${String(labelRole).includes(",") ? " is-combined" : ""}`} title={`${nice(labelRole, roleChoices)} ${when}`} style={{ background: roleColor(labelRole) }} />
+        <span className={`txt${String(labelRole).includes(",") ? " is-combined" : ""}`} title={`${nice(labelRole, roleChoices)} ${when}`} style={{ background: schedulingColor(labelRole, roleChoices) }} />
       )}
       {timed.map((slot) => {
         const start = clockMinutes(slot.start_time);
@@ -430,7 +457,7 @@ function appendSegment(entry, role, start, end) {
   };
 }
 
-function Drawer({ entry, employees, tasks, roleChoices, dayLabel, dirty, saving, canUndo, canRedo, conflict, missingRole, badBreak, saveError, saveConflict, onReload, onClose, onCommit, onTasks, onReview, onUndo, onRedo, onDiscard, onCopyBreaks, onCopyTask, onDelete }) {
+function Drawer({ entry, employees, tasks, roleChoices, locale, dayLabel, dirty, saving, canUndo, canRedo, conflict, missingRole, badBreak, saveError, saveConflict, onReload, onClose, onCommit, onTasks, onReview, onUndo, onRedo, onDiscard, onCopyBreaks, onCopyTask, onDelete }) {
   const [breakStart, setBreakStart] = useState("");
   const [breakEnd, setBreakEnd] = useState("");
   const [breakMinutes, setBreakMinutes] = useState("30");
@@ -510,7 +537,7 @@ function Drawer({ entry, employees, tasks, roleChoices, dayLabel, dirty, saving,
             No fixed end time
           </label>
           <label>Start <input aria-label="Shift start" type="time" step="900" value={hm(entry.start_time)} onChange={(event) => patchShift({ start_time: event.target.value }, "Changed the start. Not saved.")} /></label>
-          {entry.flexible_end ? <p className="quiet">{hm(entry.start_time) ? onwardsLabel(entry.start_time) : "Add a start time."}</p> : (
+          {entry.flexible_end ? <p className="quiet">{startsAtLabel(entry.start_time, locale)}</p> : (
             <label>End <input aria-label="Shift end" type="time" step="900" value={hm(entry.end_time)} onChange={(event) => patchShift({ end_time: event.target.value }, "Changed the end. Not saved.")} /></label>
           )}
         </div>
@@ -621,12 +648,39 @@ function Drawer({ entry, employees, tasks, roleChoices, dayLabel, dirty, saving,
       <footer>
         <p className={`state${dirty ? " dirty" : ""}`}><i />{dirty ? "Unsaved changes" : "No unsaved changes"}</p>
         <button type="button" className="btn danger" onClick={() => onDelete?.(entry)}>Delete shift</button>
-        <button type="button" className="btn" onClick={() => onReview({ repeat: true })} disabled={!dirty || saving}>Future weeks</button>
         <button type="button" className="btn" onClick={() => onReview({ closeAfter: true })} disabled={!dirty || saving}>{saving ? "Saving…" : "Save draft and close"}</button>
         <button type="button" className="btn primary" onClick={() => onReview()} disabled={!dirty || saving}>{saving ? "Saving…" : "Save draft"}</button>
       </footer>
     </aside>
   );
+}
+
+function ScheduleCardLine({ variant = "", name, time, title, color }) {
+  return (
+    <span className={`card-line${variant ? ` ${variant}` : ""}`}>
+      <i aria-hidden="true" style={color ? { background: color } : undefined} />
+      <span className="card-copy">
+        <span className="card-name" title={title}>{name}</span>
+        <span className="card-time">{time}</span>
+      </span>
+    </span>
+  );
+}
+
+function ScheduleTaskLine({ task }) {
+  const scheduled = task.timing_mode === "specific_time" && task.start_time;
+  return (
+    <ScheduleCardLine
+      variant={scheduled ? "is-task" : "is-task is-unsplit"}
+      name={taskLabel(task)}
+      time={scheduled ? [hm(task.start_time), hm(task.end_time)].filter(Boolean).join("–") : "Anytime"}
+    />
+  );
+}
+
+function roleCardTiming(entry, row, locale) {
+  if (entry.flexible_end && !row.end_time) return startsAtLabel(row.start_time, locale);
+  return [hm(row.start_time), hm(row.end_time)].filter(Boolean).join("–") || "Not split";
 }
 
 export default function PlannerWorkspace({
@@ -679,6 +733,8 @@ export default function PlannerWorkspace({
   saveConflict,
   onReload,
 }) {
+  const locale = currentLocale();
+  const roleDisplay = catalog?.length ? catalog : roleChoices;
   const boardRef = useRef(null);
   const scrollMem = useRef({});
   const scrollKey = useRef(`${lens}:${mode}`);
@@ -715,7 +771,7 @@ export default function PlannerWorkspace({
   const [zoom, setZoom] = useState(1);
   const [tip, setTip] = useState(null);
   useEffect(() => { setTip(null); }, [lens]);
-  const axis = useMemo(() => timelineAxis(entries), [entries]);
+  const axis = useMemo(() => workspaceTimelineAxis(entries, tasks), [entries, tasks]);
   const days = mode === "day" ? [day] : DAY_ORDER;
   const hourMarks = ticks(axis, mode === "day" ? 60 : 240);
   const guides = guideImage(axis, ticks(axis, mode === "day" ? 60 : 120));
@@ -774,9 +830,11 @@ export default function PlannerWorkspace({
   }, [lens, mode]);
 
   function openMenu(event, entry, userId, dayOfWeek) {
+    event.preventDefault();
+    const anchor = event.currentTarget.getBoundingClientRect();
     setMenu({
-      x: Math.min(event.clientX, window.innerWidth - 220),
-      y: Math.min(event.clientY, window.innerHeight - 280),
+      x: Math.max(8, Math.min(event.clientX || anchor.left, window.innerWidth - 270)),
+      y: Math.max(8, Math.min(event.clientY || anchor.bottom, window.innerHeight - 280)),
       entry,
       userId,
       day: dayOfWeek,
@@ -885,7 +943,8 @@ export default function PlannerWorkspace({
                   <ShiftFace
                     key={shiftKey(item.entry)}
                     entry={item.entry}
-                    roleChoices={roleChoices}
+                    roleChoices={roleDisplay}
+                    locale={locale}
                     axis={axis}
                     lane={item.lane}
                     bar={bar}
@@ -911,7 +970,7 @@ export default function PlannerWorkspace({
                     <span
                       key={`${shiftKey(item.entry)}-${slot.start_time}`}
                       className="break-block"
-                      style={{ left: `${leftOf(start, axis)}%`, width: `${widthOf(start, end, axis)}%`, top: 4 + item.lane * (bar + 3), height: bar }}
+                      style={{ ...timelineBar(start, end, axis), top: 4 + item.lane * (bar + 3), height: bar }}
                       title={`Break ${hm(slot.start_time)}–${hm(slot.end_time)}`}
                     >
                       <button
@@ -1005,7 +1064,7 @@ export default function PlannerWorkspace({
                       tabIndex={0}
                       role="button"
                       aria-label={`${taskLabel(task)} at ${hm(task.start_time)}. Arrow keys move the start by 15 minutes.`}
-                      style={{ left: `${leftOf(start, axis)}%`, width: `${widthOf(start, end, axis)}%`, top: 4, height: 16 }}
+                      style={{ ...timelineBar(start, end, axis), top: 4, height: 16 }}
                       title={`${taskLabel(task)} ${hm(task.start_time)}`}
                       onDragStart={(event) => {
                         event.stopPropagation();
@@ -1081,13 +1140,12 @@ export default function PlannerWorkspace({
           <button type="button" className="btn" onClick={onUndo} disabled={!canUndo}>Undo</button>
           <button type="button" className="btn" onClick={onRedo} disabled={!canRedo}>Redo</button>
           <button type="button" className="btn" onClick={onDiscard}>Discard</button>
-          <button type="button" className="btn" onClick={() => onReview({ repeat: true })} disabled={!dirty}>Future weeks</button>
         </div>
       ) : null}
       <div className="workspace">
         <div className="board" ref={boardRef} onScroll={rememberScroll}>
           {lens === "timeline" ? (
-            <div className="sheet" style={{ "--cols": days.length, "--name": "168px" }}>
+            <div className="sheet schedule-timeline" style={{ "--cols": days.length, "--name": "168px" }}>
               {overlap ? <p className="when">Peak overlap {overlap}</p> : null}
               <div className="head"><div className="who">Employee</div>{head}</div>
               {employeeRows}
@@ -1095,7 +1153,7 @@ export default function PlannerWorkspace({
           ) : null}
           {lens === "schedule" ? (
             <div className="sheet roles-sheet">
-              <div className="week-board" role="table" aria-label="Week schedule" onScroll={rememberScroll}>
+              <div className={`week-board schedule-grid is-${mode}`} role="table" aria-label={mode === "day" ? "Day schedule" : "Week schedule"} onScroll={rememberScroll}>
                 <div className="week-head">
                   <span>
                     Employee
@@ -1111,13 +1169,13 @@ export default function PlannerWorkspace({
                       const people = `${count} ${count === 1 ? "employee" : "employees"}`;
                       const undetermined = summary.flexibleRoles.includes(role);
                       return hours
-                        ? `${nice(role, roleChoices)} — ${people} | ${hours.toFixed(1)} ${undetermined ? "confirmed " : ""}hours`
-                        : `${nice(role, roleChoices)} — ${people} | ${undetermined ? "hours not determined" : "not split"}`;
+                        ? `${nice(role, roleDisplay)} — ${people} | ${hours.toFixed(1)} ${undetermined ? "confirmed " : ""}hours`
+                        : `${nice(role, roleDisplay)} — ${people} | ${undetermined ? "hours not determined" : "not split"}`;
                     });
                     const shorts = (requirements || []).length
                       ? DAY_ROLES.flatMap((role) => {
                         const missing = staffingHours(entries, requirements, role, value, tasks).filter((row) => row.status === "short").length;
-                        return missing ? [`${nice(role, roleChoices)} short ${missing}h`] : [];
+                        return missing ? [`${nice(role, roleDisplay)} short ${missing}h`] : [];
                       })
                       : [];
                     return (
@@ -1168,7 +1226,7 @@ export default function PlannerWorkspace({
                       entries: weekShifts,
                       tasks: (tasks || []).filter((task) => !task.remove && Number(task.user_id) === Number(employee.user_id)),
                       catalog,
-                      roleChoices,
+                      roleChoices: roleDisplay,
                     });
                     try {
                       await navigator.clipboard.writeText(text);
@@ -1193,6 +1251,7 @@ export default function PlannerWorkspace({
                       return (
                         <div
                           key={value}
+                          className="schedule-day-cell"
                           onDragOver={(event) => event.preventDefault()}
                           onDrop={(event) => {
                             const key = event.dataTransfer.getData("text/plain");
@@ -1208,6 +1267,9 @@ export default function PlannerWorkspace({
                             const earliest = [...shifts].sort((a, b) => String(a.start_time).localeCompare(String(b.start_time)))[0];
                             const showTasks = shiftKey(earliest) === shiftKey(entry);
                             const rows = scheduleCardRows(entry);
+                            const showShiftStart = entry.flexible_end && (
+                              rows.length !== 1 || rows[0].end_time || hm(rows[0].start_time) !== hm(entry.start_time)
+                            );
                             return (
                               <div className="card-stack" key={shiftKey(entry)}>
                               <button
@@ -1228,40 +1290,30 @@ export default function PlannerWorkspace({
                                 onDoubleClick={() => onEdit?.(entry)}
                                 onContextMenu={(event) => openMenu(event, entry, Number(entry.user_id), Number(entry.day_of_week))}
                               >
+                                {showShiftStart ? <span className="card-time card-start">{startsAtLabel(entry.start_time, locale)}</span> : null}
                                 {rows.map((row, index) => (
-                                  <span key={`${row.role}-${row.start_time}-${index}`} className={`card-line${row.unsplit ? " is-unsplit" : ""}`}>
-                                    <i style={{ background: row.role ? roleColor(row.role) : "#cbd5e1" }} />
-                                    <span className="card-name" title={row.role ? nice(row.role, roleChoices) : undefined}>{row.role ? (entry.flexible_end ? nice(row.role, roleChoices) : scheduleRoleMark(row.role)) : "—"}</span>
-                                    <span className="card-time">{row.start_time ? (entry.flexible_end && !row.end_time ? onwardsLabel(row.start_time) : `${hm(row.start_time)}–${hm(row.end_time)}`) : (entry.flexible_end ? "Start not set" : "Not split")}</span>
-                                  </span>
+                                  <ScheduleCardLine
+                                    key={`${row.role}-${row.start_time}-${index}`}
+                                    variant={row.unsplit ? "is-unsplit" : ""}
+                                    color={row.role ? schedulingColor(row.role, roleDisplay) : "#cbd5e1"}
+                                    title={row.role ? nice(row.role, roleDisplay) : undefined}
+                                    name={row.role ? (entry.flexible_end ? nice(row.role, roleDisplay) : schedulingMark(row.role, roleDisplay)) : "—"}
+                                    time={roleCardTiming(entry, row, locale)}
+                                  />
                                 ))}
                                 {slots.map((slot, index) => (
-                                  <span key={`break-${index}`} className={`card-line is-break${slot.start_time ? "" : " is-unsplit"}`}>
-                                    <i />
-                                    <span className="card-name" title={slot.start_time ? "Timed break" : "Untimed break"}>Break</span>
-                                    <span className="card-time">{slot.start_time ? `${hm(slot.start_time)}–${hm(slot.end_time)}` : `${slot.minutes}m${hours.review ? " · review" : ""}`}</span>
-                                  </span>
+                                  <ScheduleCardLine
+                                    key={`break-${index}`}
+                                    variant={slot.start_time ? "is-break" : "is-break is-unsplit"}
+                                    title={slot.start_time ? "Timed break" : "Untimed break"}
+                                    name="Break"
+                                    time={slot.start_time ? `${hm(slot.start_time)}–${hm(slot.end_time)}` : `${slot.minutes}m${hours.review ? " · review" : ""}`}
+                                  />
                                 ))}
-                                {hours.unallocated > 0 ? (
-                                  <span className="card-line is-unsplit">
-                                    <i />
-                                    <span className="card-name">Unallocated</span>
-                                    <span className="card-time">{hours.unallocated.toFixed(1)}h</span>
-                                  </span>
-                                ) : null}
-                                {showTasks ? dayTasks.map((task) => {
-                                  const scheduled = task.timing_mode === "specific_time" && task.start_time;
-                                  const taskName = taskLabel(task);
-                                  return (
-                                    <span key={task.id || task.role} className={`card-line is-task${scheduled ? "" : " is-unsplit"}`}>
-                                      <i />
-                                      <span className="card-name">{taskName}</span>
-                                      <span className="card-time">{scheduled ? `${hm(task.start_time)}${task.end_time ? `–${hm(task.end_time)}` : ""}` : "Anytime"}</span>
-                                    </span>
-                                  );
-                                }) : null}
+                                {hours.unallocated > 0 ? <ScheduleCardLine variant="is-unsplit" name="Unallocated" time={`${hours.unallocated.toFixed(1)}h`} /> : null}
+                                {showTasks ? dayTasks.map((task) => <ScheduleTaskLine key={task.id || task.role} task={task} />) : null}
                               </button>
-                              <button type="button" className="card-menu" aria-label={`Actions for ${employee.display_name} on ${SHORT[value]}`} onClick={(event) => openMenu(event, entry, Number(entry.user_id), Number(entry.day_of_week))}>Actions</button>
+                              <button type="button" className="card-menu" aria-haspopup="menu" aria-label={`Actions for ${employee.display_name} on ${SHORT[value]}`} onClick={(event) => openMenu(event, entry, Number(entry.user_id), Number(entry.day_of_week))}>Actions</button>
                               </div>
                             );
                           })}
@@ -1279,13 +1331,7 @@ export default function PlannerWorkspace({
                               onBlur={() => setTip(null)}
                               onClick={() => onAdd(Number(employee.user_id), Number(value))}
                             >
-                              {dayTasks.map((task) => (
-                                <span key={task.id || task.role} className="card-line is-task">
-                                  <i />
-                                  <span className="card-name">{taskLabel(task)}</span>
-                                  <span className="card-time">{task.timing_mode === "specific_time" && task.start_time ? hm(task.start_time) : "Anytime"}</span>
-                                </span>
-                              ))}
+                              {dayTasks.map((task) => <ScheduleTaskLine key={task.id || task.role} task={task} />)}
                             </button>
                           ) : null}
                         </div>
@@ -1361,6 +1407,7 @@ export default function PlannerWorkspace({
             employees={employees}
             tasks={tasks}
             roleChoices={roleChoices}
+            locale={locale}
             dayLabel={`${SHORT[selected.day_of_week]} ${dayStamp(weekStart, selected.day_of_week)}`}
             dirty={dirty}
             saving={saving}
@@ -1417,7 +1464,7 @@ export default function PlannerWorkspace({
         <div className="ops-dialog-back">
           <div className="ops-dialog" role="dialog" aria-label="Delete shift">
             <h2>Delete this shift?</h2>
-            <p>{personName(employees, deleteAsk.user_id)} · {SHORT[deleteAsk.day_of_week]} · {deleteAsk.flexible_end ? onwardsLabel(deleteAsk.start_time) : `${hm(deleteAsk.start_time)}–${hm(deleteAsk.end_time)}`}. This removes the shift from the draft. Tasks on this day stay, including completed work.</p>
+            <p>{personName(employees, deleteAsk.user_id)} · {SHORT[deleteAsk.day_of_week]} · {deleteAsk.flexible_end ? startsAtLabel(deleteAsk.start_time, locale) : `${hm(deleteAsk.start_time)}–${hm(deleteAsk.end_time)}`}. This removes the shift from the draft. Tasks on this day stay, including completed work.</p>
             <div className="footer-row">
               <button type="button" className="btn" onClick={() => setDeleteAsk(null)}>Cancel</button>
               <button type="button" className="btn danger" onClick={() => { onRemove(deleteAsk); setDeleteAsk(null); }}>Delete shift</button>
@@ -1605,10 +1652,10 @@ export default function PlannerWorkspace({
       {tip?.entry && !showDrawer ? (
         <div id="schedule-card-detail" role="tooltip" className="detail-pop" style={{ left: tip.left, top: tip.top }}>
           <b>{personName(employees, tip.entry.user_id)}</b>
-          <span>{SHORT[tip.entry.day_of_week]} {tip.entry.start_time ? (tip.entry.flexible_end ? onwardsLabel(tip.entry.start_time) : `${hm(tip.entry.start_time)}–${hm(tip.entry.end_time)}`) : "No shift"}</span>
+          <span>{SHORT[tip.entry.day_of_week]} {tip.entry.flexible_end ? startsAtLabel(tip.entry.start_time, locale) : tip.entry.start_time ? `${hm(tip.entry.start_time)}–${hm(tip.entry.end_time)}` : "No shift"}</span>
           <ul>
             {scheduleCardRows(tip.entry).filter((row) => row.role || row.start_time).map((row, index) => (
-              <li key={`${row.role}-${index}`}>{row.role ? nice(row.role, roleChoices) : "No role"}{row.start_time ? ` ${tip.entry.flexible_end && !row.end_time ? onwardsLabel(row.start_time) : `${hm(row.start_time)}–${hm(row.end_time)}`}` : " · Not split"}</li>
+              <li key={`${row.role}-${index}`}>{row.role ? nice(row.role, roleDisplay) : "No role"} · {roleCardTiming(tip.entry, row, locale)}</li>
             ))}
             {visibleBreaks(tip.entry).map((slot, index) => (
               <li key={`break-${index}`}>{slot.start_time ? `Timed break ${hm(slot.start_time)}–${hm(slot.end_time)}` : `Untimed break ${slot.minutes}m`}</li>

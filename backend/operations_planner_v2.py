@@ -217,7 +217,7 @@ def normalize_shift(
     if not role:
         return None, "a role is required"
     tasks = None
-    if "tasks" in raw:
+    if raw.get("tasks") is not None:
         tasks = []
         for item in raw.get("tasks") or []:
             if not isinstance(item, Mapping):
@@ -889,6 +889,7 @@ def plan_cell_scopes(state: Mapping[str, Any], command: Mapping[str, Any]) -> di
             "replace_exceptions": command.get("replace_exceptions"),
             "replace_later_patterns": command.get("replace_later_patterns"),
             "horizon_weeks": command.get("horizon_weeks") or HORIZON_WEEKS,
+            "_scoped_materialize_weeks": command.get("_scoped_materialize_weeks"),
         }
         result = plan_change(draft, one)
         if not result.get("ok"):
@@ -1373,6 +1374,8 @@ def plan_change(state: Mapping[str, Any], command: Mapping[str, Any]) -> dict[st
         shift, shift_err = normalize_shift(command.get("shift"))
         if shift_err:
             return {"ok": False, "code": "invalid_shift", "error": shift_err}
+        if command.get("_scoped_materialize_weeks") is not None and command["shift"].get("employer_affiliation"):
+            shift["employer_affiliation"] = command["shift"]["employer_affiliation"]
     if action == "move":
         if not isinstance(command.get("previous_shift"), Mapping):
             return {"ok": False, "code": "invalid_shift", "error": "move needs the current shift"}
@@ -1393,6 +1396,9 @@ def plan_change(state: Mapping[str, Any], command: Mapping[str, Any]) -> dict[st
     )
     if week_err or weeks is None:
         return {"ok": False, "code": "immutable_history", "error": week_err}
+    if command.get("_scoped_materialize_weeks") is not None:
+        # This is set only by the guarded route after checking persisted cells.
+        weeks = command["_scoped_materialize_weeks"]
 
     from_day = command.get("from_day_of_week", command.get("from_day"))
     try:

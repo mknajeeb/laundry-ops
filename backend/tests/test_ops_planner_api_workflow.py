@@ -111,8 +111,8 @@ def test_manager_workflow_against_the_isolated_api():
             "expected_schedule_token": token,
             "operations": [
                 _shift(7, 1, "05:00", "13:30", [
-                    {"role": "weigher", "start_time": "05:00", "end_time": "06:00"},
-                    {"role": "sort", "start_time": "06:00", "end_time": "10:00"},
+                    {"role": "wash", "start_time": "05:00", "end_time": "06:00"},
+                    {"role": "fold", "start_time": "06:00", "end_time": "10:00"},
                 ]),
             ],
         })
@@ -123,7 +123,7 @@ def test_manager_workflow_against_the_isolated_api():
         assert _clock(amina["start_time"]) == "05:00"
         assert _clock(amina["end_time"]) == "13:30"
         roles = _roles(amina)
-        assert {item["role"] for item in roles} == {"weigher", "sort"}
+        assert {item["role"] for item in roles} == {"wash", "fold"}
 
         edited = _apply(client, {
             "action": "apply_shift_set",
@@ -140,10 +140,10 @@ def test_manager_workflow_against_the_isolated_api():
                     "day_of_week": 1,
                     "start_time": "05:00",
                     "end_time": "13:30",
-                    "role": "sort,weigher",
+                    "role": "wash,fold",
                     "role_assignments": [
-                        {"role": "weigher", "start_time": "05:00", "end_time": "06:00"},
-                        {"role": "sort", "start_time": "06:00", "end_time": "11:00"},
+                        {"role": "wash", "start_time": "05:00", "end_time": "06:00"},
+                        {"role": "fold", "start_time": "06:00", "end_time": "11:00"},
                     ],
                 },
             }],
@@ -152,8 +152,8 @@ def test_manager_workflow_against_the_isolated_api():
         reloaded = _week(client)
         amina = next(row for row in reloaded["entries"] if int(row["id"]) == int(amina["id"]))
         assert _clock(amina["end_time"]) == "13:30"
-        sort = next(item for item in _roles(amina) if item["role"] == "sort")
-        assert _clock(sort["end_time"]) == "11:00"
+        fold = next(item for item in _roles(amina) if item["role"] == "fold")
+        assert _clock(fold["end_time"]) == "11:00"
 
         with_break = _apply(client, {
             "action": "apply_shift_set",
@@ -170,10 +170,10 @@ def test_manager_workflow_against_the_isolated_api():
                     "day_of_week": 1,
                     "start_time": "05:00",
                     "end_time": "13:30",
-                    "role": "sort,weigher",
+                    "role": "wash,fold",
                     "role_assignments": [
-                        {"role": "weigher", "start_time": "05:00", "end_time": "06:00"},
-                        {"role": "sort", "start_time": "06:00", "end_time": "11:00"},
+                        {"role": "wash", "start_time": "05:00", "end_time": "06:00"},
+                        {"role": "fold", "start_time": "06:00", "end_time": "11:00"},
                     ],
                     "break_slots": [{"start_time": "10:00", "end_time": "10:30"}],
                     "break_minutes": 30,
@@ -201,10 +201,10 @@ def test_manager_workflow_against_the_isolated_api():
                     "day_of_week": 1,
                     "start_time": "05:00",
                     "end_time": "13:30",
-                    "role": "sort,weigher",
+                    "role": "wash,fold",
                     "role_assignments": [
-                        {"role": "weigher", "start_time": "05:00", "end_time": "06:00"},
-                        {"role": "sort", "start_time": "06:00", "end_time": "11:00"},
+                        {"role": "wash", "start_time": "05:00", "end_time": "06:00"},
+                        {"role": "fold", "start_time": "06:00", "end_time": "11:00"},
                     ],
                     "break_slots": [],
                     "break_minutes": 0,
@@ -221,8 +221,8 @@ def test_manager_workflow_against_the_isolated_api():
             "expected_schedule_token": copied["planner"]["schedule_token"],
             "operations": [
                 _shift(7, 2, "05:00", "13:30", [
-                    {"role": "weigher", "start_time": "05:00", "end_time": "06:00"},
-                    {"role": "sort", "start_time": "06:00", "end_time": "11:00"},
+                    {"role": "wash", "start_time": "05:00", "end_time": "06:00"},
+                    {"role": "fold", "start_time": "06:00", "end_time": "11:00"},
                 ]),
             ],
         })

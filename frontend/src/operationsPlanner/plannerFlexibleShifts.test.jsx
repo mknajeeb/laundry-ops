@@ -1,6 +1,7 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { PublishedWeek } from "./EmployeeSelfServicePage";
 import PlannerWorkspace from "./PlannerWorkspace";
 import { employeeScheduleText } from "./plannerClipboard";
 import { copyWeekShifts, entryShift } from "./plannerCopy";
@@ -17,7 +18,7 @@ import {
   scheduledRoleHours,
   staffingFigures,
 } from "./plannerGeometry";
-import { employeeWeekModel, employeeWeekPdf } from "./plannerScheduleDocument";
+import { employeeWeekHtml, employeeWeekModel, employeeWeekPdf, employeeWeekSvg } from "./plannerScheduleDocument";
 
 const startOnly = {
   id: 5,
@@ -43,19 +44,19 @@ const persisted = {
 };
 const fixed = { ...startOnly, flexible_end: false, end_time: "14:00", role: "fold" };
 
-function renderShift(entry) {
+function renderShift(entry, { lens = "schedule", mode = "day", editorOpen = true, entries = [entry], tasks = [task] } = {}) {
   return renderToStaticMarkup(
     <PlannerWorkspace
-      lens="schedule"
-      mode="day"
+      lens={lens}
+      mode={mode}
       day={1}
       employees={[{ user_id: 7, display_name: "Ana Ruiz" }]}
-      entries={[entry]}
-      tasks={[task]}
+      entries={entries}
+      tasks={tasks}
       planner={{}}
       requirements={[]}
       selectedKey={String(entry.id)}
-      editorOpen
+      editorOpen={editorOpen}
       dirty
       weekStart="2028-08-07"
       weekLabel="August 7–13"
@@ -106,6 +107,9 @@ describe("start-only shift roles", () => {
     const week = employeeWeekModel({ entries: [open] });
     expect(week.hoursCaption).toBe("Hours not determined");
     expect(employeeWeekPdf(week)).not.toContain("Week 0 net hours");
+    const mixedWeek = employeeWeekModel({ entries: [open, fixed] });
+    expect(mixedWeek).toMatchObject({ net: 7.25, gross: 7.75 });
+    expect(mixedWeek.days[0].hoursCaption).toBe("7.25 net confirmed");
   });
 
   it("preserves the implicit untimed remainder when editing a legacy timed break", () => {
@@ -115,7 +119,8 @@ describe("start-only shift roles", () => {
 
   it("renders a simple flexible editor and leaves the fixed split and timed break fields intact", () => {
     const flexibleHtml = renderShift(persisted);
-    expect(flexibleHtml).toContain("11:00 AM onwards");
+    expect(flexibleHtml).toContain('<p class="quiet">Starts at 6:15 AM</p>');
+    expect(flexibleHtml).toContain("Starts at 11:00 AM");
     expect(flexibleHtml).toMatch(/Hours not determined/i);
     const fixedHtml = renderShift(fixed);
     for (const markup of [flexibleHtml, fixedHtml]) {
@@ -131,9 +136,9 @@ describe("start-only shift roles", () => {
 
   it("copies the assigned role and role changes for the employee", () => {
     const text = employeeScheduleText({ employeeName: "Ana Ruiz", entries: [persisted], tasks: [task] });
-    expect(text).toContain("6:15 AM onwards\nRole: sort");
+    expect(text).toContain("Starts at 6:15 AM\nRole: sort");
     expect(text).toContain("Role change: fold 9:00–11:00 AM");
-    expect(text).toContain("Role change: sort 11:00 AM onwards");
+    expect(text).toContain("Role change: sort — Starts at 11:00 AM");
     expect(text).toContain("Break, no set time: 15 min");
     expect(text).toContain("Task:");
   });
@@ -153,9 +158,50 @@ describe("start-only shift roles", () => {
     expect(copyWeekShifts([mixed])[0]).toMatchObject({ role_assignments: mixed.role_assignments, break_slots: mixed.break_slots });
     const spanish = employeeScheduleText({ locale: "es", entries: [mixed] });
     expect(spanish).toContain("Rol: Doblar 9:09–10:11 PM");
-    expect(spanish).toContain("12:02 AM en adelante");
+    expect(spanish).toContain("Empieza a las 12:02 AM");
     const week = employeeWeekModel({ entries: [mixed] });
     expect(week.days[0].shifts[0]).toMatchObject({ breaks: "11 PM–11:15 PM, 12 min untimed" });
     expect(week.hoursCaption).toBe("Hours not determined");
   });
+
+  it.each(["week", "day"])("keeps roles, breaks, tasks and Actions on the %s schedule card", (mode) => {
+    const longTask = { ...task, task_name: "RestockCleaningSuppliesAndVerifyTheBackroomInventory", timing_mode: "specific_time", start_time: "07:00", end_time: "07:30" };
+    const markup = renderShift(persisted, { mode, editorOpen: false, tasks: [longTask] });
+    expect(markup).toContain(`schedule-grid is-${mode}`);
+    expect(markup.match(/class="schedule-day-cell"/g)).toHaveLength(mode === "day" ? 1 : 7);
+    expect(markup).toContain('<span class="card-time card-start">Starts at 6:15 AM</span>');
+    expect(markup).toContain('<span class="card-time">09:00–11:00</span>');
+    expect(markup).toContain('<span class="card-time">Starts at 11:00 AM</span>');
+    expect(markup).toContain('<span class="card-time">08:00–08:15</span>');
+    expect(markup).toMatch(/class="card-time">15m/);
+    expect(markup).toContain(`<span class="card-name">${longTask.task_name}</span><span class="card-time">07:00–07:30</span>`);
+    expect(markup).toContain('</button><button type="button" class="card-menu" aria-haspopup="menu" aria-label="Actions for Ana Ruiz on Mon">Actions</button>');
+  });
+
+  it("uses point markers at the true early and late start times instead of rendering a made-up shift length", () => {
+    const early = { ...startOnly, start_time: "05:00", end_time: "05:00" };
+    const late = { ...startOnly, id: 8, day_of_week: 2, start_time: "23:59" };
+    const markup = renderShift(early, { lens: "timeline", mode: "week", editorOpen: false, entries: [early, late] });
+    expect(markup).toMatch(/class="shift is-start-marker[^"]*"[^>]+aria-label="Sort\. Starts at 5:00 AM\. 15 minute break with no clock time" style="--marker-start:0%;/);
+    expect(markup).toMatch(/class="shift is-start-marker[^"]*"[^>]+aria-label="Sort\. Starts at 11:59 PM[^"]*" style="--marker-start:99\./);
+    expect(markup).not.toContain('aria-label="Drag to change the end"');
+  });
+
+  it.each([["en", "Starts at 5:00 AM"], ["es", "Empieza a las 5:00 AM"]])(
+    "shows the %s start label for a published employee shift with a legacy end placeholder",
+    (locale, wording) => {
+      const entry = { ...startOnly, start_time: "05:00", end_time: "09:00" };
+      const schedule = { week_start: "2026-12-07", published_revision: 3, entries: [entry] };
+      const markup = renderToStaticMarkup(<PublishedWeek schedule={schedule} orgName="Washpro" employeeName="Ana Ruiz" locale={locale} />);
+      expect(markup).toContain(`<strong>${wording}</strong>`);
+      expect(markup).toContain("Hours not determined");
+      expect(markup).not.toContain("9:00 AM");
+      const model = employeeWeekModel({ entries: [entry], locale, status: "published" });
+      expect(model.days[0].shifts[0]).toMatchObject({ when: wording, end: "" });
+      expect(model).toMatchObject({ gross: 0, net: 0, hoursCaption: "Hours not determined" });
+      expect(employeeWeekHtml(model)).toContain(wording);
+      expect(employeeWeekSvg(model)).not.toContain("9:00 AM");
+      expect(employeeWeekPdf(model)).not.toContain("9:00 AM");
+    },
+  );
 });

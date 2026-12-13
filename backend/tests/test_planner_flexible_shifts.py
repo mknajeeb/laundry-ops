@@ -170,6 +170,9 @@ def test_flexible_shift_and_open_role_round_trip_in_local_mysql(monkeypatch, org
     next_week = anchor + timedelta(weeks=1)
     copy_week = anchor + timedelta(weeks=17)
     day = 1
+    first_role = "wash" if org == 1 else "sort"
+    start_only = {**START_ONLY, "role": first_role}
+    role_changes = [{**row, "role": first_role if row["role"] == "sort" else row["role"]} for row in ROLE_CHANGES]
     with connect() as checked, checked.cursor(dictionary=True) as cursor:
         if org == 3:
             cursor.execute("INSERT IGNORE INTO organizations (id, slug, name) VALUES (3, 'veewash', 'VeeWash Test')")
@@ -221,14 +224,14 @@ def test_flexible_shift_and_open_role_round_trip_in_local_mysql(monkeypatch, org
         try:
             assert not any(row["user_id"] == user and row["day_of_week"] == day for row in week()["entries"])
             apply(action="apply_shift_set", scope="this_week", operations=[
-                {"op": "create", "user_id": user, "day_of_week": day, "shift": START_ONLY},
+                {"op": "create", "user_id": user, "day_of_week": day, "shift": start_only},
             ])
             initial = matching_entry()
-            assert initial["role"] == "sort"
+            assert initial["role"] == first_role
             assert initial["assignments"][0]["full_shift"] is True
             assert_flexible(initial, [])
 
-            mixed = {**START_ONLY, "role": "sort,fold", "role_assignments": ROLE_CHANGES}
+            mixed = {**start_only, "role": f"{first_role},fold", "role_assignments": role_changes}
             apply(action="apply_shift_set", scope="this_week", operations=[
                 {"op": "update", "id": initial["id"], "user_id": user, "day_of_week": day, "shift": mixed},
             ])
@@ -241,7 +244,7 @@ def test_flexible_shift_and_open_role_round_trip_in_local_mysql(monkeypatch, org
                 **copy_data, "preview": False, "preview_token": preview.get_json()["preview"]["token"],
             })
             assert copied.status_code == 200, copied.get_json()
-            assert_flexible(matching_entry(copy_week), ROLE_CHANGES)
+            assert_flexible(matching_entry(copy_week), role_changes)
 
             assigned = client.post("/operations-planner/v2/task-assignments", json={
                 "week_start": anchor.isoformat(),
@@ -256,8 +259,8 @@ def test_flexible_shift_and_open_role_round_trip_in_local_mysql(monkeypatch, org
                 ])
                 assert len(result["preview"]["dates"]) == 16
             assert matching_entry()["id"] == initial["id"]
-            assert_flexible(matching_entry(), ROLE_CHANGES)
-            assert_flexible(matching_entry(next_week), ROLE_CHANGES)
+            assert_flexible(matching_entry(), role_changes)
+            assert_flexible(matching_entry(next_week), role_changes)
             assert any(row["id"] == saved_task["id"] for row in week()["daily_responsibilities"])
             assert not any(row["role"] == "floor_cleaning" and row["user_id"] == user and row["day_of_week"] == day for row in week(next_week)["daily_responsibilities"])
 
@@ -267,7 +270,7 @@ def test_flexible_shift_and_open_role_round_trip_in_local_mysql(monkeypatch, org
             cursor.execute("SELECT published_snapshot FROM ops_planner_weeks WHERE organization_id=%s AND week_monday=%s", (org, anchor))
             snapshot = json.loads(cursor.fetchone()["published_snapshot"])
             published = next(row for row in snapshot["entries"] if row["user_id"] == user and row["day_of_week"] == day)
-            assert_flexible(published, ROLE_CHANGES)
+            assert_flexible(published, role_changes)
             assert published["role_assignments"][0]["effective_end_time"] == "09:00"
             assert published["role_assignments"][-1]["effective_end_time"] is None
 
@@ -283,7 +286,7 @@ def test_flexible_shift_and_open_role_round_trip_in_local_mysql(monkeypatch, org
             for row in stored:
                 assert row["start_time"] == row["end_time"]
                 assert {"flexible_end": True} in json.loads(row["break_slots"])
-                assert json.loads(row["role_assignments"]) == ROLE_CHANGES
+                assert json.loads(row["role_assignments"]) == role_changes
         finally:
             checked.rollback()
             cursor.execute(

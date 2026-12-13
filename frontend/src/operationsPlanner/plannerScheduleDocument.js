@@ -1,6 +1,8 @@
 /** Visual employee and team schedules. Hours come from the planner's shiftHours helper. */
 
 import { scheduleRoleLabel } from "../components/weeklySchedule/weeklyScheduleRoles";
+import { currentLocale } from "../i18n/I18nContext";
+import { startsAtLabel } from "./plannerClipboard";
 import { effectiveRoleRows, visibleBreaks } from "./plannerGeometry";
 import { DAY_NAMES, DAY_ORDER, shiftHours } from "./plannerModel";
 import { plannerConfiguredRoleLabel } from "./plannerRoleChoices";
@@ -41,14 +43,18 @@ function statusCaption(model) {
   return `${model.status} schedule`;
 }
 
-function roleText(entry, roleChoices) {
+function roleText(entry, roleChoices, locale) {
   const label = (role) => String(role || "").split(",").map((part) => {
     const code = part.trim();
     return plannerConfiguredRoleLabel(roleChoices, code) || scheduleRoleLabel(code) || code;
   }).filter(Boolean).join(", ");
   const roles = effectiveRoleRows(entry);
   if (!roles.length) return label(entry.role);
-  return roles.map((role) => `${label(role.role)} ${clock(role.start_time)}${role.end_time ? `–${clock(role.end_time)}` : role.flexible_end ? " onwards" : ""}`).join("; ");
+  return roles.map((role) => {
+    const name = label(role.role);
+    if (role.flexible_end && !role.end_time) return `${name} — ${startsAtLabel(role.start_time, locale)}`;
+    return `${name} ${clock(role.start_time)}${role.end_time ? `–${clock(role.end_time)}` : ""}`;
+  }).join("; ");
 }
 
 function breakText(entry) {
@@ -66,6 +72,7 @@ export function employeeWeekModel({
   entries = [],
   tasks = [],
   roleChoices,
+  locale = currentLocale(),
   includeTasks = true,
   includeBreaks = true,
 } = {}) {
@@ -105,8 +112,8 @@ export function employeeWeekModel({
         return {
           start,
           end,
-          when: openShift ? `${start} onwards` : `${start} – ${end}`,
-          role: roleText(shift, roleChoices),
+          when: openShift ? startsAtLabel(shift.start_time, locale) : `${start} – ${end}`,
+          role: roleText(shift, roleChoices, locale),
           breaks: includeBreaks ? breakText(shift) : "",
         };
       }),
@@ -149,8 +156,11 @@ export function employeeWeekSvg(model) {
       lines.push(`<text x="${x + 74}" y="${y}" text-anchor="middle" font-size="15" fill="#667085">Day off</text>`);
     }
     day.shifts.forEach((shift) => {
-      lines.push(`<text x="${x + 10}" y="${y}" font-size="14" font-weight="700" fill="#122033">${escapeXml(shift.when || `${shift.start} – ${shift.end}`)}</text>`);
-      y += 22;
+      wrapText(shift.when || `${shift.start} – ${shift.end}`, 19).forEach((line) => {
+        lines.push(`<text x="${x + 10}" y="${y}" font-size="14" font-weight="700" fill="#122033">${escapeXml(line)}</text>`);
+        y += 18;
+      });
+      y += 4;
       if (shift.role) {
         shift.role.split("; ").flatMap((role) => wrapText(role, 21)).forEach((line) => {
           lines.push(`<text x="${x + 10}" y="${y}" font-size="12" fill="#175cd3">${escapeXml(line)}</text>`);
@@ -166,20 +176,22 @@ export function employeeWeekSvg(model) {
       y += 8;
     });
     day.tasks.forEach((task) => {
-      lines.push(`<text x="${x + 10}" y="${y}" font-size="12" fill="#344054">${escapeXml(task.name)}</text>`);
-      y += 16;
+      wrapText(task.name, 21).forEach((line) => {
+        lines.push(`<text x="${x + 10}" y="${y}" font-size="12" fill="#344054">${escapeXml(line)}</text>`);
+        y += 16;
+      });
       lines.push(`<text x="${x + 10}" y="${y}" font-size="11" fill="#667085">${escapeXml(task.when)}</text>`);
       y += 20;
     });
-    lines.push(`<text x="${x + 10}" y="760" font-size="12" fill="#344054">${escapeXml(day.hoursCaption || `${hoursText(day.net)} net / ${hoursText(day.gross)} gross`)}</text>`);
+    const hours = wrapText(day.hoursCaption || `${hoursText(day.net)} net / ${hoursText(day.gross)} gross`, 21);
     const dateLabel = day.date ? day.date.slice(5).replace("-", "/") : "";
     return `<g>
       <clipPath id="day-clip-${index}"><rect x="${x + 6}" y="172" width="140" height="560"/></clipPath>
       <rect x="${x}" y="118" width="152" height="660" rx="12" fill="${day.off ? "#f8fafc" : "#ffffff"}" stroke="#d0d5dd"/>
       <text x="${x + 76}" y="146" text-anchor="middle" font-size="14" font-weight="700" fill="#122033">${escapeXml(day.name)}</text>
       <text x="${x + 76}" y="164" text-anchor="middle" font-size="12" fill="#667085">${escapeXml(dateLabel)}</text>
-      <g clip-path="url(#day-clip-${index})">${lines.filter((line) => !line.includes('y="760"')).join("")}</g>
-      ${lines.filter((line) => line.includes('y="760"')).join("")}
+      <g clip-path="url(#day-clip-${index})">${lines.join("")}</g>
+      ${hours.map((line, lineIndex) => `<text x="${x + 10}" y="${748 + lineIndex * 14}" font-size="12" fill="#344054">${escapeXml(line)}</text>`).join("")}
     </g>`;
   }).join("");
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -224,17 +236,17 @@ export function employeeWeekHtml(model) {
       header.banner p { margin: 6px 0 0; color: #d5dde6; }
       header.banner .meta { text-align: right; }
       .grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; padding: 16px; }
-      article { border: 1px solid #d0d5dd; border-radius: 10px; min-height: 280px; padding: 10px; display: flex; flex-direction: column; break-inside: avoid; }
+      article { min-width: 0; overflow-wrap: anywhere; border: 1px solid #d0d5dd; border-radius: 10px; min-height: 280px; padding: 10px; display: flex; flex-direction: column; break-inside: avoid; }
       article.off-day { background: #f8fafc; }
       article header strong { display: block; }
       article header span, .off, .break, .task span, footer { color: #667085; font-size: 12px; }
-      .role, .break, .task { overflow-wrap: anywhere; }
       .when { margin: 10px 0 0; font-weight: 700; }
       .role { margin: 2px 0 0; color: #175cd3; }
       .break { margin: 2px 0 0; color: #b54708; }
       .task { margin: 8px 0 0; font-size: 13px; }
       article footer { margin-top: auto; padding-top: 8px; }
       .totals { padding: 0 16px 16px; }
+      @media screen and (max-width: 700px) { .grid { grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr)); } }
       @media print { .grid { padding: 8px 0; } }
     </style></head><body>
     <header class="banner">
@@ -246,7 +258,7 @@ export function employeeWeekHtml(model) {
     </body></html>`;
 }
 
-export function teamScheduleHtml({ orgName, weekStart, status, publishedRevision = null, employees, entries, tasks, roleChoices, includeTasks = false, includeBreaks = true }) {
+export function teamScheduleHtml({ orgName, weekStart, status, publishedRevision = null, employees, entries, tasks, roleChoices, locale, includeTasks = false, includeBreaks = true }) {
   const sections = (employees || []).map((employee) => employeeWeekModel({
     employeeName: employee.display_name,
     orgName,
@@ -254,6 +266,7 @@ export function teamScheduleHtml({ orgName, weekStart, status, publishedRevision
     status,
     publishedRevision,
     roleChoices,
+    locale,
     entries: (entries || []).filter((entry) => Number(entry.user_id) === Number(employee.user_id)),
     tasks: (tasks || []).filter((task) => Number(task.user_id) === Number(employee.user_id)),
     includeTasks,
@@ -265,8 +278,8 @@ export function teamScheduleHtml({ orgName, weekStart, status, publishedRevision
       @page { size: letter; margin: 0.4in; }
       body { font-family: Georgia, serif; color: #122033; }
       .person { break-after: page; margin: 0 0 24px; }
-      .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; padding: 12px 0; }
-      article { border: 1px solid #d0d5dd; border-radius: 8px; padding: 8px; min-height: 180px; display: flex; flex-direction: column; }
+      .grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; padding: 12px 0; }
+      article { min-width: 0; overflow-wrap: anywhere; border: 1px solid #d0d5dd; border-radius: 8px; padding: 8px; min-height: 180px; display: flex; flex-direction: column; break-inside: avoid; }
       article.off-day { background: #f8fafc; }
       header.banner { background: #0f2744; color: white; padding: 16px 20px; display: flex; justify-content: space-between; }
       header.banner h1 { margin: 0; font-size: 22px; font-weight: 500; }
@@ -278,6 +291,7 @@ export function teamScheduleHtml({ orgName, weekStart, status, publishedRevision
       .task { margin: 8px 0 0; font-size: 13px; }
       .off, article footer, .totals { color: #667085; font-size: 12px; }
       article footer { margin-top: auto; }
+      @media screen and (max-width: 700px) { .grid { grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr)); } }
     </style></head><body>${body}</body></html>`;
 }
 
@@ -338,7 +352,10 @@ export function employeeWeekPdf(model) {
       commands.push(`BT /F1 8 Tf 0.07 0.13 0.2 rg ${x + 6} ${y} Td (${pdfEscape(line)}) Tj ET`);
       y -= 12;
     });
-    commands.push(`BT /F1 7 Tf 0.2 0.25 0.33 rg ${x + 6} 52 Td (${pdfEscape(day.hoursCaption || `${hoursText(day.net)} net / ${hoursText(day.gross)} gross`)}) Tj ET`);
+    const hours = wrapText(day.hoursCaption || `${hoursText(day.net)} net / ${hoursText(day.gross)} gross`, 23);
+    hours.forEach((line, lineIndex) => {
+      commands.push(`BT /F1 7 Tf 0.2 0.25 0.33 rg ${x + 6} ${56 - lineIndex * 10} Td (${pdfEscape(line)}) Tj ET`);
+    });
   });
   const weekHours = model.days.some((day) => day.open)
     ? model.hoursCaption

@@ -61,7 +61,17 @@ from backend.operations_planner_v2_store import (
     schedule_fingerprint,
     stop_legacy_template,
 )
-from backend.planner_role_choices import list_planner_role_choices
+from backend.planner_role_choices import (
+    MIGRATION as SCHEDULING_ROLES_MIGRATION,
+    SchedulingRoleNotFound,
+    create_scheduling_role,
+    list_planner_role_choices,
+    planner_role_catalog,
+    reorder_scheduling_roles,
+    scheduling_role_payload,
+    scheduling_roles_ready,
+    update_scheduling_role,
+)
 from backend.ta_helpers import table_has_column
 from backend.weekly_schedule_week import current_schedule_monday, parse_schedule_date, schedule_monday_containing
 
@@ -429,7 +439,7 @@ def register_operations_planner_v2_routes(
             payload["daily_responsibilities"] = attach_role_names(
                 cursor, org, payload.get("daily_responsibilities") or []
             )
-            catalog = payload.get("role_catalog") or []
+            catalog = planner_role_catalog(cursor, org, payload.get("role_catalog") or [])
             if catalog:
                 stopped = stopped_library_series(cursor, org)
                 payload["role_catalog"] = [
@@ -440,7 +450,6 @@ def register_operations_planner_v2_routes(
             payload["week_label"] = (
                 f"{monday.strftime('%b')} {monday.day} – {sunday.strftime('%b')} {sunday.day}, {sunday.year}"
             )
-            organization_slug = me.get("organization_slug") or (payload.get("entity_scope") or {}).get("organization_slug")
             payload["planner"] = {
                 "week_monday": monday.isoformat(),
                 "status": status.get("status") or "draft",
@@ -452,7 +461,7 @@ def register_operations_planner_v2_routes(
                 "schedule_copy_conflicts": copy_conflicts,
                 "flags": flags,
                 "legacy_template": legacy_template_enabled(cursor, org),
-                "role_choices": list_planner_role_choices(cursor, org, organization_slug, catalog),
+                "role_choices": list_planner_role_choices(catalog),
                 "role_settings": roles,
                 "staffing_requirements": load_staffing_requirements(cursor, org),
             }
@@ -476,6 +485,7 @@ def register_operations_planner_v2_routes(
 
     def _command(body: dict, org: int, cursor) -> dict:
         command = dict(body)
+        command.pop("_scoped_materialize_weeks", None)
         command["today"] = business_today()
         command.setdefault("anchor", body.get("week_start"))
         ids = command.get("user_ids") or ([command.get("user_id")] if command.get("user_id") else [])
@@ -558,7 +568,7 @@ def register_operations_planner_v2_routes(
                     if not allocation_locked:
                         return jsonify({"error": "Another manager is saving a repeating schedule", "code": "busy"}), 409
                 begin_locked_read(conn)
-                if action in ("apply_shift_set", "apply_cell_scopes"):
+                if action in ("apply_shift_set", "apply_cell_scopes", "apply_scoped_shift_set"):
                     monday = _monday_arg(body.get("week_start") or body.get("anchor"))
                     expected = body.get("expected_schedule_token")
                     if monday is not None and expected:
@@ -571,6 +581,57 @@ def register_operations_planner_v2_routes(
                                     "error": "Another manager saved this week. Reload the week before saving so their changes are not overwritten.",
                                 }
                             ), 409
+                if action == "apply_scoped_shift_set":
+                    from backend.payroll_schedule import worker_exists_in_schedule_grid
+                    from backend.planner_shift_save_scope import mark_lazy_shift_patterns, prepare_scoped_shift_save
+
+                    check_only = body.get("preview") is not False
+                    state = load_state(cursor, org, allocate_ids=not check_only)
+                    command = _command(body, org, cursor)
+                    if not expected or body.get("week_start") != body.get("anchor"):
+                        return jsonify({"ok": False, "error": "Reload the source week before previewing this edit."}), 409
+                    # The guarded path cannot authorize replacing conflicting records.
+                    command.update(include_published=None, replace_exceptions=None, replace_later_patterns=None)
+                    try:
+                        preview, command = prepare_scoped_shift_save(cursor, org, state, command, lock=not check_only)
+                    except ValueError as exc:
+                        return jsonify({"ok": False, "error": str(exc)}), 400
+                    if preview["conflict_count"]:
+                        return jsonify({
+                            "ok": False, "code": "scoped_shift_conflict", "preview": preview,
+                            "error": "Some destinations have conflicting schedules. Choose a narrower scope or edit those weeks individually.",
+                        }), 409
+                    if any(not worker_exists_in_schedule_grid(conn, org, uid) for uid in
+                           {cell["user_id"] for cell in command["cells"] if cell["shifts"]}):
+                        return jsonify({"ok": False, "error": "An employee is no longer available for scheduling."}), 409
+                    result = plan_cell_scopes(state, command)
+                    if not result.get("ok"):
+                        result.pop("state", None)
+                        return jsonify(result), 409
+                    if check_only:
+                        return jsonify({"ok": True, "preview": preview, "legacy_template": legacy_template_enabled(cursor, org)})
+                    if body.get("preview_token") != preview["token"]:
+                        return jsonify({
+                            "ok": False, "code": "scope_preview_changed", "preview": preview,
+                            "error": "A schedule changed. Review the refreshed preview and confirm again.",
+                        }), 409
+                    stop_legacy = legacy_template_enabled(cursor, org)
+                    if stop_legacy and not body.get("stop_legacy_template"):
+                        return jsonify({"ok": False, "error": "Stop the old week-to-week template before saving this scope."}), 409
+
+                    def _write_scoped_shifts():
+                        if stop_legacy:
+                            stop_legacy_template(cursor, org, actor)
+                        materialize_plans(conn, cursor, org, [
+                            {**plan, "_preserve_matching_shifts": True} for plan in result["cell_plans"]
+                        ])
+                        mark_lazy_shift_patterns(cursor, org, result, command)
+                        save_state(cursor, org, result["state"], result["audit"], actor)
+
+                    outcome = commit_or_rollback(_write_scoped_shifts, conn.commit, conn.rollback)
+                    if not outcome["ok"]:
+                        return jsonify({"ok": False, "code": "rolled_back", "error": outcome["error"]}), 409
+                    return jsonify({"ok": True, "write_weeks": preview["dates"]})
                 if action == "apply_cell_scopes":
                     result = plan_cell_scopes(load_state(cursor, org, allocate_ids=True), _command(body, org, cursor))
                     if not result.get("ok"):
@@ -1108,6 +1169,60 @@ def register_operations_planner_v2_routes(
             cursor.close()
             conn.close()
 
+    @app.route("/operations-planner/v2/scheduling-roles", methods=["GET", "POST"])
+    @app.route("/operations-planner/v2/scheduling-roles/<code>", methods=["PATCH"])
+    @app.route("/operations-planner/v2/scheduling-roles/reorder", methods=["PUT"])
+    def operations_planner_v2_scheduling_roles(code=None):
+        conn, cursor, me, denied = _manager()
+        if denied:
+            return denied
+        locked = False
+        try:
+            org = user_org_id(me)
+            if not load_flags(cursor, org)["manager_pilot"]:
+                return jsonify({"error": "Operations Planner pilot is off", "code": "manager_pilot_disabled"}), 403
+            if not scheduling_roles_ready(cursor):
+                return jsonify({
+                    "error": "Scheduling Role Maintenance is not available until its migration is applied.",
+                    "code": "migration_required",
+                    "migration": SCHEDULING_ROLES_MIGRATION,
+                }), 503
+            if request.method == "GET":
+                return jsonify(scheduling_role_payload(planner_role_catalog(cursor, org)))
+            body = request.get_json(silent=True)
+            if not isinstance(body, dict):
+                raise ValueError("Provide a scheduling role settings object.")
+            if not acquire_lock(cursor, org):
+                return jsonify({"error": "Another manager is saving this schedule. Try again.", "code": "busy"}), 409
+            locked = True
+            begin_locked_read(conn)
+            catalog = planner_role_catalog(cursor, org)
+            if request.method == "POST":
+                create_scheduling_role(cursor, org, catalog, body)
+            elif request.method == "PATCH":
+                update_scheduling_role(cursor, org, catalog, code, body)
+            else:
+                if set(body) != {"codes"}:
+                    raise ValueError("Provide the ordered scheduling role codes.")
+                reorder_scheduling_roles(cursor, org, catalog, body["codes"])
+            result = scheduling_role_payload(planner_role_catalog(cursor, org))
+            conn.commit()
+            return jsonify(result), 201 if request.method == "POST" else 200
+        except SchedulingRoleNotFound as exc:
+            conn.rollback()
+            return jsonify({"error": str(exc)}), 404
+        except ValueError as exc:
+            conn.rollback()
+            return jsonify({"error": str(exc)}), 400
+        except Exception as exc:
+            conn.rollback()
+            return _error_response(exc, rolled_back=True)
+        finally:
+            if locked:
+                release_lock(cursor, org)
+            cursor.close()
+            conn.close()
+
     @app.route("/api/public/attendance/pin-planner/schedule", methods=["GET"])
     def operations_planner_v2_my_schedule():
         conn = get_db()
@@ -1140,6 +1255,20 @@ def register_operations_planner_v2_routes(
                     if isinstance(row, dict)
                 }
                 attach_task_names(filtered, names)
+                used_shift_roles = {
+                    code.strip() for entry in filtered.get("entries") or []
+                    for role in [entry.get("role"), *[
+                        piece.get("role") for piece in (entry.get("role_assignments") or entry.get("assignments") or [])
+                        if isinstance(piece, dict)
+                    ]]
+                    for code in str(role or "").split(",") if code.strip()
+                }
+                if used_shift_roles:
+                    filtered["role_choices"] = [
+                        {"code": row["code"], "name": row["name"]}
+                        for row in planner_role_catalog(cursor, org)
+                        if row["code"] in used_shift_roles and row.get("uses_time_slots", True)
+                    ]
             decision = employee_module_visible(
                 pilot_enabled=flags["employee_pilot"],
                 employee_enabled=access["schedule_enabled"],

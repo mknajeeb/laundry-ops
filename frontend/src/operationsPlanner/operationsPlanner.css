@@ -93,6 +93,15 @@
   overflow: auto;
   max-height: calc(100dvh - 180px);
 }
+.ops-published-week {
+  min-width: 0;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+.ops-published-week article { border-top: 1px solid var(--line); padding-block: 8px; }
+.ops-published-shift { display: grid; gap: 2px; margin-block: 8px; }
+.ops-published-task { display: flex; flex-wrap: wrap; gap: 0 8px; }
+.ops-published-task > span { min-width: 0; max-width: 100%; }
 .ops-planner:not(.ops-v2).fullscreen .ops-board {
   max-height: none;
 }

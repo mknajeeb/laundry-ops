@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import { getWashproApiBase } from "../api";
+import { useI18n } from "../i18n/I18nContext";
 import MobilePinHeader from "../opsMobile/MobilePinHeader";
 import { clearPinHubSession, loadPinHubSession, pinHubMenuPath } from "../utils/pinHubSession";
 import { companyDisplayName } from "./plannerClipboard";
@@ -14,6 +15,7 @@ function client() {
 
 export default function EmployeeSelfServicePage({ section }) {
   const navigate = useNavigate();
+  const { locale } = useI18n();
   const session = loadPinHubSession();
   const slug = session?.organization_slug || "";
   const companyName = companyDisplayName(session?.organization_name || slug);
@@ -91,7 +93,7 @@ export default function EmployeeSelfServicePage({ section }) {
         {error ? <p className="ops-warn">{error}</p> : null}
         {data && data.visible === false ? <p>This section is not available on your PIN.</p> : null}
         {section === "schedule" && schedule ? (
-          <PublishedWeek schedule={schedule} employeeName={session?.employee_name || "My schedule"} orgName={companyName} />
+          <PublishedWeek schedule={schedule} employeeName={session?.employee_name || "My schedule"} orgName={companyName} locale={locale} />
         ) : null}
         {section === "hours" && data?.visible ? (
           <section className="ops-board">
@@ -124,34 +126,36 @@ export default function EmployeeSelfServicePage({ section }) {
   );
 }
 
-function PublishedWeek({ schedule, employeeName, orgName }) {
+export function PublishedWeek({ schedule, employeeName, orgName, locale }) {
   const model = employeeWeekModel({
     employeeName,
     orgName: companyDisplayName(orgName),
     weekStart: schedule.week_start,
     status: "published",
     publishedRevision: schedule.published_revision,
+    locale,
+    roleChoices: schedule.role_choices,
     entries: schedule.entries || [],
     tasks: schedule.responsibilities || [],
     includeBreaks: true,
     includeTasks: true,
   });
   return (
-    <section className="ops-board" aria-label="Published week">
+    <section className="ops-board ops-published-week" aria-label="Published week">
       <p>{model.weekLabel} · {model.publishedRevision ? `Published revision ${model.publishedRevision}` : "Published"}</p>
       <p>{model.days.some((day) => day.open) ? model.hoursCaption : `${model.net} net hours · ${model.gross} gross hours`}</p>
       {model.days.map((day) => (
         <article key={day.dow}>
           <h2>{day.name}</h2>
           {day.off ? <p>Day off</p> : day.shifts.map((shift) => (
-            <p key={`${shift.start}-${shift.end}`}>
-              {shift.when}
-              {shift.role ? ` · ${shift.role}` : ""}
-              {shift.breaks ? ` · Break ${shift.breaks}` : ""}
-            </p>
+            <div className="ops-published-shift" key={`${shift.start}-${shift.end}`}>
+              <strong>{shift.when}</strong>
+              {shift.role ? <div>{shift.role}</div> : null}
+              {shift.breaks ? <div>Break {shift.breaks}</div> : null}
+            </div>
           ))}
           {day.tasks.map((task) => (
-            <p key={`${task.name}-${task.when}`}>{task.name} · {task.when}</p>
+            <p key={`${task.name}-${task.when}`} className="ops-published-task"><span>{task.name}</span><span>{task.when}</span></p>
           ))}
           <p>{day.open ? day.hoursCaption : `${day.net} net · ${day.gross} gross`}</p>
         </article>

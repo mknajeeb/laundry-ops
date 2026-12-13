@@ -86,6 +86,16 @@ describe("Planner schedule role pickers", () => {
   });
 
   it.each([
+    ["Washpro", "Wash-Dry Control", "QPW", "#6d3ec8"],
+    ["VeeWash", "Wash Quality", "QPV", "#175cd3"],
+  ])("uses the %s maintenance abbreviation and color in the week card", (_orgName, name, short_code, color) => {
+    const markup = renderShift([{ code: "wash", name, short_code, color }], false, "wash", "week");
+    expect(markup).toContain(`title="${name}"`);
+    expect(markup).toContain(`>${short_code}</span>`);
+    expect(markup).toContain(`background:${color}`);
+  });
+
+  it.each([
     ["Washpro", washpro, "Wash-Dry"],
     ["VeeWash", veewash, "Wash"],
   ])("shows %s role labels on the week card and the employee share formats", (orgName, roleChoices, label) => {
@@ -97,13 +107,15 @@ describe("Planner schedule role pickers", () => {
     expect(html).toContain(`title="${label}"`);
     const options = { orgName, roleChoices, entries, weekStart: "2026-12-07" };
     const model = employeeWeekModel(options);
-    expect(model.days[0].shifts[0].role).toBe(`${label} 8 AM onwards`);
-    expect(employeeWeekHtml(model)).toContain(`${label} 8 AM onwards`);
-    expect(employeeWeekSvg(model)).toContain(`${label} 8 AM onwards`);
-    expect(employeeWeekPdf(model)).toContain(`${label} 8 AM`);
-    expect(teamScheduleHtml({ ...options, employees: [{ user_id: 7, display_name: "Ana Ruiz" }] })).toContain(`${label} 8 AM onwards`);
-    expect(employeeScheduleText(options)).toContain(`Role: ${label} 8:00 AM onwards`);
-    expect(employeeScheduleText({ ...options, locale: "es" })).toContain("Rol: Lavar-Secar 8:00 AM en adelante");
+    expect(model.days[0].shifts[0]).toMatchObject({ role: `${label} — Starts at 8:00 AM`, when: "Starts at 8:00 AM", end: "" });
+    expect(employeeWeekHtml(model)).toContain(`${label} — Starts at 8:00 AM`);
+    expect(employeeWeekSvg(model)).toContain("Starts at 8:00 AM");
+    expect(employeeWeekSvg(model)).toContain(label);
+    expect(employeeWeekPdf(model)).toContain("Starts at 8:00 AM");
+    expect(employeeWeekPdf(model)).toContain(label);
+    expect(teamScheduleHtml({ ...options, employees: [{ user_id: 7, display_name: "Ana Ruiz" }] })).toContain(`${label} — Starts at 8:00 AM`);
+    expect(employeeScheduleText(options)).toContain(`Role: ${label} — Starts at 8:00 AM`);
+    expect(employeeScheduleText({ ...options, locale: "es" })).toContain("Rol: Lavar-Secar — Empieza a las 8:00 AM");
     const historical = employeeWeekModel({ ...options, entries: [shift(false, "sort")] });
     expect(historical.days[0].shifts[0].role).toContain("Sort");
   });

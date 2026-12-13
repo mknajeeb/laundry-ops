@@ -22,19 +22,22 @@ import {
   taskRollup,
 } from "./plannerModel";
 import { scheduleCsv } from "./scheduleExport";
-import { companyDisplayName } from "./plannerClipboard";
+import { companyDisplayName, startsAtLabel } from "./plannerClipboard";
 import { employeeWeekHtml, employeeWeekModel, employeeWeekPdf, employeeWeekSvg, teamScheduleHtml } from "./plannerScheduleDocument";
 import PlannerWorkspace from "./PlannerWorkspace";
 import { asList, draftOperations, operationsWereSaved, relocateShift, shiftKey, splitHalves, untouchedAdd } from "./plannerGeometry";
 import { copyDay, copyEmployeeDay, copyEmployeeWeek, copiedShift, entryShift } from "./plannerCopy";
 import PlannerScheduleCopyDialog from "./PlannerScheduleCopyDialog";
+import PlannerShiftSaveScope from "./PlannerShiftSaveScope";
+import SchedulingRoleMaintenance from "./SchedulingRoleMaintenance";
 import { laborComparison } from "./plannerLabor";
-import { affectedShiftCount, draftIsUnchanged, explainSaveError, incompleteShiftLines, interpretSaveResponse, patternCells, recurrenceSavedNotice, removedTaskIds, reviewLines, scopeDecision, staffingChanges, taskChanges } from "./plannerReview";
+import { draftIsUnchanged, explainSaveError, incompleteShiftLines, interpretSaveResponse, patternCells, recurrenceSavedNotice, removedTaskIds, reviewLines, scheduleMonday, scopeDecision, staffingChanges, taskChanges } from "./plannerReview";
 import { refreshPlannerTaskDraft } from "./plannerTaskSections";
 import { createPlannerWeekLoader } from "./plannerWeekLoader";
 import { recordDraft, redoDraftHistory, undoDraftHistory } from "./draftHistory";
 import { setScheduleRoleCatalog } from "../components/weeklySchedule/weeklyScheduleRoles";
 import { useAuth } from "../context/AuthContext";
+import { useI18n } from "../i18n/I18nContext";
 
 const LENSES = [
   ["schedule", "Schedule"],
@@ -120,6 +123,7 @@ async function copyCard(svg) {
 
 export default function OperationsPlannerV2Page() {
   const { user } = useAuth();
+  const { locale } = useI18n();
   const [flags, setFlags] = useState(null);
   const [week, setWeek] = useState("");
   const [mode, setMode] = useState("week");
@@ -135,7 +139,7 @@ export default function OperationsPlannerV2Page() {
   const [publishedChoice, setPublishedChoice] = useState(null);
   const [exceptionChoice, setExceptionChoice] = useState(null);
   const [stopTemplate, setStopTemplate] = useState(false);
-  const [selectedWeeks, setSelectedWeeks] = useState("");
+  const [selectedWeeks, setSelectedWeeks] = useState([]);
   const [laterChoice, setLaterChoice] = useState(null);
   const [drag, setDrag] = useState(null);
   const [dragPreview, setDragPreview] = useState("");
@@ -506,12 +510,11 @@ export default function OperationsPlannerV2Page() {
       return;
     }
     const decision = scopeDecision(loadedEntries, working, planner.recurring_cells || []);
-    const choice = Boolean(options.repeat) || decision.recurring;
     const command = {
       action: "apply_shift_set",
       operations,
       incomplete,
-      scopeMode: choice ? "choice" : "this_week_only",
+      scopeMode: operations.length ? "choice" : "this_week_only",
       recordException: decision.recurring,
       scopeReason: decision.reason,
       cells: patternCells(loadedEntries, working),
@@ -527,6 +530,11 @@ export default function OperationsPlannerV2Page() {
       return;
     }
     setScope("this_week");
+    setSelectedWeeks([]);
+    setPublishedChoice(null);
+    setExceptionChoice(null);
+    setLaterChoice(null);
+    setStopTemplate(false);
     setPending({ command, closeAfter });
     setError("");
   }
@@ -814,14 +822,19 @@ export default function OperationsPlannerV2Page() {
     }
     const operations = command.operations || [];
     const exceptionThisWeek = Boolean(command.recordException) && requestedScope === "this_week";
-    const repeating = action === "apply_shift_set" && (requestedScope !== "this_week" || exceptionThisWeek) && operations.length;
+    const scoped = action === "apply_shift_set" && requestedScope !== "this_week" && operations.length;
+    const scopedPreview = scoped && pending?.preview?.preview?.token;
+    const repeating = action === "apply_shift_set" && exceptionThisWeek && operations.length;
     const body = {
-      ...(repeating ? { action: "apply_cell_scopes", cells: command.cells } : command),
+      ...(scoped ? {
+        action: "apply_scoped_shift_set", cells: command.cells,
+        preview: !scopedPreview, preview_token: scopedPreview || undefined,
+      } : repeating ? { action: "apply_cell_scopes", cells: command.cells } : command),
       scope: requestedScope,
       week_start: week,
       anchor: week,
       expected_schedule_token: payload?.planner?.schedule_token,
-      selected_weeks: selectedWeeks.split(",").map((item) => item.trim()).filter(Boolean),
+      selected_weeks: selectedWeeks,
       include_published: publishedChoice,
       replace_exceptions: exceptionChoice,
       replace_later_patterns: laterChoice,
@@ -830,6 +843,12 @@ export default function OperationsPlannerV2Page() {
     let response = { status: 200, data: { ok: true } };
     if (operations.length) {
       response = await api(path, { method: "POST", data: body, validateStatus: () => true });
+      if (scoped && (body.preview || !response.data?.ok)) {
+        setPending({ command, closeAfter, preview: response.data?.preview ? response.data : null });
+        setError(response.data?.preview ? "" : explainSaveError(response.data?.error));
+        if (response.data?.code === "schedule_changed") setConflict("schedule_changed");
+        return;
+      }
       const outcome = interpretSaveResponse(response.status, response.data);
       if (outcome.confirm) {
         setPending({ command, closeAfter, preview: response.data });
@@ -874,7 +893,8 @@ export default function OperationsPlannerV2Page() {
       return;
     }
     const kept = serverKept(reloaded, operations, baseline);
-    if (operations.length && !kept.ok) {
+    const wroteSource = !scoped || (response.data?.write_weeks || []).includes(week);
+    if (operations.length && wroteSource && !kept.ok) {
       const days = [...new Set(kept.missing.map((op) => DAY_NAMES[Number(op.day_of_week)] || "A shift"))];
       setPending(null);
       setNotice("");
@@ -889,7 +909,11 @@ export default function OperationsPlannerV2Page() {
     setConflict("");
     setError("");
     if (closeAfter) setEditorOpen(false);
-    setNotice(response.data?.republish_required?.length ? "Saved. Published weeks went back to draft and need approval." : "Saved.");
+    setNotice(scoped
+      ? `Saved shift changes for ${(response.data?.write_weeks || []).join(", ")}.${requestedScope === "this_and_future" ? " The pattern also applies to future weeks." : ""}`
+      : response.data?.republish_required?.length ? "Saved. Published weeks went back to draft and need approval." : "Saved.");
+    } catch (failure) {
+      setError(failure.response?.data?.error || failure.message || "Could not verify the save. Your draft is still here.");
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -1043,12 +1067,13 @@ export default function OperationsPlannerV2Page() {
     return employeeWeekModel({
       employeeName: employee?.display_name || "Employee",
       orgName: companyDisplayName(user?.organization_name),
+      locale,
       weekStart: monday,
       status: displayStatus,
       publishedRevision: planner.published_revision,
       entries: entries.filter((entry) => Number(entry.user_id) === Number(employee?.user_id)),
       tasks: responsibilities.filter((task) => Number(task.user_id) === Number(employee?.user_id) && !task.remove),
-      roleChoices: planner.role_choices,
+      roleChoices: payload?.role_catalog || planner.role_choices,
       includeTasks: shareTasks,
       includeBreaks: shareBreaks,
     });
@@ -1106,13 +1131,14 @@ export default function OperationsPlannerV2Page() {
             <button type="button" disabled={!payload || weekPending} onClick={() => { setShareEmployee(String(selectedEntry?.user_id || employees[0]?.user_id || "")); setShareOpen(true); }}>Employee schedule</button>
             <button type="button" disabled={!payload || weekPending} onClick={() => openPrint(teamScheduleHtml({
               orgName: companyDisplayName(user?.organization_name),
+              locale,
               weekStart: monday,
               status: displayStatus,
               publishedRevision: planner.published_revision,
               employees,
               entries,
               tasks: responsibilities,
-              roleChoices: planner.role_choices,
+              roleChoices: payload?.role_catalog || planner.role_choices,
               includeTasks: false,
               includeBreaks: true,
             }))}>Print week</button>
@@ -1328,7 +1354,7 @@ export default function OperationsPlannerV2Page() {
         <div className="ops-dialog-back">
           <form className="ops-dialog" onSubmit={(event) => { event.preventDefault(); removeShift(shiftRemoval); }}>
             <h2>Remove this shift from the draft?</h2>
-            <p>{names(employees, shiftRemoval.user_id)} · {DAY_NAMES[shiftRemoval.day_of_week]} {shiftRemoval.flexible_end ? `${String(shiftRemoval.start_time || "").slice(0, 5)} onwards` : `${String(shiftRemoval.start_time || "").slice(0, 5)}–${String(shiftRemoval.end_time || "").slice(0, 5)}`}. Nothing is written until you save. Saving then asks whether the change is this week only, this week and future weeks, or selected weeks. Completed task history is not deleted.</p>
+            <p>{names(employees, shiftRemoval.user_id)} · {DAY_NAMES[shiftRemoval.day_of_week]} {shiftRemoval.flexible_end ? startsAtLabel(shiftRemoval.start_time, locale) : `${String(shiftRemoval.start_time || "").slice(0, 5)}–${String(shiftRemoval.end_time || "").slice(0, 5)}`}. Nothing is written until you save. Saving then asks which weeks to change. Completed task history is not deleted.</p>
             <div className="dialog-actions">
               <button type="button" className="btn" onClick={() => setShiftRemoval(null)}>Cancel</button>
               <button type="submit" className="btn danger">Remove from draft</button>
@@ -1373,6 +1399,7 @@ export default function OperationsPlannerV2Page() {
             <p className="quiet">Applies to new shifts only. Saved schedules are not changed.</p>
             <h3>Employee schedule and hours access</h3>
             <AccessEditor employees={employees} onSaved={() => load(week)} onError={setError} />
+            <SchedulingRoleMaintenance api={api} onSaved={() => load(week).catch((err) => setError(err.response?.data?.error || err.message))} />
             {planner.legacy_template ? <p className="ops-warn">The old repeating template is still on. A recurring save will ask to stop it.</p> : null}
             <button type="button" className="btn" onClick={() => setPinOpen(false)}>Close</button>
           </div>
@@ -1423,8 +1450,9 @@ export default function OperationsPlannerV2Page() {
       ) : null}
       {pending ? (
         <div className="ops-dialog-back">
-          <form className="ops-dialog" onSubmit={(event) => { event.preventDefault(); if (!snapshot) send("/operations-planner/v2/apply"); }}>
-            <h2>{pending.command.action === "apply_shift_set" ? "Save which weeks?" : "Save this draft?"}</h2>
+          <form className="ops-dialog" role="dialog" aria-modal="true" aria-labelledby="planner-save-title"
+            onSubmit={(event) => { event.preventDefault(); if (!snapshot && !preview?.conflict_count) send("/operations-planner/v2/apply"); }}>
+            <h2 id="planner-save-title">{pending.command.action === "apply_shift_set" ? "Save which weeks?" : "Save this draft?"}</h2>
             <p>Saving writes the draft. It does not approve or publish the week. Employees keep seeing the last published schedule.</p>
             {pending.command.action === "apply_shift_set" ? null : (
               <p>
@@ -1452,37 +1480,27 @@ export default function OperationsPlannerV2Page() {
             ) : null}
             {snapshot ? <p>Confirm is off for this snapshot. Cancel restores the loaded week, including fields this edit did not change.</p> : null}
             {pending.command.action === "apply_shift_set" && (pending.command.operations || []).length ? (
-              pending.command.scopeMode !== "choice" ? null : [
-                ["this_week", "This week only"],
-                ["this_and_future", "This week and future weeks"],
-                ["future_only", "Future weeks only"],
-                ["selected_weeks", "Selected weeks"],
-              ].map(([value, label]) => {
-                const count = affectedShiftCount({
-                  scope: value,
-                  cells: pending.command.cells,
-                  selectedWeeks,
-                  anchor: week,
-                  today: easternToday(),
-                });
-                const detail = value === "this_week"
-                  ? `${count.shifts} ${count.shifts === 1 ? "shift" : "shifts"}`
-                  : `${count.shifts} ${count.shifts === 1 ? "shift" : "shifts"} across ${count.weeks} ${count.weeks === 1 ? "week" : "weeks"}`;
-                return (
-                  <label key={value} className="scope-choice">
-                    <input type="radio" name="scope" checked={scope === value} onChange={() => setScope(value)} />
-                    <span>{label}</span>
-                    <b>{detail}</b>
-                  </label>
-                );
-              })
+              <PlannerShiftSaveScope
+                scope={scope} weeks={selectedWeeks} earliest={scheduleMonday(easternToday())}
+                preview={preview} employees={employees} disabled={saving}
+                onScope={(value) => {
+                  setScope(value);
+                  setPublishedChoice(null);
+                  setExceptionChoice(null);
+                  setLaterChoice(null);
+                  setPending({ ...pending, preview: null });
+                  setError("");
+                }}
+                onWeeks={(value) => {
+                  setSelectedWeeks(value);
+                  setPending({ ...pending, preview: null });
+                  setError("");
+                }}
+              />
             ) : <p>This task or staffing change is saved on the week of {week}.</p>}
-            {scope === "selected_weeks" ? (
-              <label>
-                Mondays
-                <input value={selectedWeeks} onChange={(event) => setSelectedWeeks(event.target.value)} placeholder="2026-11-16, 2026-12-07" />
-              </label>
-            ) : null}
+            {pending.command.taskPayload?.length ? <p>Task edits apply only to the open week. Task recurrence is managed separately.</p> : null}
+            {pending.preview?.code === "scope_preview_changed" ? <p role="status">A schedule changed. Review the refreshed preview and confirm again.</p> : null}
+            {error ? <p className="ops-warn" role="alert">{error}</p> : null}
             {preview?.shift ? <p>{preview.shift.start_time}–{preview.shift.end_time} · {(preview.shift.roles || []).join(", ")} · {preview.shift.net_hours} net hours</p> : null}
             {preview?.approved_or_published_weeks?.length ? (
               <fieldset>
@@ -1505,14 +1523,19 @@ export default function OperationsPlannerV2Page() {
                 <button type="button" className={exceptionChoice === false ? "active" : ""} onClick={() => setExceptionChoice(false)}>Keep those exceptions</button>
               </fieldset>
             ) : null}
-            {planner.legacy_template ? (
+            {planner.legacy_template && (scope !== "this_week" || pending.command.recordException) ? (
               <label>
                 <input type="checkbox" checked={stopTemplate} onChange={(event) => setStopTemplate(event.target.checked)} /> Stop the old template
               </label>
             ) : null}
             <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-              <button type="submit" className="btn primary" disabled={saving || snapshot || (pending.command.incomplete || []).length > 0 || (pending.command.action === "apply_shift_set" && scope !== "this_week" && !affectedShiftCount({ scope, cells: pending.command.cells, selectedWeeks, anchor: week, today: easternToday() }).shifts)}>{saving ? "Saving…" : "Save"}</button>
-              <button type="button" className="btn" onClick={() => setPending(null)}>Cancel</button>
+              <button type="submit" className="btn primary"
+                disabled={saving || snapshot || (pending.command.incomplete || []).length > 0 || Boolean(preview?.conflict_count)
+                  || (scope === "selected_weeks" && !selectedWeeks.length)
+                  || (Boolean(preview?.token) && planner.legacy_template && !stopTemplate)}>
+                {saving ? "Working…" : scope !== "this_week" && !preview?.token ? "Preview changes" : "Save"}
+              </button>
+              <button type="button" className="btn" disabled={saving} onClick={() => setPending(null)}>Cancel</button>
             </div>
           </form>
         </div>
