@@ -1,6 +1,7 @@
 import { formatTime12 } from "../components/datetime/scheduleTimeUi";
 import { DAY_NAMES, breakOverlapBands, minutesToClock } from "./plannerModel";
 import { effectiveRoleRows, visibleBreaks } from "./plannerGeometry";
+import { plannerConfiguredRoleLabel } from "./plannerRoleChoices";
 import { hiddenTask, sharedTask, taskStatusLabel } from "./plannerTaskStatus";
 
 const SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -309,28 +310,29 @@ const SPANISH_OPERATIONAL_ROLES = {
   "wash dry fold": "Lavar-Secar-Doblar",
 };
 
-function roleText(role, locale) {
+function roleText(role, locale, roleChoices) {
   const raw = String(role || "").trim();
   if (!raw) return "";
+  if (raw.includes(",")) return raw.split(",").map((part) => roleText(part, locale, roleChoices)).filter(Boolean).join(", ");
   if (String(locale).startsWith("es")) {
     const key = raw.toLowerCase().replaceAll("_", " ").replaceAll("-", " ");
     const compact = key.replaceAll(" ", "-");
     const translated = SPANISH_OPERATIONAL_ROLES[compact] || SPANISH_OPERATIONAL_ROLES[key];
     if (translated) return translated;
   }
-  return raw.replaceAll("_", " ");
+  return plannerConfiguredRoleLabel(roleChoices, raw) || raw.replaceAll("_", " ");
 }
 
-function roleLines(entry, phrase, locale) {
+function roleLines(entry, phrase, locale, roleChoices) {
   const segments = effectiveRoleRows(entry);
   if (!segments.length) {
-    const role = roleText(entry.role, locale);
+    const role = roleText(entry.role, locale, roleChoices);
     return role ? [`${phrase.role}: ${role}`] : [];
   }
   return segments.map((segment, index) => {
     const when = segment.end_time ? formatRange12(segment.start_time, segment.end_time)
       : segment.flexible_end ? phrase.onwards(formatTime12(segment.start_time)) : formatTime12(segment.start_time);
-    return `${index ? phrase.roleChange : phrase.role}: ${roleText(segment.role, locale)} ${when}`;
+    return `${index ? phrase.roleChange : phrase.role}: ${roleText(segment.role, locale, roleChoices)} ${when}`;
   });
 }
 
@@ -363,6 +365,7 @@ export function employeeScheduleText({
   entries = [],
   tasks = [],
   catalog = [],
+  roleChoices,
 } = {}) {
   const phrase = copyPhrase(locale === "es" ? "es" : "en");
   const selected = (row) => userId == null || Number(row?.user_id) === Number(userId);
@@ -393,7 +396,7 @@ export function employeeScheduleText({
       const start = formatTime12(entry.start_time);
       if (entry.flexible_end || !entry.end_time) lines.push(start ? phrase.onwards(start) : phrase.onwards(""));
       else lines.push(formatRange12(entry.start_time, entry.end_time));
-      roleLines(entry, phrase, phrase.locale).forEach((line) => lines.push(line));
+      roleLines(entry, phrase, phrase.locale, roleChoices).forEach((line) => lines.push(line));
       visibleBreaks(entry).forEach((slot) => {
         if (slot.start_time && slot.end_time) lines.push(`${phrase.breakTimed}: ${formatRange12(slot.start_time, slot.end_time)}`);
         else if (Number(slot.minutes) > 0) lines.push(phrase.breakOpen(Math.round(Number(slot.minutes))));

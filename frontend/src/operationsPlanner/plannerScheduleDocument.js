@@ -3,6 +3,7 @@
 import { scheduleRoleLabel } from "../components/weeklySchedule/weeklyScheduleRoles";
 import { effectiveRoleRows, visibleBreaks } from "./plannerGeometry";
 import { DAY_NAMES, DAY_ORDER, shiftHours } from "./plannerModel";
+import { plannerConfiguredRoleLabel } from "./plannerRoleChoices";
 import { visibleTaskTitle } from "./plannerTaskStatus";
 import { addIsoDays, formatLongDate, weekDate } from "./plannerRecurrence";
 
@@ -40,10 +41,13 @@ function statusCaption(model) {
   return `${model.status} schedule`;
 }
 
-function roleText(entry) {
-  const label = (role) => scheduleRoleLabel(String(role).trim()) || String(role).trim();
+function roleText(entry, roleChoices) {
+  const label = (role) => String(role || "").split(",").map((part) => {
+    const code = part.trim();
+    return plannerConfiguredRoleLabel(roleChoices, code) || scheduleRoleLabel(code) || code;
+  }).filter(Boolean).join(", ");
   const roles = effectiveRoleRows(entry);
-  if (!roles.length) return String(entry.role || "").split(",").map(label).filter(Boolean).join(", ");
+  if (!roles.length) return label(entry.role);
   return roles.map((role) => `${label(role.role)} ${clock(role.start_time)}${role.end_time ? `–${clock(role.end_time)}` : role.flexible_end ? " onwards" : ""}`).join("; ");
 }
 
@@ -61,6 +65,7 @@ export function employeeWeekModel({
   publishedRevision = null,
   entries = [],
   tasks = [],
+  roleChoices,
   includeTasks = true,
   includeBreaks = true,
 } = {}) {
@@ -101,7 +106,7 @@ export function employeeWeekModel({
           start,
           end,
           when: openShift ? `${start} onwards` : `${start} – ${end}`,
-          role: roleText(shift),
+          role: roleText(shift, roleChoices),
           breaks: includeBreaks ? breakText(shift) : "",
         };
       }),
@@ -241,13 +246,14 @@ export function employeeWeekHtml(model) {
     </body></html>`;
 }
 
-export function teamScheduleHtml({ orgName, weekStart, status, publishedRevision = null, employees, entries, tasks, includeTasks = false, includeBreaks = true }) {
+export function teamScheduleHtml({ orgName, weekStart, status, publishedRevision = null, employees, entries, tasks, roleChoices, includeTasks = false, includeBreaks = true }) {
   const sections = (employees || []).map((employee) => employeeWeekModel({
     employeeName: employee.display_name,
     orgName,
     weekStart,
     status,
     publishedRevision,
+    roleChoices,
     entries: (entries || []).filter((entry) => Number(entry.user_id) === Number(employee.user_id)),
     tasks: (tasks || []).filter((task) => Number(task.user_id) === Number(employee.user_id)),
     includeTasks,

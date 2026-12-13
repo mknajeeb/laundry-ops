@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import { getWashproApiBase } from "../api";
 import "./operationsPlanner.css";
@@ -31,6 +31,7 @@ import PlannerScheduleCopyDialog from "./PlannerScheduleCopyDialog";
 import { laborComparison } from "./plannerLabor";
 import { affectedShiftCount, draftIsUnchanged, explainSaveError, incompleteShiftLines, interpretSaveResponse, patternCells, recurrenceSavedNotice, removedTaskIds, reviewLines, scopeDecision, staffingChanges, taskChanges } from "./plannerReview";
 import { refreshPlannerTaskDraft } from "./plannerTaskSections";
+import { createPlannerWeekLoader } from "./plannerWeekLoader";
 import { recordDraft, redoDraftHistory, undoDraftHistory } from "./draftHistory";
 import { setScheduleRoleCatalog } from "../components/weeklySchedule/weeklyScheduleRoles";
 import { useAuth } from "../context/AuthContext";
@@ -45,6 +46,12 @@ const LENSES = [
 
 function api(path, config = {}) {
   return axios({ baseURL: getWashproApiBase(), url: path, ...config });
+}
+
+function localPlannerPreview() {
+  if (!import.meta.env.DEV) return "";
+  const mode = new URLSearchParams(window.location.search).get("preview");
+  return ["1", "veewash", "coverage"].includes(mode) ? mode : "";
 }
 
 function easternToday(now = new Date()) {
@@ -156,41 +163,29 @@ export default function OperationsPlannerV2Page() {
   const fullscreenScroll = useRef(null);
   const commandRef = useRef(null);
 
-  const load = useCallback(async (weekStart, options = {}) => {
-    const previewMode = new URLSearchParams(window.location.search).get("preview");
-    if (import.meta.env.DEV && (previewMode === "1" || previewMode === "veewash" || previewMode === "coverage")) {
-      setFlags({ manager_pilot: true, employee_pilot: false, paystub_access: false });
-      if (previewMode === "coverage") {
-        const preview = coveragePreviewPayload();
-        setPayload(preview);
-        if (!weekStart) setWeek("2026-11-09");
-        return preview;
-      }
-      if (previewMode === "veewash") {
-        const snapshot = await import("./fixtures/veewash-2027-01-04.json");
-        setPayload(snapshot.default);
-        if (!weekStart) setWeek("2027-01-04");
-        return snapshot.default;
-      }
-      const preview = previewPayload();
-      setPayload(preview);
-      if (!weekStart) setWeek("2026-11-09");
-      return preview;
-    }
-    if (options.refreshFlags !== false) {
-      const status = await api("/operations-planner/v2/status");
-      setFlags(status.data.flags);
-      if (!status.data.flags?.manager_pilot) {
-        setPayload(null);
-        setError("Operations Planner is turned off for this company.");
-        return;
-      }
-    }
-    const response = await api("/operations-planner/v2/week", { params: weekStart ? { week_start: weekStart } : {} });
-    setPayload(response.data);
-    if (!weekStart && response.data?.planner?.week_monday) setWeek(response.data.planner.week_monday);
-    return response.data;
-  }, []);
+  const { load, invalidate: invalidateWeekLoad } = useMemo(() => createPlannerWeekLoader({
+    getFlags: async () => localPlannerPreview()
+      ? { manager_pilot: true, employee_pilot: false, paystub_access: false }
+      : (await api("/operations-planner/v2/status")).data.flags,
+    getWeek: async (start) => {
+      const preview = localPlannerPreview();
+      if (preview === "coverage") return coveragePreviewPayload();
+      if (preview === "veewash") return (await import("./fixtures/veewash-2027-01-04.json")).default;
+      if (preview === "1") return previewPayload();
+      return (await api("/operations-planner/v2/week", { params: start ? { week_start: start } : {} })).data;
+    },
+    onFlags: setFlags,
+    onDisabled: () => {
+      setPayload(null);
+      setError("Operations Planner is turned off for this company.");
+    },
+    onWeek: (data, start) => {
+      setPayload(data);
+      if (!start && data?.planner?.week_monday) setWeek((current) => current || data.planner.week_monday);
+    },
+  }), []);
+
+  useEffect(() => invalidateWeekLoad, [invalidateWeekLoad]);
 
   useEffect(() => {
     setScheduleRoleCatalog(payload?.role_catalog || null);
@@ -215,13 +210,15 @@ export default function OperationsPlannerV2Page() {
   }, [lens, week, payload]);
 
   useEffect(() => {
-    load(week).catch((err) => {
-      const data = err.response?.data;
-      if (data?.code === "migration_required") {
-        setError(`The planner migration has not been applied (${(data.missing || []).join(", ")}). Apply backend/sql/operations_planner_v2.sql. This page does not create tables.`);
-        return;
-      }
-      setError(data?.error || err.message);
+    load(week, {
+      onError: (err) => {
+        const data = err.response?.data;
+        if (data?.code === "migration_required") {
+          setError(`The planner migration has not been applied (${(data.missing || []).join(", ")}). Apply backend/sql/operations_planner_v2.sql. This page does not create tables.`);
+          return;
+        }
+        setError(data?.error || err.message);
+      },
     });
   }, [load, week]);
 
@@ -452,14 +449,20 @@ export default function OperationsPlannerV2Page() {
     setNotice("");
   }
 
+  function navigateWeek(next) {
+    invalidateWeekLoad();
+    setError("");
+    setWeek(next);
+  }
+
   function requestWeek(next) {
-    if (snapshot) return;
+    if (snapshot || saving || savingRef.current) return;
     if (!next || next === (week || planner.week_monday || "")) return;
     if (draftBundle) {
       setLeavePrompt(next);
       return;
     }
-    setWeek(next);
+    navigateWeek(next);
   }
 
   function openEditor(entry) {
@@ -1045,6 +1048,7 @@ export default function OperationsPlannerV2Page() {
       publishedRevision: planner.published_revision,
       entries: entries.filter((entry) => Number(entry.user_id) === Number(employee?.user_id)),
       tasks: responsibilities.filter((task) => Number(task.user_id) === Number(employee?.user_id) && !task.remove),
+      roleChoices: planner.role_choices,
       includeTasks: shareTasks,
       includeBreaks: shareBreaks,
     });
@@ -1099,8 +1103,8 @@ export default function OperationsPlannerV2Page() {
           <summary>Share</summary>
           <div className="menu-panel" onClick={(event) => { if (event.target.closest("button")) event.currentTarget.closest("details")?.removeAttribute("open"); }}>
             <p className="menu-note">Employee schedule is a visual week. Print week is the whole team. CSV is the data export.</p>
-            <button type="button" onClick={() => { setShareEmployee(String(selectedEntry?.user_id || employees[0]?.user_id || "")); setShareOpen(true); }}>Employee schedule</button>
-            <button type="button" onClick={() => openPrint(teamScheduleHtml({
+            <button type="button" disabled={!payload || weekPending} onClick={() => { setShareEmployee(String(selectedEntry?.user_id || employees[0]?.user_id || "")); setShareOpen(true); }}>Employee schedule</button>
+            <button type="button" disabled={!payload || weekPending} onClick={() => openPrint(teamScheduleHtml({
               orgName: companyDisplayName(user?.organization_name),
               weekStart: monday,
               status: displayStatus,
@@ -1108,10 +1112,11 @@ export default function OperationsPlannerV2Page() {
               employees,
               entries,
               tasks: responsibilities,
+              roleChoices: planner.role_choices,
               includeTasks: false,
               includeBreaks: true,
             }))}>Print week</button>
-            <button type="button" onClick={() => download(`schedule-${week || "week"}.csv`, scheduleCsv(exportRows), "text/csv")}>CSV</button>
+            <button type="button" disabled={!payload || weekPending} onClick={() => download(`schedule-${week || "week"}.csv`, scheduleCsv(exportRows), "text/csv")}>CSV</button>
           </div>
         </details>
         </div>
@@ -1307,7 +1312,7 @@ export default function OperationsPlannerV2Page() {
             setFuture([]);
             setPending(null);
             setEditorOpen(false);
-            setWeek(next);
+            navigateWeek(next);
             setNotice("Discarded unsaved edits and opened the other week.");
           }}>
             <h2>Keep the unsaved schedule?</h2>
