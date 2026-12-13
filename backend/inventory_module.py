@@ -1875,6 +1875,8 @@ def save_order(cursor, org_id: int, data: dict, user_id: int | None, user_name: 
         qty = _float(ln.get("qty_ordered"))
         if not item_id or qty <= 0:
             continue
+        if not get_item(cursor, org_id, int(item_id)):
+            raise ValueError("Item is not in this company")
         unit_cost = float(resolved_unit_cost(ln, finalized=finalized))
         note = (ln.get("notes") or "").strip()
         if unit_cost == 0 and finalized:
@@ -2007,8 +2009,9 @@ def receive_order(cursor, org_id: int, order_id: int, data: dict, user_id: int |
         if locked_item:
             new_qty = _float(locked_item.get("on_hand_qty")) + stock_delta
             cursor.execute(
-                "UPDATE inventory_items SET on_hand_qty = %s, last_purchase_date = %s, updated_at = NOW() WHERE id = %s",
-                (new_qty, received_date, item_id),
+                "UPDATE inventory_items SET on_hand_qty = %s, last_purchase_date = %s, updated_at = NOW() "
+                "WHERE id = %s AND organization_id = %s",
+                (new_qty, received_date, item_id, org_id),
             )
             _refresh_item_average_cost(cursor, org_id, item_id)
             cursor.execute(
