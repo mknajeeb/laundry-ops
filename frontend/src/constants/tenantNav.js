@@ -9,6 +9,7 @@ import {
   TENANT_STANDARD_OPS_ROLES,
   userSatisfiesRoleGate,
 } from "../utils/platformAccess";
+import { canAccessRecordingEquipment, RECORDING_EQUIPMENT_ROUTES } from "./recordingEquipmentAccess";
 
 const OPS = [...TENANT_STANDARD_OPS_ROLES];
 /** Checkout counter + clock + notifications for front-line staff without full ops roles. */
@@ -72,7 +73,6 @@ export const TENANT_NAV_ITEMS = [
     labelKey: "nav.managementHub",
     roles: MANAGEMENT_HUB_ROLES,
     moduleKey: "dashboard",
-    alternativeModuleKey: "recording_equipment",
   },
   {
     to: "/management/issues?source=employee",
@@ -146,6 +146,7 @@ export const TENANT_NAV_ITEMS = [
   { to: "/maintenance", labelKey: "nav.maintenance", roles: OPS, moduleKey: "maintenance" },
   { to: "/maintenance/supply-usage", labelKey: "nav.supplyUsage", roles: OPS, moduleKey: "maintenance" },
   { to: "/maintenance/machine-configuration", labelKey: "nav.machineConfiguration", roles: OPS, moduleKey: "maintenance" },
+  { to: RECORDING_EQUIPMENT_ROUTES.maintenance, labelKey: "recordingEquipment.register", recordingAction: "manage" },
   { to: "/employees", labelKey: "nav.people", roles: ["ADMIN"], moduleKey: "people" },
   { to: "/documents", labelKey: "nav.documents", roles: ["ADMIN"], moduleKey: "people" },
   { to: "/payroll", labelKey: "nav.payrollMgmt", roles: ["ADMIN", "OPS", "FINANCE", "ACCOUNTANT", "PAYROLL_ANALYTICS"], permissionsAnyOf: ["users.view", "payroll.view", "payroll.analytics.view"], moduleKey: "payroll" },
@@ -172,7 +173,8 @@ export const ROUTE_MODULE_GATES = [
   { prefix: "/management/rinse-hd", moduleKey: "scoreboard" },
   { prefix: "/management/revenue", moduleKey: "finance" },
   { prefix: "/management/issues", moduleKey: "issues" },
-  { prefix: "/management/recording-equipment", moduleKey: "recording_equipment" },
+  { prefix: RECORDING_EQUIPMENT_ROUTES.management, moduleKey: "recording_equipment", recordingAction: "view" },
+  { prefix: RECORDING_EQUIPMENT_ROUTES.maintenance, moduleKey: "recording_equipment", recordingAction: "manage" },
   { prefix: "/management/lost-found", moduleKey: "issues" },
   { prefix: "/pin-issues", moduleKey: "issues" },
   { prefix: "/report-issue", moduleKey: "issues" },
@@ -197,7 +199,21 @@ export function routeModuleGate(pathname) {
   return gates.find((gate) => path === gate.prefix || path.startsWith(`${gate.prefix}/`)) || null;
 }
 
+export function recordingEquipmentParentRedirect(pathname, user, hasPerm) {
+  const path = String(pathname || "").replace(/\/+$/, "");
+  const action = path === "/management" ? "view" : path === "/maintenance" ? "manage" : null;
+  if (!action || !canAccessRecordingEquipment(user, hasPerm, action)) return null;
+  const parent = TENANT_NAV_ITEMS.find(({ to }) => to === path);
+  const hasFullParent = !isPayrollManagementOnlyUser(user) && !isRinsePartnerOnlyUser(user) &&
+    isTenantModuleEnabled(user, parent.moduleKey) && userSatisfiesRoleGate(user, parent.roles);
+  if (hasFullParent) return null;
+  return action === "view" ? RECORDING_EQUIPMENT_ROUTES.management : RECORDING_EQUIPMENT_ROUTES.maintenance;
+}
+
 export function tenantNavItemVisible(user, item, payrollNavVisible = true, hasPerm = null) {
+  if (recordingEquipmentParentRedirect(item.to, user, hasPerm)) return true;
+  if (item.recordingAction) return canAccessRecordingEquipment(user, hasPerm, item.recordingAction) &&
+    !recordingEquipmentParentRedirect("/maintenance", user, hasPerm);
   if (isPayrollManagementOnlyUser(user)) {
     if (item.to !== "/payroll") return false;
     if (payrollNavVisible === false) return false;
@@ -213,8 +229,7 @@ export function tenantNavItemVisible(user, item, payrollNavVisible = true, hasPe
   if (item.skipModuleCheck) return hasPlatformAdminRole(user);
   if (item.anyTenantUser) return isTenantModuleEnabled(user, item.moduleKey || "home");
 
-  const moduleOk = () => isTenantModuleEnabled(user, item.moduleKey || "home") ||
-    (item.alternativeModuleKey != null && isTenantModuleEnabled(user, item.alternativeModuleKey));
+  const moduleOk = () => isTenantModuleEnabled(user, item.moduleKey || "home");
   const permKeys = item.permissionsAnyOf;
   if (permKeys?.length && typeof hasPerm === "function") {
     if (permKeys.some((k) => hasPerm(k))) return moduleOk();
@@ -223,6 +238,15 @@ export function tenantNavItemVisible(user, item, payrollNavVisible = true, hasPe
   if (!item.roles?.length) return false;
   if (!userSatisfiesRoleGate(user, item.roles)) return false;
   return moduleOk();
+}
+
+export function tenantShellNavItems(user, payrollNavVisible, hasPerm) {
+  if (isRinsePartnerOnlyUser(user)) {
+    return [...RINSE_HUB_NAV_ITEMS, ...TENANT_NAV_ITEMS.filter(
+      (item) => recordingEquipmentParentRedirect(item.to, user, hasPerm),
+    )];
+  }
+  return TENANT_NAV_ITEMS.filter((item) => tenantNavItemVisible(user, item, payrollNavVisible, hasPerm));
 }
 
 /** Longest nav prefix match for nested routes (e.g. /employees/12 → /employees). */

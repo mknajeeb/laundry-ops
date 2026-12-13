@@ -498,12 +498,31 @@ export const checkOutPinRecordingEquipment = (hubToken, assignmentId) =>
     recordingEquipmentPinConfig(hubToken),
   );
 
-export const getManagementRecordingEquipment = (beforeId, signal) =>
-  axios.get(`${API_BASE}/api/management/recording-equipment`, {
-    params: beforeId == null ? undefined : { before_id: beforeId },
+const recordingEquipmentManagementUrl = `${API_BASE}/api/management/recording-equipment`;
+const recordingEquipmentMaintenanceUrl = `${API_BASE}/api/maintenance/recording-equipment`;
+
+export const getManagementRecordingEquipment = (params, signal) =>
+  axios.get(recordingEquipmentManagementUrl, {
+    params,
     timeout: 15000,
     signal,
   });
+
+export const recordExceptionalEquipmentReturn = (assignmentId, reason, signal) =>
+  axios.post(`${recordingEquipmentManagementUrl}/exceptional-return`, {
+    assignment_id: assignmentId,
+    reason,
+  }, { timeout: 15000, signal });
+
+export const getMaintenanceRecordingEquipment = (signal) =>
+  axios.get(recordingEquipmentMaintenanceUrl, { timeout: 15000, signal });
+
+export const updateMaintenanceRecordingPhone = (phoneNumber, fields, signal) =>
+  axios.put(`${recordingEquipmentMaintenanceUrl}/${phoneNumber}`, {
+    active: fields.active,
+    recording_username: fields.recording_username,
+    serial_number: fields.serial_number,
+  }, { timeout: 15000, signal });
 
 function _pinCleaningBody(organization_slug, pin, options = {}, extra = {}) {
   const hubToken = options.hubToken ? String(options.hubToken) : "";

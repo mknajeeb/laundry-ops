@@ -25,6 +25,8 @@ import TenantLogo from "./components/TenantLogo";
 import ClockInGate from "./components/ClockInGate";
 import MobileTenantDrawer from "./components/MobileTenantDrawer";
 import TenantNavAccessBoundary from "./components/TenantNavAccessBoundary";
+import { canAccessRecordingEquipment, RECORDING_EQUIPMENT_ROUTES } from "./constants/recordingEquipmentAccess";
+import { recordingEquipmentParentRedirect, routeModuleGate } from "./constants/tenantNav";
 import Sidebar from "./components/Sidebar";
 import PlatformSidebar from "./components/PlatformSidebar";
 import { useI18n } from "./i18n/I18nContext";
@@ -49,6 +51,7 @@ import PerformanceUserMappingPage from "./pages/PerformanceUserMappingPage";
 import PerformanceBackfillPage from "./pages/PerformanceBackfillPage";
 import RinseFoldingTvPage from "./pages/RinseFoldingTvPage";
 import MaintenancePage from "./pages/MaintenancePage";
+import MaintenanceRecordingEquipmentPage from "./pages/MaintenanceRecordingEquipmentPage";
 import SupplyUsagePage from "./pages/SupplyUsagePage";
 import MachineConfigurationPage from "./pages/MachineConfigurationPage";
 import RinseBagLookupPage from "./pages/RinseBagLookupPage";
@@ -448,6 +451,7 @@ function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
   const { t } = useI18n();
+  const { hasPerm, loading: bootstrapLoading } = useAuth();
   const isMobile = useMediaQuery("(max-width: 900px)");
   const [updateReady, setUpdateReady] = useState(false);
   const [activeBatch, setActiveBatch] = useState(null);
@@ -714,6 +718,11 @@ function AppShell() {
       navigate("/platform", { replace: true });
       return;
     }
+    const equipmentGate = routeModuleGate(pathname)?.recordingAction;
+    const path = pathname.replace(/\/+$/, "");
+    if (bootstrapLoading && (equipmentGate || path === "/management" || path === "/maintenance")) return;
+    if (canAccessRecordingEquipment(user, hasPerm, equipmentGate) ||
+      recordingEquipmentParentRedirect(path, user, hasPerm)) return;
     if (
       isPayrollManagementOnlyUser(user) &&
       pathname !== "/payroll" &&
@@ -737,7 +746,7 @@ function AppShell() {
         navigate("/rinse/performance", { replace: true });
       }
     }
-  }, [authLoading, pathname, user, navigate]);
+  }, [authLoading, bootstrapLoading, hasPerm, pathname, user, navigate]);
 
   const shellBackground = useMemo(
     () => "linear-gradient(145deg, #f8fbff 0%, #f2f6ff 45%, #f7fafc 100%)",
@@ -1440,6 +1449,15 @@ function AppShell() {
               }
             />
             <Route path="/maintenance" element={<TenantOnlyRoute user={user}><GuardedRoute user={user}><MaintenancePage /></GuardedRoute></TenantOnlyRoute>} />
+            <Route
+              caseSensitive
+              path={RECORDING_EQUIPMENT_ROUTES.maintenance}
+              element={
+                <TenantOnlyRoute user={user}>
+                  <MaintenanceRecordingEquipmentPage key={`${user?.organization_id ?? user?.organization_slug}:${user?.id}`} user={user} />
+                </TenantOnlyRoute>
+              }
+            />
             <Route path="/maintenance/task-lists" element={<Navigate to="/management/tasks" replace />} />
             <Route path="/maintenance/task-settings" element={<Navigate to="/management/task-library" replace />} />
             <Route
@@ -1636,12 +1654,11 @@ function AppShell() {
               }
             />
             <Route
-              path="/management/recording-equipment"
+              caseSensitive
+              path={RECORDING_EQUIPMENT_ROUTES.management}
               element={
                 <TenantOnlyRoute user={user}>
-                  <GuardedRoute user={user} roles={MANAGEMENT_HUB_ROLES}>
-                    <ManagementRecordingEquipmentPage key={user?.organization_id ?? user?.organization_slug} />
-                  </GuardedRoute>
+                  <ManagementRecordingEquipmentPage key={`${user?.organization_id ?? user?.organization_slug}:${user?.id}`} user={user} />
                 </TenantOnlyRoute>
               }
             />

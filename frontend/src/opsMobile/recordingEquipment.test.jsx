@@ -1,10 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { HUB_DESTINATIONS, hubDestinationVisible } from "../components/management/ManagementHubNav";
+import { RECORDING_EQUIPMENT_PERMISSIONS } from "../constants/recordingEquipmentAccess";
 import { routeModuleGate } from "../constants/tenantNav";
 import { TRANSLATIONS } from "../i18n/translations";
 import { displayMachineNumber } from "../utils/lostFoundLocation";
-import { isTenantModuleEnabled, MANAGEMENT_HUB_ROLES } from "../utils/platformAccess";
+import { isTenantModuleEnabled } from "../utils/platformAccess";
 import OpsNumberPad from "./OpsNumberPad";
 import { buildPinLauncherTiles, shapeWashproPinHomeTiles } from "./buildPinLauncherTiles";
 import {
@@ -15,7 +16,7 @@ import {
   recordingReturnFromBreak,
 } from "./recordingEquipment";
 
-const availability = { assignment: null, occupied_phone_numbers: [3, 20], can_check_in: true };
+const availability = { assignment: null, occupied_phone_numbers: [3, 20], inactive_phone_numbers: [8], can_check_in: true };
 const assignment = { id: 41, phone_number: 4, collected_at: "2026-12-13T14:00:00-05:00", returned_at: null };
 const errorWithStatus = (status) => ({ response: { status } });
 
@@ -44,17 +45,19 @@ describe.each(["washpro", "veewash"])("Recording Equipment access for %s", (slug
     expect(recordingReturnFromBreak({ allowed: false, has_active_assignment: true })).toBe(false);
   });
 
-  it("keeps the Management compartment off without an explicit entitlement and restricts it to hub roles", () => {
+  it("keeps the Management compartment off without both entitlement and explicit permission", () => {
     const destination = HUB_DESTINATIONS.find(({ id }) => id === "recording_equipment");
     const user = { roles: ["MANAGER"], organization_slug: slug };
     const enabled = { ...user, tenant_modules: { recording_equipment: true, issues: false, scoreboard: false } };
-    expect(hubDestinationVisible(destination, user)).toBe(false);
-    expect(hubDestinationVisible(destination, { ...user, tenant_modules: { issues: true } })).toBe(false);
-    expect(hubDestinationVisible(destination, { ...user, tenant_modules: { recording_equipment: false } })).toBe(false);
-    expect(hubDestinationVisible(destination, enabled)).toBe(true);
-    expect(hubDestinationVisible(destination, { ...enabled, roles: ["FRONT_DESK"] })).toBe(false);
+    const view = (key) => key === RECORDING_EQUIPMENT_PERMISSIONS.view;
+    expect(hubDestinationVisible(destination, user, view)).toBe(false);
+    expect(hubDestinationVisible(destination, { ...user, tenant_modules: { issues: true } }, view)).toBe(false);
+    expect(hubDestinationVisible(destination, { ...user, tenant_modules: { recording_equipment: false } }, view)).toBe(false);
+    expect(hubDestinationVisible(destination, enabled)).toBe(false);
+    expect(hubDestinationVisible(destination, enabled, view)).toBe(true);
+    expect(hubDestinationVisible(destination, { ...enabled, roles: ["FRONT_DESK"] }, view)).toBe(true);
     const routeGate = routeModuleGate("/management/recording-equipment");
-    expect(destination.roles).toEqual(MANAGEMENT_HUB_ROLES);
+    expect(routeGate.recordingAction).toBe("view");
     expect(routeGate.moduleKey).toBe(destination.moduleKey);
     expect(isTenantModuleEnabled(user, routeGate.moduleKey)).toBe(false);
   });
@@ -73,6 +76,7 @@ it("renders 1–20 with unavailable numbers disabled and preserves Report Issue 
   expect(html).toContain('role="group" aria-label="Phone"');
   expect(html.match(/<button\b/g)).toHaveLength(20);
   expect(html).toMatch(/<button[^>]* disabled=""[^>]*>3<\/button>/);
+  expect(html).toMatch(/<button[^>]* disabled=""[^>]*>8<\/button>/);
   expect(html).toMatch(/<button[^>]* disabled=""[^>]*>20<\/button>/);
   expect(html).toMatch(/<button[^>]*aria-pressed="true"[^>]*>4<\/button>/);
   const report = renderToStaticMarkup(

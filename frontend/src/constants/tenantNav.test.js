@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { RINSE_HUB_NAV_ITEMS, TENANT_NAV_ITEMS, tenantNavItemVisible } from "./tenantNav";
+import { RINSE_HUB_NAV_ITEMS, TENANT_NAV_ITEMS, recordingEquipmentParentRedirect, tenantNavItemVisible, tenantShellNavItems } from "./tenantNav";
+import { RECORDING_EQUIPMENT_PERMISSIONS, RECORDING_EQUIPMENT_ROUTES } from "./recordingEquipmentAccess";
 import {
   isAccountantOnlyUser,
   isFinanceOnlyUser,
@@ -204,16 +205,32 @@ describe("Washpro manager without the scoreboard", () => {
     expect(visible).not.toContain("/issues");
   });
 
-  it.each(["washpro", "veewash"])("shows Management for %s equipment managers without Dashboard", (slug) => {
+  it.each(["washpro", "veewash"])("exposes only the granted equipment destinations for %s", (slug) => {
     const management = TENANT_NAV_ITEMS.find(({ to }) => to === "/management");
+    const maintenance = TENANT_NAV_ITEMS.find(({ to }) => to === "/maintenance");
+    const config = TENANT_NAV_ITEMS.find(({ to }) => to === "/maintenance/machine-configuration");
     const manager = {
       ...washproManager,
       organization_slug: slug,
-      tenant_modules: { dashboard: false, recording_equipment: true },
+      tenant_modules: { dashboard: false, maintenance: false, recording_equipment: true },
     };
-    expect(tenantNavItemVisible(manager, management)).toBe(true);
-    expect(tenantNavItemVisible({ ...manager, roles: ["CHECKOUT"] }, management)).toBe(false);
-    expect(tenantNavItemVisible({ ...manager, tenant_modules: { dashboard: false } }, management)).toBe(false);
+    const view = (key) => key === RECORDING_EQUIPMENT_PERMISSIONS.view;
+    const manage = (key) => key === RECORDING_EQUIPMENT_PERMISSIONS.manage;
+    const returns = (key) => key === RECORDING_EQUIPMENT_PERMISSIONS.return;
+    expect(tenantNavItemVisible(manager, management)).toBe(false);
+    expect(tenantNavItemVisible(manager, management, true, returns)).toBe(false);
+    expect(tenantNavItemVisible(manager, management, true, view)).toBe(true);
+    expect(tenantNavItemVisible(manager, maintenance, true, view)).toBe(false);
+    expect(tenantNavItemVisible(manager, maintenance, true, manage)).toBe(true);
+    expect(tenantNavItemVisible(manager, config, true, manage)).toBe(false);
+    expect(tenantNavItemVisible({ ...manager, tenant_modules: { dashboard: false } }, management, true, view)).toBe(false);
+    expect(recordingEquipmentParentRedirect("/management", manager, view)).toBe(RECORDING_EQUIPMENT_ROUTES.management);
+    expect(recordingEquipmentParentRedirect("/maintenance", manager, manage)).toBe(RECORDING_EQUIPMENT_ROUTES.maintenance);
+    expect(recordingEquipmentParentRedirect("/maintenance", { ...manager, tenant_modules: {
+      ...manager.tenant_modules, maintenance: true,
+    } }, manage)).toBeNull();
+    expect(tenantShellNavItems({ ...manager, roles: ["RINSE"] }, true, view).map(({ to }) => to))
+      .toContain("/management");
   });
 
   it("hides the planner only for the company whose own row is off", () => {

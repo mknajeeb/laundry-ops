@@ -23,6 +23,7 @@ export function recordingPhoneAvailable(status, number) {
   return status?.can_check_in === true &&
     !activeRecordingAssignment(status) &&
     RECORDING_PHONE_NUMBERS.includes(number) &&
+    !status.inactive_phone_numbers?.includes(number) &&
     !status.occupied_phone_numbers?.includes(number);
 }
 

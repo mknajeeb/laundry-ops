@@ -1,21 +1,24 @@
-"""Employee PIN collection/return and tenant-scoped Management history."""
+"""Employee PIN collection/return, Management history and Maintenance register."""
 
+from contextlib import contextmanager
+from datetime import date
 from uuid import UUID
 
 from flask import jsonify, request
 from mysql.connector import IntegrityError, errorcode
 
 from backend import recording_equipment as equipment
+from backend import recording_equipment_permissions as permissions
 from backend.db import get_db
 from backend.employee_mobile_pin_access import get_access_row
 from backend.employee_pin_hub import verify_hub_session_token
-from backend.management_pin_access import is_hub_manager
 from backend.mobile_pin_clock import employee_is_clocked_in, load_clock_requirements, pin_clock_error
-from backend.ta_helpers import table_exists
+from backend.ta_helpers import table_exists, table_has_column
 from backend.tenant_entitlements import organization_module_enabled
 
 EMPLOYEE_PATH = "/api/employee-pin/recording-equipment"
 MANAGEMENT_PATH = "/api/management/recording-equipment"
+MAINTENANCE_PATH = "/api/maintenance/recording-equipment"
 
 
 def _private_json(body):
@@ -45,7 +48,15 @@ def _pin_identity():
 def _company_gate(cursor, organization_id):
     if not organization_module_enabled(cursor, organization_id, equipment.MODULE, explicit_only=True):
         return _error("module_disabled", "Recording Equipment is not enabled for this company.", 403)
-    if not table_exists(cursor, equipment.TABLE):
+    return None
+
+
+def _schema_gate(cursor):
+    if not table_exists(cursor, equipment.TABLE) or not table_exists(cursor, equipment.REGISTER):
+        return _error("equipment_unavailable", "Recording Equipment is unavailable.", 503)
+    if not all(table_has_column(cursor, equipment.TABLE, field) for field in (
+        "recording_username", "serial_number", "returned_by_user_id", "returned_by_name", "return_reason",
+    )):
         return _error("equipment_unavailable", "Recording Equipment is unavailable.", 503)
     return None
 
@@ -86,6 +97,9 @@ def _check_in(conn, cursor, organization_id, employee_id, employee_name, data, c
     try:
         equipment.collect(cursor, organization_id, employee_id, employee_name, phone, request_id)
         conn.commit()
+    except equipment.InactivePhone:
+        conn.rollback()
+        return _error("phone_inactive", "That phone is inactive.", 409)
     except IntegrityError as exc:
         if exc.errno != errorcode.ER_DUP_ENTRY:
             raise
@@ -112,6 +126,83 @@ def _check_out(conn, cursor, organization_id, employee_id, data):
     return None
 
 
+@contextmanager
+def _connection():
+    conn = get_db()
+    try:
+        cursor = conn.cursor(dictionary=True)
+        try:
+            yield conn, cursor
+        finally:
+            cursor.close()
+    finally:
+        conn.close()
+
+
+def _staff_identity(cursor, require_user, key):
+    me, error, status = require_user(cursor)
+    if error is not None:
+        return None, (error, status)
+    oid = int(me.get("organization_id") or 0)
+    uid = int(me.get("user_id") or 0)
+    if oid <= 0 or uid <= 0:
+        return None, _error("access_denied", "Recording Equipment access required.", 403)
+    denied = _company_gate(cursor, oid)
+    if denied:
+        return None, denied
+    if key not in permissions.explicit_permission_keys(cursor, oid, uid):
+        return None, _error("access_denied", "Recording Equipment permission required.", 403)
+    denied = _schema_gate(cursor)
+    return (oid, uid, me), denied
+
+
+def _history_filters(args):
+    filters = {}
+    if "summary_only" in args:
+        if args["summary_only"] not in ("0", "1"):
+            raise ValueError()
+        filters["summary_only"] = args["summary_only"] == "1"
+    if "before_id" in args:
+        before_id = int(args["before_id"])
+        if not _positive_id(before_id):
+            raise ValueError()
+        filters["before_id"] = before_id
+    if "date" in args:
+        day = date.fromisoformat(args["date"])
+        if day.isoformat() != args["date"] or day == date.max or day.year < 1000:
+            raise ValueError()
+        filters["day"] = day
+    if "phone_number" in args:
+        phone_number = int(args["phone_number"])
+        if not 1 <= phone_number <= 20:
+            raise ValueError()
+        filters["phone_number"] = phone_number
+    if "employee" in args:
+        employee = args["employee"].strip()
+        if len(employee) > 255:
+            raise ValueError()
+        filters["employee"] = employee
+    if "status" in args:
+        if args["status"] not in ("in_use", "overdue", "returned", "inactive", "available"):
+            raise ValueError()
+        filters["status"] = args["status"]
+    return filters
+
+
+def _mapping_input(data):
+    if not isinstance(data, dict) or type(data.get("active")) is not bool:
+        raise ValueError()
+    mapping = {"active": data["active"]}
+    for field in ("recording_username", "serial_number"):
+        if field not in data:
+            raise ValueError()
+        value = data[field]
+        if value is not None and (not isinstance(value, str) or len(value.strip()) > 191):
+            raise ValueError()
+        mapping[field] = (value.strip() or None) if value is not None else None
+    return mapping
+
+
 def register_recording_equipment_routes(app, *, require_user):
     @app.get(EMPLOYEE_PATH, defaults={"action": None})
     @app.post(f"{EMPLOYEE_PATH}/check-in", defaults={"action": "check-in"})
@@ -121,15 +212,16 @@ def register_recording_equipment_routes(app, *, require_user):
         if denied:
             return denied
         oid, uid = claims["organization_id"], claims["employee_id"]
-        conn = get_db()
-        cursor = conn.cursor(dictionary=True)
-        try:
+        with _connection() as (conn, cursor):
             denied = _company_gate(cursor, oid)
             if denied:
                 return denied
             employee = _pin_grant(cursor, oid, uid)
             if not employee:
                 return _error("access_denied", "Recording Equipment is not available for this employee.", 403)
+            denied = _schema_gate(cursor)
+            if denied:
+                return denied
             data = request.get_json(silent=True) if action else None
             if action and not isinstance(data, dict):
                 return _error("invalid_request", "Expected a JSON object.", 400)
@@ -145,38 +237,68 @@ def register_recording_equipment_routes(app, *, require_user):
                 if denied:
                     return denied
             return _private_json(equipment.employee_status(cursor, oid, uid, can_check_in=can_collect))
-        finally:
-            try:
-                cursor.close()
-            finally:
-                conn.close()
 
     @app.get(MANAGEMENT_PATH)
     def recording_equipment_management():
-        conn = get_db()
-        cursor = conn.cursor(dictionary=True)
-        try:
-            me, error, status = require_user(cursor)
-            if error is not None:
-                return error, status
-            oid = int(me.get("organization_id") or 0)
-            if oid <= 0 or not is_hub_manager(me):
-                return _error("access_denied", "Management access required.", 403)
-            denied = _company_gate(cursor, oid)
+        with _connection() as (_, cursor):
+            identity, denied = _staff_identity(cursor, require_user, permissions.VIEW)
             if denied:
                 return denied
-            raw = request.args.get("before_id")
-            before_id = None
-            if raw is not None:
-                try:
-                    before_id = int(raw)
-                except ValueError:
-                    before_id = None
-                if not _positive_id(before_id):
-                    return _error("invalid_history_cursor", "Invalid history cursor.", 400)
-            return _private_json(equipment.management_status(cursor, oid, before_id=before_id))
-        finally:
+            oid, _, _ = identity
             try:
-                cursor.close()
-            finally:
-                conn.close()
+                filters = _history_filters(request.args)
+            except ValueError:
+                return _error("invalid_history_filter", "Invalid history filter.", 400)
+            return _private_json(equipment.management_status(cursor, oid, **filters))
+
+    @app.post(f"{MANAGEMENT_PATH}/exceptional-return")
+    def recording_equipment_exceptional_return():
+        with _connection() as (conn, cursor):
+            identity, denied = _staff_identity(cursor, require_user, permissions.RETURNS)
+            if denied:
+                return denied
+            oid, uid, me = identity
+            data = request.get_json(silent=True)
+            if not isinstance(data, dict) or not _positive_id(data.get("assignment_id")):
+                return _error("invalid_assignment", "An assignment ID is required.", 400)
+            reason = data.get("reason")
+            if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 500:
+                return _error("invalid_reason", "Enter a return reason (1–500 characters).", 400)
+            name = (me.get("display_name") or "").strip() or me.get("username") or str(uid)
+            result = equipment.exceptional_return(cursor, oid, data["assignment_id"], uid, name, reason.strip())
+            if result == "missing":
+                return _error("assignment_not_found", "Assignment not found.", 404)
+            if result == "already_returned":
+                return _error("already_returned", "This assignment was already returned.", 409)
+            conn.commit()
+            return _private_json({"ok": True})
+
+    @app.get(MAINTENANCE_PATH)
+    @app.put(f"{MAINTENANCE_PATH}/<int:phone>")
+    def recording_equipment_register(phone=None):
+        with _connection() as (conn, cursor):
+            identity, denied = _staff_identity(cursor, require_user, permissions.MANAGE)
+            if denied:
+                return denied
+            oid, _, _ = identity
+            if phone is None:
+                return _private_json({"phones": equipment.phone_status(cursor, oid, include_assignment=False)})
+            if not 1 <= phone <= 20:
+                return _error("invalid_phone", "Select a phone number from 1 to 20.", 400)
+            try:
+                mapping = _mapping_input(request.get_json(silent=True))
+            except ValueError:
+                return _error("invalid_mapping", "Provide active status and valid mapping fields.", 400)
+            try:
+                equipment.save_mapping(cursor, oid, phone, **mapping)
+                conn.commit()
+            except equipment.PhoneInUse:
+                conn.rollback()
+                return _error("phone_in_use", "Return this phone before changing its configuration.", 409)
+            except IntegrityError as exc:
+                conn.rollback()
+                if exc.errno != errorcode.ER_DUP_ENTRY:
+                    raise
+                return _error("mapping_conflict", "This username or serial number is already assigned.", 409)
+            rows = equipment.phone_status(cursor, oid, include_assignment=False, phone_number=phone)
+            return _private_json({"phone": rows[0]})

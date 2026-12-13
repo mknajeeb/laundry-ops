@@ -30,6 +30,11 @@ from backend.payroll_identity import (
     user_has_perm_washpro,
     washpro_bearer_is_platform_operator,
 )
+from backend.recording_equipment_permissions import (
+    PERMISSION_KEYS as RECORDING_EQUIPMENT_PERMISSION_KEYS,
+    explicit_permission_keys,
+    explicit_permission_keys_for_app_user,
+)
 from backend.onesignal_client import notify_geofence_outside_cooldown
 from backend.hr_forms.delivery import build_hr_forms_inventory, infer_user_form_lanes
 from backend.hr_forms.registry import get_form_def, resolve_form_asset_path
@@ -472,18 +477,19 @@ def user_has_perm(conn, user_id: int, perm_key: str) -> bool:
     return c.fetchone() is not None
 
 
-def effective_washpro_permission_keys(conn, washpro_user_id: int) -> set[str]:
-    """
-    Permission keys exactly as GET /ta/bootstrap returns in `permissions`
-    (same SQL + extend_permissions_* for unified payroll mode).
-
-    `washpro_user_id` is always Washpro `users.id` (auth_sessions.user_id), even when the
-    legacy TA path resolves roles via `ta_users.id`.
-    """
-    uid = int(washpro_user_id)
-    if payroll_profiles_active(conn):
-        c = conn.cursor(dictionary=True)
-        try:
+def _ta_permission_keys(
+    conn,
+    identity_id: int | None,
+    *,
+    unified: bool,
+    app_user_id: int | None,
+    organization_id: int | None = None,
+) -> list[str]:
+    """Keep normal TA permissions; replace equipment keys with scoped app grants."""
+    c = conn.cursor(dictionary=True)
+    try:
+        perms = []
+        if unified:
             c.execute(
                 """
                 SELECT DISTINCT p.perm_key
@@ -493,15 +499,43 @@ def effective_washpro_permission_keys(conn, washpro_user_id: int) -> set[str]:
                 WHERE ur.user_id = %s
                 ORDER BY p.perm_key
                 """,
-                (uid,),
+                (identity_id,),
             )
             perms = [r["perm_key"] for r in c.fetchall()]
-        finally:
-            c.close()
-        extend_permissions_for_platform_operator(conn, uid, perms)
-        extend_permissions_for_tenant_admin(conn, uid, perms)
-        return set(perms)
+            extend_permissions_for_platform_operator(conn, identity_id, perms)
+            extend_permissions_for_tenant_admin(conn, identity_id, perms)
+        elif identity_id is not None:
+            c.execute(
+                """
+                SELECT p.perm_key
+                FROM ta_users u
+                JOIN role_permissions rp ON rp.role_id = u.role_id
+                JOIN permissions p ON p.id = rp.permission_id
+                WHERE u.id = %s
+                """,
+                (identity_id,),
+            )
+            perms = [r["perm_key"] for r in c.fetchall()]
 
+        perms = [key for key in perms if key not in RECORDING_EQUIPMENT_PERMISSION_KEYS]
+        if app_user_id is not None:
+            if organization_id is None:
+                grants = explicit_permission_keys_for_app_user(c, app_user_id)
+            else:
+                grants = explicit_permission_keys(c, organization_id, app_user_id)
+            perms.extend(sorted(grants))
+        return perms
+    finally:
+        c.close()
+
+
+def effective_washpro_permission_keys(conn, washpro_user_id: int) -> set[str]:
+    """Resolve TA permission keys from the app account (`users.id`, not `ta_users.id`)."""
+    uid = int(washpro_user_id)
+    if payroll_profiles_active(conn):
+        return set(_ta_permission_keys(conn, uid, unified=True, app_user_id=uid))
+
+    ta_id = None
     c = conn.cursor(dictionary=True)
     try:
         c.execute(
@@ -509,22 +543,11 @@ def effective_washpro_permission_keys(conn, washpro_user_id: int) -> set[str]:
             (uid,),
         )
         row = c.fetchone()
-        if not row or row.get("id") is None:
-            return set()
-        ta_id = int(row["id"])
-        c.execute(
-            """
-            SELECT p.perm_key
-            FROM ta_users u
-            JOIN role_permissions rp ON rp.role_id = u.role_id
-            JOIN permissions p ON p.id = rp.permission_id
-            WHERE u.id=%s
-            """,
-            (ta_id,),
-        )
-        return {r["perm_key"] for r in c.fetchall()}
+        if row and row.get("id") is not None:
+            ta_id = int(row["id"])
     finally:
         c.close()
+    return set(_ta_permission_keys(conn, ta_id, unified=False, app_user_id=uid))
 
 
 def fetch_user_row(conn, user_id: int):
@@ -1338,37 +1361,19 @@ def login():
 def me():
     conn = get_db()
     try:
-        c = conn.cursor(dictionary=True)
-        if payroll_profiles_active(conn):
-            c.execute(
-                """
-                SELECT DISTINCT p.perm_key
-                FROM user_roles ur
-                JOIN role_permissions rp ON rp.role_id = ur.role_id
-                JOIN permissions p ON p.id = rp.permission_id
-                WHERE ur.user_id = %s
-                ORDER BY p.perm_key
-                """,
-                (g.ta_user["id"],),
-            )
-            perms = [r["perm_key"] for r in c.fetchall()]
-            extend_permissions_for_platform_operator(conn, int(g.ta_user["id"]), perms)
-            extend_permissions_for_tenant_admin(conn, int(g.ta_user["id"]), perms)
-        else:
-            c.execute(
-                """
-                SELECT p.perm_key FROM ta_users u
-                JOIN role_permissions rp ON rp.role_id = u.role_id
-                JOIN permissions p ON p.id = rp.permission_id
-                WHERE u.id=%s
-                """,
-                (g.ta_user["id"],),
-            )
-            perms = [r["perm_key"] for r in c.fetchall()]
-        u = fetch_user_row(conn, g.ta_user["id"])
+        uid = int(g.ta_user["id"])
+        unified = payroll_profiles_active(conn)
+        perms = _ta_permission_keys(
+            conn,
+            uid,
+            unified=unified,
+            app_user_id=uid if unified else g.ta_user.get("washpro_user_id"),
+            organization_id=_tenant_id(),
+        )
+        u = fetch_user_row(conn, uid)
         u.pop("password_hash", None)
-        if payroll_profiles_active(conn):
-            u["clock_in_gate_exempt"] = user_clock_in_gate_exempt(conn, int(g.ta_user["id"]))
+        if unified:
+            u["clock_in_gate_exempt"] = user_clock_in_gate_exempt(conn, uid)
         else:
             u["clock_in_gate_exempt"] = False
         return jsonify({"user": json_safe(u), "permissions": perms})
@@ -1390,38 +1395,20 @@ def ta_bootstrap():
         uid = int(g.ta_user["id"])
         tid = _tenant_id()
         c = conn.cursor(dictionary=True)
-        if payroll_profiles_active(conn):
-            c.execute(
-                """
-                SELECT DISTINCT p.perm_key
-                FROM user_roles ur
-                JOIN role_permissions rp ON rp.role_id = ur.role_id
-                JOIN permissions p ON p.id = rp.permission_id
-                WHERE ur.user_id = %s
-                ORDER BY p.perm_key
-                """,
-                (uid,),
-            )
-            perms = [r["perm_key"] for r in c.fetchall()]
-            extend_permissions_for_platform_operator(conn, uid, perms)
-            extend_permissions_for_tenant_admin(conn, uid, perms)
-        else:
-            c.execute(
-                """
-                SELECT p.perm_key FROM ta_users u
-                JOIN role_permissions rp ON rp.role_id = u.role_id
-                JOIN permissions p ON p.id = rp.permission_id
-                WHERE u.id=%s
-                """,
-                (uid,),
-            )
-            perms = [r["perm_key"] for r in c.fetchall()]
+        unified = payroll_profiles_active(conn)
+        perms = _ta_permission_keys(
+            conn,
+            uid,
+            unified=unified,
+            app_user_id=uid if unified else g.ta_user.get("washpro_user_id"),
+            organization_id=tid,
+        )
         u = fetch_user_row(conn, uid)
         u.pop("password_hash", None)
         from backend.app import load_tenant_modules_map
 
         u["tenant_modules"] = load_tenant_modules_map(c, tid)
-        if payroll_profiles_active(conn):
+        if unified:
             u["clock_in_gate_exempt"] = user_clock_in_gate_exempt(conn, uid)
         else:
             u["clock_in_gate_exempt"] = False

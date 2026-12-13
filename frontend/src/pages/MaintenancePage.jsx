@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Link as RouterLink } from "react-router-dom";
 import {
   Alert,
   Box,
@@ -39,6 +40,7 @@ import {
 } from "../api";
 import { useI18n } from "../i18n/I18nContext";
 import { useAuth } from "../context/AuthContext";
+import { canAccessRecordingEquipment, RECORDING_EQUIPMENT_ROUTES } from "../constants/recordingEquipmentAccess";
 
 const emptyTaskForm = { task_code: "", task_name: "", category: "CLEANING", active: true };
 const emptyAssignForm = {
@@ -73,7 +75,7 @@ const emptyLogForm = {
 
 function MaintenancePage() {
   const { t } = useI18n();
-  const { opsUi, refreshMe } = useAuth();
+  const { opsUi, refreshMe, user, hasPerm } = useAuth();
   const [tab, setTab] = useState("ASSIGNED");
   const [tasks, setTasks] = useState([]);
   const [assignments, setAssignments] = useState([]);
@@ -438,6 +440,11 @@ function MaintenancePage() {
           <Chip label={`Overdue ${overdueCount}`} color={overdueCount > 0 ? "error" : "default"} />
         </Stack>
       </Stack>
+      {canAccessRecordingEquipment(user, hasPerm, "manage") ? (
+        <Button component={RouterLink} to={RECORDING_EQUIPMENT_ROUTES.maintenance} variant="outlined" sx={{ mt: 1 }}>
+          {t("recordingEquipment.register")}
+        </Button>
+      ) : null}
       {message.text && <Alert severity={message.type || "info"} sx={{ mt: 1 }}>{message.text}</Alert>}
 
       {dailyResetSettings != null && (

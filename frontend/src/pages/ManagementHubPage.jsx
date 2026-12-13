@@ -12,9 +12,9 @@ import { VEEWASH_DASHBOARD } from "../theme/veewashDashboard";
  */
 export default function ManagementHubPage() {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, hasPerm } = useAuth();
   const { t } = useI18n();
-  const live = HUB_DESTINATIONS.filter((d) => hubDestinationVisible(d, user) && d.id !== "today");
+  const live = HUB_DESTINATIONS.filter((d) => hubDestinationVisible(d, user, hasPerm) && d.id !== "today");
 
   return (
     <Box

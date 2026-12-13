@@ -20,6 +20,7 @@ import {
   recordingPhoneAvailable,
 } from "../opsMobile/recordingEquipment";
 import { clearPinHubAppSession, clearPinHubSession, loadPinHubSession, pinHubMenuPath } from "../utils/pinHubSession";
+import { formatFriendlyEtWall } from "../utils/rinseTimeFormat";
 
 const primarySx = { minHeight: 52, borderRadius: 2, textTransform: "none", fontWeight: 800 };
 
@@ -95,7 +96,7 @@ function EquipmentSession({ slug, token, returnOnly }) {
         setErrorKey("lostFound.pinAgain");
       } else if (code === 409 || code === 403 || code === 404) {
         setSelected(null);
-        setErrorKey(error?.response?.data?.code === "phone_unavailable"
+        setErrorKey(["phone_unavailable", "phone_inactive"].includes(error?.response?.data?.code)
           ? "recordingEquipment.phoneUnavailable"
           : "recordingEquipment.changed");
         reload();
@@ -131,9 +132,14 @@ function EquipmentSession({ slug, token, returnOnly }) {
       {!loading && status && (assignment || !returnOnly) ? (
         <Stack spacing={1.5}>
           {assignment ? (
-            <Typography component="p" variant="h5" sx={{ fontWeight: 800 }}>
-              {phoneLabel} {assignment.phone_number}
-            </Typography>
+            <Box>
+              <Typography component="p" variant="h5" sx={{ fontWeight: 800 }}>
+                {phoneLabel} {assignment.phone_number}
+              </Typography>
+              <Typography color="text.secondary">
+                {t("recordingEquipment.collectedAt")}: {formatFriendlyEtWall(assignment.collected_at)}
+              </Typography>
+            </Box>
           ) : (
             <Box>
               <Typography component="h2" sx={{ fontWeight: 800, mb: 0.75 }}>{phoneLabel}</Typography>

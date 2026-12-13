@@ -5,7 +5,7 @@ import { VEEWASH_DASHBOARD } from "../theme/veewashDashboard";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useI18n } from "../i18n/I18nContext";
 import { useAuth } from "../context/AuthContext";
-import { tenantNavItemVisible, TENANT_NAV_ITEMS, RINSE_HUB_NAV_ITEMS } from "../constants/tenantNav";
+import { tenantShellNavItems } from "../constants/tenantNav";
 import { isRinsePartnerOnlyUser } from "../utils/platformAccess";
 import TenantLogo from "./TenantLogo";
 
@@ -23,8 +23,7 @@ export default function MobileTenantDrawer({
   const { hasPerm } = useAuth();
   const rinseOnly = isRinsePartnerOnlyUser(user);
 
-  const allow = (item) => tenantNavItemVisible(user, item, payrollNavVisible, hasPerm);
-  const navItems = rinseOnly ? RINSE_HUB_NAV_ITEMS : TENANT_NAV_ITEMS.filter(allow);
+  const navItems = tenantShellNavItems(user, payrollNavVisible, hasPerm);
 
   const go = (to) => {
     navigate(to);

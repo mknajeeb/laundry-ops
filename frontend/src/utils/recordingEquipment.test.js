@@ -1,0 +1,42 @@
+import { describe, expect, it } from "vitest";
+import { canAccessRecordingEquipment, RECORDING_EQUIPMENT_PERMISSIONS } from "../constants/recordingEquipmentAccess";
+import {
+  canEditRecordingPhone, EMPTY_RECORDING_HISTORY_FILTERS, formatRecordingDuration,
+  isOpenEquipmentAssignment, recordingHistoryParams, recordingPhones,
+} from "./recordingEquipment";
+
+describe("equipment register and board", () => {
+  it("models all 20 numbers, defaulting missing register entries and keeping server statuses", () => {
+    const inactive = { phone_number: 4, active: false, status: "inactive", recording_username: "user", serial_number: "SN" };
+    const overdue = { id: 21, phone_number: 20, status: "overdue", returned_at: null };
+    const rows = recordingPhones([inactive], [overdue]);
+    expect(rows.map(({ phone_number }) => phone_number)).toEqual(Array.from({ length: 20 }, (_, i) => i + 1));
+    expect(rows[0]).toMatchObject({ active: true, recording_username: "", serial_number: "", status: "available", assignment: null });
+    expect(rows[3]).toBe(inactive);
+    expect(rows[19]).toMatchObject({ assignment: overdue, status: "overdue" });
+  });
+
+  it("blocks register edits even when assignment details were redacted by the server", () => {
+    expect(canEditRecordingPhone({ status: "in_use", assignment: null })).toBe(false);
+    expect(canEditRecordingPhone({ status: "overdue", assignment: null })).toBe(false);
+    expect(canEditRecordingPhone({ status: "available", assignment: { id: 4, returned_at: null } })).toBe(false);
+    expect(canEditRecordingPhone({ status: "inactive", assignment: null })).toBe(true);
+    expect(isOpenEquipmentAssignment({ id: 4, returned_at: "2026-12-13T23:59:00-05:00" })).toBe(false);
+  });
+
+  it("keeps history filters away from phone-only statuses and uses elapsed seconds from the API", () => {
+    expect(recordingHistoryParams({ ...EMPTY_RECORDING_HISTORY_FILTERS, employee: " ", phone_number: 21, status: "inactive" }, null))
+      .toBeUndefined();
+    expect(formatRecordingDuration(null)).toBe("—");
+    const translate = (key, values) => [key, values];
+    expect(formatRecordingDuration(3660, translate)).toEqual(["recordingEquipment.hoursAndMinutes", { hours: 1, minutes: 1 }]);
+  });
+});
+
+it.each(["washpro", "veewash"])("does not imply exceptional-return permission for %s", (organization_slug) => {
+  const user = { organization_slug, roles: ["ADMIN"], tenant_modules: { recording_equipment: true } };
+  const { view, return: returns, manage } = RECORDING_EQUIPMENT_PERMISSIONS;
+  expect(canAccessRecordingEquipment(user, (key) => key === view || key === manage, "return")).toBe(false);
+  expect(canAccessRecordingEquipment(user, (key) => key === returns, "return")).toBe(true);
+  expect(canAccessRecordingEquipment(user, (key) => key === returns, "view")).toBe(false);
+});

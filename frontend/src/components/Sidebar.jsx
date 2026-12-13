@@ -5,7 +5,7 @@ import LogoutOutlinedIcon from "@mui/icons-material/LogoutOutlined";
 import { getClockPayrollUiSettings } from "../api";
 import { useAuth } from "../context/AuthContext";
 import { useI18n } from "../i18n/I18nContext";
-import { TENANT_NAV_ITEMS, RINSE_HUB_NAV_ITEMS, tenantNavItemVisible } from "../constants/tenantNav";
+import { tenantShellNavItems } from "../constants/tenantNav";
 import { isRinsePartnerOnlyUser } from "../utils/platformAccess";
 import TenantLogo from "./TenantLogo";
 
@@ -220,8 +220,7 @@ function Sidebar({ activeBatch, user, onLogout, showKioskLock, onKioskLock }) {
       .catch(() => setPayrollNavVisible(true));
   }, [authLoading, user?.id]);
 
-  const allow = (item) => tenantNavItemVisible(user, item, payrollNavVisible, hasPerm);
-  const navItems = rinseOnly ? RINSE_HUB_NAV_ITEMS : TENANT_NAV_ITEMS.filter(allow);
+  const navItems = tenantShellNavItems(user, payrollNavVisible, hasPerm);
 
   if (rinseOnly) {
     return (

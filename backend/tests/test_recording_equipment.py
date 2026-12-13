@@ -1,23 +1,26 @@
 """Recording Equipment release gate.
 
-Set RECORDING_EQUIPMENT_TEST_MYSQL_SOCKET to a local MySQL Unix socket to
-exercise the real migration, transaction constraints and Flask endpoints.
-The fixture creates and drops only a randomly named disposable schema.
+To exercise MySQL, explicitly set TEST_MYSQL_{HOST,PORT,SERVER_UUID,DATABASE,
+USER,PASSWORD}. Use an empty disposable laundry_test_recording_equipment
+schema and an account restricted to it. Never load app credentials.
 """
 
 import os
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 from threading import Barrier
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import mysql.connector
 import pytest
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request as flask_request
 
 from backend import employee_pin_hub as hub
 from backend import recording_equipment as store
 from backend import recording_equipment_routes as routes
+from backend import recording_equipment_permissions as perms
+from backend.business_time import ET
 from backend.employee_mobile_pin_access import (
     PEOPLE_MOBILE_PIN_ACCESS_KEYS,
     ensure_employee_mobile_pin_access_tables,
@@ -54,17 +57,42 @@ def test_pin_request_preflight_allows_hub_token():
 
 
 @pytest.fixture
-def lab(monkeypatch):
-    socket = os.environ.get("RECORDING_EQUIPMENT_TEST_MYSQL_SOCKET")
-    if not socket:
-        pytest.skip("local MySQL socket not supplied")
-    settings = {"unix_socket": socket, "user": "root"}
-    schema = f"recording_eq_test_{uuid4().hex}"
-    with mysql.connector.connect(**settings, autocommit=True) as db, db.cursor() as cur:
-        cur.execute(f"CREATE DATABASE `{schema}`")
+def lab(monkeypatch, request):
+    keys = ("HOST", "PORT", "SERVER_UUID", "DATABASE", "USER", "PASSWORD")
+    config = {k: os.environ.get(f"TEST_MYSQL_{k}") for k in keys}
+    if not any(config.values()):
+        pytest.skip("explicit isolated Recording Equipment database not supplied")
+    assert all(config.values()), "Incomplete isolated Recording Equipment DB configuration"
+    assert config["HOST"] in ("127.0.0.1", "::1")
+    assert 1 <= int(config["PORT"]) <= 65535
+    expected_uuid = UUID(config["SERVER_UUID"])
+    assert expected_uuid.int
+    schema = "laundry_test_recording_equipment"
+    assert config["DATABASE"] == schema
+    assert config["USER"] != "root"
 
     def connect():
-        return mysql.connector.connect(**settings, database=schema)
+        db = mysql.connector.connect(
+            host=config["HOST"], port=int(config["PORT"]), user=config["USER"],
+            password=config["PASSWORD"], database=schema, connection_timeout=3,
+        )
+        try:
+            with db.cursor() as cur:
+                cur.execute("SELECT @@GLOBAL.server_uuid, DATABASE()")
+                assert cur.fetchone() == (str(expected_uuid), schema)
+            db.rollback()
+            return db
+        except BaseException:
+            db.close()
+            raise
+
+    lock_db = connect()
+    request.addfinalizer(lock_db.close)
+    with lock_db.cursor() as cur:
+        cur.execute("SELECT GET_LOCK(%s, 10)", (schema,))
+        assert cur.fetchone() == (1,), "Another process is using the Recording Equipment test schema"
+        cur.execute("SHOW TABLES")
+        assert not cur.fetchall(), "Expected an empty, dedicated Recording Equipment test schema"
 
     try:
         with connect() as db, db.cursor(dictionary=True) as cur:
@@ -73,8 +101,14 @@ def lab(monkeypatch):
                    id INT PRIMARY KEY, organization_id INT NOT NULL,
                    username VARCHAR(80), display_name VARCHAR(80), active TINYINT NOT NULL)"""
             )
-            cur.execute("CREATE TABLE roles (id INT PRIMARY KEY, code VARCHAR(64), name VARCHAR(64))")
+            cur.execute("""CREATE TABLE roles (
+                         id INT PRIMARY KEY, organization_id INT, code VARCHAR(64), name VARCHAR(64))""")
             cur.execute("CREATE TABLE user_roles (user_id INT, role_id INT)")
+            cur.execute(
+                """CREATE TABLE permissions (id INT AUTO_INCREMENT PRIMARY KEY,
+                   perm_key VARCHAR(191) UNIQUE, description VARCHAR(255))"""
+            )
+            cur.execute("CREATE TABLE role_permissions (role_id INT, permission_id INT)")
             cur.execute(
                 """CREATE TABLE tenant_entitlements (
                    organization_id INT NOT NULL, module_key VARCHAR(64) NOT NULL,
@@ -88,17 +122,35 @@ def lab(monkeypatch):
             cur.execute("CREATE TABLE payroll_sentinel (id INT PRIMARY KEY, cents INT)")
             cur.execute("INSERT INTO payroll_sentinel VALUES (1, 14250)")
             for oid in (1, 3):
-                for n in (1, 2, 3):
+                for n in (1, 2, 3, 4, 5, 6):
                     cur.execute(
                         "INSERT INTO users VALUES (%s, %s, %s, %s, 1)",
                         (oid * 10 + n, oid, f"user{n}", f"{oid} Employee {n}"),
                     )
             ensure_employee_mobile_pin_access_tables(cur)
-            migration = (Path(__file__).parents[1] / "sql" / "recording_equipment_v1.sql").read_text()
             for _ in range(2):
-                cur.execute(migration)
-                for _result in cur.fetchsets():
-                    pass
+                for version in (1, 2):
+                    migration = Path(__file__).parents[1] / "sql" / f"recording_equipment_v{version}.sql"
+                    cur.execute(migration.read_text())
+                    for _result in cur.fetchsets():
+                        pass
+            for oid in (1, 3):
+                for n, code, grant in (
+                    (3, "SUPERVISOR", perms.VIEW),
+                    (4, "ADMIN", perms.MANAGE),
+                    (5, "OPS", perms.RETURNS),
+                    (6, "ADMIN", None),
+                ):
+                    uid = oid * 10 + n
+                    cur.execute("INSERT INTO roles VALUES (%s, %s, %s, %s)", (uid, oid, code, code))
+                    cur.execute("INSERT INTO user_roles VALUES (%s, %s)", (uid, uid))
+                    if grant:
+                        cur.execute(
+                            "INSERT INTO role_permissions SELECT %s,id FROM permissions WHERE perm_key=%s",
+                            (uid, grant),
+                        )
+                # A mislinked role from the other tenant must grant nothing.
+                cur.execute("INSERT INTO user_roles VALUES (%s,%s)", (oid * 10 + 6, (4 - oid) * 10 + 3))
             db.commit()
         invalidate_schema_cache()
 
@@ -107,12 +159,15 @@ def lab(monkeypatch):
 
         # Isolate the route's actual role gate from the unrelated login system.
         def require_user(_cursor):
-            token = request.headers.get("Authorization")
-            users = {
-                "washpro-manager": {"organization_id": 1, "roles": ["MANAGER"]},
-                "veewash-manager": {"organization_id": 3, "roles": ["OPS"]},
-                "employee": {"organization_id": 1, "roles": ["FOLDER"]},
-            }
+            token = flask_request.headers.get("Authorization")
+            users = {"employee": {"user_id": 11, "organization_id": 1, "roles": ["FOLDER"]}}
+            for oid, slug in ((1, "washpro"), (3, "veewash")):
+                for n, profile in ((3, "manager"), (4, "admin"), (5, "returns"), (6, "unrelated")):
+                    users[f"{slug}-{profile}"] = {
+                        "user_id": oid * 10 + n, "organization_id": oid,
+                        "display_name": f"{slug} {profile}",
+                        "roles": ["ADMIN"],
+                    }
             if token not in users:
                 return None, jsonify({"error": "Unauthorized"}), 401
             return users[token], None, None
@@ -122,8 +177,14 @@ def lab(monkeypatch):
         yield app, connect
     finally:
         invalidate_schema_cache()
-        with mysql.connector.connect(**settings, autocommit=True) as db, db.cursor() as cur:
-            cur.execute(f"DROP DATABASE `{schema}`")
+        with connect() as db, db.cursor() as cur:
+            for table in (
+                store.REGISTER, store.TABLE, "role_permissions", "permissions", "user_roles", "roles",
+                "shift_sessions", "payroll_sentinel", "tenant_entitlements", "users",
+                "employee_mobile_pin_access", "employee_mobile_pin_access_backfill",
+                "employee_mobile_pin_access_migrations",
+            ):
+                cur.execute(f"DROP TABLE IF EXISTS `{table}`")
 
 
 def _enable(connect, oid, enabled=True):
@@ -165,9 +226,12 @@ def _return(client, headers, assignment_id):
     )
 
 
+def _auth(oid, profile):
+    return {"Authorization": f"{'washpro' if oid == 1 else 'veewash'}-{profile}"}
+
+
 def _management(client, oid, url=None):
-    auth = "washpro-manager" if oid == 1 else "veewash-manager"
-    return client.get(url or routes.MANAGEMENT_PATH, headers={"Authorization": auth})
+    return client.get(url or routes.MANAGEMENT_PATH, headers=_auth(oid, "manager"))
 
 
 @pytest.mark.parametrize("oid,other", [(1, 3), (3, 1)])
@@ -247,7 +311,7 @@ def test_permissions_clock_out_return_and_company_history(lab, monkeypatch, oid,
     clock_state["clocked_in"] = False
     assert launcher()["has_active_assignment"] and not launcher().get("disabled")
     assert _return(client, employee, assignment["id"]).get_json() == {
-        "assignment": None, "can_check_in": False, "occupied_phone_numbers": [],
+        "assignment": None, "can_check_in": False, "occupied_phone_numbers": [], "inactive_phone_numbers": [],
     }
     assert _return(client, employee, assignment["id"]).status_code == 200
     assert _collect(client, employee, 20, req).get_json()["assignment"] is None
@@ -260,9 +324,8 @@ def test_permissions_clock_out_return_and_company_history(lab, monkeypatch, oid,
     assert _collect(client, peer, 20).status_code == 200
     _grant(connect, oid, uid, clock=True, allow=False)
     assert client.get(routes.EMPLOYEE_PATH, headers=employee).status_code == 403
-    assert _management(client, oid, f"{routes.MANAGEMENT_PATH}?organization_id={other}").get_json() == (
-        _management(client, oid).get_json()
-    )
+    cross = _management(client, oid, f"{routes.MANAGEMENT_PATH}?organization_id={other}").get_json()
+    assert {row["employee_name"] for row in cross["history"]} == {f"{oid} Employee 1", f"{oid} Employee 2"}
     with connect() as db, db.cursor() as cur:
         cur.execute("SELECT user_id,status,net_work_seconds FROM shift_sessions")
         assert cur.fetchall() == [(uid, "completed", 3600)]
@@ -373,3 +436,162 @@ def test_people_saves_still_work_before_explicit_schema_migration(lab):
         assert cur.fetchall() == []
         with pytest.raises(ValueError, match="requires the Recording Equipment migration"):
             save_employee_mobile_pin_access(cur, 1, 11, grants={**body, store.MODULE: True})
+
+
+def _mapping(client, oid, number, *, active=True, username=None, serial=None, profile="admin"):
+    return client.put(
+        f"{routes.MAINTENANCE_PATH}/{number}?organization_id={4 - oid}",
+        headers=_auth(oid, profile),
+        json={"active": active, "recording_username": username, "serial_number": serial},
+    )
+
+
+def _exception(client, oid, assignment_id, reason, profile="returns"):
+    return client.post(
+        routes.MANAGEMENT_PATH + "/exceptional-return",
+        headers=_auth(oid, profile),
+        json={"assignment_id": assignment_id, "reason": reason, "organization_id": 4 - oid},
+    )
+
+
+@pytest.mark.parametrize("oid", [1, 3])
+def test_register_maintenance_replacement_and_isolation(lab, oid):
+    app, connect = lab
+    c, other = app.test_client(), 4 - oid
+    alice = _headers(app, oid, oid * 10 + 1)
+    bob = _headers(app, other, other * 10 + 1)
+    for company in (oid, other):
+        _enable(connect, company)
+        _grant(connect, company, company * 10 + 1)
+    assert c.get(routes.MAINTENANCE_PATH).status_code == 401
+    for profile in ("manager", "returns", "unrelated"):
+        assert c.get(routes.MAINTENANCE_PATH, headers=_auth(oid, profile)).status_code == 403
+        assert _mapping(c, oid, 5, profile=profile).status_code == 403
+    for profile in ("admin", "returns", "unrelated"):
+        assert c.get(routes.MANAGEMENT_PATH, headers=_auth(oid, profile)).status_code == 403
+    assert _mapping(c, oid, 21).status_code == 400
+    assert _mapping(c, oid, 5, active="false").status_code == 400
+    assert _mapping(c, oid, 5, username="x" * 192).status_code == 400
+    assert _mapping(c, oid, 5, username=" Recorder ", serial=" Serial-A ").status_code == 200
+    assert _mapping(c, oid, 6, username="recorder", serial="different").get_json()["code"] == "mapping_conflict"
+    assert _mapping(c, oid, 6, username="different", serial="serial-a").get_json()["code"] == "mapping_conflict"
+    assert _mapping(c, other, 5, username="Recorder", serial="Serial-A").status_code == 200
+    admin_data = c.get(routes.MAINTENANCE_PATH, headers=_auth(oid, "admin")).get_json()
+    assert len(admin_data["phones"]) == 20
+    assert admin_data["phones"][4]["recording_username"] == "Recorder"
+    assert admin_data["phones"][5]["serial_number"] is None
+
+    assert _mapping(c, oid, 5, active=False, username="Recorder", serial="Serial-A").status_code == 200
+    assert c.get(routes.EMPLOYEE_PATH, headers=alice).get_json()["inactive_phone_numbers"] == [5]
+    assert _collect(c, alice, 5).get_json()["code"] == "phone_inactive"
+    assert _collect(c, bob, 5).status_code == 200
+    assert _mapping(c, oid, 5, username="Recorder", serial="Serial-A").status_code == 200
+    first = _collect(c, alice, 5).get_json()["assignment"]
+    assert "recording_username" not in first and "employee_name" not in first
+    assert _mapping(c, oid, 5, username="Recorder", serial="Serial-A").status_code == 200
+    for kwargs in ({"active": False}, {"serial": "replacement"}, {"username": "new-recorder"}):
+        assert _mapping(c, oid, 5, **kwargs).get_json()["code"] == "phone_in_use"
+    maint_busy = c.get(routes.MAINTENANCE_PATH, headers=_auth(oid, "admin")).get_json()["phones"][4]
+    assert maint_busy["status"] in ("in_use", "overdue") and maint_busy["assignment"] is None
+    assert _return(c, alice, first["id"]).status_code == 200
+    assert _mapping(c, oid, 5, username="Recorder-2", serial="Serial-B").status_code == 200
+    second = _collect(c, alice, 5).get_json()["assignment"]
+    assert _return(c, alice, second["id"]).status_code == 200
+    assert _mapping(c, oid, 5, active=False).status_code == 200
+
+    history = _management(c, oid).get_json()["history"]
+    assert [(r["recording_username"], r["serial_number"]) for r in history] == [
+        ("Recorder-2", "Serial-B"), ("Recorder", "Serial-A"),
+    ]
+    other_board = _management(c, other).get_json()
+    assert other_board["phones"][4]["serial_number"] == "Serial-A"
+    assert other_board["phones"][4]["assignment"]["employee_id"] == other * 10 + 1
+    assert _collect(c, alice, 6).status_code == 200  # optional, blank mapping
+
+
+@pytest.mark.parametrize("oid", [1, 3])
+def test_overnight_et_filter_and_exceptional_return_audit(lab, monkeypatch, oid):
+    app, connect = lab
+    c, other = app.test_client(), 4 - oid
+    for company in (oid, other):
+        _enable(connect, company)
+        _grant(connect, company, company * 10 + 1)
+        _grant(connect, company, company * 10 + 2)
+    monkeypatch.setattr(store, "business_now", lambda: datetime(2026, 11, 1, 12, tzinfo=ET))
+    own = _headers(app, oid, oid * 10 + 1)
+    peer = _headers(app, oid, oid * 10 + 2)
+    first = _collect(c, own, 5).get_json()["assignment"]["id"]
+    second = _collect(c, peer, 6).get_json()["assignment"]["id"]
+    assert _mapping(c, oid, 7, active=False).status_code == 200
+    with connect() as db, db.cursor() as cur:
+        cur.execute(f"UPDATE {store.TABLE} SET collected_at='2026-11-01 03:59:59' WHERE id=%s", (first,))
+        cur.execute(f"UPDATE {store.TABLE} SET collected_at='2026-11-01 04:00:00' WHERE id=%s", (second,))
+        db.commit()
+    summary = _management(c, oid, f"{routes.MANAGEMENT_PATH}?summary_only=1").get_json()
+    assert not summary["history"]
+    assert summary["summary"] == {"active": 19, "available": 17, "in_use": 2, "overdue": 1, "inactive": 1}
+    assert summary["phones"][4]["status"] == "overdue"
+    assert summary["phones"][5]["status"] == "in_use"
+    assert c.get(routes.EMPLOYEE_PATH, headers=own).get_json()["assignment"]["id"] == first
+    for query, expected in (
+        ("date=2026-10-31&status=overdue&phone_number=5", [first]),
+        ("date=2026-11-01&status=in_use", [second]),
+        ("employee=Employee+2", [second]),
+        ("date=2026-11-01&status=overdue", []),
+    ):
+        data = _management(c, oid, f"{routes.MANAGEMENT_PATH}?{query}").get_json()
+        assert [row["id"] for row in data["history"]] == expected
+
+    for profile in ("manager", "admin", "unrelated"):
+        assert _exception(c, oid, first, "A reason", profile).status_code == 403
+    assert _exception(c, other, first, "Cross-company").status_code == 404
+    assert _exception(c, oid, first, "  ").status_code == 400
+    reason = " Found on charge rack "
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        attempts = [ex.submit(_exception, app.test_client(), oid, first, reason) for _ in range(2)]
+        assert [attempt.result(timeout=15).status_code for attempt in attempts] == [200, 200]
+    assert _exception(c, oid, first, "Different reason").status_code == 409
+    assert _return(c, own, first).status_code == 200  # never overwrites manager audit
+    rows = _management(c, oid, f"{routes.MANAGEMENT_PATH}?status=returned").get_json()["history"]
+    assert len(rows) == 1
+    returned = rows[0]
+    assert (returned["id"], returned["employee_id"], returned["phone_number"]) == (first, oid * 10 + 1, 5)
+    assert returned["collected_at"].startswith("2026-10-31T23:59:59")
+    assert returned["returned_at"] and returned["returned_by_user_id"] == oid * 10 + 5
+    assert returned["returned_by_name"].endswith(" returns") and returned["return_reason"] == reason.strip()
+    assert _return(c, peer, second).status_code == 200
+    assert _exception(c, oid, second, "Cannot overwrite self-return").status_code == 409
+
+
+@pytest.mark.parametrize("oid", [1, 3])
+def test_collection_and_deactivation_cannot_both_win(lab, monkeypatch, oid):
+    app, connect = lab
+    _enable(connect, oid)
+    _grant(connect, oid, oid * 10 + 1)
+    employee = _headers(app, oid, oid * 10 + 1)
+    barrier = Barrier(2, timeout=10)
+    lock = store._lock_phone
+
+    def race(*args):
+        barrier.wait()
+        return lock(*args)
+
+    monkeypatch.setattr(store, "_lock_phone", race)
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        collect = ex.submit(_collect, app.test_client(), employee, 5)
+        deactivate = ex.submit(_mapping, app.test_client(), oid, 5, active=False)
+        assert sorted((collect.result(timeout=15).status_code, deactivate.result(timeout=15).status_code)) == [200, 409]
+    phone = _management(app.test_client(), oid).get_json()["phones"][4]
+    assert phone["active"] == (phone["assignment"] is not None)
+
+
+def test_duration_uses_elapsed_instants_across_fall_back():
+    row = dict.fromkeys(store.FIELDS.split(", "))
+    row.update(
+        id=1, employee_id=11, phone_number=1,
+        collected_at=datetime(2026, 11, 1, 5, 50), returned_at=datetime(2026, 11, 1, 6, 10),
+    )
+    serialized = store._serialize(row, now=datetime(2026, 11, 1, 10, tzinfo=ET))
+    assert serialized["collected_at"].endswith("-04:00")
+    assert serialized["returned_at"].endswith("-05:00")
+    assert serialized["duration_seconds"] == 1200

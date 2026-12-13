@@ -3,8 +3,10 @@ import { Box } from "@mui/material";
 import { useI18n } from "../../i18n/I18nContext";
 import { VEEWASH_DASHBOARD } from "../../theme/veewashDashboard";
 import { SUPERVISOR_MANAGEMENT_NAV } from "../../supervisor/pilotAccess";
-import { isTenantModuleEnabled, MANAGEMENT_HUB_ROLES, userSatisfiesRoleGate } from "../../utils/platformAccess";
+import { isTenantModuleEnabled, userSatisfiesRoleGate } from "../../utils/platformAccess";
 import { useAuth } from "../../context/AuthContext";
+import { canAccessRecordingEquipment, RECORDING_EQUIPMENT_ROUTES } from "../../constants/recordingEquipmentAccess";
+import { recordingEquipmentParentRedirect } from "../../constants/tenantNav";
 
 /** Hub compartments. Only Rinse WF (+ transitional Today landing) are live. */
 export const HUB_DESTINATIONS = [
@@ -17,7 +19,7 @@ export const HUB_DESTINATIONS = [
   { to: "/management/tasks", id: "tasks", label: "Task Review", enabled: true, moduleKey: "task_review" },
   { to: "/management/revenue", id: "revenue", label: "Revenue", enabled: true, moduleKey: "finance" },
   { to: "/management/issues", id: "issues", label: "Issues", enabled: true, moduleKey: "issues" },
-  { to: "/management/recording-equipment", id: "recording_equipment", label: "Recording Equipment", enabled: true, moduleKey: "recording_equipment", roles: MANAGEMENT_HUB_ROLES },
+  { to: RECORDING_EQUIPMENT_ROUTES.management, id: "recording_equipment", label: "Recording Equipment", enabled: true, moduleKey: "recording_equipment" },
   { to: "/management/rinse-flow", id: "rinse_flow", label: "Rinse Flow", enabled: false, moduleKey: "scoreboard" },
   { to: "/management/analysis", id: "analysis", label: "Analysis", enabled: false },
   { to: "/management/bag-search", id: "bag_search", label: "Bag Search", enabled: false },
@@ -25,20 +27,25 @@ export const HUB_DESTINATIONS = [
 
 export const MANAGEMENT_BUCKETS = ["rinse_wf", "rinse_hd", "non_rinse"];
 
-function hubDestinationAuthorized(item, user) {
+function hubDestinationAuthorized(item, user, hasPerm) {
+  if (item.id === "recording_equipment") return canAccessRecordingEquipment(user, hasPerm, "view");
   return userSatisfiesRoleGate(user, item.roles) &&
     (!item.moduleKey || isTenantModuleEnabled(user, item.moduleKey));
 }
 
-export function hubDestinationVisible(item, user) {
-  return !!item?.enabled && hubDestinationAuthorized(item, user);
+export function hubDestinationVisible(item, user, hasPerm) {
+  return !!item?.enabled && hubDestinationAuthorized(item, user, hasPerm);
 }
 
-export default function ManagementHubNav({ activeId = "today" }) {
+export default function ManagementHubNav({ activeId = "today", shellUser }) {
   const navigate = useNavigate();
   const { t } = useI18n();
-  const { user } = useAuth();
-  const destinations = HUB_DESTINATIONS.filter((item) => hubDestinationAuthorized(item, user));
+  const { user: bootstrapUser, hasPerm } = useAuth();
+  const user = shellUser ?? bootstrapUser;
+  const equipmentOnly = activeId === "recording_equipment" &&
+    recordingEquipmentParentRedirect("/management", user, hasPerm);
+  const destinations = HUB_DESTINATIONS.filter((item) =>
+    (!equipmentOnly || item.id === activeId) && hubDestinationAuthorized(item, user, hasPerm));
   return (
     <Box
       component="nav"
