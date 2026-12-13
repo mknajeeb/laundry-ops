@@ -692,8 +692,9 @@ function AppShell() {
     }
   }, [user?.id]);
 
+  const onRecordingEquipment = Boolean(routeModuleGate(pathname)?.recordingAction);
   useEffect(() => {
-    if (!user?.id) return;
+    if (!user?.id || onRecordingEquipment) return;
     let cancelled = false;
     let intervalId;
     /** Stagger after auth / TA identity calls so the first paint does fewer parallel DB round-trips. */
@@ -710,7 +711,7 @@ function AppShell() {
       if (intervalId) window.clearInterval(intervalId);
       window.removeEventListener("washpro-upload-batch-changed", onBatchChanged);
     };
-  }, [user?.id, refreshUploadBatchBadge]);
+  }, [user?.id, onRecordingEquipment, refreshUploadBatchBadge]);
 
   useEffect(() => {
     if (authLoading || isLoginRoute(pathname) || !user) return;
