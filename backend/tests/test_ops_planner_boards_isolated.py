@@ -78,6 +78,57 @@ def _rows(sql, params):
     return rows
 
 
+def test_same_day_employee_move_reloads_on_the_new_employee():
+    """A task moved to another employee on the same day is stored and comes back on reload."""
+    prepare()
+    from backend.planned_weekly_schedule_responsibilities import ensure_responsibilities_table
+
+    conn = connect()
+    cursor = conn.cursor()
+    ensure_responsibilities_table(cursor)
+    conn.commit()
+    cursor.execute(
+        "DELETE FROM planned_weekly_schedule_responsibilities WHERE organization_id=%s AND role=%s",
+        (ORG, "same-day-move"),
+    )
+    conn.commit()
+    cursor.close()
+    conn.close()
+
+    client = build_app().test_client()
+    status, added = _tasks(client, {"tasks": [{
+        "user_id": 8,
+        "day_of_week": 1,
+        "role": "same-day-move",
+        "name": "Same day move",
+        "timing_mode": "anytime",
+        "execution_mode": "individual",
+    }]})
+    assert status == 200, added
+    created = _week(client)
+    row = next(item for item in created["daily_responsibilities"] if item["role"] == "same-day-move")
+    assert int(row["user_id"]) == 8 and int(row["day_of_week"]) == 1
+
+    status, moved = _tasks(client, {"updates": [{
+        "id": row["id"],
+        "user_id": 9,
+        "day_of_week": 1,
+        "role": "same-day-move",
+        "timing_mode": "anytime",
+    }]})
+    assert status == 200, moved
+
+    reloaded = _week(client)
+    stored = next(item for item in reloaded["daily_responsibilities"] if int(item["id"]) == int(row["id"]))
+    assert int(stored["user_id"]) == 9
+    assert int(stored["day_of_week"]) == 1
+    sql_row = _rows(
+        "SELECT user_id, day_of_week FROM planned_weekly_schedule_responsibilities WHERE id=%s",
+        (row["id"],),
+    )[0]
+    assert int(sql_row["user_id"]) == 9 and int(sql_row["day_of_week"]) == 1
+
+
 def test_boards_survive_save_reload_and_refuse_protected_rows():
     prepare()
     from backend.planned_weekly_schedule_responsibilities import ensure_responsibilities_table

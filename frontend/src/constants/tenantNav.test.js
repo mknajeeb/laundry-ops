@@ -115,9 +115,13 @@ describe("rinse schedule-only navigation", () => {
       "/rinse/performance",
       "/performance/weekly-schedule",
       "/management/tasks",
+      "/inventory",
     ]);
     const visible = TENANT_NAV_ITEMS.filter((item) => tenantNavItemVisible(rinseOnly, item));
-    expect(visible.map((item) => item.to)).toEqual(["/performance/weekly-schedule"]);
+    expect(visible.map((item) => item.to)).toEqual(["/inventory", "/performance/weekly-schedule"]);
+    const inventoryOff = { ...rinseOnly, tenant_modules: { inventory: false, scoreboard: true } };
+    const hidden = TENANT_NAV_ITEMS.filter((item) => tenantNavItemVisible(inventoryOff, item));
+    expect(hidden.map((item) => item.to)).toEqual(["/performance/weekly-schedule"]);
   });
 
   it("blocks kiosk lock for rinse-only users", () => {

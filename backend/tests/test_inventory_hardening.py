@@ -317,6 +317,8 @@ class InventoryHardeningTests(unittest.TestCase):
             "id": 7,
             "status": "ORDERED",
             "received_date": None,
+            "vendor_id": 4,
+            "vendor_name": "Supply Co",
         }
         cursor.fetchall.return_value = [
             {"id": 11, "item_id": 1, "qty_ordered": Decimal("10"), "qty_received": Decimal("3")},
@@ -327,6 +329,20 @@ class InventoryHardeningTests(unittest.TestCase):
         adj_calls = [c for c in cursor.execute.call_args_list if "INSERT INTO inventory_adjustments" in str(c[0][0])]
         self.assertEqual(len(adj_calls), 1)
         self.assertEqual(adj_calls[0][0][1][3], 5)
+
+    @patch("backend.inventory_module.ensure_inventory_tables")
+    def test_receive_without_a_vendor_is_refused(self, _ensure):
+        cursor = MagicMock()
+        cursor.fetchone.return_value = {
+            "id": 7,
+            "status": "ORDERED",
+            "vendor_id": None,
+            "vendor_name": "",
+        }
+        with self.assertRaises(ValueError) as ctx:
+            receive_order(cursor, 3, 7, {"lines": [{"line_id": 11, "qty_received": 8}]}, 1, "Receiver")
+        self.assertIn("vendor", str(ctx.exception).lower())
+        cursor.fetchall.assert_not_called()
 
     @patch("backend.inventory_module.ensure_inventory_tables")
     def test_double_receive_blocked(self, _ensure):
@@ -341,7 +357,13 @@ class InventoryHardeningTests(unittest.TestCase):
     @patch("backend.inventory_module.ensure_inventory_tables")
     def test_receive_with_no_new_qty_blocked(self, _ensure, get_item, _refresh):
         cursor = MagicMock()
-        cursor.fetchone.return_value = {"id": 7, "status": "PARTIALLY_RECEIVED", "received_date": date.today()}
+        cursor.fetchone.return_value = {
+            "id": 7,
+            "status": "PARTIALLY_RECEIVED",
+            "received_date": date.today(),
+            "vendor_id": 4,
+            "vendor_name": "Supply Co",
+        }
         cursor.fetchall.return_value = [
             {"id": 11, "item_id": 1, "qty_ordered": Decimal("10"), "qty_received": Decimal("10")},
         ]

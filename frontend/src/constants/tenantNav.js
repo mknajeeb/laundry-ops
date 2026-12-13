@@ -18,6 +18,7 @@ export const RINSE_HUB_NAV_ITEMS = [
   { to: "/rinse/performance", labelKey: "nav.rinsePerformance", label: "Performance" },
   { to: "/performance/weekly-schedule", labelKey: "nav.weeklySchedule", label: "Weekly Schedule" },
   { to: "/management/tasks", labelKey: "nav.taskReview", label: "Task Review" },
+  { to: "/inventory", labelKey: "nav.inventory", label: "Inventory" },
 ];
 
 /** Future modules reserved in architecture — not shown in Phase 1 nav. */
@@ -184,6 +185,7 @@ export const ROUTE_MODULE_GATES = [
   { prefix: "/attendance/cleaning-tasks/review", moduleKey: "task_review" },
   { prefix: "/attendance/cleaning-tasks", moduleKey: "tasks" },
   { prefix: "/pin/me/schedule", moduleKey: "operations_planner" },
+  { prefix: "/inventory", moduleKey: "inventory" },
 ];
 
 export function routeModuleGate(pathname) {
@@ -199,7 +201,10 @@ export function tenantNavItemVisible(user, item, payrollNavVisible = true, hasPe
     return isTenantModuleEnabled(user, item.moduleKey || "payroll");
   }
   if (isRinsePartnerOnlyUser(user) || isRinseScheduleOnlyUser(user)) {
-    return RINSE_HUB_NAV_ITEMS.some((x) => x.to === item.to);
+    const onHub = RINSE_HUB_NAV_ITEMS.some((x) => x.to === item.to);
+    if (!onHub) return false;
+    if (item.to === "/inventory") return isTenantModuleEnabled(user, "inventory");
+    return true;
   }
   if (item.to === "/payroll" && payrollNavVisible === false) return false;
   if (item.skipModuleCheck) return hasPlatformAdminRole(user);

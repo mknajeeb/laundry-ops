@@ -53,6 +53,36 @@ def register_inventory_routes(
     user_org_id,
     parse_date_value,
 ) -> None:
+    @app.before_request
+    def _inventory_permission_gate():
+        """Backend authority for Inventory. Company modules are gated separately."""
+        from flask import jsonify
+
+        from backend.inventory_access import inventory_action_allowed, inventory_request_action, load_inventory_grants
+        from backend.inventory_v3 import InventorySchemaNotReady, require_inventory_v3_schema
+
+        action = inventory_request_action(request.method, request.path)
+        if action is None:
+            return None
+        conn = get_db()
+        cursor = conn.cursor(dictionary=True)
+        try:
+            me, err_resp, err_code = require_user(cursor)
+            if err_resp:
+                return None
+            try:
+                require_inventory_v3_schema(cursor)
+            except InventorySchemaNotReady as exc:
+                return jsonify({"error": str(exc)}), 503
+            user_id = me.get("user_id") or me.get("id")
+            granted = load_inventory_grants(cursor, int(user_id)) if user_id else set()
+            if not inventory_action_allowed(me.get("roles") or [], granted, action):
+                return jsonify({"error": "Forbidden"}), 403
+            return None
+        finally:
+            cursor.close()
+            conn.close()
+
     def _roles(me) -> set[str]:
         return {str(r).upper() for r in (me.get("roles") or [])}
 
@@ -65,9 +95,15 @@ def register_inventory_routes(
     def _floor_only(rs: set[str]) -> bool:
         return "FRONT_DESK" in rs and not _is_supervisor(rs)
 
-    def _me(cursor):
+    def _me(cursor, *, allow_rinse: bool = False):
         me, err_resp, err_code = require_user(cursor)
-        return me, err_resp, err_code, user_org_id(me) if me else None
+        if err_resp:
+            return me, err_resp, err_code, None
+        rs = _roles(me)
+        rinse_only = "RINSE" in rs and not _is_supervisor(rs) and "FRONT_DESK" not in rs
+        if rinse_only and not allow_rinse:
+            return None, jsonify({"error": "Forbidden"}), 403, None
+        return me, None, None, user_org_id(me)
 
     def _supervisor(cursor):
         me, err_resp, err_code = require_admin_or_ops(cursor)
@@ -120,10 +156,20 @@ def register_inventory_routes(
         conn = get_db()
         cursor = conn.cursor(dictionary=True)
         try:
-            me, err_resp, err_code, org_id = _me(cursor)
+            me, err_resp, err_code, org_id = _me(cursor, allow_rinse=True)
             if err_resp:
                 return err_resp, err_code
             rs = _roles(me)
+            if "RINSE" in rs and not _is_supervisor(rs) and "FRONT_DESK" not in rs:
+                return jsonify(json_safe_rinse({
+                    "categories": [],
+                    "items": [],
+                    "draft_check": None,
+                    "latest_check": None,
+                    "orders_summary": None,
+                    "dashboard": None,
+                    "role_tier": "rinse",
+                }))
             categories = list_categories(cursor, org_id, active_only=False)
             items = list_items(cursor, org_id, active_only=True)
             draft = get_draft_stock_check(cursor, org_id)
@@ -238,8 +284,15 @@ def register_inventory_routes(
                 active_only = request.args.get("active_only", "1").lower() in ("1", "true", "yes")
                 weekly_only = request.args.get("weekly_check_only", "").lower() in ("1", "true", "yes")
                 search = request.args.get("search") or request.args.get("q")
+                include_vendors = request.args.get("include_vendors", "").lower() in ("1", "true", "yes")
+                quick_only = request.args.get("quick_check_only", "").lower() in ("1", "true", "yes")
                 return jsonify(json_safe_rinse(list_items(
-                    cursor, org_id, active_only=active_only, weekly_check_only=weekly_only, search=search,
+                    cursor, org_id,
+                    active_only=active_only,
+                    weekly_check_only=weekly_only,
+                    quick_check_only=quick_only,
+                    search=search,
+                    include_vendors=include_vendors,
                 )))
 
             if request.method == "DELETE":
@@ -291,8 +344,9 @@ def register_inventory_routes(
             user_id = int(me["user_id"]) if me.get("user_id") else None
             user_name = me.get("display_name") or me.get("username") or "Unknown"
             if request.method == "GET":
-                draft = get_draft_stock_check(cursor, org_id)
-                latest = get_latest_stock_check(cursor, org_id)
+                check_type = (request.args.get("check_type") or "").strip().upper() or None
+                draft = get_draft_stock_check(cursor, org_id, check_type=check_type)
+                latest = get_latest_stock_check(cursor, org_id, check_type=check_type)
                 return jsonify(json_safe_rinse({
                     "draft": draft,
                     "latest": latest,
@@ -324,12 +378,20 @@ def register_inventory_routes(
             user_id = int(me["user_id"]) if me.get("user_id") else None
             user_name = me.get("display_name") or me.get("username") or "Unknown"
             data = request.get_json(silent=True) or {}
+            rs = _roles(me)
+            if not _is_supervisor(rs):
+                data["allow_incomplete"] = False
+                data["acknowledge_conflicts"] = False
             out = submit_stock_check(cursor, org_id, data, user_id, user_name)
+            if not _is_supervisor(rs):
+                for row in out.get("reorder_suggestions") or []:
+                    if isinstance(row, dict):
+                        row.pop("default_unit_cost", None)
             conn.commit()
             return jsonify(json_safe_rinse(out))
         except StockCheckConflictError as e:
             conn.rollback()
-            return jsonify({"error": str(e)}), 409
+            return jsonify({"error": str(e), "conflicts": getattr(e, "conflicts", [])}), 409
         except ValueError as e:
             conn.rollback()
             return jsonify({"error": str(e)}), 400
@@ -685,3 +747,15 @@ def register_inventory_routes(
         finally:
             cursor.close()
             conn.close()
+
+    from backend.inventory_v3_routes import register_inventory_v3_routes
+
+    register_inventory_v3_routes(
+        app,
+        _me=_me,
+        _admin=_admin,
+        _supervisor=_supervisor,
+        _is_admin=_is_admin,
+        _is_supervisor=_is_supervisor,
+        _roles=_roles,
+    )

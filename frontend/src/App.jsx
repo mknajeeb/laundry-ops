@@ -29,7 +29,7 @@ import Sidebar from "./components/Sidebar";
 import PlatformSidebar from "./components/PlatformSidebar";
 import { useI18n } from "./i18n/I18nContext";
 import { dedicatedHostEntry } from "./companyOrigins";
-import { hasPlatformAdminRole, isPayrollManagementOnlyUser, isPlatformOnlyUser, isRinsePartnerOnlyUser, isRinseScheduleOnlyUser, tenantDefaultRoute, userMayUseKioskLock, userSatisfiesRoleGate } from "./utils/platformAccess";
+import { hasPlatformAdminRole, isPayrollManagementOnlyUser, isPlatformOnlyUser, isRinsePartnerOnlyUser, isRinseScheduleOnlyUser, isTenantModuleEnabled, tenantDefaultRoute, userMayUseKioskLock, userSatisfiesRoleGate } from "./utils/platformAccess";
 
 import ProductionPage from "./pages/ProductionPage";
 import ScoreboardPage from "./pages/ScoreboardPage";
@@ -729,7 +729,8 @@ function AppShell() {
         path === "/performance/weekly-schedule" ||
         path.startsWith("/performance/weekly-schedule/") ||
         path === "/management/tasks" ||
-        path.startsWith("/management/tasks/");
+        path.startsWith("/management/tasks/") ||
+        (isInventoryRoute(path) && isTenantModuleEnabled(user, "inventory"));
       if (!allowed) {
         navigate("/rinse/performance", { replace: true });
       }

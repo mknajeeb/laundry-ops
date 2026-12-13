@@ -1961,8 +1961,8 @@ export const updateInventoryItem = (payload) =>
 export const removeInventoryItem = (id) =>
   axios.delete(`${API_BASE}/inventory/items`, { params: { id } });
 
-export const getInventoryStockCheckDraft = () =>
-  axios.get(`${API_BASE}/inventory/stock-check/draft`);
+export const getInventoryStockCheckDraft = (params = {}) =>
+  axios.get(`${API_BASE}/inventory/stock-check/draft`, { params });
 
 export const saveInventoryStockCheckDraft = (payload) =>
   axios.post(`${API_BASE}/inventory/stock-check/draft`, payload);
@@ -2035,6 +2035,65 @@ export const saveInventoryBagPrice = (payload) =>
 
 export const getInventoryReport = (params = {}) =>
   axios.get(`${API_BASE}/inventory/report`, { params });
+
+export const getInventoryShoppingList = () =>
+  axios.get(`${API_BASE}/inventory/shopping-list`);
+
+export const saveInventoryShoppingQty = (payload) =>
+  axios.put(`${API_BASE}/inventory/shopping-list`, payload);
+
+export const saveInventoryQuickCheck = (payload) =>
+  axios.put(`${API_BASE}/inventory/settings/quick-check`, payload);
+
+export const migrateInventoryCatalog = () =>
+  axios.post(`${API_BASE}/inventory/catalog/migrate`);
+
+export const previewInventoryCatalog = () =>
+  axios.get(`${API_BASE}/inventory/catalog/preview`);
+
+export const getInventoryCompanies = () =>
+  axios.get(`${API_BASE}/inventory/companies`);
+
+export const deleteInventoryItem = (itemId) =>
+  axios.post(`${API_BASE}/inventory/items/${itemId}/delete`);
+
+export const mergeInventoryItems = (payload) =>
+  axios.post(`${API_BASE}/inventory/items/merge`, payload);
+
+export const recordInventoryPurchase = (payload) =>
+  axios.post(`${API_BASE}/inventory/purchases`, payload);
+
+export const getInventoryInvoices = (params = {}) =>
+  axios.get(`${API_BASE}/inventory/invoices`, { params });
+
+export const uploadInventoryInvoiceFile = (orderId, file, shared = false) => {
+  const body = new FormData();
+  body.append("file", file);
+  return axios.post(`${API_BASE}/inventory/orders/${orderId}/files${shared ? "?shared=1" : ""}`, body);
+};
+
+export const downloadInventoryInvoiceFile = (orderId, fileId) =>
+  axios.get(`${API_BASE}/inventory/orders/${orderId}/files/${encodeURIComponent(fileId)}`, {
+    responseType: "blob",
+  });
+
+export const shareInventoryInvoice = (orderId, payload = {}) =>
+  axios.post(`${API_BASE}/inventory/invoices/${orderId}/share`, payload);
+
+export const setInventoryClaim = (orderId, payload) =>
+  axios.put(`${API_BASE}/inventory/invoices/${orderId}/claim`, payload);
+
+export const submitRinseInvoices = (payload) =>
+  axios.post(`${API_BASE}/inventory/rinse/submissions`, payload);
+
+export const recordRinsePayment = (payload) =>
+  axios.post(`${API_BASE}/inventory/rinse/payments`, payload);
+
+export const getRinseSharedInvoices = () =>
+  axios.get(`${API_BASE}/inventory/rinse/shared`);
+
+export const exportInventoryReport = (params = {}) =>
+  axios.get(`${API_BASE}/inventory/reports/export`, { params, responseType: "blob" });
 
 /* =========================================
    TIME & ATTENDANCE / PAYROLL (Bearer: ta_token)

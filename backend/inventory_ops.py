@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+
+from backend.business_time import business_today
 from typing import Any
 
 from backend.inventory_constants import (
@@ -47,20 +49,30 @@ def build_dashboard(cursor, org_id: int, *, include_financials: bool = True) -> 
     recently_counted = 0
     needs_recount = 0
     week_ago = datetime.now() - timedelta(days=7)
+    not_counted = 0
     for item in items:
-        mode = str(item.get("tracking_mode") or "QUANTITY").upper()
-        if mode == "STATUS":
-            level = str(item.get("status_level") or "OK").upper()
-            if level == "OUT":
+        explicit = str(item.get("stock_status") or "").upper()
+        if explicit:
+            if explicit == "OUT":
                 items_out += 1
-            elif level == "LOW":
+            elif explicit == "LOW":
                 items_low += 1
+            elif explicit == "NOT_COUNTED":
+                not_counted += 1
         else:
-            on_hand = _float(item.get("current_on_hand"))
-            if on_hand <= 0:
-                items_out += 1
-            elif on_hand <= _float(item.get("reorder_level")):
-                items_low += 1
+            mode = str(item.get("tracking_mode") or "QUANTITY").upper()
+            if mode == "STATUS":
+                level = str(item.get("status_level") or "OK").upper()
+                if level == "OUT":
+                    items_out += 1
+                elif level == "LOW":
+                    items_low += 1
+            else:
+                on_hand = _float(item.get("current_on_hand"))
+                if on_hand <= 0:
+                    items_out += 1
+                elif on_hand <= _float(item.get("reorder_level")):
+                    items_low += 1
         if item.get("needs_recount"):
             needs_recount += 1
         lca = item.get("last_count_at")
@@ -81,7 +93,7 @@ def build_dashboard(cursor, org_id: int, *, include_financials: bool = True) -> 
     )
     pending_pos = int((cursor.fetchone() or {}).get("c") or 0)
 
-    today = date.today()
+    today = business_today()
     week_start = today - timedelta(days=today.weekday())
     month_start = today.replace(day=1)
     this_week = _sum_purchases(cursor, org_id, week_start, today)
@@ -106,6 +118,7 @@ def build_dashboard(cursor, org_id: int, *, include_financials: bool = True) -> 
         "items_below_reorder": len(low_stock),
         "items_low": items_low,
         "items_out": items_out,
+        "items_not_counted": not_counted,
         "need_ordering": len(low_stock),
         "recently_counted": recently_counted,
         "needs_recount": needs_recount,
@@ -133,6 +146,17 @@ def build_dashboard(cursor, org_id: int, *, include_financials: bool = True) -> 
         }
         for i in low_stock
     ]
+
+    try:
+        from backend.inventory_v3 import dashboard_extensions
+
+        extra = dashboard_extensions(cursor, org_id)
+        kpis["rinse_not_submitted"] = extra.get("rinse_not_submitted")
+        kpis["rinse_awaiting"] = extra.get("rinse_awaiting")
+        kpis["last_full_check"] = extra.get("last_full_check")
+        kpis["last_quick_check"] = extra.get("last_quick_check")
+    except Exception:
+        pass
 
     activity = get_recent_activity(cursor, org_id, limit=15)
     recount_items = [
@@ -341,7 +365,7 @@ def get_item_history(cursor, org_id: int, item_id: int, *, limit: int = 100) -> 
 def get_reports_bundle(cursor, org_id: int, report_type: str = "all") -> dict:
     ensure_inventory_tables(cursor)
     migrate_legacy_inventory(cursor, org_id)
-    today = date.today()
+    today = business_today()
     month_start = today.replace(day=1)
     out: dict[str, Any] = {}
 
@@ -391,12 +415,12 @@ def get_reports_bundle(cursor, org_id: int, report_type: str = "all") -> dict:
     if report_type in ("all", "monthly_spend"):
         cursor.execute(
             """
-            SELECT DATE_FORMAT(order_date, '%%Y-%%m') AS month_key,
+            SELECT DATE_FORMAT(order_date, '%Y-%m') AS month_key,
                    COALESCE(SUM(grand_total), 0) AS total
             FROM inventory_orders
             WHERE organization_id = %s AND status NOT IN (%s)
               AND order_date >= DATE_SUB(%s, INTERVAL 6 MONTH)
-            GROUP BY DATE_FORMAT(order_date, '%%Y-%%m')
+            GROUP BY DATE_FORMAT(order_date, '%Y-%m')
             ORDER BY month_key
             """,
             (org_id, ORDER_CANCELLED, today),

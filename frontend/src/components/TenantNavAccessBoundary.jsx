@@ -21,13 +21,13 @@ export default function TenantNavAccessBoundary({ user, payrollNavVisible = true
 
   if (!user || isLoginPath(p)) return children;
 
-  // Phone PIN menu inventory: org assigned the tile; do not apply sidebar role gates.
-  if (
-    isPinHubAppSessionActive() &&
-    (p === "/inventory" ||
-      p.startsWith("/inventory/") ||
-      p === "/checkout")
-  ) {
+  if (isPinHubAppSessionActive() && (p === "/inventory" || p.startsWith("/inventory/"))) {
+    if (!isTenantModuleEnabled(user, "inventory")) {
+      return <Navigate to={tenantDefaultRoute(user)} replace />;
+    }
+    return children;
+  }
+  if (isPinHubAppSessionActive() && p === "/checkout") {
     return children;
   }
 
@@ -42,13 +42,15 @@ export default function TenantNavAccessBoundary({ user, payrollNavVisible = true
 
   if (isRinseScheduleOnlyUser(user)) {
     const path = String(p || "").replace(/\/+$/, "") || "/";
+    const onInventory = path === "/inventory" || path.startsWith("/inventory/");
     const onRinseHub =
       path === "/rinse/performance" ||
       path.startsWith("/rinse/performance/") ||
       path === "/performance/weekly-schedule" ||
       path.startsWith("/performance/weekly-schedule/") ||
       path === "/management/tasks" ||
-      path.startsWith("/management/tasks/");
+      path.startsWith("/management/tasks/") ||
+      (onInventory && isTenantModuleEnabled(user, "inventory"));
     if (!onRinseHub) {
       return <Navigate to="/rinse/performance" replace />;
     }

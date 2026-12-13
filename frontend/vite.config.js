@@ -114,6 +114,13 @@ export default defineConfig(({ mode }) => {
     API_PREFIXES.map((p) => {
       const rule = { target: backend, changeOrigin: true }
       // Frontend PIN / attendance shell routes must not be swallowed by the API proxy.
+      if (p === 'inventory') {
+        rule.bypass = (req) => {
+          const path = String(req.url || '').split('?')[0]
+          if (path === '/inventory' || path === '/inventory/') return '/index.html'
+          return null
+        }
+      }
       if (p === 'attendance') {
         rule.bypass = (req) => {
           const path = String(req.url || '').split('?')[0]

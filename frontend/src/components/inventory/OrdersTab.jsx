@@ -8,6 +8,7 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  FormControlLabel,
   Grid,
   MenuItem,
   Stack,
@@ -26,6 +27,10 @@ import {
   receiveInventoryOrder,
 } from "../../api";
 import { AdjustmentsPanel } from "./SettingsTab";
+import RestockDialog from "./RestockDialog";
+import ShoppingListPanel from "./ShoppingListPanel";
+import { useI18n } from "../../i18n/I18nContext";
+import { fill, invCopy, shownError } from "./inventoryCopy";
 import {
   CategoryAccordion,
   CurrencyField,
@@ -46,8 +51,11 @@ import {
   INV_INPUT_SX,
   parseMoneyInput,
 } from "../../utils/inventoryHelpers";
+import { businessTodayYmd } from "../../utils/businessTime";
 
 function ReorderItemRow({ item, selected, qty, onSelect, onQtyChange }) {
+  const { locale } = useI18n();
+  const copy = invCopy(locale);
   const unitCost = item.default_unit_cost || 0;
   const suggested = item.suggested_qty ?? item.suggested_order_qty ?? 1;
   return (
@@ -57,15 +65,14 @@ function ReorderItemRow({ item, selected, qty, onSelect, onQtyChange }) {
         <Box sx={{ flex: 1 }}>
           <Typography fontWeight={700}>{item.name || item.item_name}</Typography>
           <Typography variant="body2" color="text.secondary">
-            {item.category_name || item.category} · On hand {Number(item.current_on_hand ?? 0)} · Reorder at{" "}
-            {Number(item.reorder_level ?? 0)}
+            {item.category_name || item.category} · {fill(copy.onHandReorder, { qty: Number(item.current_on_hand ?? 0), reorder: Number(item.reorder_level ?? 0) })}
           </Typography>
           <Typography variant="caption" color="text.secondary">
-            Suggested: {suggested} {item.unit || "unit"} · {formatCurrency(unitCost)}/unit
+            {fill(copy.suggestedLine, { qty: suggested, unit: item.unit || copy.unit, cost: formatCurrency(unitCost) })}
           </Typography>
           <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ mt: 1.5 }}>
             <TextField
-              label="Order qty"
+              label={copy.orderQty}
               type="number"
               size="small"
               value={qty}
@@ -98,15 +105,19 @@ function PaperRow({ item, children }) {
 }
 
 function CreateOrderDialog({ open, onClose, vendors, suggestions, onSaved }) {
-  const today = new Date().toISOString().slice(0, 10);
+  const { locale } = useI18n();
+  const copy = invCopy(locale);
+  const today = businessTodayYmd();
   const [form, setForm] = useState(() => ({
     ...emptyOrderForm(),
     order_date: today,
-    lines: (suggestions || []).map((s) => ({
+      lines: (suggestions || []).map((s) => ({
       item_id: s.id,
       item_name: s.name || s.item_name,
       qty_ordered: s.suggested_qty ?? s.suggested_order_qty ?? 1,
-      unit_cost: s.default_unit_cost ?? 0,
+      unit_cost: s.default_unit_cost == null || s.default_unit_cost === "" ? "" : s.default_unit_cost,
+      zero_cost_confirmed: false,
+      zero_cost_reason: "",
     })),
   }));
   const [saving, setSaving] = useState(false);
@@ -117,19 +128,26 @@ function CreateOrderDialog({ open, onClose, vendors, suggestions, onSaved }) {
       setForm({
         ...emptyOrderForm(),
         order_date: today,
-        lines: (suggestions || []).map((s) => ({
-          item_id: s.id,
-          item_name: s.name || s.item_name,
-          qty_ordered: s.suggested_qty ?? s.suggested_order_qty ?? 1,
-          unit_cost: s.default_unit_cost ?? 0,
-        })),
+      lines: (suggestions || []).map((s) => ({
+      item_id: s.id,
+      item_name: s.name || s.item_name,
+      qty_ordered: s.suggested_qty ?? s.suggested_order_qty ?? 1,
+      unit_cost: s.default_unit_cost == null || s.default_unit_cost === "" ? "" : s.default_unit_cost,
+      zero_cost_confirmed: false,
+      zero_cost_reason: "",
+    })),
       });
       setError("");
     }
   }, [open, suggestions, today]);
 
   const subtotal = useMemo(
-    () => form.lines.reduce((sum, ln) => sum + Number(ln.qty_ordered || 0) * Number(ln.unit_cost || 0), 0),
+    () => form.lines.reduce((sum, ln) => {
+      if (ln.unit_cost === "" || ln.unit_cost == null) return sum;
+      const cost = Number(ln.unit_cost);
+      if (!Number.isFinite(cost)) return sum;
+      return sum + Number(ln.qty_ordered || 0) * cost;
+    }, 0),
     [form.lines]
   );
 
@@ -142,8 +160,34 @@ function CreateOrderDialog({ open, onClose, vendors, suggestions, onSaved }) {
 
   const onSubmit = async () => {
     if (!form.lines.length) {
-      setError("Add at least one item.");
+      setError(copy.addAtLeast);
       return;
+    }
+    const finalized = form.status !== "DRAFT";
+    if (finalized && !form.vendor_id) {
+      setError(copy.errVendorRequired);
+      return;
+    }
+    for (const ln of form.lines) {
+      const missing = ln.unit_cost === "" || ln.unit_cost == null;
+      const cost = Number(ln.unit_cost);
+      if (missing || !Number.isFinite(cost) || cost < 0) {
+        if (finalized) {
+          setError(copy.errCostRequired);
+          return;
+        }
+        continue;
+      }
+      if (finalized && cost === 0) {
+        if (!ln.zero_cost_confirmed) {
+          setError(copy.errZeroConfirm);
+          return;
+        }
+        if (String(ln.zero_cost_reason || "").trim().length < 3) {
+          setError(copy.errZeroReason);
+          return;
+        }
+      }
     }
     try {
       setSaving(true);
@@ -161,13 +205,15 @@ function CreateOrderDialog({ open, onClose, vendors, suggestions, onSaved }) {
         lines: form.lines.map((ln) => ({
           item_id: ln.item_id,
           qty_ordered: Number(ln.qty_ordered),
-          unit_cost: Number(ln.unit_cost),
+          unit_cost: ln.unit_cost === "" || ln.unit_cost == null ? null : Number(ln.unit_cost),
+          zero_cost_confirmed: Boolean(ln.zero_cost_confirmed),
+          zero_cost_reason: ln.zero_cost_reason || "",
         })),
       });
       onSaved?.();
       onClose();
     } catch (e) {
-      setError(e?.response?.data?.error || "Order failed.");
+      setError(shownError(locale, e, copy.orderFailed));
     } finally {
       setSaving(false);
     }
@@ -175,14 +221,14 @@ function CreateOrderDialog({ open, onClose, vendors, suggestions, onSaved }) {
 
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="md">
-      <DialogTitle>Create Order</DialogTitle>
+      <DialogTitle>{copy.createOrder}</DialogTitle>
       <DialogContent>
         {error ? <StatusAlert message={{ type: "error", text: error }} /> : null}
         <Grid container spacing={2} sx={{ mt: 0.5 }}>
-          <Grid item xs={12} sm={6}>
+          <Grid size={{ xs: 12, sm: 6 }}>
             <TextField
               select
-              label="Vendor"
+              label={copy.vendor}
               fullWidth
               value={form.vendor_id}
               onChange={(e) => {
@@ -191,15 +237,15 @@ function CreateOrderDialog({ open, onClose, vendors, suggestions, onSaved }) {
               }}
               sx={INV_INPUT_SX}
             >
-              <MenuItem value="">Select vendor</MenuItem>
+              <MenuItem value="">{copy.selectVendor}</MenuItem>
               {vendors.map((v) => (
                 <MenuItem key={v.id} value={String(v.id)}>{v.name}</MenuItem>
               ))}
             </TextField>
           </Grid>
-          <Grid item xs={6} sm={3}>
+          <Grid size={{ xs: 6, sm: 3 }}>
             <TextField
-              label="Order date"
+              label={copy.orderDate}
               type="date"
               fullWidth
               InputLabelProps={{ shrink: true }}
@@ -208,9 +254,9 @@ function CreateOrderDialog({ open, onClose, vendors, suggestions, onSaved }) {
               sx={INV_INPUT_SX}
             />
           </Grid>
-          <Grid item xs={6} sm={3}>
+          <Grid size={{ xs: 6, sm: 3 }}>
             <TextField
-              label="Expected delivery"
+              label={copy.expectedDelivery}
               type="date"
               fullWidth
               InputLabelProps={{ shrink: true }}
@@ -219,17 +265,17 @@ function CreateOrderDialog({ open, onClose, vendors, suggestions, onSaved }) {
               sx={INV_INPUT_SX}
             />
           </Grid>
-          <Grid item xs={12} sm={4}>
+          <Grid size={{ xs: 12, sm: 4 }}>
             <TextField
               select
-              label="Status"
+              label={copy.status}
               fullWidth
               value={form.status}
               onChange={(e) => setForm((p) => ({ ...p, status: e.target.value }))}
               sx={INV_INPUT_SX}
             >
-              <MenuItem value="DRAFT">Draft</MenuItem>
-              <MenuItem value="ORDERED">Ordered</MenuItem>
+              <MenuItem value="DRAFT">{copy.draft}</MenuItem>
+              <MenuItem value="ORDERED">{copy.ordered}</MenuItem>
             </TextField>
           </Grid>
         </Grid>
@@ -239,9 +285,9 @@ function CreateOrderDialog({ open, onClose, vendors, suggestions, onSaved }) {
         </Typography>
         {form.lines.map((ln, idx) => (
           <Stack key={ln.item_id} direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ mb: 1 }}>
-            <TextField label="Item" value={ln.item_name} disabled fullWidth size="small" />
+            <TextField label={copy.item} value={ln.item_name} disabled fullWidth size="small" />
             <TextField
-              label="Qty"
+              label={copy.qty}
               type="number"
               size="small"
               value={ln.qty_ordered}
@@ -253,7 +299,7 @@ function CreateOrderDialog({ open, onClose, vendors, suggestions, onSaved }) {
               sx={{ maxWidth: 100 }}
             />
             <TextField
-              label="Unit cost"
+              label={copy.unitCost}
               type="number"
               size="small"
               value={ln.unit_cost}
@@ -264,20 +310,42 @@ function CreateOrderDialog({ open, onClose, vendors, suggestions, onSaved }) {
               }}
               sx={{ maxWidth: 120 }}
             />
+            {form.status !== "DRAFT" && Number(ln.unit_cost) === 0 && ln.unit_cost !== "" ? (
+              <Stack sx={{ minWidth: 220 }}>
+                <FormControlLabel
+                  control={<Checkbox checked={Boolean(ln.zero_cost_confirmed)} onChange={(e) => {
+                    const next = [...form.lines];
+                    next[idx] = { ...ln, zero_cost_confirmed: e.target.checked };
+                    setForm((p) => ({ ...p, lines: next }));
+                  }} />}
+                  label={copy.zeroCostConfirm}
+                />
+                <TextField
+                  label={copy.zeroCostReason}
+                  size="small"
+                  value={ln.zero_cost_reason || ""}
+                  onChange={(e) => {
+                    const next = [...form.lines];
+                    next[idx] = { ...ln, zero_cost_reason: e.target.value };
+                    setForm((p) => ({ ...p, lines: next }));
+                  }}
+                />
+              </Stack>
+            ) : null}
           </Stack>
         ))}
 
         <Grid container spacing={2} sx={{ mt: 1 }}>
-          <Grid item xs={6} sm={3}><CurrencyField label="Tax" value={form.tax} onChange={(e) => setForm((p) => ({ ...p, tax: e.target.value }))} /></Grid>
-          <Grid item xs={6} sm={3}><CurrencyField label="Shipping" value={form.shipping_charge} onChange={(e) => setForm((p) => ({ ...p, shipping_charge: e.target.value }))} /></Grid>
-          <Grid item xs={6} sm={3}><CurrencyField label="Other" value={form.additional_charge} onChange={(e) => setForm((p) => ({ ...p, additional_charge: e.target.value }))} /></Grid>
-          <Grid item xs={6} sm={3}><CurrencyField label="Discount" value={form.discount} onChange={(e) => setForm((p) => ({ ...p, discount: e.target.value }))} /></Grid>
+          <Grid size={{ xs: 6, sm: 3 }}><CurrencyField label={copy.salesTax} value={form.tax} onChange={(e) => setForm((p) => ({ ...p, tax: e.target.value }))} /></Grid>
+          <Grid size={{ xs: 6, sm: 3 }}><CurrencyField label={copy.shipping} value={form.shipping_charge} onChange={(e) => setForm((p) => ({ ...p, shipping_charge: e.target.value }))} /></Grid>
+          <Grid size={{ xs: 6, sm: 3 }}><CurrencyField label={copy.otherCharge} value={form.additional_charge} onChange={(e) => setForm((p) => ({ ...p, additional_charge: e.target.value }))} /></Grid>
+          <Grid size={{ xs: 6, sm: 3 }}><CurrencyField label={copy.discount} value={form.discount} onChange={(e) => setForm((p) => ({ ...p, discount: e.target.value }))} /></Grid>
         </Grid>
         <Typography variant="body2" sx={{ mt: 2 }}>
           Subtotal {formatCurrency(subtotal)} · Grand total <strong>{formatCurrency(grandTotal)}</strong>
         </Typography>
         <TextField
-          label="Notes"
+          label={copy.notes}
           fullWidth
           multiline
           minRows={2}
@@ -287,9 +355,9 @@ function CreateOrderDialog({ open, onClose, vendors, suggestions, onSaved }) {
         />
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
+        <Button onClick={onClose}>{copy.cancel}</Button>
         <Button variant="contained" onClick={onSubmit} disabled={saving}>
-          Create Order
+          {copy.createOrder}
         </Button>
       </DialogActions>
     </Dialog>
@@ -297,8 +365,10 @@ function CreateOrderDialog({ open, onClose, vendors, suggestions, onSaved }) {
 }
 
 function ReceiveOrderDialog({ order, open, onClose, onSaved, onMessage }) {
+  const { locale } = useI18n();
+  const copy = invCopy(locale);
   const [lines, setLines] = useState([]);
-  const [receivedDate, setReceivedDate] = useState(new Date().toISOString().slice(0, 10));
+  const [receivedDate, setReceivedDate] = useState(businessTodayYmd());
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -327,11 +397,11 @@ function ReceiveOrderDialog({ order, open, onClose, onSaved, onMessage }) {
           notes: ln.notes || null,
         })),
       });
-      onMessage?.({ type: "success", text: "Order received." });
+      onMessage?.({ type: "success", text: copy.orderReceived });
       onSaved?.();
       onClose();
     } catch (e) {
-      onMessage?.({ type: "error", text: e?.response?.data?.error || "Receive failed." });
+      onMessage?.({ type: "error", text: shownError(locale, e, copy.receiveFailedMsg) });
     } finally {
       setSaving(false);
     }
@@ -341,10 +411,10 @@ function ReceiveOrderDialog({ order, open, onClose, onSaved, onMessage }) {
 
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
-      <DialogTitle>Receive Order #{order.id}</DialogTitle>
+      <DialogTitle>{fill(copy.receiveTitle, { id: order.id })}</DialogTitle>
       <DialogContent>
         <TextField
-          label="Received date"
+          label={copy.invoiceDate}
           type="date"
           fullWidth
           InputLabelProps={{ shrink: true }}
@@ -359,23 +429,23 @@ function ReceiveOrderDialog({ order, open, onClose, onSaved, onMessage }) {
           return (
             <Stack key={ln.line_id} spacing={1.25} sx={{ mb: 2, p: 1.75, border: "1px solid", borderColor: "divider", borderRadius: 2 }}>
               <Typography fontWeight={700}>{ln.item_name}</Typography>
-              <Typography variant="body2" color="text.secondary">Ordered: {ln.qty_ordered}</Typography>
+              <Typography variant="body2" color="text.secondary">{fill(copy.orderedQty, { qty: ln.qty_ordered })}</Typography>
               <Grid container spacing={1}>
-                <Grid item xs={4}>
-                  <Typography variant="caption" color="text.secondary">Current</Typography>
+                <Grid size={{ xs: 4 }}>
+                  <Typography variant="caption" color="text.secondary">{copy.currentWord}</Typography>
                   <Typography fontWeight={700}>{current}</Typography>
                 </Grid>
-                <Grid item xs={4}>
-                  <Typography variant="caption" color="text.secondary">Received</Typography>
+                <Grid size={{ xs: 4 }}>
+                  <Typography variant="caption" color="text.secondary">{copy.receivedWord}</Typography>
                   <Typography fontWeight={700} color="success.main">+{received}</Typography>
                 </Grid>
-                <Grid item xs={4}>
-                  <Typography variant="caption" color="text.secondary">New</Typography>
+                <Grid size={{ xs: 4 }}>
+                  <Typography variant="caption" color="text.secondary">{copy.newOnHand}</Typography>
                   <Typography fontWeight={800}>{next}</Typography>
                 </Grid>
               </Grid>
               <QtyStepper
-                label="Qty received"
+                label={copy.qtyReceived}
                 value={String(ln.qty_received ?? "")}
                 onChange={(v) => {
                   const nextLines = [...lines];
@@ -395,7 +465,7 @@ function ReceiveOrderDialog({ order, open, onClose, onSaved, onMessage }) {
                 Receive full order qty ({ln.qty_ordered})
               </Button>
               <TextField
-                label="Note (optional)"
+                label={copy.noteOptional}
                 value={ln.notes}
                 onChange={(e) => {
                   const nextLines = [...lines];
@@ -409,9 +479,9 @@ function ReceiveOrderDialog({ order, open, onClose, onSaved, onMessage }) {
         })}
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
+        <Button onClick={onClose}>{copy.cancel}</Button>
         <Button variant="contained" onClick={onSubmit} disabled={saving}>
-          Mark Received
+          {copy.markReceived}
         </Button>
       </DialogActions>
     </Dialog>
@@ -419,6 +489,8 @@ function ReceiveOrderDialog({ order, open, onClose, onSaved, onMessage }) {
 }
 
 function HistoryReportsPanel() {
+  const { locale } = useI18n();
+  const copy = invCopy(locale);
   const [report, setReport] = useState(null);
   const [weekly, setWeekly] = useState(null);
   const [activity, setActivity] = useState(null);
@@ -446,23 +518,23 @@ function HistoryReportsPanel() {
     load();
   }, [load]);
 
-  if (loading) return <LoadingBlock message="Loading reports…" />;
+  if (loading) return <LoadingBlock message={copy.loadingReports} />;
 
   return (
     <Stack spacing={2}>
       {weekly ? (
         <SectionCard
-          title={`Last Week: ${formatDate(weekly.start_date)} – ${formatDate(weekly.end_date)}`}
-          subtitle={`Total ordered: ${formatCurrency(weekly.total_ordered)} · ${weekly.order_count} orders`}
+          title={fill(copy.lastWeekRange, { start: formatDate(weekly.start_date), end: formatDate(weekly.end_date) })}
+          subtitle={fill(copy.totalOrdered, { total: formatCurrency(weekly.total_ordered), count: weekly.order_count })}
         >
-          <Typography variant="subtitle2" fontWeight={700} sx={{ mb: 1 }}>Vendors</Typography>
+          <Typography variant="subtitle2" fontWeight={700} sx={{ mb: 1 }}>{copy.vendors}</Typography>
           {(weekly.vendors || []).map((v) => (
             <Stack key={v.vendor_name} direction="row" justifyContent="space-between" sx={{ py: 0.5 }}>
               <Typography variant="body2">{v.vendor_name}</Typography>
               <Typography variant="body2" fontWeight={600}>{formatCurrency(v.total)}</Typography>
             </Stack>
           ))}
-          <Typography variant="subtitle2" fontWeight={700} sx={{ mt: 2, mb: 1 }}>Items</Typography>
+          <Typography variant="subtitle2" fontWeight={700} sx={{ mt: 2, mb: 1 }}>{copy.items}</Typography>
           {(weekly.items || []).map((it) => (
             <Stack key={it.item_name} direction="row" justifyContent="space-between" sx={{ py: 0.5 }}>
               <Typography variant="body2">{it.item_name}: {it.qty}</Typography>
@@ -472,10 +544,10 @@ function HistoryReportsPanel() {
         </SectionCard>
       ) : null}
 
-      <SectionCard title="Activity Log">
+      <SectionCard title={copy.activityLog}>
         <Stack direction="row" spacing={1} sx={{ mb: 2, flexWrap: "wrap" }}>
           <TextField
-            label="From"
+            label={copy.fromDate}
             type="date"
             size="small"
             InputLabelProps={{ shrink: true }}
@@ -483,14 +555,14 @@ function HistoryReportsPanel() {
             onChange={(e) => setFilters((p) => ({ ...p, start_date: e.target.value }))}
           />
           <TextField
-            label="To"
+            label={copy.toDate}
             type="date"
             size="small"
             InputLabelProps={{ shrink: true }}
             value={filters.end_date}
             onChange={(e) => setFilters((p) => ({ ...p, end_date: e.target.value }))}
           />
-          <Button variant="outlined" onClick={load}>Apply</Button>
+          <Button variant="outlined" onClick={load}>{copy.apply}</Button>
         </Stack>
         {(activity?.activity || []).slice(0, 50).map((a) => (
           <Stack
@@ -502,15 +574,15 @@ function HistoryReportsPanel() {
             <Typography variant="body2">
               {formatDateTime(a.activity_at)} · {a.activity_type} · {a.item_name}
             </Typography>
-            <Typography variant="body2">Qty {a.qty} · {a.actor || "—"}</Typography>
+            <Typography variant="body2">{fill(copy.activityQty, { qty: a.qty })} · {a.actor || "—"}</Typography>
           </Stack>
         ))}
         {(!activity?.activity || activity.activity.length === 0) ? (
-          <Typography variant="body2" color="text.secondary">No activity found.</Typography>
+          <Typography variant="body2" color="text.secondary">{copy.noActivity}</Typography>
         ) : null}
         {report?.bag_totals ? (
           <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
-            Bags sold {report.bag_totals.total_bags_sold} · Sales {formatCurrency(report.bag_totals.bags_sales_amount)}
+            {fill(copy.bagsSoldLine, { bags: report.bag_totals.total_bags_sold, sales: formatCurrency(report.bag_totals.bags_sales_amount) })}
           </Typography>
         ) : null}
       </SectionCard>
@@ -519,6 +591,8 @@ function HistoryReportsPanel() {
 }
 
 export default function PurchaseOrdersTab({ suggestions, vendors, categories, items, onRefresh, onMessage }) {
+  const { locale } = useI18n();
+  const copy = invCopy(locale);
   const [subTab, setSubTab] = useState(0);
   const [summary, setSummary] = useState(null);
   const [orders, setOrders] = useState([]);
@@ -526,6 +600,7 @@ export default function PurchaseOrdersTab({ suggestions, vendors, categories, it
   const [selected, setSelected] = useState({});
   const [qty, setQty] = useState({});
   const [createOpen, setCreateOpen] = useState(false);
+  const [restockOpen, setRestockOpen] = useState(false);
   const [receiveOrder, setReceiveOrder] = useState(null);
 
   const grouped = useMemo(
@@ -564,7 +639,7 @@ export default function PurchaseOrdersTab({ suggestions, vendors, categories, it
 
   const onCreateFromSelected = () => {
     if (selectedSuggestions.length === 0) {
-      onMessage?.({ type: "error", text: "Select items to order." });
+      onMessage?.({ type: "error", text: copy.selectItems });
       return;
     }
     setCreateOpen(true);
@@ -575,46 +650,51 @@ export default function PurchaseOrdersTab({ suggestions, vendors, categories, it
   return (
     <Box>
       <Grid container spacing={1.5} sx={{ mb: 2 }}>
-        <Grid item xs={6} sm={4} md={2.4}>
-          <SummaryStatCard label="Need reorder" value={summary?.items_needing_reorder ?? 0} color="warning.main" />
+        <Grid size={{ xs: 6, sm: 4, md: 2.4 }}>
+          <SummaryStatCard label={copy.needReorder} value={summary?.items_needing_reorder ?? 0} color="warning.main" />
         </Grid>
-        <Grid item xs={6} sm={4} md={2.4}>
-          <SummaryStatCard label="Last week $" value={formatCurrency(summary?.last_week_ordered_total)} />
+        <Grid size={{ xs: 6, sm: 4, md: 2.4 }}>
+          <SummaryStatCard label={copy.lastWeek} value={formatCurrency(summary?.last_week_ordered_total)} />
         </Grid>
-        <Grid item xs={6} sm={4} md={2.4}>
-          <SummaryStatCard label="This week $" value={formatCurrency(summary?.this_week_ordered_total)} />
+        <Grid size={{ xs: 6, sm: 4, md: 2.4 }}>
+          <SummaryStatCard label={copy.thisWeek} value={formatCurrency(summary?.this_week_ordered_total)} />
         </Grid>
-        <Grid item xs={6} sm={4} md={2.4}>
-          <SummaryStatCard label="Pending" value={summary?.pending_orders ?? 0} />
+        <Grid size={{ xs: 6, sm: 4, md: 2.4 }}>
+          <SummaryStatCard label={copy.pending} value={summary?.pending_orders ?? 0} />
         </Grid>
-        <Grid item xs={6} sm={4} md={2.4}>
-          <SummaryStatCard label="Received (wk)" value={summary?.received_this_week ?? 0} color="success.main" />
+        <Grid size={{ xs: 6, sm: 4, md: 2.4 }}>
+          <SummaryStatCard label={copy.receivedWeek} value={summary?.received_this_week ?? 0} color="success.main" />
         </Grid>
       </Grid>
 
       <Tabs value={subTab} onChange={(_, v) => setSubTab(v)} variant="scrollable" sx={{ mb: 2 }}>
-        <Tab label="Suggested Reorder" />
-        <Tab label="Purchase Orders" />
-        <Tab label="Adjustments" />
+        <Tab label={copy.toOrderTab} />
+        <Tab label={copy.pendingOrders} />
+        <Tab label={copy.purchaseHistory} />
       </Tabs>
 
       {subTab === 0 ? (
+        <Stack spacing={2}>
+        <ShoppingListPanel vendors={vendors} locale={locale} refreshKey={orders.length} onMessage={onMessage} />
         <SectionCard
-          title="Suggested Reorder"
-          subtitle="Items at or below reorder level"
+          title={copy.suggestedReorder}
+          subtitle={copy.atReorder}
           action={
             <Stack direction="row" spacing={1}>
+              <Button variant="contained" size="small" onClick={() => setRestockOpen(true)}>
+                {copy.restockTitle}
+              </Button>
               <Button variant="outlined" size="small" onClick={() => setCreateOpen(true)}>
-                New Order
+                {copy.newOrder}
               </Button>
               <Button variant="contained" size="small" onClick={onCreateFromSelected}>
-                Order Selected
+                {copy.orderSelected}
               </Button>
             </Stack>
           }
         >
           {grouped.length === 0 ? (
-            <Typography variant="body2" color="text.secondary">All items above reorder level.</Typography>
+            <Typography variant="body2" color="text.secondary">{copy.allAbove}</Typography>
           ) : (
             grouped.map((cat, idx) => (
               <CategoryAccordion key={cat.id} category={cat} defaultExpanded={idx === 0}>
@@ -632,21 +712,22 @@ export default function PurchaseOrdersTab({ suggestions, vendors, categories, it
             ))
           )}
         </SectionCard>
+        </Stack>
       ) : null}
 
       {subTab === 1 ? (
-        <SectionCard title="Purchase Orders" subtitle="Create, receive, and duplicate orders">
-          <Button variant="contained" sx={{ mb: 2 }} onClick={() => setCreateOpen(true)}>Create Purchase Order</Button>
-          {(orders || []).map((o) => (
+        <SectionCard title={copy.pendingOrders} subtitle={copy.pendingNote}>
+          <Button variant="contained" sx={{ mb: 2 }} onClick={() => setCreateOpen(true)}>{copy.createPurchase}</Button>
+          {(orders || []).filter((o) => ["ORDERED", "PARTIALLY_RECEIVED", "DRAFT"].includes(o.status)).map((o) => (
             <Box key={o.id} sx={{ p: 2, mb: 1.5, borderRadius: 2, border: "1px solid", borderColor: "divider" }}>
               <Stack direction="row" justifyContent="space-between" alignItems="flex-start" flexWrap="wrap" gap={1}>
                 <Box>
-                  <Typography fontWeight={700}>#{o.id} · {o.vendor_display_name || o.vendor_name || "No vendor"}</Typography>
+                  <Typography fontWeight={700}>#{o.id} · {o.vendor_display_name || o.vendor_name || copy.noVendor}</Typography>
                   <Typography variant="body2" color="text.secondary">{formatDate(o.order_date)} · {formatCurrency(o.grand_total)}</Typography>
                   <Stack direction="row" spacing={1} sx={{ mt: 0.5 }}>
                     <OrderStatusBadge status={o.status} />
                     {o.qty_outstanding_total > 0 ? (
-                      <Chip size="small" label={`Outstanding ${o.qty_outstanding_total}`} variant="outlined" />
+                      <Chip size="small" label={fill(copy.outstandingQty, { qty: o.qty_outstanding_total })} variant="outlined" />
                     ) : null}
                   </Stack>
                 </Box>
@@ -654,24 +735,34 @@ export default function PurchaseOrdersTab({ suggestions, vendors, categories, it
                   <Button size="small" variant="outlined" onClick={async () => {
                     try {
                       await duplicateInventoryOrder(o.id);
-                      onMessage?.({ type: "success", text: "Order duplicated as draft." });
+                      onMessage?.({ type: "success", text: copy.duplicated });
                       await load();
                     } catch (e) {
-                      onMessage?.({ type: "error", text: e?.response?.data?.error || "Duplicate failed." });
+                      onMessage?.({ type: "error", text: shownError(locale, e, copy.saveFailed) });
                     }
-                  }}>Duplicate</Button>
+                  }}>{copy.duplicate}</Button>
                   {o.status === "ORDERED" || o.status === "PARTIALLY_RECEIVED" ? (
-                    <Button size="small" variant="contained" onClick={() => setReceiveOrder(o)}>Receive</Button>
+                    <Button size="small" variant="contained" onClick={() => setReceiveOrder(o)}>{copy.receive}</Button>
                   ) : null}
                 </Stack>
               </Stack>
               <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
-                Subtotal {formatCurrency(o.subtotal)} · Tax {formatCurrency(o.tax)} · Shipping {formatCurrency(o.shipping_charge)} · Grand {formatCurrency(o.grand_total)}
-                · Received {o.qty_received_total ?? 0} / {o.qty_ordered_total ?? 0}
+                {fill(copy.moneyLine, {
+                  subtotal: formatCurrency(o.subtotal),
+                  tax: formatCurrency(o.tax),
+                  shipping: formatCurrency(o.shipping_charge),
+                  grand: formatCurrency(o.grand_total),
+                })}
+                · {fill(copy.receivedOf, { got: o.qty_received_total ?? 0, ordered: o.qty_ordered_total ?? 0 })}
               </Typography>
               {(o.lines || []).map((ln) => (
                 <Typography key={ln.id} variant="body2" sx={{ mt: 0.5 }}>
-                  {ln.item_name}: ordered {ln.qty_ordered}, received {ln.qty_received} @ {formatCurrency(ln.unit_cost)}
+                  {fill(copy.lineReceipt, {
+                    name: ln.item_name,
+                    ordered: ln.qty_ordered,
+                    received: ln.qty_received,
+                    cost: formatCurrency(ln.unit_cost),
+                  })}
                 </Typography>
               ))}
             </Box>
@@ -679,7 +770,19 @@ export default function PurchaseOrdersTab({ suggestions, vendors, categories, it
         </SectionCard>
       ) : null}
 
-      {subTab === 2 ? <AdjustmentsPanel items={items} onRefresh={onRefresh} onMessage={onMessage} /> : null}
+      {subTab === 2 ? (
+        <Stack spacing={2}>
+          <SectionCard title={copy.purchaseHistory} subtitle={copy.historyNote}>
+            {(orders || []).filter((o) => o.status === "RECEIVED" || o.status === "CANCELLED").map((o) => (
+              <Stack key={o.id} direction="row" justifyContent="space-between" sx={{ py: 1, borderBottom: "1px solid", borderColor: "divider" }}>
+                <Typography variant="body2">{o.internal_number || `#${o.id}`} · {o.vendor_display_name || o.vendor_name || copy.vendor} · {formatDate(o.order_date)}</Typography>
+                <Typography variant="body2">{formatCurrency(o.grand_total)}</Typography>
+              </Stack>
+            ))}
+          </SectionCard>
+          <AdjustmentsPanel items={items} onRefresh={onRefresh} onMessage={onMessage} />
+        </Stack>
+      ) : null}
 
       <CreateOrderDialog
         open={createOpen}
@@ -687,7 +790,19 @@ export default function PurchaseOrdersTab({ suggestions, vendors, categories, it
         vendors={vendors}
         suggestions={selectedSuggestions.length ? selectedSuggestions : suggestions}
         onSaved={async () => {
-          onMessage?.({ type: "success", text: "Order created." });
+          onMessage?.({ type: "success", text: copy.orderCreated });
+          await load();
+          onRefresh?.();
+        }}
+      />
+
+      <RestockDialog
+        open={restockOpen}
+        onClose={() => setRestockOpen(false)}
+        vendors={vendors}
+        items={items}
+        onSaved={async () => {
+          onMessage?.({ type: "success", text: copy.purchaseSaved });
           await load();
           onRefresh?.();
         }}

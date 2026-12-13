@@ -14,6 +14,8 @@ import {
 } from "../utils/inventoryFloorHelpers";
 import { VARIANCE_REASON_LABELS } from "../utils/inventoryRoleHelpers";
 import { parseQtyInput } from "../utils/inventoryHelpers";
+import { useI18n } from "../i18n/I18nContext";
+import { fill, invCopy, statusLabel } from "../components/inventory/inventoryCopy";
 
 const STATUS_KEYS = ["OK", "LOW", "OUT"];
 
@@ -54,15 +56,30 @@ export default function OpsFloorStockCard({
   onStatusChange,
   onRecountChange,
 }) {
+  const { locale } = useI18n();
+  const copy = invCopy(locale);
   const [notesOpen, setNotesOpen] = useState(Boolean(String(noteValue || "").trim()));
   const isStatus = itemIsStatusTracked(item);
   const current = itemCurrentQty(item);
-  const name = item.name || item.item_name || "Item";
+  const name = item.name || item.item_name || copy.itemFallback;
+  const reasonLabel = {
+    DAMAGED: copy.reasonDamaged,
+    USED: copy.reasonUsed,
+    MISSING: copy.noteMissing,
+    COUNT_CORRECTION: copy.reasonCount,
+    OTHER: copy.reasonOther,
+  };
+  const noteLabel = {
+    "Opened new box": copy.noteOpened,
+    Damaged: copy.noteDamaged,
+    Missing: copy.noteMissing,
+    "Received today": copy.noteReceived,
+  };
   const entered = countValue === "" || countValue == null ? null : Number(countValue);
   const diff = !isStatus ? compactQtyDiff(countValue, current) : null;
   const needsReason =
     !needsRecount && diff != null && Math.abs(diff) > Number(varianceThreshold || 5);
-  const selectedStatus = String(statusValue || item.status_level || "OK").toUpperCase();
+  const selectedStatus = String(statusValue || "").toUpperCase();
 
   const toggleQuick = (chipValue) => {
     const cur = String(noteValue || "");
@@ -117,7 +134,7 @@ export default function OpsFloorStockCard({
         <Stack direction="row" spacing={1} sx={{ mb: 1 }}>
           {STATUS_KEYS.map((k) => (
             <Button key={k} onClick={() => onStatusChange?.(k)} sx={statusSx(k, selectedStatus === k)}>
-              {k}
+              {statusLabel(locale, k)}
             </Button>
           ))}
         </Stack>
@@ -125,7 +142,7 @@ export default function OpsFloorStockCard({
         <>
           <Stack direction="row" alignItems="stretch" spacing={1} sx={{ mb: 0.75 }}>
             <IconButton
-              aria-label={`Decrease ${name}`}
+              aria-label={`${copy.decreaseCount} ${name}`}
               onClick={() => setQty(safe - 1)}
               disabled={safe <= 0}
               sx={{
@@ -151,7 +168,7 @@ export default function OpsFloorStockCard({
               inputProps={{
                 min: 0,
                 style: { textAlign: "center", fontSize: "1.65rem", fontWeight: 900 },
-                "aria-label": `${name} quantity`,
+                "aria-label": `${name} ${copy.qty}`,
               }}
               sx={{
                 "& .MuiInputBase-root": {
@@ -163,7 +180,7 @@ export default function OpsFloorStockCard({
               }}
             />
             <IconButton
-              aria-label={`Increase ${name}`}
+              aria-label={`${copy.increaseCount} ${name}`}
               onClick={() => setQty(safe + 1)}
               sx={{
                 width: 56,
@@ -177,40 +194,11 @@ export default function OpsFloorStockCard({
             </IconButton>
           </Stack>
           <Typography sx={{ fontWeight: 700, fontSize: "0.9rem", color: OPS_MOBILE.muted, mb: 1 }}>
-            Current {current}
+            {fill(copy.currentQtyLine, { qty: current })}
             {diff != null ? ` · ${diff > 0 ? `+${diff}` : diff}` : ""}
           </Typography>
         </>
       )}
-
-      <Box
-        sx={{
-          display: "flex",
-          gap: 0.75,
-          overflowX: "auto",
-          pb: 0.5,
-          mb: 0.75,
-          WebkitOverflowScrolling: "touch",
-        }}
-      >
-        {FLOOR_QUICK_NOTES.map((chip) => {
-          const on = String(noteValue || "").includes(chip.value);
-          return (
-            <Chip
-              key={chip.value}
-              size="small"
-              label={chip.label}
-              onClick={() => toggleQuick(chip.value)}
-              sx={{
-                flexShrink: 0,
-                fontWeight: 800,
-                bgcolor: on ? alpha(OPS_MOBILE.cobalt, 0.18) : alpha(OPS_MOBILE.navy, 0.04),
-                color: OPS_MOBILE.navy,
-              }}
-            />
-          );
-        })}
-      </Box>
 
       {needsReason ? (
         <Box sx={{ display: "flex", gap: 0.75, overflowX: "auto", pb: 0.5, mb: 0.75 }}>
@@ -218,7 +206,7 @@ export default function OpsFloorStockCard({
             <Chip
               key={k}
               size="small"
-              label={lbl}
+              label={reasonLabel[k] || lbl}
               onClick={() => onVarianceReasonChange?.(k)}
               sx={{
                 flexShrink: 0,
@@ -244,7 +232,7 @@ export default function OpsFloorStockCard({
             color: OPS_MOBILE.blue,
           }}
         >
-          Notes
+          {copy.notes}
         </Button>
         <Button
           size="small"
@@ -257,20 +245,51 @@ export default function OpsFloorStockCard({
             color: needsRecount ? OPS_MOBILE.cobalt : OPS_MOBILE.muted,
           }}
         >
-          {needsRecount ? "Needs recount" : "Recount"}
+          {needsRecount ? copy.needsRecount : copy.recount}
         </Button>
       </Stack>
 
       {notesOpen ? (
+        <>
+        <Box
+          sx={{
+            display: "flex",
+            gap: 0.75,
+            overflowX: "auto",
+            pb: 0.5,
+            mb: 0.75,
+            mt: 1,
+            WebkitOverflowScrolling: "touch",
+          }}
+        >
+          {FLOOR_QUICK_NOTES.map((chip) => {
+            const on = String(noteValue || "").includes(chip.value);
+            return (
+              <Chip
+                key={chip.value}
+                size="small"
+                label={noteLabel[chip.value] || chip.label}
+                onClick={() => toggleQuick(chip.value)}
+                sx={{
+                  flexShrink: 0,
+                  fontWeight: 800,
+                  bgcolor: on ? alpha(OPS_MOBILE.cobalt, 0.18) : alpha(OPS_MOBILE.navy, 0.04),
+                  color: OPS_MOBILE.navy,
+                }}
+              />
+            );
+          })}
+        </Box>
         <TextField
           fullWidth
           multiline
           minRows={2}
-          placeholder="Notes"
+          placeholder={copy.notes}
           value={noteValue ?? ""}
           onChange={(e) => onNoteChange?.(e.target.value)}
           sx={{ mt: 1, "& .MuiInputBase-root": { borderRadius: 2 } }}
         />
+        </>
       ) : null}
     </Box>
   );

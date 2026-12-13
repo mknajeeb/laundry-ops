@@ -191,6 +191,7 @@ describe("floor stock presentation contracts", () => {
   const cardSrc = readFileSync(path.join(root, "../opsMobile/OpsFloorStockCard.jsx"), "utf8");
   const flowSrc = readFileSync(path.join(root, "../opsMobile/OpsFloorStockFlow.jsx"), "utf8");
   const pageSrc = readFileSync(path.join(root, "../pages/InventoryPage.jsx"), "utf8");
+  const copySrc = readFileSync(path.join(root, "../components/inventory/inventoryCopy.js"), "utf8");
 
   it("PIN Stock opens floor Count shell without manager tabs", () => {
     expect(pageSrc).toContain("isFloorInventoryWorkflow");
@@ -207,8 +208,12 @@ describe("floor stock presentation contracts", () => {
     expect(cardSrc).toContain("height: 56");
     expect(cardSrc).toContain('fontSize: "1.65rem"');
     expect(cardSrc).toContain("useState(Boolean(String(noteValue || \"\").trim()))");
-    expect(cardSrc).toContain("Current {current}");
-    expect(cardSrc).toContain("Needs recount");
+    expect(cardSrc).toContain("copy.currentQtyLine");
+    expect(cardSrc).toContain("copy.needsRecount");
+    expect(copySrc).toContain('currentQtyLine: "Current {qty}"');
+    expect(copySrc).toContain('currentQtyLine: "Actual {qty}"');
+    expect(copySrc).toContain('needsRecount: "Needs recount"');
+    expect(copySrc).toContain('needsRecount: "Requiere reconteo"');
   });
 
   it("status-only card has OK LOW OUT without qty panels", () => {
@@ -217,10 +222,16 @@ describe("floor stock presentation contracts", () => {
   });
 
   it("sticky submit is the only primary floor action", () => {
-    expect(flowSrc).toContain("Submit Stock Check");
+    expect(flowSrc).toContain("copy.submitCheck");
     expect(flowSrc).not.toContain("Save Draft");
-    expect(flowSrc).toContain("Stock check submitted");
-    expect(flowSrc).toContain("Done");
+    expect(flowSrc).toContain("copy.submittedTitle");
+    expect(flowSrc).toContain("copy.done");
+    expect(copySrc).toContain('submitCheck: "Submit Stock Check"');
+    expect(copySrc).toContain('submitCheck: "Enviar conteo"');
+    expect(copySrc).toContain('submittedTitle: "Stock check submitted"');
+    expect(copySrc).toContain('submittedTitle: "Conteo enviado"');
+    expect(copySrc).toContain('done: "Done"');
+    expect(copySrc).toContain('done: "Listo"');
   });
 
   it("long names wrap without ellipsis dependency", () => {
