@@ -62,6 +62,17 @@ def planner():
                 activity.ensure_cleaning_task_activity_tables(cursor)
                 cursor.execute("INSERT INTO organizations (id,slug,name) VALUES (2,'second','Second')")
                 cursor.execute("INSERT INTO users (id,organization_id,display_name) VALUES (27,2,'Second Employee')")
+                cursor.execute("""
+                    CREATE TABLE tenant_entitlements (
+                        organization_id INT NOT NULL,
+                        module_key VARCHAR(64) NOT NULL,
+                        enabled TINYINT(1) NOT NULL,
+                        PRIMARY KEY (organization_id, module_key)
+                    )
+                """)
+                cursor.execute(
+                    "INSERT INTO tenant_entitlements (organization_id, module_key, enabled) VALUES (1,'tasks',1),(2,'tasks',1)"
+                )
                 conn.commit()
             app = local.build_app()
             pin_routes.register_cleaning_task_activity_routes(
@@ -334,6 +345,57 @@ def test_previously_removed_week_does_not_report_a_successful_ongoing_save(plann
     assert "previously removed" in response.json["error"]
     assert _sql(connect, query, code) == cancelled
     assert not _pin(connect, code)["pending"]
+
+
+def test_explicit_replacement_starts_on_date_without_reopening_removed_slots(planner):
+    client, connect = planner
+    old, replacement = "custom_test_retired_series", "custom_test_new_series"
+    restart = MONDAY + timedelta(days=7)
+    cutoff = restart - timedelta(days=1)
+    for code in (old, replacement):
+        _define(connect, code)
+    assert _save(client, old, "weekdays", weekdays=[1, 3], weekly_frequency=2).status_code == 200
+    row = _week(client, MONDAY, old)[0]
+    removed = client.post(RECURRENCE + "/occurrence", json={
+        "task_code": old, "week_start": str(MONDAY), "action": "remove_series",
+        "recurrence_key": row["recurrence_key"], "user_ids": [7],
+        "calendar_date": str(MONDAY),
+    })
+    assert removed.status_code == 200, removed.json
+    query = """
+        SELECT id, recurrence_key, status, skip_reason FROM task_schedule_occurrences
+        WHERE organization_id=1 AND status='cancelled' AND skip_reason='Removed from series' ORDER BY id
+    """
+    cancelled = _sql(connect, query)
+    assert any(item["recurrence_key"].startswith(old + ":") for item in cancelled)
+    far_week = restart + timedelta(days=7)
+
+    def save(code, week, **bounds):
+        return client.post(RECURRENCE, json={
+            "task_code": code, "week_start": str(week),
+            "recurrence": {"mode": "recurring", "cadence": "ongoing",
+                           "assignee_user_ids": [7], **bounds},
+        })
+
+    assert save(old, far_week, effective_start=str(MONDAY)).status_code == 200
+    assert len(_week(client, far_week, old)) == 1
+    blocked = save(old, restart, effective_start=str(restart))
+    assert blocked.status_code == 400 and "previously removed" in blocked.json["error"]
+    ended = client.post(RECURRENCE + "/occurrence", json={
+        "task_code": old, "week_start": str(restart), "action": "end",
+        "effective_end": str(cutoff),
+    })
+    assert ended.status_code == 200, ended.json
+    for _ in range(2):
+        created = save(replacement, restart, effective_start=str(restart))
+        assert created.status_code == 200, created.json
+    assert not _pin(connect, replacement, cutoff)["pending"]
+    for day in (restart, restart + timedelta(days=6), far_week):
+        assert not _pin(connect, old, day)["pending"]
+        assert len(_pin(connect, replacement, day)["pending"]) == 1
+    assert len(_week(client, restart, replacement)) == 1
+    assert not _week(client, far_week, old)
+    assert _sql(connect, query) == cancelled
 
 
 def test_timed_repeats_keep_actual_durations_off_the_reserved_monday(planner, monkeypatch):
