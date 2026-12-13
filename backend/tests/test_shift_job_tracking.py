@@ -359,6 +359,7 @@ def test_start_category_role_segment_idempotent_by_key():
     cur.fetchone.side_effect = [
         {"id": 9},  # FOR UPDATE lock
         existing,  # idempotency lookup
+        None,  # legacy deployment without customer choices
     ]
     conn.cursor.return_value = cur
 
@@ -452,6 +453,43 @@ def test_start_category_role_segment_rejects_key_reuse_for_different_assignment(
             start_category_role_segment(
                 conn, 9, 1, 10, 1, 2, idempotency_key="key-1"
             )
+
+
+def test_same_role_customer_switch_starts_distinct_segment_and_replays_exact_choice():
+    from backend.shift_job_tracking import IdempotencyConflictError, start_category_role_segment
+
+    conn = MagicMock()
+    conn.cursor.return_value.lastrowid = 77
+    old = {"id": 50, "category_id": 13, "role_id": 31}
+    new = {**old, "id": 77}
+    assignment = {"id": 21, "category_id": 13, "role_id": 31, "category_name": "Washpro", "role_name": "Operator"}
+    old_customer = {"customer_id": 21, "customer_name": "DHS"}
+    new_customer = {"customer_id": 42, "customer_name": "YWCA"}
+    with patch("backend.shift_job_tracking.ensure_shift_job_tracking_schema"), patch(
+        "backend.shift_job_tracking._find_segment_by_idempotency_key", side_effect=[None, new, new]
+    ), patch(
+        "backend.shift_job_tracking.resolve_active_assignment", return_value=assignment
+    ), patch(
+        "backend.shift_job_tracking.get_open_job_segment", return_value=old
+    ), patch(
+        "backend.shift_job_tracking.close_open_job_segment"
+    ) as close, patch(
+        "backend.attendance_role_customers.read_segment_customer",
+        side_effect=lambda _c, _org, segment_id: {50: old_customer, 77: new_customer}[segment_id],
+    ), patch(
+        "backend.attendance_role_customers.role_customer_is_available", return_value=True
+    ) as allowed, patch("backend.attendance_role_customers.insert_customer_choice") as save:
+        result = start_category_role_segment(conn, 9, 1, 10, 13, 31, idempotency_key="next", customer_id=42)
+        replay = start_category_role_segment(conn, 9, 1, 10, 13, 31, idempotency_key="next", customer_id=42)
+        with pytest.raises(IdempotencyConflictError):
+            start_category_role_segment(conn, 9, 1, 10, 13, 31, idempotency_key="next", customer_id=21)
+
+    assert result["id"] == replay["id"] == 77
+    assert result["customer_name"] == replay["customer_name"] == "YWCA"
+    assert replay["replayed"] is True
+    allowed.assert_called_once_with(conn.cursor.return_value, 1, 42, 31, 13)
+    save.assert_called_once_with(conn.cursor.return_value, 1, 77, 42)
+    close.assert_called_once()
 
 
 def test_start_category_role_segment_real_switch_same_transition_timestamp():

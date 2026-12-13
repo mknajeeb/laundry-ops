@@ -392,6 +392,10 @@ def perform_pin_break_resume(
         record_pin_attempt(
             conn, org_id, ip_address, success=True, user_id=user_id, action="pin_break_resume"
         )
+        if segment and customer_id not in (None, ""):
+            from backend.attendance_role_customers import segment_customer
+
+            segment = {**segment, **segment_customer(conn, org_id, segment.get("id"))}
         conn.commit()
         body = {
             "ok": True,

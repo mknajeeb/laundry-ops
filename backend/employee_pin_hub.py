@@ -235,7 +235,7 @@ def _tenant_module_enabled(conn, org_id: int, module_key: str) -> bool:
 
 
 def _planner_module_flags(conn, org_id: int) -> dict[str, bool]:
-    """Planner keys follow the company dashboard until an explicit row exists."""
+    """Resolve the separate company entitlements used by the Planner and task tiles."""
     from backend.ta_helpers import table_exists
     from backend.tenant_entitlements import effective_company_module
 
@@ -288,6 +288,7 @@ def attendance_snapshot_for_hub(
     *,
     employee_module_access: Optional[dict] = None,
     pin_menu: Optional[dict] = None,
+    organization_slug: str = "",
 ) -> dict[str, Any]:
     """
     Read-only punch state for PIN Menu tile labels/visibility.
@@ -307,6 +308,7 @@ def attendance_snapshot_for_hub(
     break_started_at = None
     current_display_label = None
     open_seg: dict = {}
+    customer = {}
     if active:
         from backend.ta_routes import get_open_break
         from backend.shift_job_tracking import get_open_job_segment
@@ -318,12 +320,14 @@ def attendance_snapshot_for_hub(
             # Authoritative break start for Mobile Ops Break Mode timer.
             break_started_at = json_safe(open_br.get("break_start_at"))
         open_seg = get_open_job_segment(conn, int(active["id"])) or {}
+        from backend.attendance_role_customers import segment_customer
         from backend.mobile_ops_labels import employee_assignment_label_from_segment
 
-        current_display_label = employee_assignment_label_from_segment(open_seg) or None
-        if not current_display_label:
-            label = (open_seg.get("display_label") or "").strip()
-            current_display_label = label or None
+        customer = segment_customer(conn, org_id, open_seg.get("id"))
+        label = employee_assignment_label_from_segment(open_seg, organization_slug=organization_slug)
+        current_display_label = " · ".join(filter(None, (
+            label or (open_seg.get("display_label") or "").strip(), customer.get("customer_name"),
+        ))) or None
     cleaning = {
         "on_cleaning_task": False,
         "cleaning_task_started_at": None,
@@ -353,6 +357,8 @@ def attendance_snapshot_for_hub(
         "current_display_label": current_display_label,
         "current_category_id": open_seg.get("category_id"),
         "current_role_id": open_seg.get("role_id"),
+        "current_customer_id": customer.get("customer_id"),
+        "current_customer_name": customer.get("customer_name"),
         **cleaning,
     }
 
@@ -481,9 +487,8 @@ def apply_attendance_gates_to_features(
                 blocked["blocked_reason"] = "on_cleaning_task"
                 out[fid] = blocked
         cleaning = out.get("cleaning_tasks")
-        if isinstance(cleaning, dict):
+        if isinstance(cleaning, dict) and cleaning.get("allowed"):
             cleaning = dict(cleaning)
-            cleaning["allowed"] = True
             cleaning["hidden"] = False
             cleaning["active_task"] = True
             out["cleaning_tasks"] = cleaning
@@ -618,7 +623,9 @@ def _user_may_use_feature(
         return bool(is_category_role_tracking_enabled(conn, org_id))
 
     if feature_id == "checklist":
-        return True
+        if isinstance(tenant_modules, dict):
+            return bool(tenant_modules.get("maintenance"))
+        return bool(_tenant_module_enabled(conn, org_id, "maintenance"))
 
     mods = tenant_modules if isinstance(tenant_modules, dict) else None
     if feature_id == "inventory":
@@ -857,6 +864,7 @@ def perform_pin_hub_open(
         employee_id,
         employee_module_access=emp_access,
         pin_menu=pin_menu,
+        organization_slug=org_slug,
     )
     from backend.mobile_pin_clock import load_clock_requirements
 
@@ -907,7 +915,7 @@ def perform_pin_hub_open(
                 pass
         checklist = dict(checklist)
         checklist["assigned_today"] = bool(assigned)
-        if not assigned:
+        if not assigned and not checklist.get("disabled"):
             checklist["disabled"] = True
             checklist["disabled_helper"] = "No maintenance checklist assigned today."
         features["checklist"] = checklist
@@ -1010,6 +1018,13 @@ def perform_pin_hub_open(
         issues_access = "inherited"
 
     from backend.management_pin_access import holds_pin_management_role
+    from backend.tenant_entitlements import organization_module_enabled
+
+    notification_cursor = conn.cursor(dictionary=True)
+    try:
+        notifications_enabled = organization_module_enabled(notification_cursor, org_id, "notifications", explicit_only=True)
+    finally:
+        notification_cursor.close()
 
     first = _employee_first_name(matched)
     display = (
@@ -1034,6 +1049,7 @@ def perform_pin_hub_open(
         "selection_tree": selection_tree,
         "is_system": is_system,
         "management_access": holds_pin_management_role(_role_set(matched)),
+        "notifications_enabled": notifications_enabled,
         "issue_reports_enabled": issue_reports_enabled,
         "report_issue_grant": report_issue_grant,
         "report_issue_needs_clock": bool(

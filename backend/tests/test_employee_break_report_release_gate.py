@@ -122,13 +122,17 @@ def test_company_issue_module_is_separate_from_the_manager_tile():
         return_value={"clocked_in": True, "on_break": False, "shared_device_enabled": True},
     ), patch("backend.employee_pin_hub.issue_hub_session_token", return_value="hub-token"), patch(
         "backend.employee_pin_hub.issue_pin_session_token", return_value="mtl"
-    ), patch("backend.employee_pin_hub._tenant_modules_enabled", return_value={"issues": True}):
+    ), patch("backend.employee_pin_hub._tenant_modules_enabled", return_value={"issues": True}), patch(
+        "backend.tenant_entitlements.organization_module_enabled", return_value=True
+    ) as notification_gate:
         enabled, status = perform_pin_hub_open(
             conn, "veewash", "1234", lambda *_: ["FRONT_DESK"], "127.0.0.1"
         )
     assert status == 200
     assert enabled["features"]["issues"]["allowed"] is False
     assert enabled["issue_reports_enabled"] is True
+    assert enabled["notifications_enabled"] is True
+    notification_gate.assert_called_once_with(conn.cursor.return_value, 3, "notifications", explicit_only=True)
     assert enabled["report_issue_allowed"] is False
 
     with patch("backend.employee_pin_hub.payroll_profiles_active", return_value=True), patch(
@@ -150,12 +154,16 @@ def test_company_issue_module_is_separate_from_the_manager_tile():
         return_value={"clocked_in": True, "on_break": False, "shared_device_enabled": True},
     ), patch("backend.employee_pin_hub.issue_hub_session_token", return_value="hub-token"), patch(
         "backend.employee_pin_hub.issue_pin_session_token", return_value="mtl"
-    ), patch("backend.employee_pin_hub._tenant_modules_enabled", return_value={"issues": False}):
+    ), patch("backend.employee_pin_hub._tenant_modules_enabled", return_value={"issues": False}), patch(
+        "backend.tenant_entitlements.organization_module_enabled", return_value=False
+    ) as notification_gate:
         disabled, disabled_status = perform_pin_hub_open(
             conn, "washpro", "1234", lambda *_: ["FRONT_DESK"], "127.0.0.1"
         )
     assert disabled_status == 200
     assert disabled["issue_reports_enabled"] is False
+    assert disabled["notifications_enabled"] is False
+    notification_gate.assert_called_once_with(conn.cursor.return_value, 1, "notifications", explicit_only=True)
     assert disabled["features"]["issues"]["allowed"] is False
 
 

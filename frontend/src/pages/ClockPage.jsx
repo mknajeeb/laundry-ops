@@ -18,9 +18,9 @@ import {
 } from "../api";
 import { useAuth } from "../context/AuthContext";
 import { useI18n } from "../i18n/I18nContext";
-import AttendanceCustomerList from "../opsMobile/AttendanceCustomerList";
 import OpsRoleFirstSelector from "../opsMobile/OpsRoleFirstSelector";
-import OpsTopBar from "../opsMobile/OpsTopBar";
+import MobilePinHeader from "../opsMobile/MobilePinHeader";
+import { successAssignmentLabelFromBody, translateCanonicalRoleLabel } from "../opsMobile/mobileOpsCopy";
 import { OPS_MOBILE } from "../opsMobile/tokens";
 
 const SWITCH_TIMEOUT_MESSAGE =
@@ -40,6 +40,7 @@ function formatTimeLabel(iso) {
 function ClockPage({ user: washproUser }) {
   const { t } = useI18n();
   const { user: taUser, loading: authLoading } = useAuth();
+  const organizationSlug = taUser?.organization_slug || washproUser?.organization_slug || "";
   const [loading, setLoading] = useState(true);
   const [sessionRes, setSessionRes] = useState(null);
   const [actionError, setActionError] = useState("");
@@ -48,7 +49,7 @@ function ClockPage({ user: washproUser }) {
   const [pickOpen, setPickOpen] = useState(false);
   const [pickMode, setPickMode] = useState("switch"); // switch | break_resume
   const [customerPrompt, setCustomerPrompt] = useState(null);
-  const [pendingCategoryId, setPendingCategoryId] = useState(null);
+  const [pendingAssignment, setPendingAssignment] = useState(null);
   const [switchBusy, setSwitchBusy] = useState(false);
   const [needsRefreshBeforeSwitch, setNeedsRefreshBeforeSwitch] = useState(false);
   const switchIdempotencyKeyRef = useRef(null);
@@ -131,11 +132,7 @@ function ClockPage({ user: washproUser }) {
         if (data?.needs_category_role && Array.isArray(data.selection_tree)) {
           if (cancelled) return;
           setSelectionTree(data.selection_tree);
-          const curCat = taskTracking?.current_category_id;
-          const hasCur =
-            curCat != null &&
-            data.selection_tree.some((c) => Number(c.id) === Number(curCat));
-          setPendingCategoryId(hasCur ? Number(curCat) : data.selection_tree[0]?.id ?? null);
+          setCustomerPrompt(null);
           setPickMode("break_resume");
           setPickOpen(true);
           setActionError("");
@@ -147,7 +144,7 @@ function ClockPage({ user: washproUser }) {
     return () => {
       cancelled = true;
     };
-  }, [session?.id, session?.open_break, loadSession, taskTracking?.current_category_id]);
+  }, [session?.id, session?.open_break, loadSession]);
 
   useEffect(() => {
     if (authLoading || !isClockedIn) return undefined;
@@ -158,10 +155,7 @@ function ClockPage({ user: washproUser }) {
   const openPicker = () => {
     if (needsRefreshBeforeSwitch) return;
     setPickMode("switch");
-    const curCat = taskTracking?.current_category_id;
-    const hasCur =
-      curCat != null && selectionTree.some((c) => Number(c.id) === Number(curCat));
-    setPendingCategoryId(hasCur ? Number(curCat) : selectionTree[0]?.id ?? null);
+    setCustomerPrompt(null);
     switchIdempotencyKeyRef.current = null;
     setPickOpen(true);
   };
@@ -177,6 +171,7 @@ function ClockPage({ user: washproUser }) {
     if (!categoryId || !roleId || switchBusy) return;
     if (pickMode === "switch" && needsRefreshBeforeSwitch) return;
     setSwitchBusy(true);
+    setPendingAssignment({ categoryId, roleId, customerId });
     setActionError("");
     const customer =
       customerId != null && customerId !== "" ? { customer_id: Number(customerId) } : {};
@@ -189,14 +184,14 @@ function ClockPage({ user: washproUser }) {
         await loadSession(true);
         return;
       }
-      if (!switchIdempotencyKeyRef.current) {
-        switchIdempotencyKeyRef.current = createTaskTrackingSwitchIdempotencyKey();
+      const assignmentKey = `${categoryId}:${roleId}:${customerId ?? ""}`;
+      if (switchIdempotencyKeyRef.current?.assignmentKey !== assignmentKey) {
+        switchIdempotencyKeyRef.current = { assignmentKey, key: createTaskTrackingSwitchIdempotencyKey() };
       }
-      const idempotency_key = switchIdempotencyKeyRef.current;
       await postTaskTrackingSwitchTask({
         category_id: categoryId,
         role_id: roleId,
-        idempotency_key,
+        idempotency_key: switchIdempotencyKeyRef.current.key,
         ...customer,
       });
       switchIdempotencyKeyRef.current = null;
@@ -208,6 +203,8 @@ function ClockPage({ user: washproUser }) {
       if (pickMode === "switch" && e?.code === "ECONNABORTED") {
         setNeedsRefreshBeforeSwitch(true);
         setActionError(SWITCH_TIMEOUT_MESSAGE);
+        setCustomerPrompt(null);
+        setPickOpen(false);
         try {
           await loadSession(true);
         } catch {
@@ -222,15 +219,18 @@ function ClockPage({ user: washproUser }) {
       }
     } finally {
       setSwitchBusy(false);
+      setPendingAssignment(null);
     }
   };
 
   const assignmentStartedLabel = formatTimeLabel(taskTracking?.current_assignment_started_at);
-  const currentLabel =
-    taskTracking?.current_display_label ||
+  const currentRoleLabel = (organizationSlug === "washpro" && taskTracking?.current_task_segment
+    ? successAssignmentLabelFromBody({ segment: taskTracking.current_task_segment }, t, organizationSlug)
+    : taskTracking?.current_display_label) ||
     (taskTracking?.current_category_name && taskTracking?.current_role_name
       ? `${taskTracking.current_category_name} — ${taskTracking.current_role_name}`
       : null);
+  const currentLabel = [currentRoleLabel, taskTracking?.current_customer_name].filter(Boolean).join(" · ");
 
   if (loading) {
     return (
@@ -381,10 +381,13 @@ function ClockPage({ user: washproUser }) {
         }}
       >
         <Box sx={{ px: { xs: 1.5, sm: 2.5, md: 3 }, py: { xs: 1.5, sm: 2 }, maxWidth: 880, mx: "auto", width: "100%" }}>
-          <OpsTopBar
+          <MobilePinHeader
+            organizationSlug={organizationSlug}
+            identity={foldedByName || ""}
             title={
-              customerPrompt?.roleLabel
-                || (pickMode === "break_resume"
+              customerPrompt
+                ? `${translateCanonicalRoleLabel(customerPrompt.roleLabel, t)} · ${t("mobileOps.selectCustomer")}`
+                : (pickMode === "break_resume"
                   ? t("mobileOps.selectRoleResume")
                   : t("mobileOps.changeRole"))
             }
@@ -401,29 +404,25 @@ function ClockPage({ user: washproUser }) {
                       }
             }
             backLabel={t("mobileOps.back")}
-            sticky
           />
-          {customerPrompt ? (
-            <AttendanceCustomerList
-              customers={customerPrompt.customers || []}
-              onSelect={(customer) =>
-                void confirmRoleSelection(
-                  customerPrompt.categoryId,
-                  customerPrompt.roleId,
-                  customer.id,
-                )
-              }
-            />
-          ) : (
+          {actionError ? <Alert severity="error" sx={{ my: 1.5 }}>{actionError}</Alert> : null}
           <OpsRoleFirstSelector
             selectionTree={selectionTree}
-            organizationSlug={taUser?.organization_slug || washproUser?.organization_slug || ""}
+            organizationSlug={organizationSlug}
             currentCategoryId={
               pickMode === "switch" ? taskTracking?.current_category_id ?? null : null
             }
             currentRoleId={pickMode === "switch" ? taskTracking?.current_role_id ?? null : null}
+            currentCustomerId={taskTracking?.current_customer_id}
+            currentCustomerName={taskTracking?.current_customer_name}
             markCurrent={pickMode === "switch"}
             pending={switchBusy}
+            pendingCategoryId={pendingAssignment?.categoryId}
+            pendingRoleId={pendingAssignment?.roleId}
+            pendingCustomerId={pendingAssignment?.customerId}
+            customerCombo={customerPrompt}
+            onSelectCustomer={(combo, customer) =>
+              void confirmRoleSelection(combo.categoryId, combo.roleId, customer.id)}
             onSelectCombo={(combo) => {
               if (!combo) return;
               const customers = Array.isArray(combo.customers) ? combo.customers : [];
@@ -441,7 +440,6 @@ function ClockPage({ user: washproUser }) {
             }
             multiWorkTypeHint={t("mobileOps.tapToChooseWork")}
           />
-          )}
         </Box>
       </Dialog>
     </Box>

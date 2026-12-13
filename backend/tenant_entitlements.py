@@ -80,6 +80,12 @@ def automatic_ingestion_allowed(
 # Longer prefixes come first so /api/management/rinse-wf is not treated as finance.
 MODULE_PATH_GATES: tuple[tuple[str, str], ...] = (
     ("/api/public/attendance/pin-cleaning-tasks/review", "task_review"),
+    ("/api/public/attendance/pin-cleaning-tasks/verify-queue", "task_review"),
+    ("/api/public/attendance/pin-cleaning-tasks/approve", "task_review"),
+    ("/api/public/attendance/pin-cleaning-tasks/reject", "task_review"),
+    ("/api/public/attendance/pin-cleaning-tasks/resolve-unassigned-verification", "task_review"),
+    ("/api/public/attendance/pin-cleaning-tasks/checklist-verify", "task_review"),
+    ("/api/public/attendance/pin-cleaning-tasks/checklist-reject-item", "task_review"),
     ("/api/public/attendance/pin-cleaning-tasks", "tasks"),
     ("/api/management/task-dashboard", "task_review"),
     ("/api/public/attendance/pin-planner", "operations_planner"),
@@ -118,14 +124,12 @@ MODULE_PATH_GATES: tuple[tuple[str, str], ...] = (
 )
 
 
-# Independent company switches. A missing row keeps the module that already
-# grants the workflow, so a migration cannot turn a live company off.
-# Track 1 owns adding these keys to the session catalog. Do not insert rows
-# until that review approves the migration.
+# Independent company switches. Operations Planner retains its dashboard
+# fallback. Tasks and Task Review are enabled only by their own company rows.
 PLANNER_ENTITLEMENT_FALLBACK = {
     "operations_planner": "dashboard",
-    "tasks": "dashboard",
-    "task_review": "dashboard",
+    "tasks": None,
+    "task_review": None,
 }
 
 
@@ -144,9 +148,7 @@ def with_planner_entitlements(
 ) -> dict[str, bool]:
     """Add the three planner keys to a session map.
 
-    A company with no entitlement rows stays off for Planner, Tasks, and Task
-    Review. A company that already has rows keeps a missing key aligned with
-    dashboard until an explicit row replaces it.
+    Tasks and Task Review require explicit enablement, independent of dashboard.
     """
     out = {str(key): bool(value) for key, value in (modules or {}).items()}
     present = list(rows or [])
@@ -157,7 +159,7 @@ def with_planner_entitlements(
     for key, legacy in PLANNER_ENTITLEMENT_FALLBACK.items():
         explicit = explicit_entitlement(present, key)
         if explicit is None:
-            out[key] = bool(out.get(legacy))
+            out[key] = bool(legacy and out.get(legacy))
         else:
             out[key] = explicit
     return out
@@ -166,9 +168,8 @@ def with_planner_entitlements(
 def effective_company_module(rows: Sequence[Mapping[str, Any]] | None, module_key: str) -> bool:
     """Company configuration for Planner, Tasks, and Task Review.
 
-    An explicit row wins for either company. A company with no entitlement rows
-    keeps Planner, Tasks, and Task Review off. A missing key on a company that
-    already has rows follows dashboard. Scoreboard is not required.
+    Tasks and Task Review require explicit enablement. Operations Planner
+    follows dashboard for a company with entitlement rows but no Planner row.
     """
     key = str(module_key or "").strip()
     present = list(rows or [])
@@ -177,9 +178,9 @@ def effective_company_module(rows: Sequence[Mapping[str, Any]] | None, module_ke
     explicit = explicit_entitlement(present, key)
     if explicit is not None:
         return explicit
-    legacy = PLANNER_ENTITLEMENT_FALLBACK.get(key)
-    if legacy:
-        return entitlement_enabled(rows, legacy)
+    if key in PLANNER_ENTITLEMENT_FALLBACK:
+        legacy = PLANNER_ENTITLEMENT_FALLBACK[key]
+        return bool(legacy and entitlement_enabled(rows, legacy))
     return entitlement_enabled(rows, key)
 
 
@@ -199,18 +200,21 @@ def entitlement_enabled(rows: Sequence[Mapping[str, Any]] | None, module_key: st
     return bool(resolve_tenant_modules(present, [key]).get(key))
 
 
-def organization_module_enabled(cursor, organization_id: int, module_key: str) -> bool:
+def organization_module_enabled(cursor, organization_id: int, module_key: str, *, explicit_only: bool = False) -> bool:
     """Read one company's stored module flag. This does not insert or update a row."""
     from backend.ta_helpers import table_exists
 
     key = str(module_key or "").strip()
-    if not table_exists(cursor, "tenant_entitlements"):
-        return key not in FAIL_CLOSED_MODULES
-    cursor.execute(
-        "SELECT module_key, enabled FROM tenant_entitlements WHERE organization_id=%s",
-        (int(organization_id),),
-    )
-    return entitlement_enabled(cursor.fetchall() or [], key)
+    rows = []
+    if table_exists(cursor, "tenant_entitlements"):
+        cursor.execute(
+            "SELECT module_key, enabled FROM tenant_entitlements WHERE organization_id=%s",
+            (int(organization_id),),
+        )
+        rows = cursor.fetchall() or []
+    if explicit_only:
+        return explicit_entitlement(rows, key) is True
+    return effective_company_module(rows, key)
 
 
 def module_key_for_path(path: str) -> str | None:

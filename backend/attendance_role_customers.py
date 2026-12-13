@@ -313,6 +313,65 @@ def attach_customers_to_tree(cursor, organization_id: int, tree: list[dict[str, 
     return tree
 
 
+def read_segment_customer(cursor, organization_id: int, segment_id: int | None) -> dict:
+    """Return the persisted choice (including inactive customers) for this tenant's segment."""
+    if not segment_id or not table_exists(cursor, CHOICES) or not table_exists(cursor, CUSTOMERS):
+        return {}
+    cursor.execute(
+        f"""
+        SELECT choice.customer_id, customer.name AS customer_name
+        FROM {CHOICES} choice
+        LEFT JOIN {CUSTOMERS} customer
+          ON customer.id=choice.customer_id AND customer.organization_id=choice.organization_id
+        WHERE choice.organization_id=%s AND choice.segment_id=%s
+        ORDER BY choice.id DESC
+        LIMIT 1
+        """,
+        (int(organization_id), int(segment_id)),
+    )
+    row = cursor.fetchone()
+    return row if isinstance(row, dict) and row.get("customer_id") is not None else {}
+
+
+def segment_customer(conn, organization_id: int, segment_id: int | None) -> dict:
+    if not segment_id:
+        return {}
+    cursor = conn.cursor(dictionary=True)
+    try:
+        return read_segment_customer(cursor, organization_id, segment_id)
+    finally:
+        cursor.close()
+
+
+def role_customer_is_available(
+    cursor,
+    organization_id: int,
+    customer_id: int,
+    role_id: int,
+    category_id: int | None = None,
+) -> bool:
+    if not all(table_exists(cursor, table) for table in (CHOICES, LINKS, CUSTOMERS)):
+        return False
+    params: list[Any] = [int(organization_id), int(customer_id), int(role_id or 0)]
+    category_sql = ""
+    if category_id and table_has_column(cursor, LINKS, "category_id"):
+        category_sql = " AND (link.category_id IS NULL OR link.category_id=%s)"
+        params.append(int(category_id))
+    cursor.execute(
+        f"""
+        SELECT link.id FROM {LINKS} link
+        JOIN {CUSTOMERS} customer
+          ON customer.id=link.customer_id AND customer.organization_id=link.organization_id
+        WHERE link.organization_id=%s AND link.customer_id=%s AND link.role_id=%s
+          AND link.active=1 AND customer.active=1
+        {category_sql}
+        LIMIT 1
+        """,
+        tuple(params),
+    )
+    return bool(cursor.fetchone())
+
+
 def record_customer_choice(
     cursor,
     organization_id: int,
@@ -324,24 +383,13 @@ def record_customer_choice(
     """Store the chosen customer beside the segment. Never changes payroll or the segment row."""
     if not segment_id or not customer_id:
         return
-    if not table_exists(cursor, CHOICES) or not table_exists(cursor, LINKS):
+    if not role_customer_is_available(cursor, organization_id, customer_id, role_id, category_id):
         return
-    params: list[Any] = [int(organization_id), int(customer_id), int(role_id or 0)]
-    category_sql = ""
-    if category_id and table_has_column(cursor, LINKS, "category_id"):
-        category_sql = " AND (category_id IS NULL OR category_id=%s)"
-        params.append(int(category_id))
-    cursor.execute(
-        f"""
-        SELECT id FROM {LINKS}
-        WHERE organization_id=%s AND customer_id=%s AND role_id=%s AND active=1
-        {category_sql}
-        LIMIT 1
-        """,
-        tuple(params),
-    )
-    if not cursor.fetchone():
-        return
+    insert_customer_choice(cursor, organization_id, segment_id, customer_id)
+
+
+def insert_customer_choice(cursor, organization_id: int, segment_id: int, customer_id: int) -> None:
+    """Persist a choice validated by the caller in the same transaction."""
     cursor.execute(
         f"""
         INSERT INTO {CHOICES} (organization_id, segment_id, customer_id)

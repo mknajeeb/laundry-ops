@@ -17,11 +17,38 @@ from backend.attendance_pin_punch import (
     resolve_user_by_attendance_pin,
     shared_device_attendance_enabled,
 )
+from backend.employee_mobile_pin_access import (
+    MobilePinAccessDeniedError,
+    assert_employee_allows_module,
+)
 from backend.maintenance_task_list_constants import (
     PIN_SESSION_MAX_AGE_SECONDS,
     PIN_SESSION_SALT,
 )
+from backend.mobile_pin_clock import CLOCK_IN_MESSAGE, employee_is_clocked_in, load_clock_requirements
 from backend.payroll_identity import payroll_profiles_active
+from backend.tenant_entitlements import organization_module_enabled
+
+
+class ChecklistClockInRequired(MobilePinAccessDeniedError):
+    def __init__(self):
+        super().__init__(CLOCK_IN_MESSAGE)
+
+
+def assert_checklist_pin_access(cursor, organization_id: int, employee_id: int) -> None:
+    if not organization_module_enabled(cursor, organization_id, "maintenance"):
+        raise MobilePinAccessDeniedError("Module is not enabled for this organization")
+    assert_employee_allows_module(cursor, organization_id, employee_id, "checklist")
+    if load_clock_requirements(cursor, organization_id, employee_id).get("checklist"):
+        if not employee_is_clocked_in(cursor, employee_id):
+            raise ChecklistClockInRequired()
+
+
+def checklist_pin_denial(exc: MobilePinAccessDeniedError) -> dict:
+    body = {"ok": False, "error": str(exc)}
+    if isinstance(exc, ChecklistClockInRequired):
+        body["code"] = "clock_in_required"
+    return body
 
 
 def _serializer() -> URLSafeTimedSerializer:
@@ -102,26 +129,18 @@ def perform_pin_maintenance_open(
         record_pin_attempt(conn, org_id, ip_address, False)
         return {"ok": False, "error": "Kiosk attendance is not enabled for this organization."}, 403
 
-    matched = resolve_user_by_attendance_pin(conn, org_id, pin_clean, fetch_roles_fn)
+    matched = resolve_user_by_attendance_pin(conn, org_id, pin_clean, fetch_roles_fn, allow_admin=True)
     if not matched:
         record_pin_attempt(conn, org_id, ip_address, False)
         return {"ok": False, "error": INVALID_PIN_MESSAGE}, 401
 
     employee_id = int(matched["id"])
 
-    # Stage A: check current Mobile PIN Access before issuing a checklist token.
-    # Keep this outside assignment handling so an access denial is never swallowed.
-    from backend.employee_mobile_pin_access import (
-        DENIED_MODULE_MESSAGE,
-        MobilePinAccessDeniedError,
-        assert_employee_allows_module,
-    )
-
     access_c = conn.cursor(dictionary=True)
     try:
         try:
-            assert_employee_allows_module(access_c, org_id, employee_id, "checklist")
-        except MobilePinAccessDeniedError:
+            assert_checklist_pin_access(access_c, org_id, employee_id)
+        except MobilePinAccessDeniedError as exc:
             record_pin_attempt(
                 conn,
                 org_id,
@@ -134,35 +153,29 @@ def perform_pin_maintenance_open(
                 conn.commit()
             except Exception:
                 pass
-            return {"ok": False, "error": DENIED_MODULE_MESSAGE}, 403
+            return checklist_pin_denial(exc), 403
     finally:
         try:
             access_c.close()
         except Exception:
             pass
 
-    try:
-        from backend.maintenance_task_list_module import (
-            employee_assigned_for_date,
-            ensure_maintenance_task_list_tables,
-        )
+    from backend.maintenance_task_list_module import (
+        employee_assigned_for_date,
+        ensure_maintenance_task_list_tables,
+    )
 
-        cursor = conn.cursor(dictionary=True)
-        try:
-            ensure_maintenance_task_list_tables(cursor)
-            if not employee_assigned_for_date(cursor, org_id, employee_id):
-                record_pin_attempt(conn, org_id, ip_address, True)
-                return {
-                    "ok": False,
-                    "error": "You are not assigned to the maintenance checklist for today.",
-                }, 403
-        finally:
-            try:
-                cursor.close()
-            except Exception:
-                pass
-    except Exception:
-        pass
+    cursor = conn.cursor(dictionary=True)
+    try:
+        ensure_maintenance_task_list_tables(cursor)
+        if not employee_assigned_for_date(cursor, org_id, employee_id):
+            record_pin_attempt(conn, org_id, ip_address, True)
+            return {
+                "ok": False,
+                "error": "You are not assigned to the maintenance checklist for today.",
+            }, 403
+    finally:
+        cursor.close()
 
     record_pin_attempt(conn, org_id, ip_address, True)
     token = issue_pin_session_token(organization_id=org_id, employee_id=employee_id)

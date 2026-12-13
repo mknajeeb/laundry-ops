@@ -1238,7 +1238,7 @@ def close_open_job_segment(
 
 
 class IdempotencyConflictError(ValueError):
-    """Same idempotency key reused with a conflicting category/role payload."""
+    """Same idempotency key reused with a conflicting assignment payload."""
 
 
 def _lock_shift_session_for_switch(cursor, session_id: int) -> None:
@@ -1327,7 +1327,14 @@ def start_category_role_segment(
     started_at: Optional[datetime] = None,
     change_source: str = "switch",
     idempotency_key: Optional[str] = None,
+    customer_id: Optional[int] = None,
 ) -> dict:
+    from backend.attendance_role_customers import (
+        insert_customer_choice,
+        read_segment_customer,
+        role_customer_is_available,
+    )
+
     c = conn.cursor(dictionary=True)
     ensure_shift_job_tracking_schema(c)
     key = (idempotency_key or "").strip()[:64] or None
@@ -1336,31 +1343,46 @@ def start_category_role_segment(
     # switches cannot create overlapping opens or double-close races.
     _lock_shift_session_for_switch(c, session_id)
 
+    def replay(existing: dict) -> dict:
+        customer = read_segment_customer(c, organization_id, existing.get("id"))
+        if (
+            int(existing.get("category_id") or 0) != int(category_id)
+            or int(existing.get("role_id") or 0) != int(role_id)
+            or customer.get("customer_id") != customer_id
+        ):
+            raise IdempotencyConflictError(
+                "idempotency_key already used for a different assignment on this shift"
+            )
+        return {**_segment_response_from_row(existing, replayed=True), **customer}
+
     if key:
         existing = _find_segment_by_idempotency_key(c, session_id, key)
         if existing:
-            if int(existing.get("category_id") or 0) != int(category_id) or int(
-                existing.get("role_id") or 0
-            ) != int(role_id):
-                raise IdempotencyConflictError(
-                    "idempotency_key already used for a different category/role on this shift"
-                )
-            return _segment_response_from_row(existing, replayed=True, noop=False)
+            return replay(existing)
 
     assignment = resolve_active_assignment(
         c, organization_id, category_id=int(category_id), role_id=int(role_id)
     )
 
-    # Same open assignment: no-op (must not close/reopen; start time unchanged).
+    # Same open assignment: no-op. A different customer is a new work segment,
+    # even if category and role IDs are unchanged.
     open_seg = get_open_job_segment(conn, session_id)
     if (
         open_seg
         and int(open_seg.get("category_id") or 0) == int(assignment["category_id"])
         and int(open_seg.get("role_id") or 0) == int(assignment["role_id"])
     ):
-        return _segment_response_from_row(
-            open_seg, assignment=assignment, replayed=False, noop=True
-        )
+        customer = read_segment_customer(c, organization_id, open_seg.get("id"))
+        if customer_id is None or customer.get("customer_id") == customer_id:
+            return {
+                **_segment_response_from_row(open_seg, assignment=assignment, noop=True),
+                **customer,
+            }
+
+    if customer_id is not None and not role_customer_is_available(
+        c, organization_id, customer_id, role_id, category_id
+    ):
+        raise ValueError("This customer is not available for the selected category and role.")
 
     started = started_at or eastern_now_naive()
     close_open_job_segment(conn, session_id, started)
@@ -1417,11 +1439,13 @@ def start_category_role_segment(
         if key and getattr(exc, "args", (None,))[0] == 1062:
             raced = _find_segment_by_idempotency_key(c, session_id, key)
             if raced:
-                return _segment_response_from_row(
-                    raced, assignment=assignment, replayed=True, noop=False
-                )
+                return replay(raced)
         raise
     seg_id = ins.lastrowid
+    customer = {}
+    if customer_id is not None:
+        insert_customer_choice(c, organization_id, seg_id, customer_id)
+        customer = read_segment_customer(c, organization_id, seg_id)
     upd = []
     vals: list[Any] = []
     if table_has_column(ins, "shift_sessions", "current_category_id"):
@@ -1453,6 +1477,7 @@ def start_category_role_segment(
         "replayed": False,
         "noop": False,
         "unchanged": False,
+        **customer,
     }
 
 
@@ -1671,7 +1696,9 @@ def init_session_job_tracking(
         )
 
 
-def enrich_session_job_tracking(conn, sess: dict, user_id: int) -> dict:
+def enrich_session_job_tracking(
+    conn, sess: dict, user_id: int, *, organization_id: Optional[int] = None
+) -> dict:
     """Attach current category/role assignment to an attendance session payload."""
     if not sess:
         return {}
@@ -1685,7 +1712,9 @@ def enrich_session_job_tracking(conn, sess: dict, user_id: int) -> dict:
     current_category_name = None
     current_role_name = None
     current_started_at = None
+    customer = {}
     if open_seg:
+        from backend.attendance_role_customers import segment_customer
         from backend.mobile_ops_labels import employee_assignment_label_from_segment
 
         current_label = employee_assignment_label_from_segment(open_seg) or open_seg.get(
@@ -1696,10 +1725,14 @@ def enrich_session_job_tracking(conn, sess: dict, user_id: int) -> dict:
         current_category_name = open_seg.get("category_name_snapshot")
         current_role_name = open_seg.get("role_name_snapshot")
         current_started_at = open_seg.get("started_at")
+        if organization_id is not None:
+            customer = segment_customer(conn, organization_id, open_seg.get("id"))
 
     out = {
         "current_category_id": current_category_id,
         "current_role_id": current_role_id,
+        "current_customer_id": customer.get("customer_id"),
+        "current_customer_name": customer.get("customer_name"),
         "current_category_name": current_category_name,
         "current_role_name": current_role_name,
         "current_display_label": current_label,

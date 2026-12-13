@@ -250,13 +250,14 @@ describe("PIN Lock keeps the notification association", () => {
     expect(registrationAttemptPlan(200)).toBe("stop");
   });
 
-  it("reattempts registration when the saved menu is opened again", () => {
+  it("checks saved devices on reopen without requesting permission on open", () => {
     const hub = src("pages/EmployeePinHubPage.jsx");
+    const settings = src("opsMobile/PinNotificationSettings.jsx");
     expect(hub).toContain('refreshPhonePush(existing, "reopen")');
-    expect(hub).toContain('requestPermission: source === "reconnect" || source === "pin_login" || source === "refresh"');
+    expect(hub).toContain('requestPermission: !automatic && (source === "reconnect" || source === "refresh")');
     expect(hub).toContain("sync.opted_in !== true");
-    expect(hub).toContain('data-testid="phone-push-status"');
-    expect(hub).toContain('data-testid="phone-push-refresh"');
+    expect(settings).toContain('data-testid="phone-push-status"');
+    expect(settings).toContain('data-testid="phone-push-refresh"');
     expect(hub).not.toContain("setUnlinkConfirmOpen");
     expect(hub).not.toContain("unlinkPinPushDevice");
   });
@@ -268,7 +269,8 @@ describe("PIN Lock keeps the notification association", () => {
 
   it("names the signed-in employee and can recheck only that account", () => {
     const hub = src("pages/EmployeePinHubPage.jsx");
-    expect(hub).toContain("mobileOps.pushRefresh");
+    const settings = src("opsMobile/PinNotificationSettings.jsx");
+    expect(settings).toContain("mobileOps.pushRefresh");
     expect(hub).toContain('phonePush?.status === "credential_reset"');
     expect(hub).toContain('"reconnect"');
     expect(hub).toContain('phonePush?.status === "blocked"');

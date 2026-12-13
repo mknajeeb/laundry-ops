@@ -18,6 +18,7 @@ export function createSwitchRoleController({
   selectionTree = [],
   currentCategoryId = null,
   currentRoleId = null,
+  currentCustomerId = null,
   pin,
   hubToken = "",
   slug,
@@ -32,11 +33,13 @@ export function createSwitchRoleController({
   let pending = false;
   let pendingCategoryId = null;
   let pendingRoleId = null;
+  let pendingCustomerId = null;
   let error = "";
   let successLabel = "";
   let successBody = null;
   let phase = "select"; // select | success
   let idempotencyKey = null;
+  let idempotencyAssignment = null;
   let successTimer = null;
   let completed = false;
   let listeners = new Set();
@@ -47,6 +50,7 @@ export function createSwitchRoleController({
     pending,
     pendingCategoryId,
     pendingRoleId,
+    pendingCustomerId,
     error,
     successLabel,
     successBody,
@@ -74,13 +78,15 @@ export function createSwitchRoleController({
     onSuccess?.(successBody);
   };
 
-  const runSwitch = async (cid, rid) => {
+  const runSwitch = async (cid, rid, customerId = null) => {
     if (
       !shouldCallRoleSwitchApi({
         categoryId: cid,
         roleId: rid,
         currentCategoryId,
         currentRoleId,
+        customerId,
+        currentCustomerId,
         pending,
       })
     ) {
@@ -89,15 +95,21 @@ export function createSwitchRoleController({
     pending = true;
     pendingCategoryId = cid;
     pendingRoleId = rid;
+    pendingCustomerId = customerId;
     roleId = rid;
     categoryId = cid;
     error = "";
-    if (!idempotencyKey) idempotencyKey = createIdempotencyKey();
+    const assignment = `${cid}:${rid}:${customerId ?? ""}`;
+    if (!idempotencyKey || idempotencyAssignment !== assignment) {
+      idempotencyKey = createIdempotencyKey();
+      idempotencyAssignment = assignment;
+    }
     emit();
     try {
       const res = await switchRoleApi(slug, pin, {
         category_id: cid,
         role_id: rid,
+        ...(customerId != null ? { customer_id: customerId } : {}),
         idempotency_key: idempotencyKey,
         ...(hubToken ? { hubToken } : {}),
       });
@@ -115,6 +127,7 @@ export function createSwitchRoleController({
         pending = false;
         pendingCategoryId = null;
         pendingRoleId = null;
+        pendingCustomerId = null;
         idempotencyKey = null;
         emit();
         clearSuccessTimer();
@@ -131,6 +144,7 @@ export function createSwitchRoleController({
       pending = false;
       pendingCategoryId = null;
       pendingRoleId = null;
+      pendingCustomerId = null;
       emit();
       return { called: true, ok: false, body };
     } catch (e) {
@@ -142,6 +156,7 @@ export function createSwitchRoleController({
       pending = false;
       pendingCategoryId = null;
       pendingRoleId = null;
+      pendingCustomerId = null;
       emit();
       return { called: true, ok: false, error };
     }
@@ -154,7 +169,7 @@ export function createSwitchRoleController({
       return () => listeners.delete(fn);
     },
     /** One-tap combo selection — primary path for one-screen UI. */
-    async selectCombo(combo) {
+    async selectCombo(combo, customerId = null) {
       if (!combo || pending || phase === "success") return { called: false, reason: "blocked" };
       const cid =
         combo.categoryId ??
@@ -162,7 +177,7 @@ export function createSwitchRoleController({
       const rid =
         combo.roleId ??
         resolveRoleId(combo.role ?? combo);
-      return runSwitch(cid, rid);
+      return runSwitch(cid, rid, customerId);
     },
     /** Legacy two-step helpers — kept for tests and clock-in flows. */
     setRole(role) {

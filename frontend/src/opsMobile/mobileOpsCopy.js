@@ -4,7 +4,7 @@
  */
 
 import {
-  categoryDisplayBucket,
+  employeeWorkLabel,
   displayRoleLabel,
   formatEmployeeAssignmentLabel as formatAssignmentEn,
 } from "./switchRoleFlowHelpers";
@@ -36,12 +36,12 @@ export function displayRole(roleOrCode, t = identityT) {
 }
 
 /** Employee-facing work type from category code / category object. */
-export function displayWorkType(categoryOrCode, t = identityT) {
+export function displayWorkType(categoryOrCode, t = identityT, organizationSlug = "") {
   const cat =
     typeof categoryOrCode === "string"
       ? { code: categoryOrCode, name: categoryOrCode }
       : categoryOrCode;
-  const canonical = categoryDisplayBucket(cat);
+  const canonical = employeeWorkLabel(cat, organizationSlug);
   const key = WORK_I18N_KEYS[canonical];
   return key ? t(key) : canonical;
 }
@@ -66,6 +66,7 @@ export function formatEmployeeAssignmentLabel(args = {}, t = identityT) {
       category_code: args.categoryCode,
     },
     t,
+    args.organizationSlug,
   );
   if (roleLabel && work) return `${roleLabel} | ${work}`;
   return roleLabel || work || en;
@@ -82,23 +83,19 @@ export function translateCanonicalWorkLabel(canonical, t = identityT) {
 }
 
 /** Build localized success line from switch API body. */
-export function successAssignmentLabelFromBody(body, t = identityT) {
+export function successAssignmentLabelFromBody(body, t = identityT, organizationSlug = "") {
+  if (!body) return "";
   const seg = body?.segment && typeof body.segment === "object" ? body.segment : {};
-  const fromCodes = formatEmployeeAssignmentLabel(
-    {
-      roleCode: seg.role_code || body?.role_code,
-      roleName: seg.role_name_snapshot || body?.role_name,
-      categoryCode: seg.category_code || body?.category_code,
-      categoryName: seg.category_name_snapshot || body?.category_name,
-    },
-    t,
-  );
-  if (fromCodes) return fromCodes;
-  // Prefer employee-facing fields; never invent Operator/Folder/RINSE_* from raw display_label.
-  return (
+  const roleCode = seg.role_code || body.role_code;
+  const roleName = seg.role_name_snapshot || seg.role_name || body.role_name;
+  const categoryCode = seg.category_code || body.category_code;
+  const categoryName = seg.category_name_snapshot || seg.category_name || body.category_name;
+  const assignment = roleCode || roleName || categoryCode || categoryName
+    ? formatEmployeeAssignmentLabel({ roleCode, roleName, categoryCode, categoryName, organizationSlug }, t)
+    : "";
+  const label = assignment ||
     body?.employee_display_label ||
     body?.display_label ||
-    seg.employee_display_label ||
-    ""
-  );
+    seg.employee_display_label;
+  return [label, seg.customer_name || body.customer_name].filter(Boolean).join(" · ");
 }

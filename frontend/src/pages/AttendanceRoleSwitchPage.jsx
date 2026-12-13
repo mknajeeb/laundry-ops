@@ -33,9 +33,8 @@ import {
   createSwitchRoleController,
   ROLE_SUCCESS_DELAY_MS,
 } from "../opsMobile/createSwitchRoleController";
-import { openRoleFlowEmployeeError } from "../opsMobile/switchRoleFlowHelpers";
+import { flattenRoleCombos, openRoleFlowEmployeeError } from "../opsMobile/switchRoleFlowHelpers";
 import { useI18n } from "../i18n/I18nContext";
-import OpsLocaleToggle from "../opsMobile/OpsLocaleToggle";
 import { applyAttendancePwaManifest } from "../utils/attendancePwaManifest";
 import { applyAppIconFromOrganizationLogo } from "../utils/appIcon";
 import {
@@ -110,12 +109,7 @@ export default function AttendanceRoleSwitchPage() {
   );
 
   const roleApi = resumeFromBreak ? attendancePinBreakResume : attendancePinSwitchRole;
-  const customerRef = useRef(null);
   const [customerPrompt, setCustomerPrompt] = useState(null);
-  const switchApi = useCallback((org, pinValue, body) => {
-    const customerId = customerRef.current;
-    return roleApi(org, pinValue, customerId ? { ...body, customer_id: customerId } : body);
-  }, [roleApi]);
 
   const [selectedSlug, setSelectedSlug] = useState("");
   const [orgs, setOrgs] = useState([]);
@@ -129,13 +123,16 @@ export default function AttendanceRoleSwitchPage() {
   const [selectionTree, setSelectionTree] = useState([]);
   const [currentCategoryId, setCurrentCategoryId] = useState(null);
   const [currentRoleId, setCurrentRoleId] = useState(null);
+  const [currentCustomerId, setCurrentCustomerId] = useState(null);
+  const [currentCustomerName, setCurrentCustomerName] = useState("");
   const [firstName, setFirstName] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [flowError, setFlowError] = useState("");
+  const [flowError, setFlowError] = useState(false);
   const [pending, setPending] = useState(false);
   const [pendingCategoryId, setPendingCategoryId] = useState(null);
   const [pendingRoleId, setPendingRoleId] = useState(null);
+  const [pendingCustomerId, setPendingCustomerId] = useState(null);
   const [successLabel, setSuccessLabel] = useState("");
   const [successBody, setSuccessBody] = useState(null);
   const [branding, setBranding] = useState(null);
@@ -146,9 +143,14 @@ export default function AttendanceRoleSwitchPage() {
   const prevPinLenRef = useRef(0);
   const hubPinUsedRef = useRef(false);
   const controllerRef = useRef(null);
+  const submissionStartedRef = useRef(false);
 
   const pinDigits = useMemo(() => String(pin || "").replace(/\D/g, "").slice(0, PIN_LEN), [pin]);
   const logoSrc = attendanceLogoSrc(slug, branding?.logo_url);
+  const customerCombo = customerPrompt && flattenRoleCombos(selectionTree).find(
+    (combo) => combo.categoryId === customerPrompt.categoryId &&
+      combo.roleId === customerPrompt.roleId && combo.customers.length > 0,
+  );
 
   const goPinLauncher = useCallback(
     ({ lock = false } = {}) => {
@@ -215,7 +217,7 @@ export default function AttendanceRoleSwitchPage() {
     return () => {
       cancelled = true;
     };
-  }, [routeSlug]);
+  }, [routeSlug, hostSlug]);
 
   useEffect(() => {
     if (!slug) {
@@ -247,10 +249,13 @@ export default function AttendanceRoleSwitchPage() {
       body.current_category_id != null ? Number(body.current_category_id) : null,
     );
     setCurrentRoleId(body.current_role_id != null ? Number(body.current_role_id) : null);
-    setFlowError("");
+    setCurrentCustomerId(body.current_customer_id ?? null);
+    setCurrentCustomerName(body.current_customer_name || "");
+    setFlowError(false);
     setPending(false);
     setPendingCategoryId(null);
     setPendingRoleId(null);
+    setPendingCustomerId(null);
     setSuccessLabel("");
     setPhase("select");
     setPin("");
@@ -272,6 +277,7 @@ export default function AttendanceRoleSwitchPage() {
         });
         const status = res?.status ?? 0;
         const body = res?.data && typeof res.data === "object" ? res.data : {};
+        if (opts.refresh && submissionStartedRef.current) return;
         if (status >= 200 && status < 300 && body.ok && body.needs_selection) {
           applySelectionBody(body, clean || "hub");
           return;
@@ -283,6 +289,7 @@ export default function AttendanceRoleSwitchPage() {
         setPin("");
         prevPinLenRef.current = 0;
       } catch (e) {
+        if (opts.refresh && submissionStartedRef.current) return;
         setUnavailableMessage(
           openRoleFlowEmployeeError(e?.response?.data, e?.response?.status, {
             network: !e?.response,
@@ -342,11 +349,13 @@ export default function AttendanceRoleSwitchPage() {
           employee_first_name: hub.employee_first_name || "",
           current_category_id: resumeFromBreak ? null : att.current_category_id,
           current_role_id: resumeFromBreak ? null : att.current_role_id,
+          current_customer_id: resumeFromBreak ? null : att.current_customer_id,
+          current_customer_name: resumeFromBreak ? null : att.current_customer_name,
         },
         hubPin || "hub",
       );
       // Soft-refresh tree/current in background; mutate still validates server-side.
-      void openPickerFromPin(hubPin || "", { hubToken }).catch(() => {});
+      void openPickerFromPin(hubPin || "", { hubToken, refresh: true }).catch(() => {});
       return;
     }
 
@@ -379,14 +388,13 @@ export default function AttendanceRoleSwitchPage() {
       selectionTree,
       currentCategoryId,
       currentRoleId,
+      currentCustomerId,
       pin: pendingPin === "hub" ? "" : pendingPin,
       hubToken,
       slug,
-      switchRoleApi: switchApi,
+      switchRoleApi: roleApi,
       createIdempotencyKey: createTaskTrackingSwitchIdempotencyKey,
       successDelayMs: SUCCESS_DELAY_MS,
-      employeeErrorFn: () =>
-        resumeFromBreak ? t("mobileOps.error.resume") : t("mobileOps.error.switch"),
       onSuccess: () => {
         // After confirmation: clear hub session and return to PIN pad for next employee.
         goPinLauncher({ lock: true });
@@ -397,13 +405,8 @@ export default function AttendanceRoleSwitchPage() {
       setPending(snap.pending);
       setPendingCategoryId(snap.pendingCategoryId);
       setPendingRoleId(snap.pendingRoleId);
-      setFlowError(
-        snap.error
-          ? resumeFromBreak
-            ? t("mobileOps.error.resume")
-            : t("mobileOps.error.switch")
-          : "",
-      );
+      setPendingCustomerId(snap.pendingCustomerId);
+      setFlowError(Boolean(snap.error));
       setSuccessLabel(snap.successLabel);
       setSuccessBody(snap.successBody || null);
       if (snap.phase === "success") setPhase("success");
@@ -429,10 +432,9 @@ export default function AttendanceRoleSwitchPage() {
     selectionTree,
     currentCategoryId,
     currentRoleId,
+    currentCustomerId,
     goPinLauncher,
-    switchApi,
-    resumeFromBreak,
-    t,
+    roleApi,
   ]);
 
   const appendDigit = (d) => {
@@ -463,93 +465,44 @@ export default function AttendanceRoleSwitchPage() {
     );
   }
 
-  if (phase === "select" && customerPrompt) {
-    const customers = customerPrompt.customers || [];
-    return (
-      <OpsMobileShell>
-        <Stack spacing={1.25} sx={{ p: 2 }}>
-          <Button
-            onClick={() => {
-              customerRef.current = null;
-              setCustomerPrompt(null);
-            }}
-            sx={{ alignSelf: "flex-start", textTransform: "none", fontWeight: 800 }}
-          >
-            {t("mobileOps.back")}
-          </Button>
-          <Typography sx={{ fontWeight: 900, color: OPS_MOBILE.navy, fontSize: "1.2rem" }}>
-            {customerPrompt.roleLabel || customerPrompt.comboLabel}
-          </Typography>
-          <Typography variant="body2" color="text.secondary">Choose the customer for this role.</Typography>
-          {customers.map((customer) => (
-            <Button
-              key={customer.id}
-              fullWidth
-              onClick={() => {
-                customerRef.current = customer.id;
-                const chosen = customerPrompt;
-                setCustomerPrompt(null);
-                controllerRef.current?.selectCombo(chosen);
-              }}
-              sx={{
-                minHeight: 64,
-                justifyContent: "flex-start",
-                textTransform: "none",
-                fontWeight: 800,
-                color: OPS_MOBILE.navy,
-                bgcolor: "#fff",
-                border: `1px solid ${OPS_MOBILE.border}`,
-                gap: 1.25,
-              }}
-            >
-              {customer.logo_url ? (
-                <Box
-                  component="img"
-                  src={resolveOrgLogoUrl(customer.logo_url)}
-                  alt=""
-                  sx={{
-                    height: 36,
-                    width: "auto",
-                    maxWidth: 72,
-                    objectFit: "contain",
-                    objectPosition: "left center",
-                    backgroundColor: "transparent",
-                    flexShrink: 0,
-                  }}
-                />
-              ) : null}
-              {customer.name}
-            </Button>
-          ))}
-        </Stack>
-      </OpsMobileShell>
-    );
-  }
-
   if (phase === "select" || phase === "success" || phase === "unavailable") {
     return (
       <OpsSwitchRoleFlow
         employeeName={firstName}
         organizationSlug={slug}
+        logoSrc={logoSrc}
+        resuming={resumeFromBreak}
         title={resumeFromBreak ? t("mobileOps.tile.resumeWork") : t("mobileOps.changeRole")}
         selectionTree={selectionTree}
         onSelectCombo={(combo) => {
-          customerRef.current = null;
           const customers = Array.isArray(combo?.customers) ? combo.customers : [];
           if (customers.length) {
             setCustomerPrompt(combo);
             return;
           }
+          submissionStartedRef.current = true;
           controllerRef.current?.selectCombo(combo);
+        }}
+        customerCombo={customerCombo}
+        onSelectCustomer={(combo, customer) => {
+          submissionStartedRef.current = true;
+          controllerRef.current?.selectCombo(combo, customer.id);
+        }}
+        onBackToRoles={() => {
+          controllerRef.current?.clearError();
+          setCustomerPrompt(null);
         }}
         currentCategoryId={currentCategoryId}
         currentRoleId={currentRoleId}
+        currentCustomerId={currentCustomerId}
+        currentCustomerName={currentCustomerName}
         pending={pending}
         pendingCategoryId={pendingCategoryId}
         pendingRoleId={pendingRoleId}
-        error={flowError}
+        pendingCustomerId={pendingCustomerId}
+        error={flowError ? t(resumeFromBreak ? "mobileOps.error.resume" : "mobileOps.error.switch") : ""}
         onClearError={() => {
-          setFlowError("");
+          setFlowError(false);
           controllerRef.current?.clearError();
         }}
         onRetry={() => controllerRef.current?.clearError()}

@@ -1681,7 +1681,9 @@ def _build_sessions_current_payload(conn, ta_user: dict, tenant_id: int, lat, ln
             tracking_on = is_category_role_tracking_enabled(conn, tenant_id)
             sess["category_role_tracking_enabled"] = tracking_on
             if tracking_on:
-                sess["job_tracking"] = enrich_session_job_tracking(conn, sess, ta_user["id"])
+                sess["job_tracking"] = enrich_session_job_tracking(
+                    conn, sess, ta_user["id"], organization_id=tenant_id
+                )
                 sess["task_tracking"] = sess["job_tracking"]
             else:
                 sess["job_tracking"] = None

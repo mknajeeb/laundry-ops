@@ -5882,7 +5882,7 @@ def public_attendance_notification_inbox():
         user_id = int(claims["employee_id"])
         from backend.tenant_entitlements import organization_module_enabled
 
-        if not organization_module_enabled(cursor, org_id, "notifications"):
+        if not organization_module_enabled(cursor, org_id, "notifications", explicit_only=True):
             return jsonify({"ok": False, "error": "module_disabled"}), 403
         if request.method == "POST":
             mark_inbox_read(cursor, org_id, user_id, int(data.get("id") or 0))

@@ -25,11 +25,10 @@ from backend.maintenance_task_list_module import (
     submit_task_list,
 )
 from backend.maintenance_task_list_constants import SUGGESTED_CATEGORIES, WEEKDAY_ROWS
-from backend.employee_mobile_pin_access import (
-    DENIED_MODULE_MESSAGE,
-    MobilePinAccessDeniedError,
-)
+from backend.employee_mobile_pin_access import MobilePinAccessDeniedError
 from backend.maintenance_task_list_pin import (
+    assert_checklist_pin_access,
+    checklist_pin_denial,
     perform_pin_maintenance_open,
     verify_pin_session_token,
 )
@@ -97,16 +96,14 @@ def register_maintenance_task_list_routes(
 
     def _pin_session_from_request(cursor=None) -> dict:
         """Resolve a PIN session and re-check current checklist access."""
-        from backend.employee_mobile_pin_access import assert_employee_allows_module
-
         auth = (request.headers.get("Authorization") or "").strip()
         token = ""
         if auth.lower().startswith("bearer "):
             token = auth[7:].strip()
         if not token:
             token = (request.headers.get("X-Maintenance-Session") or "").strip()
-        if not token and request.json:
-            token = str((request.json or {}).get("session_token") or "").strip()
+        if not token:
+            token = str((request.get_json(silent=True) or {}).get("session_token") or "").strip()
         session = verify_pin_session_token(token)
         org_id = int(session["organization_id"])
         employee_id = int(session["employee_id"])
@@ -122,7 +119,7 @@ def register_maintenance_task_list_routes(
         )
         if not cursor.fetchone():
             raise ValueError("Invalid session. Enter your PIN again.")
-        assert_employee_allows_module(cursor, org_id, employee_id, "checklist")
+        assert_checklist_pin_access(cursor, org_id, employee_id)
         return {"organization_id": org_id, "employee_id": employee_id}
 
     def _safe(payload):
@@ -130,9 +127,6 @@ def register_maintenance_task_list_routes(
             return json_safe_rinse(payload)
         except Exception:
             return json_safe(payload)
-
-    def _pin_denied_response():
-        return jsonify({"ok": False, "error": DENIED_MODULE_MESSAGE}), 403
 
     # ----- Public PIN employee APIs -----
 
@@ -203,8 +197,8 @@ def register_maintenance_task_list_routes(
                     }
                 )
             )
-        except MobilePinAccessDeniedError:
-            return _pin_denied_response()
+        except MobilePinAccessDeniedError as exc:
+            return jsonify(checklist_pin_denial(exc)), 403
         except ValueError as e:
             return jsonify({"ok": False, "error": str(e)}), 401
         except MaintenanceTaskListError as e:
@@ -240,8 +234,8 @@ def register_maintenance_task_list_routes(
             )
             conn.commit()
             return jsonify(_safe({"ok": True, "list": payload}))
-        except MobilePinAccessDeniedError:
-            return _pin_denied_response()
+        except MobilePinAccessDeniedError as exc:
+            return jsonify(checklist_pin_denial(exc)), 403
         except ValueError as e:
             return jsonify({"ok": False, "error": str(e)}), 401
         except MaintenanceTaskListError as e:
@@ -274,8 +268,8 @@ def register_maintenance_task_list_routes(
             )
             conn.commit()
             return jsonify(_safe({"ok": True, "list": payload}))
-        except MobilePinAccessDeniedError:
-            return _pin_denied_response()
+        except MobilePinAccessDeniedError as exc:
+            return jsonify(checklist_pin_denial(exc)), 403
         except ValueError as e:
             return jsonify({"ok": False, "error": str(e)}), 401
         except MaintenanceTaskListError as e:
@@ -317,8 +311,8 @@ def register_maintenance_task_list_routes(
                     }
                 )
             )
-        except MobilePinAccessDeniedError:
-            return _pin_denied_response()
+        except MobilePinAccessDeniedError as exc:
+            return jsonify(checklist_pin_denial(exc)), 403
         except ValueError as e:
             return jsonify({"ok": False, "error": str(e)}), 401
         except MaintenanceTaskListError as e:

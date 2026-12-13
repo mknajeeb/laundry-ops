@@ -27,9 +27,9 @@ import {
 } from "../api";
 import { useAuth } from "../context/AuthContext";
 import { useI18n } from "../i18n/I18nContext";
-import AttendanceCustomerList from "../opsMobile/AttendanceCustomerList";
 import OpsRoleFirstSelector from "../opsMobile/OpsRoleFirstSelector";
-import OpsTopBar from "../opsMobile/OpsTopBar";
+import MobilePinHeader from "../opsMobile/MobilePinHeader";
+import { translateCanonicalRoleLabel } from "../opsMobile/mobileOpsCopy";
 import { OPS_MOBILE } from "../opsMobile/tokens";
 
 function formatDuration(sec) {
@@ -52,7 +52,7 @@ function TimeClockPage() {
   const [categoryId, setCategoryId] = useState("");
   const [resumeOpen, setResumeOpen] = useState(false);
   const [resumeTree, setResumeTree] = useState([]);
-  const [resumeCategoryId, setResumeCategoryId] = useState(null);
+  const [pendingAssignment, setPendingAssignment] = useState(null);
   const [pickPurpose, setPickPurpose] = useState("break");
   const [customerPrompt, setCustomerPrompt] = useState(null);
   const [trackingEnabled, setTrackingEnabled] = useState(false);
@@ -134,7 +134,6 @@ function TimeClockPage() {
       const res = await getTaskTrackingSelectionTree();
       const tree = Array.isArray(res.data) ? res.data : res.data?.categories || [];
       setResumeTree(tree);
-      setResumeCategoryId(tree[0]?.id ?? null);
       setCustomerPrompt(null);
       setPickPurpose(purpose);
       setResumeOpen(true);
@@ -145,6 +144,7 @@ function TimeClockPage() {
 
   async function doClockIn(assignment) {
     setBusy(true);
+    setPendingAssignment(assignment);
     setError("");
     try {
       const pos = await new Promise((resolve, reject) => {
@@ -178,6 +178,7 @@ function TimeClockPage() {
       setError(msg);
     } finally {
       setBusy(false);
+      setPendingAssignment(null);
     }
   }
 
@@ -220,6 +221,7 @@ function TimeClockPage() {
 
   async function endBreak(assignment) {
     setBusy(true);
+    setPendingAssignment(assignment);
     setError("");
     try {
       const body = {};
@@ -235,7 +237,6 @@ function TimeClockPage() {
       const data = e?.response?.data;
       if (data?.needs_category_role && Array.isArray(data.selection_tree)) {
         setResumeTree(data.selection_tree);
-        setResumeCategoryId(data.selection_tree[0]?.id ?? null);
         setCustomerPrompt(null);
         setPickPurpose("break");
         setResumeOpen(true);
@@ -244,6 +245,7 @@ function TimeClockPage() {
       }
     } finally {
       setBusy(false);
+      setPendingAssignment(null);
     }
   }
 
@@ -391,10 +393,13 @@ function TimeClockPage() {
         }}
       >
         <Box sx={{ px: { xs: 1.5, sm: 2.5, md: 3 }, py: { xs: 1.5, sm: 2 }, maxWidth: 880, mx: "auto", width: "100%" }}>
-          <OpsTopBar
+          <MobilePinHeader
+            organizationSlug={user?.organization_slug || ""}
+            identity={user?.display_name || user?.username || ""}
             title={
-              customerPrompt?.roleLabel
-                || (pickPurpose === "clock_in" ? t("mobileOps.selectRole") : t("mobileOps.selectRoleResume"))
+              customerPrompt
+                ? `${translateCanonicalRoleLabel(customerPrompt.roleLabel, t)} · ${t("mobileOps.selectCustomer")}`
+                : (pickPurpose === "clock_in" ? t("mobileOps.selectRole") : t("mobileOps.selectRoleResume"))
             }
             onBack={
               busy
@@ -408,27 +413,22 @@ function TimeClockPage() {
                   }
             }
             backLabel={t("mobileOps.back")}
-            sticky
           />
-          {customerPrompt ? (
-            <AttendanceCustomerList
-              customers={customerPrompt.customers || []}
-              onSelect={(customer) => {
-                const choice = {
-                  category_id: customerPrompt.categoryId,
-                  role_id: customerPrompt.roleId,
-                  customer_id: customer.id,
-                };
-                if (pickPurpose === "clock_in") void doClockIn(choice);
-                else void endBreak(choice);
-              }}
-            />
-          ) : (
+          {error ? <Alert severity="error" sx={{ my: 1.5 }}>{error}</Alert> : null}
           <OpsRoleFirstSelector
             selectionTree={resumeTree}
             organizationSlug={user?.organization_slug || ""}
             markCurrent={false}
             pending={busy}
+            pendingCategoryId={pendingAssignment?.category_id}
+            pendingRoleId={pendingAssignment?.role_id}
+            pendingCustomerId={pendingAssignment?.customer_id}
+            customerCombo={customerPrompt}
+            onSelectCustomer={(combo, customer) => {
+              const choice = { category_id: combo.categoryId, role_id: combo.roleId, customer_id: customer.id };
+              if (pickPurpose === "clock_in") void doClockIn(choice);
+              else void endBreak(choice);
+            }}
             onSelectCombo={(combo) => {
               if (!combo) return;
               const customers = Array.isArray(combo.customers) ? combo.customers : [];
@@ -442,11 +442,10 @@ function TimeClockPage() {
             }}
             emptyMessage={t("mobileOps.roleUnavailable")}
             singleWorkTypeHint={
-              pickPurpose === "clock_in" ? t("mobileOps.tapToSwitch") : t("mobileOps.tapToResume")
+              pickPurpose === "clock_in" ? t("mobileOps.tapToClockIn") : t("mobileOps.tapToResume")
             }
             multiWorkTypeHint={t("mobileOps.tapToChooseWork")}
           />
-          )}
         </Box>
       </Dialog>
     </div>

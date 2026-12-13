@@ -33,6 +33,7 @@ export function displayRoleLabel(roleOrName) {
   if (code === "FOLDER" || key === "folder" || key === "folding" || key === "fold") return "Fold";
   if (code === "OPERATOR" || key === "operator") return "Wash-Dry";
   if (code === "SORT" || key === "sort" || key === "sorter" || key === "sorting") return "Sort";
+  if (code === "HANG_DRY" || /^hang[ _-]dry$/i.test(name)) return "Hang Dry";
   if (key === "wash-dry" || key === "wash dry" || key === "wash_dry") return "Wash-Dry";
   return name;
 }
@@ -71,15 +72,36 @@ export function formatEmployeeAssignmentLabel({
   categoryCode,
   role,
   category,
+  organizationSlug,
 } = {}) {
   const roleLabel = displayRoleLabel(
     role || { role_name: roleName, role_code: roleCode, name: roleName, code: roleCode },
   );
-  const work = categoryDisplayBucket(
+  const work = employeeWorkLabel(
     category || { name: categoryName, code: categoryCode, category_code: categoryCode },
+    organizationSlug,
   );
   if (roleLabel && work) return `${roleLabel} | ${work}`;
   return roleLabel || work || "";
+}
+
+function isWashpro(organizationSlug) {
+  return String(organizationSlug || "").trim().toLowerCase() === "washpro";
+}
+
+function isLegacyNonRinseLabel(label) {
+  return /^non[\s_-]+rinse$/i.test(String(label || "").trim());
+}
+
+export function employeeWorkLabel(category, organizationSlug) {
+  const bucket = categoryDisplayBucket(category);
+  if (!isWashpro(organizationSlug)) return bucket;
+  const name = resolveCategoryName(category);
+  if (bucket !== "Non-Rinse") return bucket;
+  if (name.toLowerCase() === "washpro") return "Washpro";
+  const configuredGroup = String(category?.picker_group || "").trim();
+  return name && !isLegacyNonRinseLabel(name) ? name
+    : configuredGroup && !isLegacyNonRinseLabel(configuredGroup) ? configuredGroup : "Washpro";
 }
 
 const CATEGORY_BUCKET_ORDER = ["Rinse Wash & Fold", "Rinse Hang Dry", "Non-Rinse"];
@@ -234,7 +256,7 @@ function nonRinseRolesStaySeparate(combos) {
 }
 
 export function roleAllowedInPicker(role, organizationSlug) {
-  if (String(organizationSlug || "").toLowerCase() !== "washpro") return true;
+  if (!isWashpro(organizationSlug)) return true;
   const code = String(role?.role_code || role?.code || "").toUpperCase();
   const label = displayRoleLabel(role).toLowerCase().replace(/[\s_-]+/g, "-");
   return !["SORT", "WASH_DRY_FOLD"].includes(code) && !["sort", "wash-dry-fold"].includes(label);
@@ -244,22 +266,26 @@ export function roleAllowedInPicker(role, organizationSlug) {
  * Family-first grouping for the shared selector:
  * Rinse → Wash-Dry / Sort / Fold (work types: Rinse Wash & Fold, Rinse Hang Dry)
  * Non-Rinse without customers (VeeWash) → one Wash-Dry-Fold card
- * Non-Rinse with customers (Washpro) → the stored roles, each opening its customers
+ * Washpro → configured families and category × role × customer assignments
  */
 export function groupCombosByFamily(
   combos,
   { currentCategoryId = null, currentRoleId = null, organizationSlug = "" } = {},
 ) {
-  const washpro = String(organizationSlug || "").toLowerCase() === "washpro";
+  const washpro = isWashpro(organizationSlug);
   const source = (combos || []).filter((combo) => roleAllowedInPicker(combo.role, organizationSlug));
   if (washpro || source.some((combo) => combo.category?.picker_group || combo.category?.picker_logo_url)) {
     // The tree is ordered by category and assignment. Never discard a work type
     // because it happens to share a visual bucket or role label.
     const groups = new Map();
     for (const combo of source) {
-      const familyLabel = combo.category?.picker_group
-        || (comboFamily(combo) === "Rinse" ? "Rinse" : washpro && combo.category?.code === "WASHPRO"
-          ? "Washpro" : combo.categoryName);
+      const groupLabel = String(combo.category?.picker_group || "").trim();
+      const familyLabel = washpro && (!groupLabel || isLegacyNonRinseLabel(groupLabel))
+        ? (comboFamily(combo) === "Rinse" ? "Rinse" : "Washpro")
+        : groupLabel || (comboFamily(combo) === "Rinse" ? "Rinse" : combo.categoryName);
+      const workLabel = washpro
+        ? employeeWorkLabel(combo.category, organizationSlug)
+        : combo.categoryName;
       if (!groups.has(familyLabel)) {
         groups.set(familyLabel, { familyLabel, logoUrl: null, byRole: new Map() });
       }
@@ -270,8 +296,8 @@ export function groupCombosByFamily(
       }
       group.byRole.get(combo.roleId).workTypes.push({
         key: `${combo.categoryId}:${combo.roleId}`,
-        label: combo.categoryName,
-        combo: { ...combo, pickerWorkLabel: combo.categoryName },
+        label: workLabel,
+        combo: { ...combo, pickerWorkLabel: workLabel },
       });
     }
     return [...groups.values()].map(({ byRole, ...group }) => ({
@@ -356,7 +382,7 @@ export function pickNonRinseUnifiedCombo(
 /** Caption on the primary role tile when this role is the current assignment. */
 export function currentRoleCaption(combo) {
   if (!combo) return "Current";
-  const label = workTypeLabel(combo);
+  const label = combo.pickerWorkLabel || workTypeLabel(combo);
   return label ? `${label} · Current` : "Current";
 }
 
@@ -374,7 +400,7 @@ export function resolvePrimaryRoleTap({
   if (workTypes.length === 1) {
     const combo = workTypes[0].combo;
     if (
-      isCurrentRoleAssignment(
+      !combo?.customers?.length && isCurrentRoleAssignment(
         combo?.categoryId,
         combo?.roleId,
         currentCategoryId,
@@ -517,12 +543,14 @@ export function shouldCallRoleSwitchApi({
   roleId,
   currentCategoryId,
   currentRoleId,
+  customerId = null,
+  currentCustomerId = null,
   pending,
 }) {
   if (pending) return false;
   if (categoryId == null || roleId == null) return false;
   if (isCurrentRoleAssignment(categoryId, roleId, currentCategoryId, currentRoleId)) {
-    return false;
+    return customerId != null && (currentCustomerId == null || Number(customerId) !== Number(currentCustomerId));
   }
   return true;
 }

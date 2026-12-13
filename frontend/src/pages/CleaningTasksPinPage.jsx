@@ -11,19 +11,13 @@ import {
 } from "@mui/material";
 import {
   attendancePinCleaningTasksAddRemark,
-  attendancePinCleaningTasksApprove,
-  attendancePinCleaningTasksChecklistRejectItem,
-  attendancePinCleaningTasksChecklistVerify,
   attendancePinCleaningTasksComplete,
   attendancePinCleaningTasksCompleteGroup,
   attendancePinCleaningTasksCompleteUntimed,
   attendancePinCleaningTasksGroupCheckoff,
   attendancePinCleaningTasksList,
   attendancePinCleaningTasksNext,
-  attendancePinCleaningTasksReject,
   attendancePinCleaningTasksStart,
-  attendancePinCleaningTasksVerifyQueue,
-  attendancePinResolveUnassignedVerification,
   attendancePinSwitchRole,
 } from "../api";
 import { OpsMobileShell, OpsStatusChip, OPS_MOBILE } from "../opsMobile";
@@ -35,7 +29,6 @@ import InstructionHint from "../components/tasks/InstructionHint";
 import SharedActivityChecklist from "../components/tasks/SharedActivityChecklist";
 import TaskCompletionInputs, {
   emptyInputValues,
-  formatCompletionInput,
   validateInputClient,
 } from "../opsMobile/TaskCompletionInputs";
 import {
@@ -128,8 +121,8 @@ function TaskCard({ task, onStart, onCompleteUntimed, onReconcile, busy }) {
   );
   const taskInstructions = localizedInstruction(task, locale);
   const names = (task.assigned_employees || []).join(" + ");
-  const canAct =
-    task.status === "pending" || task.status === "overdue" || task.status === "rejected";
+  const canAct = !task.history_only &&
+    (task.status === "pending" || task.status === "overdue" || task.status === "rejected");
   const isGroup = Boolean(task.is_activity_group);
   const untimed = !isGroup && task.timer_enabled === false;
   const needsInput = task.completion_type === "input_required";
@@ -279,7 +272,7 @@ function TaskList({
 }
 
 /**
- * PIN Tasks — active assignments first. Groups, verification, and history stay reachable.
+ * PIN My Tasks — the signed-in employee's assignments and completion history.
  */
 export default function CleaningTasksPinPage() {
   const { t, locale } = useI18n();
@@ -292,22 +285,14 @@ export default function CleaningTasksPinPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [data, setData] = useState(null);
-  const [verifyQueue, setVerifyQueue] = useState([]);
-  const [awaitingVerifier, setAwaitingVerifier] = useState([]);
-  const [resolveId, setResolveId] = useState(null);
-  const [resolveReason, setResolveReason] = useState("");
-  const [checklists, setChecklists] = useState([]);
   const [active, setActive] = useState(null);
   const [inputDraftTask, setInputDraftTask] = useState(null);
   const [completed, setCompleted] = useState(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [rejectId, setRejectId] = useState(null);
-  const [rejectReason, setRejectReason] = useState("");
   const [inputValues, setInputValues] = useState({});
   const [inputRemarks, setInputRemarks] = useState("");
   const [checkoffCode, setCheckoffCode] = useState(null);
   const [workRemark, setWorkRemark] = useState("");
-  const [taskPane, setTaskPane] = useState("tasks");
   const [taskCategory, setTaskCategory] = useState("");
   const [listScope, setListScope] = useState("active");
   const submissionRef = useRef("");
@@ -371,10 +356,7 @@ export default function CleaningTasksPinPage() {
     setLoading(true);
     setError("");
     try {
-      const [res, verifyRes] = await Promise.all([
-        attendancePinCleaningTasksList(slug, hub.pin, { hubToken: hub.token }),
-        attendancePinCleaningTasksVerifyQueue(slug, hub.pin, { hubToken: hub.token }),
-      ]);
+      const res = await attendancePinCleaningTasksList(slug, hub.pin, { hubToken: hub.token });
       const body = res?.data || {};
       if (!body.ok) throw new Error(body.error || t("tasks.pin.loadTasks"));
       setData(body);
@@ -390,11 +372,13 @@ export default function CleaningTasksPinPage() {
         setInputDraftTask(null);
         resetInputs([]);
       }
-      const vbody = verifyRes?.data || {};
-      setVerifyQueue(vbody.ok ? vbody.pending_verification || [] : []);
-      setAwaitingVerifier(vbody.ok ? vbody.awaiting_schedule_verifier || [] : []);
-      setChecklists(vbody.ok ? vbody.checklists || [] : []);
     } catch (e) {
+      if (e?.response?.status === 401 || e?.response?.status === 403) {
+        setData(null);
+        setActive(null);
+        setCompleted(null);
+        setInputDraftTask(null);
+      }
       setError(e?.response?.data?.error || e?.message || t("tasks.pin.loadTasks"));
     } finally {
       setLoading(false);
@@ -542,68 +526,6 @@ export default function CleaningTasksPinPage() {
     }
   };
 
-  const verifyItem = async (activityId) => {
-    setBusy(true);
-    setError("");
-    try {
-      const res = await attendancePinCleaningTasksApprove(slug, hub.pin, {
-        hubToken: hub.token,
-        activity_id: activityId,
-      });
-      const body = res?.data || {};
-      if (!body.ok) throw new Error(body.error || t("tasks.pin.verifyFailed"));
-      await load();
-    } catch (e) {
-      setError(e?.response?.data?.error || e?.message || t("tasks.pin.verifyFailed"));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const resolveUnassigned = async () => {
-    if (!resolveId) return;
-    setBusy(true);
-    setError("");
-    try {
-      const res = await attendancePinResolveUnassignedVerification(slug, hub.pin, {
-        hubToken: hub.token,
-        activity_id: resolveId,
-        reason: resolveReason,
-      });
-      const body = res?.data || {};
-      if (!body.ok) throw new Error(body.error || t("tasks.pin.verifyFailed"));
-      setResolveId(null);
-      setResolveReason("");
-      await load();
-    } catch (e) {
-      setError(e?.response?.data?.error || e?.message || t("tasks.pin.verifyFailed"));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const rejectItem = async () => {
-    if (!rejectId) return;
-    setBusy(true);
-    setError("");
-    try {
-      const res = await attendancePinCleaningTasksReject(slug, hub.pin, {
-        hubToken: hub.token,
-        activity_id: rejectId,
-        reason: rejectReason,
-      });
-      const body = res?.data || {};
-      if (!body.ok) throw new Error(body.error || t("tasks.pin.rejectFailed"));
-      setRejectId(null);
-      setRejectReason("");
-      await load();
-    } catch (e) {
-      setError(e?.response?.data?.error || e?.message || t("tasks.pin.rejectFailed"));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const completeTask = async () => {
     if (!active?.id) return;
     setBusy(true);
@@ -719,47 +641,6 @@ export default function CleaningTasksPinPage() {
     }
   };
 
-  const verifyChecklist = async (cl, groupId = null) => {
-    setBusy(true);
-    setError("");
-    try {
-      const res = await attendancePinCleaningTasksChecklistVerify(slug, hub.pin, {
-        hubToken: hub.token,
-        checklist_id: cl.checklist_id,
-        business_date: cl.business_date,
-        group_id: groupId,
-      });
-      const body = res?.data || {};
-      if (!body.ok) throw new Error(body.error || t("tasks.pin.checklistVerifyFailed"));
-      await load();
-    } catch (e) {
-      setError(e?.response?.data?.error || e?.message || t("tasks.pin.checklistVerifyFailed"));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const rejectChecklistActivity = async (activityId) => {
-    setBusy(true);
-    setError("");
-    try {
-      const res = await attendancePinCleaningTasksChecklistRejectItem(slug, hub.pin, {
-        hubToken: hub.token,
-        activity_id: activityId,
-        reason: rejectReason,
-      });
-      const body = res?.data || {};
-      if (!body.ok) throw new Error(body.error || t("tasks.pin.rejectItemFailed"));
-      setRejectId(null);
-      setRejectReason("");
-      await load();
-    } catch (e) {
-      setError(e?.response?.data?.error || e?.message || t("tasks.pin.rejectItemFailed"));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const chooseNext = async (choice) => {
     if (!completed?.id) return;
     setBusy(true);
@@ -824,22 +705,6 @@ export default function CleaningTasksPinPage() {
         backLabel={t("nav.home")}
         identity={hub.employee_first_name || hub.employee_name || ""}
       />
-      <Button
-        fullWidth
-        onClick={() => navigate(`/attendance/lost-found/${encodeURIComponent(slug)}`)}
-        sx={{
-          mb: 1.5,
-          minHeight: 52,
-          fontWeight: 900,
-          textTransform: "none",
-          color: "#fff",
-          bgcolor: OPS_MOBILE.navy,
-          borderRadius: `${OPS_MOBILE.radius.button}px`,
-          "&:hover": { bgcolor: OPS_MOBILE.blue },
-        }}
-      >
-        {t("lostFound.report")}
-      </Button>
       {error ? (
         <Alert severity="error" sx={{ mb: 1.5 }}>
           {error}
@@ -1071,353 +936,31 @@ export default function CleaningTasksPinPage() {
           </Button>
         </Stack>
       ) : (
-        <>
-        {taskPane !== "tasks" ? (
-          <Button
-            onClick={() => {
-              setTaskPane("tasks");
-              setTaskCategory("");
-              setListScope("active");
-            }}
-            sx={{ alignSelf: "flex-start", textTransform: "none", fontWeight: 800, mb: 1 }}
-          >
-            {t("mobileOps.back")}
-          </Button>
-        ) : null}
-        <Stack spacing={1.25}>
-          {taskPane === "tasks" ? (
-          <Box>
-            <Typography sx={{ fontWeight: 900, mb: 1, color: OPS_MOBILE.navy, fontSize: "1.1rem" }}>
-              {t("tasks.pin.myTasks")}
-            </Typography>
-            <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ mb: 1 }}>
-              <Button size="small" variant={listScope === "active" ? "contained" : "outlined"} onClick={() => setListScope("active")} sx={{ textTransform: "none", fontWeight: 800 }}>
-                Active
-              </Button>
-              <Button size="small" variant={listScope === "done" ? "contained" : "outlined"} onClick={() => setListScope("done")} sx={{ textTransform: "none", fontWeight: 800 }}>
-                Completed
-              </Button>
-              <Button size="small" variant="text" onClick={() => setTaskPane("verify")} sx={{ textTransform: "none", fontWeight: 800 }}>
-                {t("tasks.pin.toVerify", { count: verifyQueue.length })}
-              </Button>
-              <Button size="small" variant="text" onClick={() => setTaskPane("checklists")} sx={{ textTransform: "none", fontWeight: 800 }}>
-                {t("tasks.pin.checklists", { count: checklists.length })}
-              </Button>
-            </Stack>
-            <TaskList
-              data={data}
-              listScope={listScope}
-              taskCategory={taskCategory}
-              onCategory={setTaskCategory}
-              onStart={startTask}
-              onCompleteUntimed={beginUntimed}
-              onReconcile={openReconcile}
-              busy={busy}
-              emptyLabel={t("tasks.pin.noTasks")}
-              categoryLabel={(code, name) => categoryLabel(t, code, name)}
-            />
-          </Box>
-          ) : null}
-
-          {taskPane === "verify" ? (
-          <>
-          <Box>
-            <Typography sx={{ fontWeight: 900, mb: 1, color: OPS_MOBILE.navy, fontSize: "1.1rem" }}>
-              {t("tasks.pin.toVerify", { count: verifyQueue.length })}
-            </Typography>
-            <Stack spacing={1}>
-              {verifyQueue.length ? (
-                verifyQueue.map((item) => (
-                  <Box
-                    key={item.id}
-                    sx={{
-                      p: 1.5,
-                      borderRadius: 2,
-                      border: `1px solid ${OPS_MOBILE.border}`,
-                      bgcolor: "#fff",
-                    }}
-                  >
-                    <Typography sx={{ fontWeight: 800, color: OPS_MOBILE.navy }}>
-                      {item.verification_queue_kind === "previous_shift" ? `${t("tasks.dashboard.previousShift")} · ` : ""}
-                      {item.role_label || item.role}
-                      {item.verification_overdue ? ` · ${t("tasks.pin.status.overdue")}` : ""}
-                    </Typography>
-                    <Typography variant="body2" color="text.secondary">
-                      {categoryLabel(t, item.category_code, item.category_name) || t("tasks.pin.task")} ·{" "}
-                      {t("tasks.pin.completedBy", { name: item.employee_name || `User #${item.user_id}` })} ·{" "}
-                      {item.original_business_date || item.business_date}
-                    </Typography>
-                    {formatCompletionInput(item.completion_input) ? (
-                      <Typography variant="caption" display="block" sx={{ mt: 0.5 }}>
-                        {t("tasks.pin.input", { value: formatCompletionInput(item.completion_input) })}
-                      </Typography>
-                    ) : null}
-                    {rejectId === item.id ? (
-                      <Stack spacing={1} sx={{ mt: 1 }}>
-                        <input
-                          value={rejectReason}
-                          onChange={(e) => setRejectReason(e.target.value)}
-                          placeholder={t("tasks.pin.rejectReasonRequired")}
-                          style={{ padding: 8, borderRadius: 8, border: "1px solid #cbd5e1" }}
-                        />
-                        <Stack direction="row" spacing={1}>
-                          <Button size="small" variant="contained" color="warning" disabled={busy} onClick={rejectItem}>
-                            {t("tasks.pin.reject")}
-                          </Button>
-                          <Button size="small" onClick={() => setRejectId(null)}>
-                            {t("tasks.pin.cancel")}
-                          </Button>
-                        </Stack>
-                      </Stack>
-                    ) : (
-                      <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
-                        <Button
-                          size="small"
-                          variant="contained"
-                          disabled={busy}
-                          onClick={() => verifyItem(item.id)}
-                          sx={{ textTransform: "none", fontWeight: 800 }}
-                        >
-                          {t("tasks.pin.verify")}
-                        </Button>
-                        <Button
-                          size="small"
-                          color="warning"
-                          disabled={busy}
-                          onClick={() => setRejectId(item.id)}
-                          sx={{ textTransform: "none", fontWeight: 800 }}
-                        >
-                          {t("tasks.pin.needsRedo")}
-                        </Button>
-                      </Stack>
-                    )}
-                  </Box>
-                ))
-              ) : (
-                <Typography variant="body2" color="text.secondary">
-                  {t("tasks.pin.noneWaiting")}
-                </Typography>
-              )}
-            </Stack>
-          </Box>
-
-          {awaitingVerifier.length ? (
-            <Box>
-              <Typography sx={{ fontWeight: 900, mb: 1, color: OPS_MOBILE.navy, fontSize: "1.1rem" }}>
-                {t("tasks.pin.awaitingVerifier")}
-              </Typography>
-              <Stack spacing={1}>
-                {awaitingVerifier.map((item) => (
-                  <Box
-                    key={`awaiting-${item.id}`}
-                    sx={{
-                      p: 1.5,
-                      borderRadius: 2,
-                      border: `1px solid ${OPS_MOBILE.border}`,
-                      bgcolor: "#fff",
-                    }}
-                  >
-                    <Typography sx={{ fontWeight: 800, color: OPS_MOBILE.navy }}>
-                      {item.verification_queue_kind === "previous_shift"
-                        ? `${t("tasks.dashboard.previousShift")} · `
-                        : ""}
-                      {item.role_label || item.role}
-                    </Typography>
-                    <Typography variant="body2" color="text.secondary">
-                      {t("tasks.pin.completedBy", { name: item.employee_name || `User #${item.user_id}` })} ·{" "}
-                      {item.original_business_date || item.business_date}
-                    </Typography>
-                    {resolveId === item.id ? (
-                      <Stack spacing={1} sx={{ mt: 1 }}>
-                        <input
-                          value={resolveReason}
-                          onChange={(e) => setResolveReason(e.target.value)}
-                          placeholder={t("tasks.pin.resolveReason")}
-                          style={{ padding: 8, borderRadius: 8, border: "1px solid #cbd5e1" }}
-                        />
-                        <Stack direction="row" spacing={1}>
-                          <Button size="small" variant="contained" disabled={busy} onClick={resolveUnassigned}>
-                            {t("tasks.pin.resolveVerification")}
-                          </Button>
-                          <Button size="small" onClick={() => setResolveId(null)}>
-                            {t("tasks.pin.cancel")}
-                          </Button>
-                        </Stack>
-                      </Stack>
-                    ) : (
-                      <Button
-                        size="small"
-                        sx={{ mt: 1, textTransform: "none", fontWeight: 800 }}
-                        disabled={busy}
-                        onClick={() => {
-                          setResolveId(item.id);
-                          setResolveReason("");
-                        }}
-                      >
-                        {t("tasks.pin.resolveVerification")}
-                      </Button>
-                    )}
-                  </Box>
-                ))}
-              </Stack>
-            </Box>
-          ) : null}
-          </>
-          ) : null}
-
-          {taskPane === "checklists" ? (
-          <Box>
-            <Typography sx={{ fontWeight: 900, mb: 1, color: OPS_MOBILE.navy, fontSize: "1.1rem" }}>
-              {t("tasks.pin.checklists", { count: checklists.length })}
-            </Typography>
-            <Stack spacing={1.25}>
-              {checklists.length ? (
-                checklists.map((cl) => (
-                  <Box
-                    key={`${cl.checklist_id}-${cl.business_date}`}
-                    sx={{
-                      p: 1.5,
-                      borderRadius: 2,
-                      border: `1px solid ${OPS_MOBILE.border}`,
-                      bgcolor: "#fff",
-                    }}
-                  >
-                    <Typography sx={{ fontWeight: 800, color: OPS_MOBILE.navy }}>
-                      {cl.checklist_name}
-                    </Typography>
-                    <Typography variant="body2" color="text.secondary">
-                      {t("tasks.pin.originalDate", { date: cl.business_date })} · {statusLabel(cl.status, t)} ·{" "}
-                      {t("tasks.pin.requiredDone", { done: cl.required_done, total: cl.required_total })}
-                      {cl.completion_pct != null ? ` · ${cl.completion_pct}%` : ""}
-                    </Typography>
-                    <Stack spacing={1} sx={{ mt: 1 }}>
-                      {(cl.groups || []).length
-                        ? (cl.groups || []).map((group) => (
-                            <Box
-                              key={`g-${group.group_id || group.group_name}`}
-                              sx={{
-                                p: 1,
-                                borderRadius: 1.5,
-                                border: `1px solid ${OPS_MOBILE.border}`,
-                                bgcolor: "#f8fafc",
-                              }}
-                            >
-                              <Typography variant="body2" sx={{ fontWeight: 800 }}>
-                                {group.group_name} · {statusLabel(group.status, t)} ·{" "}
-                                {group.required_done}/{group.required_total}
-                                {group.completion_pct != null ? ` · ${group.completion_pct}%` : ""}
-                              </Typography>
-                              <Stack spacing={0.5} sx={{ mt: 0.75 }}>
-                                {(group.items || []).map((item) => (
-                                  <Box key={item.task_code} sx={{ pl: 0.5 }}>
-                                    <Typography variant="body2" sx={{ fontWeight: 700 }}>
-                                      {item.task_label} · {statusLabel(item.status, t)}
-                                      {item.required ? "" : ` ${t("tasks.pin.optionalParen")}`}
-                                    </Typography>
-                                    {(item.activities || []).map((act) => (
-                                      <Box key={act.id} sx={{ ml: 1, mb: 0.5 }}>
-                                        <Typography variant="caption" display="block" color="text.secondary">
-                                          {act.employee_name} ·{" "}
-                                          {statusLabel(act.display_status || act.status, t)}
-                                          {formatCompletionInput(act.completion_input)
-                                            ? ` · ${formatCompletionInput(act.completion_input)}`
-                                            : ""}
-                                        </Typography>
-                                        {act.status === "pending_approval" ||
-                                        act.status === "pending_verification" ? (
-                                          rejectId === `cl-${act.id}` ? (
-                                            <Stack spacing={0.5} sx={{ mt: 0.5 }}>
-                                              <input
-                                                value={rejectReason}
-                                                onChange={(e) => setRejectReason(e.target.value)}
-                                                placeholder={t("tasks.pin.rejectReason")}
-                                                style={{
-                                                  padding: 6,
-                                                  borderRadius: 6,
-                                                  border: "1px solid #cbd5e1",
-                                                }}
-                                              />
-                                              <Stack direction="row" spacing={1}>
-                                                <Button
-                                                  size="small"
-                                                  color="warning"
-                                                  disabled={busy}
-                                                  onClick={() => rejectChecklistActivity(act.id)}
-                                                >
-                                                  {t("tasks.pin.rejectItem")}
-                                                </Button>
-                                                <Button size="small" onClick={() => setRejectId(null)}>
-                                                  {t("tasks.pin.cancel")}
-                                                </Button>
-                                              </Stack>
-                                            </Stack>
-                                          ) : (
-                                            <Button
-                                              size="small"
-                                              color="warning"
-                                              disabled={busy}
-                                              onClick={() => setRejectId(`cl-${act.id}`)}
-                                              sx={{ textTransform: "none" }}
-                                            >
-                                              {t("tasks.pin.flagItem")}
-                                            </Button>
-                                          )
-                                        ) : null}
-                                      </Box>
-                                    ))}
-                                  </Box>
-                                ))}
-                              </Stack>
-                              {group.can_verify_group && group.group_id != null ? (
-                                <Button
-                                  fullWidth
-                                  size="small"
-                                  variant="outlined"
-                                  disabled={busy}
-                                  onClick={() => verifyChecklist(cl, group.group_id)}
-                                  sx={{ mt: 1, fontWeight: 700, textTransform: "none" }}
-                                >
-                                  {t("tasks.pin.verifyGroup")}
-                                </Button>
-                              ) : null}
-                            </Box>
-                          ))
-                        : (cl.items || []).map((item) => (
-                            <Box key={item.task_code} sx={{ pl: 0.5 }}>
-                              <Typography variant="body2" sx={{ fontWeight: 700 }}>
-                                {item.task_label} · {statusLabel(item.status, t)}
-                                {item.required ? "" : ` ${t("tasks.pin.optionalParen")}`}
-                              </Typography>
-                            </Box>
-                          ))}
-                    </Stack>
-                    {cl.can_verify_all ? (
-                      <Button
-                        fullWidth
-                        variant="contained"
-                        disabled={busy}
-                        onClick={() => verifyChecklist(cl)}
-                        sx={{ mt: 1.25, fontWeight: 800, textTransform: "none" }}
-                      >
-                        {t("tasks.pin.verifyChecklist")}
-                      </Button>
-                    ) : (
-                      <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>
-                        {t("tasks.pin.completeRequired")}
-                      </Typography>
-                    )}
-                  </Box>
-                ))
-              ) : (
-                <Typography variant="body2" color="text.secondary">
-                  {t("tasks.pin.noChecklists")}
-                </Typography>
-              )}
-            </Stack>
-          </Box>
-          ) : null}
-        </Stack>
-        </>
+        <Box>
+          <Typography sx={{ fontWeight: 900, mb: 1, color: OPS_MOBILE.navy, fontSize: "1.1rem" }}>
+            {t("tasks.pin.myTasks")}
+          </Typography>
+          <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ mb: 1 }}>
+            <Button size="small" aria-pressed={listScope === "active"} variant={listScope === "active" ? "contained" : "outlined"} onClick={() => { setListScope("active"); setTaskCategory(""); }} sx={{ textTransform: "none", fontWeight: 800 }}>
+              {t("common.active")}
+            </Button>
+            <Button size="small" aria-pressed={listScope === "done"} variant={listScope === "done" ? "contained" : "outlined"} onClick={() => { setListScope("done"); setTaskCategory(""); }} sx={{ textTransform: "none", fontWeight: 800 }}>
+              {t("tasks.pin.status.completed")}
+            </Button>
+          </Stack>
+          <TaskList
+            data={data}
+            listScope={listScope}
+            taskCategory={taskCategory}
+            onCategory={setTaskCategory}
+            onStart={startTask}
+            onCompleteUntimed={beginUntimed}
+            onReconcile={openReconcile}
+            busy={busy}
+            emptyLabel={t("tasks.pin.noTasks")}
+            categoryLabel={(code, name) => categoryLabel(t, code, name)}
+          />
+        </Box>
       )}
     </OpsMobileShell>
   );

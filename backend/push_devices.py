@@ -1276,11 +1276,11 @@ def send_own_device_test(cursor, organization_id: int, user_id: int, employee_na
 
 
 def handle_pin_push_action(conn, data: dict | None, *, action: str) -> tuple[dict, int]:
-    """PIN session required to link or unlink. Expiry returns 401 and leaves the row in place."""
+    """PIN session required for device actions. Expiry returns 401 and leaves the row in place."""
     from backend.employee_pin_hub import verify_hub_session_token
     from backend.onesignal_client import external_user_id, verify_push_subscription
     from backend.payroll_identity import eastern_now_naive
-    from backend.ta_helpers import table_exists
+    from backend.ta_helpers import table_exists, table_has_column
 
     payload = data or {}
     token = str(payload.get("hub_token") or "").strip()
@@ -1298,7 +1298,7 @@ def handle_pin_push_action(conn, data: dict | None, *, action: str) -> tuple[dic
         user_id = int(claims["employee_id"])
         from backend.tenant_entitlements import organization_module_enabled
 
-        if not organization_module_enabled(cursor, org_id, "notifications"):
+        if not organization_module_enabled(cursor, org_id, "notifications", explicit_only=True):
             return {"ok": False, "error": "module_disabled"}, 403
         person = _employee_row(cursor, org_id, user_id)
         if not person or int(person.get("active") if person.get("active") is not None else 1) != 1:
@@ -1342,10 +1342,50 @@ def handle_pin_push_action(conn, data: dict | None, *, action: str) -> tuple[dic
             view["status"] = "revoked"
             return view, 200
         source = str(payload.get("source") or "pin_login")
-        if source not in ("pin_login", "reconnect", "check", "reopen", "refresh"):
+        if source == "shared_status":
+            # A local device label alone cannot authorize an SDK identity switch.
+            row = store.get_by_subscription(subscription_id)
+            allowed = bool(
+                row
+                and int(row["organization_id"]) == org_id
+                and row.get("device_class") == SHARED_DEVICE_CLASS
+                and row.get("status") in ("active", "suspended")
+            )
+            return {"ok": True, "shared_handoff_allowed": allowed}, 200
+        if source == "status":
+            # Opening the launcher is not permission to change a personal device.
+            row = store.get_by_subscription(subscription_id)
+            if row and (int(row["organization_id"]) != org_id or int(row["user_id"]) != user_id):
+                view = public_registration(None, employee_name=name)
+                view["status"] = "held"
+                return view, 200
+            blocked = bool(row and row.get("status") == "revoked" and (
+                int(row.get("relink_blocked") or 0) or row.get("revocation_reason") in _BLOCKING_REASONS
+            ))
+            return public_registration(row, employee_name=name, blocked=blocked), 200
+        requested_class = "" if source == "shared_pin" else str(payload.get("device_class") or "")
+        if requested_class in DEVICE_CLASSES and not table_has_column(cursor, "push_device_registrations", "device_class"):
+            return {"ok": False, "error": "device_class_unavailable"}, 409
+        if source not in ("pin_login", "reconnect", "check", "reopen", "refresh", "shared_pin"):
             source = "pin_login"
         expected = external_user_id(org_id, user_id)
         existing = store.get_by_subscription(subscription_id)
+        if source == "shared_pin":
+            # PIN handoff is an existing shared-device behavior, not enrollment
+            # or a way to rewrite a personal or unclassified registration.
+            if not existing or existing.get("device_class") != SHARED_DEVICE_CLASS:
+                return public_registration(None, employee_name=name), 200
+            if int(existing["organization_id"]) != org_id:
+                view = public_registration(None, employee_name=name)
+                view["status"] = "held"
+                return view, 200
+            if int(existing["organization_id"]) == org_id and int(existing["user_id"]) == user_id:
+                if existing.get("status") == "active":
+                    return public_registration(existing, employee_name=name), 200
+                if existing.get("status") == "revoked":
+                    blocked = bool(int(existing.get("relink_blocked") or 0) or existing.get("revocation_reason") in _BLOCKING_REASONS)
+                    return public_registration(existing, employee_name=name, blocked=blocked), 200
+            source = "reopen"
         provider = verify_push_subscription(expected, subscription_id)
         if (
             provider == "unavailable"
@@ -1370,7 +1410,7 @@ def handle_pin_push_action(conn, data: dict | None, *, action: str) -> tuple[dic
                     "provider_sync": provider,
                     "source": source,
                     "now": now,
-                    "device_class": str(payload.get("device_class") or ""),
+                    "device_class": requested_class,
                 },
                 employee_name=name,
             )

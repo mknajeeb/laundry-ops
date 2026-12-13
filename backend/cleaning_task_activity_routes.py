@@ -8,10 +8,10 @@ from typing import Any, Callable, Optional
 from flask import jsonify, request
 
 from backend.attendance_pin_break import _gate_common
-from backend.attendance_pin_punch import INVALID_PIN_MESSAGE
 from backend.business_time import business_today
 from backend.cleaning_task_activity import (
     CleaningTaskError,
+    _employee_names,
     approve_activity,
     attendance_cleaning_snapshot,
     complete_task,
@@ -62,6 +62,8 @@ from backend.employee_mobile_pin_access import (
     employee_allows_module,
 )
 from backend.management_pin_access import HUB_ROLES, role_set
+from backend.mobile_pin_clock import CLOCK_IN_MESSAGE, load_clock_requirements
+from backend.tenant_entitlements import organization_module_enabled
 
 
 def _parse_date(raw: Any) -> date | None:
@@ -71,16 +73,6 @@ def _parse_date(raw: Any) -> date | None:
         return date.fromisoformat(str(raw).strip()[:10])
     except ValueError:
         return None
-
-
-def _can_review(cursor, org_id: int, user_id: int, roles: set[str]) -> bool:
-    if roles & HUB_ROLES:
-        return True
-    if employee_allows_module(cursor, int(org_id), int(user_id), "cleaning_task_review"):
-        return True
-    if employee_allows_module(cursor, int(org_id), int(user_id), "team_status"):
-        return True
-    return False
 
 
 def register_cleaning_task_activity_routes(
@@ -94,7 +86,7 @@ def register_cleaning_task_activity_routes(
 ):
     del parse_date_value
 
-    def _pin_gate(action_prefix: str, *, require_clocked_in: bool = True):
+    def _pin_gate(action_prefix: str, *, review: bool = False):
         from backend.db import get_db
 
         data = request.json or {}
@@ -103,77 +95,49 @@ def register_cleaning_task_activity_routes(
         hub_token = str(data.get("hub_token") or "").strip() or None
         conn = get_db()
         try:
-            if require_clocked_in:
-                ctx, err = _gate_common(
-                    conn,
-                    org_slug,
-                    pin,
-                    hub_token,
-                    fetch_user_roles,
-                    get_request_ip(),
-                    action_prefix=action_prefix,
-                )
-                if err:
-                    return None, conn, err
-                return ctx, conn, None
-
-            # Review may work even when supervisor is not clocked in — resolve hub/PIN only.
-            from backend.attendance_pin_break import _resolve_matched
-            from backend.attendance_pin_punch import (
-                KIOSK_DISABLED_MESSAGE,
-                PIN_LEN_KIOSK,
-                fetch_organization_by_slug,
-                is_rate_limited,
-                shared_device_attendance_enabled,
-            )
-            from backend.payroll_identity import payroll_profiles_active
-
-            org_slug = (org_slug or "").strip().lower()
-            pin_clean = str(pin or "").strip()
-            hub_clean = str(hub_token or "").strip() or None
-            if not org_slug or (not hub_clean and not pin_clean):
-                return None, conn, ({"ok": False, "error": INVALID_PIN_MESSAGE}, 400)
-            if pin_clean and (not pin_clean.isdigit() or len(pin_clean) != PIN_LEN_KIOSK):
-                return None, conn, ({"ok": False, "error": INVALID_PIN_MESSAGE}, 400)
-            if not payroll_profiles_active(conn):
-                return None, conn, ({"ok": False, "error": KIOSK_DISABLED_MESSAGE}, 503)
-            org = fetch_organization_by_slug(conn, org_slug)
-            if not org:
-                return None, conn, ({"ok": False, "error": INVALID_PIN_MESSAGE}, 401)
-            org_id = int(org["id"])
-            if not shared_device_attendance_enabled(conn, org_id):
-                return None, conn, ({"ok": False, "error": KIOSK_DISABLED_MESSAGE}, 503)
-            if is_rate_limited(conn, org_id, get_request_ip()):
-                return None, conn, ({"ok": False, "error": INVALID_PIN_MESSAGE}, 429)
-            matched, err = _resolve_matched(
+            ctx, err = _gate_common(
                 conn,
-                org_id,
                 org_slug,
-                pin_clean,
-                hub_clean,
+                pin,
+                hub_token,
                 fetch_user_roles,
                 get_request_ip(),
                 action_prefix=action_prefix,
+                require_shift=False,
+                allow_admin=True,
             )
             if err:
                 return None, conn, err
-            return {
-                "org_id": org_id,
-                "org_slug": org_slug,
-                "matched": matched,
-                "user_id": int(matched["id"]),
-                "session": None,
-            }, conn, None
+            org_id, user_id = ctx["org_id"], ctx["user_id"]
+            module = "task_review" if review else "tasks"
+            feature = "cleaning_task_review" if review else "cleaning_tasks"
+            cursor = conn.cursor(dictionary=True)
+            try:
+                if not organization_module_enabled(cursor, org_id, module):
+                    return None, conn, ({"ok": False, "error": "Module is not enabled for this organization"}, 403)
+                assert_optional_pin_hub_module(cursor, org_id, user_id, feature)
+                if not ctx["session"] and load_clock_requirements(cursor, org_id, user_id).get(feature):
+                    return None, conn, (
+                        {"ok": False, "error": CLOCK_IN_MESSAGE, "code": "clock_in_required"},
+                        403,
+                    )
+            except MobilePinAccessDeniedError as exc:
+                return None, conn, ({"ok": False, "error": str(exc)}, 403)
+            finally:
+                cursor.close()
+            return ctx, conn, None
         except Exception:
             try:
                 conn.rollback()
             except Exception:
                 pass
+            finally:
+                conn.close()
             raise
 
     @app.route("/api/public/attendance/pin-cleaning-tasks", methods=["POST"])
     def public_pin_cleaning_tasks_list():
-        ctx, conn, err = _pin_gate("cleaning_list", require_clocked_in=True)
+        ctx, conn, err = _pin_gate("cleaning_list")
         if err:
             body, status = err
             try:
@@ -183,12 +147,6 @@ def register_cleaning_task_activity_routes(
             return jsonify(body), status
         try:
             cursor = conn.cursor(dictionary=True)
-            try:
-                assert_optional_pin_hub_module(
-                    cursor, int(ctx["org_id"]), int(ctx["user_id"]), "cleaning_tasks"
-                )
-            except MobilePinAccessDeniedError as exc:
-                return jsonify({"ok": False, "error": str(exc)}), 403
             ensure_cleaning_task_activity_tables(cursor)
             day = _parse_date((request.json or {}).get("business_date")) or business_today()
             payload = list_employee_day_tasks(
@@ -217,7 +175,7 @@ def register_cleaning_task_activity_routes(
 
     @app.route("/api/public/attendance/pin-cleaning-tasks/start", methods=["POST"])
     def public_pin_cleaning_tasks_start():
-        ctx, conn, err = _pin_gate("cleaning_start", require_clocked_in=True)
+        ctx, conn, err = _pin_gate("cleaning_start")
         if err:
             body, status = err
             try:
@@ -231,12 +189,6 @@ def register_cleaning_task_activity_routes(
             if responsibility_id is None:
                 return jsonify({"ok": False, "error": "responsibility_id is required"}), 400
             cursor = conn.cursor(dictionary=True)
-            try:
-                assert_optional_pin_hub_module(
-                    cursor, int(ctx["org_id"]), int(ctx["user_id"]), "cleaning_tasks"
-                )
-            except MobilePinAccessDeniedError as exc:
-                return jsonify({"ok": False, "error": str(exc)}), 403
             session = ctx.get("session") or {}
             # Dispatch activity groups to shared-timer start.
             day = list_employee_day_tasks(
@@ -285,7 +237,7 @@ def register_cleaning_task_activity_routes(
 
     @app.route("/api/public/attendance/pin-cleaning-tasks/group-checkoff", methods=["POST"])
     def public_pin_cleaning_tasks_group_checkoff():
-        ctx, conn, err = _pin_gate("cleaning_group_checkoff", require_clocked_in=True)
+        ctx, conn, err = _pin_gate("cleaning_group_checkoff")
         if err:
             body, status = err
             try:
@@ -300,12 +252,6 @@ def register_cleaning_task_activity_routes(
             if activity_id is None or not task_code:
                 return jsonify({"ok": False, "error": "activity_id and task_code are required"}), 400
             cursor = conn.cursor(dictionary=True)
-            try:
-                assert_optional_pin_hub_module(
-                    cursor, int(ctx["org_id"]), int(ctx["user_id"]), "cleaning_tasks"
-                )
-            except MobilePinAccessDeniedError as exc:
-                return jsonify({"ok": False, "error": str(exc)}), 403
             activity = checkoff_group_item(
                 conn,
                 cursor,
@@ -337,7 +283,7 @@ def register_cleaning_task_activity_routes(
 
     @app.route("/api/public/attendance/pin-cleaning-tasks/complete-group", methods=["POST"])
     def public_pin_cleaning_tasks_complete_group():
-        ctx, conn, err = _pin_gate("cleaning_complete_group", require_clocked_in=True)
+        ctx, conn, err = _pin_gate("cleaning_complete_group")
         if err:
             body, status = err
             try:
@@ -351,12 +297,6 @@ def register_cleaning_task_activity_routes(
             if activity_id is None:
                 return jsonify({"ok": False, "error": "activity_id is required"}), 400
             cursor = conn.cursor(dictionary=True)
-            try:
-                assert_optional_pin_hub_module(
-                    cursor, int(ctx["org_id"]), int(ctx["user_id"]), "cleaning_tasks"
-                )
-            except MobilePinAccessDeniedError as exc:
-                return jsonify({"ok": False, "error": str(exc)}), 403
             activity = complete_group_activity(
                 conn,
                 cursor,
@@ -387,7 +327,7 @@ def register_cleaning_task_activity_routes(
 
     @app.route("/api/public/attendance/pin-cleaning-tasks/remarks", methods=["POST"])
     def public_pin_cleaning_tasks_remarks():
-        ctx, conn, err = _pin_gate("cleaning_remark", require_clocked_in=True)
+        ctx, conn, err = _pin_gate("cleaning_remark")
         if err:
             body, status = err
             try:
@@ -451,7 +391,7 @@ def register_cleaning_task_activity_routes(
 
     @app.route("/api/public/attendance/pin-cleaning-tasks/complete", methods=["POST"])
     def public_pin_cleaning_tasks_complete():
-        ctx, conn, err = _pin_gate("cleaning_complete", require_clocked_in=True)
+        ctx, conn, err = _pin_gate("cleaning_complete")
         if err:
             body, status = err
             try:
@@ -465,12 +405,6 @@ def register_cleaning_task_activity_routes(
             if activity_id is None:
                 return jsonify({"ok": False, "error": "activity_id is required"}), 400
             cursor = conn.cursor(dictionary=True)
-            try:
-                assert_optional_pin_hub_module(
-                    cursor, int(ctx["org_id"]), int(ctx["user_id"]), "cleaning_tasks"
-                )
-            except MobilePinAccessDeniedError as exc:
-                return jsonify({"ok": False, "error": str(exc)}), 403
             activity = complete_task(
                 conn,
                 cursor,
@@ -502,7 +436,7 @@ def register_cleaning_task_activity_routes(
 
     @app.route("/api/public/attendance/pin-cleaning-tasks/complete-untimed", methods=["POST"])
     def public_pin_cleaning_tasks_complete_untimed():
-        ctx, conn, err = _pin_gate("cleaning_complete_untimed", require_clocked_in=True)
+        ctx, conn, err = _pin_gate("cleaning_complete_untimed")
         if err:
             body, status = err
             try:
@@ -516,19 +450,13 @@ def register_cleaning_task_activity_routes(
             if rid is None:
                 return jsonify({"ok": False, "error": "responsibility_id is required"}), 400
             cursor = conn.cursor(dictionary=True)
-            try:
-                assert_optional_pin_hub_module(
-                    cursor, int(ctx["org_id"]), int(ctx["user_id"]), "cleaning_tasks"
-                )
-            except MobilePinAccessDeniedError as exc:
-                return jsonify({"ok": False, "error": str(exc)}), 403
             activity = complete_untimed_task(
                 conn,
                 cursor,
                 organization_id=int(ctx["org_id"]),
                 user_id=int(ctx["user_id"]),
                 responsibility_id=int(rid),
-                shift_session_id=ctx.get("shift_id"),
+                shift_session_id=(ctx["session"] or {}).get("id"),
                 completion_input=data.get("completion_input") or data.get("input"),
                 remark=data.get("remark") or data.get("employee_remark"),
                 submission_id=data.get("submission_id"),
@@ -555,8 +483,8 @@ def register_cleaning_task_activity_routes(
 
     @app.route("/api/public/attendance/pin-cleaning-tasks/verify-queue", methods=["POST"])
     def public_pin_cleaning_tasks_verify_queue():
-        """Tasks to Verify — peer or supervisor, including cross-day / next-day items."""
-        ctx, conn, err = _pin_gate("cleaning_verify_queue", require_clocked_in=False)
+        """Task Review carryover, schedule-role and checklist work."""
+        ctx, conn, err = _pin_gate("cleaning_verify_queue", review=True)
         if err:
             body, status = err
             try:
@@ -567,15 +495,6 @@ def register_cleaning_task_activity_routes(
         try:
             cursor = conn.cursor(dictionary=True)
             roles = {str(r).upper() for r in (ctx["matched"].get("_roles") or [])}
-            can_sup = _can_review(cursor, int(ctx["org_id"]), int(ctx["user_id"]), roles)
-            # Peer verifiers only need cleaning_tasks; supervisors/review grant also ok.
-            if not can_sup:
-                try:
-                    assert_optional_pin_hub_module(
-                        cursor, int(ctx["org_id"]), int(ctx["user_id"]), "cleaning_tasks"
-                    )
-                except MobilePinAccessDeniedError as exc:
-                    return jsonify({"ok": False, "error": str(exc)}), 403
             day = _parse_date((request.json or {}).get("business_date")) or business_today()
             payload = list_tasks_to_verify(
                 cursor,
@@ -583,14 +502,14 @@ def register_cleaning_task_activity_routes(
                 int(ctx["user_id"]),
                 as_of=day,
                 verifier_roles=sorted(roles),
-                has_supervisor_review=can_sup,
+                has_supervisor_review=True,
             )
             checklists = list_checklists_to_verify(
                 cursor,
                 int(ctx["org_id"]),
                 int(ctx["user_id"]),
                 as_of=day,
-                has_supervisor_review=can_sup,
+                has_supervisor_review=True,
             )
             return jsonify({"ok": True, **payload, "checklists": checklists.get("checklists") or []})
         finally:
@@ -601,7 +520,7 @@ def register_cleaning_task_activity_routes(
 
     @app.route("/api/public/attendance/pin-cleaning-tasks/checklist-verify", methods=["POST"])
     def public_pin_cleaning_tasks_checklist_verify():
-        ctx, conn, err = _pin_gate("cleaning_checklist_verify", require_clocked_in=False)
+        ctx, conn, err = _pin_gate("cleaning_checklist_verify", review=True)
         if err:
             body, status = err
             try:
@@ -612,15 +531,6 @@ def register_cleaning_task_activity_routes(
         try:
             data = request.json or {}
             cursor = conn.cursor(dictionary=True)
-            roles = {str(r).upper() for r in (ctx["matched"].get("_roles") or [])}
-            can_sup = _can_review(cursor, int(ctx["org_id"]), int(ctx["user_id"]), roles)
-            if not can_sup:
-                try:
-                    assert_optional_pin_hub_module(
-                        cursor, int(ctx["org_id"]), int(ctx["user_id"]), "cleaning_tasks"
-                    )
-                except MobilePinAccessDeniedError as exc:
-                    return jsonify({"ok": False, "error": str(exc)}), 403
             biz = _parse_date(data.get("business_date"))
             if not biz:
                 return jsonify({"ok": False, "error": "business_date is required"}), 400
@@ -633,7 +543,7 @@ def register_cleaning_task_activity_routes(
                     group_id=int(group_id),
                     business_date=biz,
                     verifier_user_id=int(ctx["user_id"]),
-                    has_supervisor_review=can_sup,
+                    has_supervisor_review=True,
                 )
             else:
                 result = verify_checklist(
@@ -642,7 +552,7 @@ def register_cleaning_task_activity_routes(
                     checklist_id=int(data.get("checklist_id") or 0),
                     business_date=biz,
                     verifier_user_id=int(ctx["user_id"]),
-                    has_supervisor_review=can_sup,
+                    has_supervisor_review=True,
                 )
             conn.commit()
             return jsonify({"ok": True, "checklist": result})
@@ -666,7 +576,7 @@ def register_cleaning_task_activity_routes(
 
     @app.route("/api/public/attendance/pin-cleaning-tasks/checklist-reject-item", methods=["POST"])
     def public_pin_cleaning_tasks_checklist_reject_item():
-        ctx, conn, err = _pin_gate("cleaning_checklist_reject_item", require_clocked_in=False)
+        ctx, conn, err = _pin_gate("cleaning_checklist_reject_item", review=True)
         if err:
             body, status = err
             try:
@@ -677,15 +587,6 @@ def register_cleaning_task_activity_routes(
         try:
             data = request.json or {}
             cursor = conn.cursor(dictionary=True)
-            roles = {str(r).upper() for r in (ctx["matched"].get("_roles") or [])}
-            can_sup = _can_review(cursor, int(ctx["org_id"]), int(ctx["user_id"]), roles)
-            if not can_sup:
-                try:
-                    assert_optional_pin_hub_module(
-                        cursor, int(ctx["org_id"]), int(ctx["user_id"]), "cleaning_tasks"
-                    )
-                except MobilePinAccessDeniedError as exc:
-                    return jsonify({"ok": False, "error": str(exc)}), 403
             activity = reject_checklist_item(
                 cursor,
                 organization_id=int(ctx["org_id"]),
@@ -715,7 +616,7 @@ def register_cleaning_task_activity_routes(
 
     @app.route("/api/public/attendance/pin-cleaning-tasks/next", methods=["POST"])
     def public_pin_cleaning_tasks_next():
-        ctx, conn, err = _pin_gate("cleaning_next", require_clocked_in=True)
+        ctx, conn, err = _pin_gate("cleaning_next")
         if err:
             body, status = err
             try:
@@ -755,7 +656,7 @@ def register_cleaning_task_activity_routes(
 
     @app.route("/api/public/attendance/pin-cleaning-tasks/review", methods=["POST"])
     def public_pin_cleaning_tasks_review():
-        ctx, conn, err = _pin_gate("cleaning_review", require_clocked_in=False)
+        ctx, conn, err = _pin_gate("cleaning_review", review=True)
         if err:
             body, status = err
             try:
@@ -765,9 +666,6 @@ def register_cleaning_task_activity_routes(
             return jsonify(body), status
         try:
             cursor = conn.cursor(dictionary=True)
-            roles = {str(r).upper() for r in (ctx["matched"].get("_roles") or [])}
-            if not _can_review(cursor, int(ctx["org_id"]), int(ctx["user_id"]), roles):
-                return jsonify({"ok": False, "error": "Supervisor task review is not available for this PIN."}), 403
             data = request.json or {}
             day = _parse_date(data.get("business_date")) or business_today()
             progress_day = _parse_date(data.get("progress_date")) or day
@@ -864,20 +762,8 @@ def register_cleaning_task_activity_routes(
                             )
                         item["machines"] = shown
                     progress.append(item)
-                names = {}
-                try:
-                    assignee_ids = sorted({int(uid) for item in progress for uid in (item.get("assignee_user_ids") or []) if uid})
-                    if assignee_ids:
-                        marks = ",".join(["%s"] * len(assignee_ids))
-                        cursor.execute(
-                            f"SELECT id, display_name FROM users WHERE id IN ({marks})",
-                            tuple(assignee_ids),
-                        )
-                        for row in cursor.fetchall() or []:
-                            if isinstance(row, dict) and row.get("id"):
-                                names[int(row["id"])] = row.get("display_name") or f"Employee {row['id']}"
-                except Exception:
-                    names = {}
+                assignee_ids = sorted({int(uid) for item in progress for uid in (item.get("assignee_user_ids") or []) if uid})
+                names = _employee_names(cursor, int(ctx["org_id"]), assignee_ids)
                 for item in progress:
                     item["assignees"] = [names.get(int(uid), f"Employee {uid}") for uid in (item.get("assignee_user_ids") or [])]
                 payload["facility_progress"] = {
@@ -909,7 +795,7 @@ def register_cleaning_task_activity_routes(
 
     @app.route("/api/public/attendance/pin-cleaning-tasks/approve", methods=["POST"])
     def public_pin_cleaning_tasks_approve():
-        ctx, conn, err = _pin_gate("cleaning_approve", require_clocked_in=False)
+        ctx, conn, err = _pin_gate("cleaning_approve", review=True)
         if err:
             body, status = err
             try:
@@ -923,7 +809,6 @@ def register_cleaning_task_activity_routes(
             from backend.cleaning_task_activity import get_activity
 
             roles = {str(r).upper() for r in (ctx["matched"].get("_roles") or [])}
-            can_sup = _can_review(cursor, int(ctx["org_id"]), int(ctx["user_id"]), roles)
             from backend.cleaning_task_activity import approve_activity_ids
 
             ids = data.get("activity_ids") or data.get("activity_id")
@@ -946,7 +831,7 @@ def register_cleaning_task_activity_routes(
                     activity=row,
                     verifier_user_id=int(ctx["user_id"]),
                     verifier_roles=sorted(roles),
-                    has_supervisor_review=can_sup,
+                    has_supervisor_review=True,
                 ):
                     return jsonify(
                         {"ok": False, "error": "You are not authorized to verify this task."}
@@ -982,7 +867,7 @@ def register_cleaning_task_activity_routes(
     @app.route("/api/public/attendance/pin-cleaning-tasks/resolve-unassigned-verification", methods=["POST"])
     def public_pin_resolve_unassigned_verification():
         """Manager resolution when nobody eligible holds the verifying schedule role."""
-        ctx, conn, err = _pin_gate("cleaning_resolve_unassigned", require_clocked_in=False)
+        ctx, conn, err = _pin_gate("cleaning_resolve_unassigned", review=True)
         if err:
             body, status = err
             try:
@@ -995,8 +880,6 @@ def register_cleaning_task_activity_routes(
             cursor = conn.cursor(dictionary=True)
             from backend.cleaning_task_activity import resolve_unassigned_schedule_verification
 
-            roles = {str(r).upper() for r in (ctx["matched"].get("_roles") or [])}
-            can_sup = _can_review(cursor, int(ctx["org_id"]), int(ctx["user_id"]), roles)
             activity = resolve_unassigned_schedule_verification(
                 cursor,
                 organization_id=int(ctx["org_id"]),
@@ -1004,7 +887,7 @@ def register_cleaning_task_activity_routes(
                 manager_user_id=int(ctx["user_id"]),
                 reason=str(data.get("reason") or ""),
                 as_of=_parse_date(data.get("business_date")) or business_today(),
-                has_supervisor_review=can_sup,
+                has_supervisor_review=True,
             )
             conn.commit()
             return jsonify({"ok": True, "activity": activity})
@@ -1028,7 +911,7 @@ def register_cleaning_task_activity_routes(
 
     @app.route("/api/public/attendance/pin-cleaning-tasks/reject", methods=["POST"])
     def public_pin_cleaning_tasks_reject():
-        ctx, conn, err = _pin_gate("cleaning_reject", require_clocked_in=False)
+        ctx, conn, err = _pin_gate("cleaning_reject", review=True)
         if err:
             body, status = err
             try:
@@ -1042,7 +925,6 @@ def register_cleaning_task_activity_routes(
             from backend.cleaning_task_activity import get_activity
 
             roles = {str(r).upper() for r in (ctx["matched"].get("_roles") or [])}
-            can_sup = _can_review(cursor, int(ctx["org_id"]), int(ctx["user_id"]), roles)
             from backend.cleaning_task_activity import reject_activity_ids
 
             raw_ids = data.get("activity_ids") or data.get("activity_id")
@@ -1065,7 +947,7 @@ def register_cleaning_task_activity_routes(
                     activity=row,
                     verifier_user_id=int(ctx["user_id"]),
                     verifier_roles=sorted(roles),
-                    has_supervisor_review=can_sup,
+                    has_supervisor_review=True,
                 ):
                     return jsonify(
                         {"ok": False, "error": "You are not authorized to reject this task."}

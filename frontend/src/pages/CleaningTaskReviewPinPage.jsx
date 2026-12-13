@@ -15,6 +15,7 @@ import {
   attendancePinCleaningTasksReview,
 } from "../api";
 import TaskVerificationReviewCard from "../components/tasks/TaskVerificationReviewCard";
+import TaskReviewQueueExtras from "../components/tasks/TaskReviewQueueExtras";
 import { formatDashboardTime } from "../components/tasks/taskDashboardFormat";
 import { OpsMobileShell, OpsStatusChip, OPS_MOBILE } from "../opsMobile";
 import MobilePinHeader from "../opsMobile/MobilePinHeader";
@@ -115,7 +116,7 @@ function reviewClock(value) {
 }
 
 /**
- * Supervisor PIN Task Review — verify / reject completed tasks.
+ * PIN Task Review — independently granted review of completed and ongoing work.
  */
 export default function CleaningTaskReviewPinPage() {
   const { t } = useI18n();
@@ -158,6 +159,7 @@ export default function CleaningTaskReviewPinPage() {
       if (!body.ok) throw new Error(body.error || t("tasks.pin.loadReview"));
       setQueue(body);
     } catch (e) {
+      setQueue(null);
       setError(e?.response?.data?.error || e?.message || t("tasks.pin.loadReview"));
     } finally {
       setLoading(false);
@@ -252,19 +254,19 @@ export default function CleaningTaskReviewPinPage() {
         backLabel={t("nav.home")}
         identity={hub.employee_first_name || hub.employee_name || ""}
       />
-          <FacilityProgress
-            progress={queue?.facility_progress}
-            date={progressDate}
-            onShift={(days) => {
-              setProgressDate(shiftIsoDate(progressDate, days));
-            }}
-          />
-          {notice ? (
+      {queue ? (
+        <FacilityProgress
+          progress={queue.facility_progress}
+          date={progressDate}
+          onShift={(days) => setProgressDate((day) => shiftIsoDate(day, days))}
+        />
+      ) : null}
+      {notice ? (
         <Alert severity="success" sx={{ mb: 1.5 }}>
           {notice}
         </Alert>
       ) : null}
-          {error ? (
+      {error ? (
         <Alert severity="error" sx={{ mb: 1.5 }}>
           {error}
         </Alert>
@@ -273,7 +275,7 @@ export default function CleaningTaskReviewPinPage() {
         <Box sx={{ display: "flex", justifyContent: "center", py: 6 }}>
           <CircularProgress />
         </Box>
-      ) : (
+      ) : queue ? (
         <Stack spacing={2}>
           <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
             {[
@@ -394,7 +396,16 @@ export default function CleaningTaskReviewPinPage() {
             </ReviewGroup>
           ))}
         </Stack>
-      )}
+      ) : null}
+      {queue ? (
+        <TaskReviewQueueExtras
+          slug={slug}
+          pin={hub.pin}
+          hubToken={hub.token}
+          reviewCards={reviewCards}
+          onUpdated={load}
+        />
+      ) : null}
     </OpsMobileShell>
   );
 }

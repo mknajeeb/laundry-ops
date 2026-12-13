@@ -8,7 +8,27 @@ import pytest
 from flask import Flask
 
 from backend.employee_mobile_pin_access import DENIED_MODULE_MESSAGE
-from backend.tests.test_employee_mobile_pin_access import FakeCursor
+from backend.tests.test_employee_mobile_pin_access import FakeCursor as MobileAccessCursor
+
+
+class FakeCursor(MobileAccessCursor):
+    def __init__(self):
+        super().__init__()
+        self.maintenance_entitlements = {1: True, 3: True}
+        self.checklist_clock_required = {}
+        self.active_shifts = set()
+
+    def execute(self, sql, params=None):
+        text = " ".join(sql.split())
+        if "FROM tenant_entitlements" in text:
+            oid = int(params[0])
+            self._results = [{"module_key": "maintenance", "enabled": self.maintenance_entitlements.get(oid, False)}]
+        elif "SELECT clock_in_required_json FROM" in text:
+            self._result = {"clock_in_required_json": {"checklist": self.checklist_clock_required.get(tuple(params), False)}}
+        elif "FROM shift_sessions" in text:
+            self._result = {"id": 13} if params[0] in self.active_shifts else None
+        else:
+            super().execute(sql, params)
 
 
 def _access_row(*, checklist: bool, revenue_cost: bool = True, switch_role: bool = True):
@@ -489,3 +509,64 @@ def test_checklist_permission_is_independent_of_inventory_grant():
     assert_employee_allows_module(cur, 3, 10, "checklist")
     with pytest.raises(MobilePinAccessDeniedError):
         assert_employee_allows_module(cur, 3, 10, "inventory")
+
+
+@pytest.mark.parametrize(("slug", "org_id"), (("washpro", 1), ("veewash", 3)))
+@pytest.mark.parametrize("role", ("EMPLOYEE", "SUPERVISOR", "ADMIN"))
+def test_direct_open_and_signed_sessions_recheck_company_grant_and_clock(slug, org_id, role):
+    from backend.maintenance_task_list_pin import issue_pin_session_token, perform_pin_maintenance_open
+
+    employee_id = 42
+    cur = FakeCursor()
+    cur.backfill_orgs[org_id] = 1
+    cur.users.add((org_id, employee_id))
+    other_org = 3 if org_id == 1 else 1
+    cur.access[(other_org, employee_id)] = _access_row(checklist=True)
+    client, conn = _build_public_client(cur)
+    app = client.application
+    app.secret_key = "local-checklist-test"
+    with app.app_context():
+        token = issue_pin_session_token(organization_id=org_id, employee_id=employee_id)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    with (
+        app.app_context(),
+        patch("backend.maintenance_task_list_pin.payroll_profiles_active", return_value=True),
+        patch("backend.maintenance_task_list_pin.fetch_organization_by_slug", return_value={"id": org_id}),
+        patch("backend.maintenance_task_list_pin.is_rate_limited", return_value=False),
+        patch("backend.maintenance_task_list_pin.shared_device_attendance_enabled", return_value=True),
+        patch("backend.maintenance_task_list_pin.resolve_user_by_attendance_pin",
+              return_value={"id": employee_id, "_roles": [role]}) as resolve,
+        patch("backend.maintenance_task_list_pin.record_pin_attempt"),
+        patch("backend.maintenance_task_list_module.ensure_maintenance_task_list_tables"),
+        patch("backend.maintenance_task_list_module.employee_assigned_for_date", return_value=True),
+        patch("backend.maintenance_task_list_routes.get_db", return_value=conn),
+        patch("backend.ta_helpers.table_has_column", return_value=True),
+        patch("backend.maintenance_task_list_routes.ensure_maintenance_task_list_tables"),
+        patch("backend.maintenance_task_list_routes.get_or_create_task_list",
+              return_value={"task_date": "2026-07-17", "employee_id": employee_id, "items": []}) as get_list,
+    ):
+        def direct():
+            return perform_pin_maintenance_open(conn, slug, "1234", lambda *_: [role], "127.0.0.1")
+
+        def today():
+            return client.get("/api/public/maintenance-task-list/today", headers=headers)
+
+        assert direct()[0]["error"] == DENIED_MODULE_MESSAGE
+        assert resolve.call_args.kwargs["allow_admin"] is True
+        assert today().json["error"] == DENIED_MODULE_MESSAGE
+        cur.access[(org_id, employee_id)] = _access_row(checklist=True)
+        cur.maintenance_entitlements[org_id] = False
+        assert direct()[1] == today().status_code == 403
+        cur.maintenance_entitlements[org_id] = True
+        cur.checklist_clock_required[(org_id, employee_id)] = True
+        for method, path in (("GET", "today"), ("PATCH", "9/items/1"), ("POST", "9/save"), ("POST", "9/submit")):
+            blocked = client.open(f"/api/public/maintenance-task-list/{path}", method=method, headers=headers)
+            assert blocked.status_code == 403
+            assert blocked.json["code"] == "clock_in_required"
+        assert direct()[0]["code"] == "clock_in_required"
+        get_list.assert_not_called()
+        cur.active_shifts.add(employee_id)
+        assert direct()[1] == today().status_code == 200
+        get_list.assert_called_once()
+        assert get_list.call_args.args[1:3] == (org_id, employee_id)

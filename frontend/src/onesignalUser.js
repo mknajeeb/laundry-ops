@@ -3,7 +3,12 @@
  * Uses the same `id` and `organization_id` as GET /api/ta/auth/me.
  */
 
-const ONESIGNAL_APP_ID = import.meta.env.VITE_ONESIGNAL_APP_ID;
+import { isVeeWashWebOrigin, isWashproWebOrigin, onesignalAppIdForOrigin } from "./companyOrigins";
+
+const ONESIGNAL_APP_ID = onesignalAppIdForOrigin(
+  import.meta.env.VITE_ONESIGNAL_APP_ID,
+  typeof window === "undefined" ? "" : window.location.origin,
+);
 const ONESIGNAL_DISABLED =
   import.meta.env.VITE_ONESIGNAL_DISABLED === "true" ||
   import.meta.env.VITE_ONESIGNAL_DISABLED === "1";
@@ -71,7 +76,8 @@ export function saveNotificationOwner(userId) {
 
 /** A personal phone does not take a push subscription during someone else's PIN session. */
 export function personalDeviceBlocksForeignPin(deviceClass, ownerUserId, currentUserId) {
-  if (deviceClass !== "personal_employee" && deviceClass !== "personal_management") return false;
+  // An unclassified installation with a known owner is not a shared phone.
+  if (deviceClass === "shared_operational") return false;
   const owner = Number(ownerUserId || 0);
   const current = Number(currentUserId || 0);
   return Boolean(owner && current && owner !== current);
@@ -201,7 +207,7 @@ export function registrationSummary({ status, linked, provider, localOptedIn } =
   if (status === "failed" || status === "unknown") {
     return { tone: "warn", key: "mobileOps.pushRegistrationFailed", name: person };
   }
-  if (provider === "unavailable") {
+  if (provider === "unavailable" && linked && localOptedIn) {
     return { tone: "quiet", key: "mobileOps.pushVerificationUnavailable", name: person };
   }
   if (provider === "invalid" || (linked && localOptedIn === false)) {
@@ -354,17 +360,20 @@ export function registrationFromServer(body, local) {
   }
   if (data.owner_user_id) saveNotificationOwner(data.owner_user_id);
   const preserved = ["blocked", "credential_reset", "held", "permission", "suspended"];
+  const notificationsEnabled = data.linked === true && data.notifications_enabled === true;
   return {
-    status: preserved.includes(data.status) ? data.status : "ready",
+    status: preserved.includes(data.status) ? data.status
+      : local?.status === "permission" ? "permission" : "ready",
     linked: data.linked === true,
-    notificationsOn: data.notifications_enabled === true,
-    notificationsEnabled: data.notifications_enabled === true,
+    notificationsOn: notificationsEnabled && local?.localOptedIn !== false,
+    notificationsEnabled,
     provider: data.provider_sync || "missing",
     employeeName: data.employee_name || "",
     deviceClass: data.device_class || readDeviceClass(),
-    lastVerifiedAt: data.last_verified_at || "",
+    serverDeviceClass: data.linked === true ? data.device_class || "" : "",
+    lastVerifiedAt: data.status === "held" ? "" : data.last_verified_at || "",
     ownerUserId: data.owner_user_id || readNotificationOwner() || null,
-    localOptedIn: local?.notificationsOn === true || data.notifications_enabled === true,
+    localOptedIn: local?.localOptedIn ?? local?.notificationsOn ?? notificationsEnabled,
     receipt: "unconfirmed",
     sync: local?.sync || null,
   };
@@ -379,7 +388,7 @@ function readPermission(OneSignal) {
   });
 }
 
-function readSdkRegistration(OneSignal, externalId) {
+function readSdkRegistration(OneSignal, externalId, { readOnly = false } = {}) {
   const sub = OneSignal?.User?.PushSubscription;
   const subscriptionId = sub?.id ? String(sub.id) : "";
   const permission = readPermission(OneSignal);
@@ -398,7 +407,7 @@ function readSdkRegistration(OneSignal, externalId) {
     sync: subscriptionId
       ? {
           subscription_id: subscriptionId,
-          installation_id: appInstallationId(),
+          ...(readOnly ? {} : { installation_id: appInstallationId() }),
           platform: detectPushPlatform(),
           opted_in: sub?.optedIn === true,
           permission: sub?.optedIn === true ? "granted" : permission,
@@ -407,9 +416,44 @@ function readSdkRegistration(OneSignal, externalId) {
   };
 }
 
-async function preparePushIdentity(OneSignal, externalId, { requestPermission = false, timeoutMs = 12000 } = {}) {
+async function preparePushIdentity(OneSignal, externalId, {
+  requestPermission = false, readOnly = false, canHandoffShared, isCurrent = () => true, timeoutMs = 12000,
+} = {}) {
+  if (!isCurrent()) return null;
   if (!OneSignal || typeof OneSignal.login !== "function") {
     return { status: "failed", reason: "sdk_unavailable", linked: false, notificationsOn: false, sync: null };
+  }
+  if (readOnly) {
+    const snapshot = readSdkRegistration(OneSignal, externalId, { readOnly: true });
+    if (!snapshot.linked) {
+      const foreign = Boolean(OneSignal.User?.externalId && snapshot.subscriptionId);
+      return {
+        status: foreign ? "held" : "failed",
+        reason: "identity_unavailable",
+        linked: false,
+        notificationsOn: false,
+        localOptedIn: false,
+        // An anonymous SDK may still have a saved subscription. Read its
+        // ownership before allowing any explicit reconnect to change identity.
+        sync: foreign ? null : snapshot.sync,
+      };
+    }
+    return {
+      ...snapshot,
+      ...describePushReadiness({
+        subscriptionId: snapshot.subscriptionId,
+        permission: snapshot.permission,
+        timedOut: true,
+        optedIn: snapshot.localOptedIn,
+      }),
+    };
+  }
+  if (canHandoffShared) {
+    const { subscriptionId } = readSdkRegistration(OneSignal, externalId, { readOnly: true });
+    if (!subscriptionId || !await canHandoffShared(subscriptionId)) {
+      return { status: "held", linked: false, notificationsOn: false, sync: null };
+    }
+    if (!isCurrent()) return null;
   }
   try {
     const current = OneSignal.User?.externalId || "";
@@ -419,10 +463,12 @@ async function preparePushIdentity(OneSignal, externalId, { requestPermission = 
     ) {
       await OneSignal.logout();
     }
+    if (!isCurrent()) return null;
     await Promise.race([
       OneSignal.login(externalId),
       new Promise((_resolve, reject) => setTimeout(() => reject(new Error("login_timeout")), 8000)),
     ]);
+    if (!isCurrent()) return null;
     const observed = OneSignal.User?.externalId || "";
     if (!pushIdentityAccepted(observed, externalId)) {
       if (failedSwitchNeedsLogout(observed, externalId) && typeof OneSignal.logout === "function") {
@@ -431,6 +477,7 @@ async function preparePushIdentity(OneSignal, externalId, { requestPermission = 
       return { status: "failed", reason: "login_failed", linked: false, notificationsOn: false, sync: null };
     }
   } catch {
+    if (!isCurrent()) return null;
     try {
       const observed = OneSignal?.User?.externalId || "";
       if (failedSwitchNeedsLogout(observed, externalId) && typeof OneSignal.logout === "function") {
@@ -463,6 +510,7 @@ async function preparePushIdentity(OneSignal, externalId, { requestPermission = 
         /* A dismissed prompt stays permission-required. */
       }
     }
+    if (!isCurrent()) return null;
     const sub = OneSignal.User?.PushSubscription;
     if (sub && typeof sub.optIn === "function") {
       try {
@@ -516,7 +564,20 @@ export function applyPinPushAssociation(body, options = {}) {
   if (decision.action !== "link") {
     return Promise.resolve({ status: "unavailable", linked: false, notificationsOn: false, sync: null });
   }
+  if (!pinPushOriginAllowsCompany(
+    typeof window === "undefined" ? "" : window.location.origin,
+    body?.organization_slug,
+  )) {
+    return Promise.resolve({ status: "failed", linked: false, notificationsOn: false, sync: null, reason: "wrong_origin" });
+  }
   return registerPhoneForPush(decision.user, options);
+}
+
+export function pinPushOriginAllowsCompany(origin, organizationSlug) {
+  const slug = String(organizationSlug || "").trim().toLowerCase();
+  if (isWashproWebOrigin(origin) && slug && slug !== "washpro") return false;
+  if (isVeeWashWebOrigin(origin) && slug === "washpro") return false;
+  return true;
 }
 
 export function registerPhoneForPush(user, options = {}) {
@@ -533,6 +594,7 @@ export function registerPhoneForPush(user, options = {}) {
     };
     const timer = setTimeout(() => finish({ ...unknownPhoneRegistration(), status: "failed", reason: "sdk_timeout" }), 25000);
     deferredPush(async function linkUser(OneSignal) {
+      if (settled) return;
       clearTimeout(timer);
       try {
         finish(await preparePushIdentity(OneSignal, externalId, options));

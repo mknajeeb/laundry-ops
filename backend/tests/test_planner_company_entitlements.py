@@ -1,4 +1,4 @@
-"""Planner, Tasks, and Task Review stay available until an explicit company row exists.
+"""Tasks and Task Review require their own company entitlement.
 
 The proposal is not applied to production. These checks cover both companies.
 """
@@ -27,15 +27,17 @@ def test_a_company_with_no_entitlement_rows_does_not_receive_planner_modules():
     assert session["payroll"] is True
 
 
-def test_missing_planner_keys_follow_dashboard_for_both_companies():
+def test_missing_task_keys_do_not_follow_dashboard_for_either_company():
     for rows in (VEEWASH, WASHPRO):
         assert effective_company_module(rows, "operations_planner") is True
-        assert effective_company_module(rows, "tasks") is True
-        assert effective_company_module(rows, "task_review") is True
+        assert effective_company_module(rows, "tasks") is False
+        assert effective_company_module(rows, "task_review") is False
 
 
 def test_an_explicit_row_is_independent_of_dashboard_and_scoreboard():
-    washpro_off = WASHPRO + [{"module_key": "operations_planner", "enabled": 0}]
+    washpro_off = WASHPRO + [
+        {"module_key": "operations_planner", "enabled": 0}, {"module_key": "tasks", "enabled": 1},
+    ]
     veewash_tasks_off = VEEWASH + [{"module_key": "tasks", "enabled": 0}]
     review_on_without_scoreboard = [
         {"module_key": "dashboard", "enabled": 0},
@@ -51,7 +53,9 @@ def test_an_explicit_row_is_independent_of_dashboard_and_scoreboard():
 
 
 def test_one_company_off_does_not_change_the_other_company_map():
-    veewash = with_planner_entitlements(VEEWASH, {"dashboard": True, "scoreboard": True})
+    veewash = with_planner_entitlements(
+        VEEWASH + [{"module_key": "tasks", "enabled": 1}], {"dashboard": True, "scoreboard": True},
+    )
     washpro = with_planner_entitlements(
         WASHPRO + [{"module_key": "tasks", "enabled": 0}],
         {"dashboard": True, "scoreboard": False, "production": False, "finance": False},
@@ -63,4 +67,6 @@ def test_one_company_off_does_not_change_the_other_company_map():
     assert module_key_for_path("/operations-planner/v2/week") == "operations_planner"
     assert module_key_for_path("/api/management/task-dashboard") == "task_review"
     assert module_key_for_path("/api/public/attendance/pin-cleaning-tasks/review") == "task_review"
+    assert module_key_for_path("/api/public/attendance/pin-cleaning-tasks/approve") == "task_review"
+    assert module_key_for_path("/api/public/attendance/pin-cleaning-tasks/checklist-verify") == "task_review"
     assert module_key_for_path("/api/public/attendance/pin-cleaning-tasks") == "tasks"

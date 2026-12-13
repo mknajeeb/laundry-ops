@@ -599,6 +599,95 @@ def test_registration_uses_the_pin_session_not_a_supplied_employee(monkeypatch):
     assert captured["name"] == "Sarah Kamran"
 
 
+def test_pin_launcher_status_is_read_only_and_tenant_private(monkeypatch):
+    claims = {"organization_id": 1, "employee_id": 33}
+    store = MemoryDeviceStore()
+    _register(store, user_id=33, subscription_id=IOS, platform="ios",
+              organization_id=1, device_class="personal_employee")
+    _register(store, user_id=33, subscription_id=ANDROID, platform="android",
+              organization_id=3, device_class="personal_management", installation_id=None)
+    _register(store, user_id=33, subscription_id=IOS_NEXT, platform="ios",
+              organization_id=3, device_class="shared_operational", installation_id=None)
+    original_rows = {key: dict(row) for key, row in store.rows.items()}
+    original_events = list(store.events)
+    monkeypatch.setattr("backend.employee_pin_hub.verify_hub_session_token", lambda _token: claims)
+    monkeypatch.setattr("backend.ta_helpers.table_exists", lambda *_a, **_k: True)
+    monkeypatch.setattr("backend.push_devices._employee_row", lambda *_a: {"first_name": "Current", "active": 1})
+    monkeypatch.setattr("backend.push_devices.CursorDeviceStore", lambda _cursor: store)
+
+    def unexpected_provider(*_args):
+        raise AssertionError("Opening the launcher must not call the push provider")
+
+    monkeypatch.setattr("backend.onesignal_client.verify_push_subscription", unexpected_provider)
+
+    class Conn:
+        def cursor(self, dictionary=True):
+            return self
+
+        def execute(self, *_args):
+            pass
+
+        def fetchall(self):
+            return [{"module_key": "notifications", "enabled": 1}]
+
+        def close(self):
+            pass
+
+    for org_id, own, other, device_class in (
+        (1, IOS, ANDROID, "personal_employee"),
+        (3, ANDROID, IOS, "personal_management"),
+    ):
+        claims["organization_id"] = org_id
+        token = {"hub_token": "fixture-session", "source": "status", "device_class": "shared_operational"}
+        visible, status = handle_pin_push_action(Conn(), {**token, "subscription_id": own}, action="register")
+        assert status == 200 and visible["notifications_enabled"] is True
+        assert visible["device_class"] == device_class
+        assert visible["last_verified_at"].endswith(" ET")
+        hidden, status = handle_pin_push_action(Conn(), {**token, "subscription_id": other}, action="register")
+        assert status == 200 and hidden["status"] == "held"
+        assert hidden["linked"] is False and hidden["notifications_enabled"] is False
+        assert hidden["device_class"] is None and hidden["last_verified_at"] is None
+        assert "owner_user_id" not in hidden and "subscription_id" not in hidden
+        not_shared, status = handle_pin_push_action(
+            Conn(), {**token, "source": "shared_pin", "subscription_id": own}, action="register"
+        )
+        assert status == 200 and not_shared["linked"] is False
+        preflight, status = handle_pin_push_action(
+            Conn(), {**token, "source": "shared_status", "subscription_id": own}, action="register"
+        )
+        assert status == 200 and preflight == {"ok": True, "shared_handoff_allowed": False}
+
+    active_shared, status = handle_pin_push_action(
+        Conn(), {**token, "source": "shared_pin", "subscription_id": IOS_NEXT}, action="register"
+    )
+    assert status == 200 and active_shared["device_class"] == "shared_operational"
+    claims["organization_id"] = 1
+    cross_tenant_shared, status = handle_pin_push_action(
+        Conn(), {**token, "source": "shared_pin", "subscription_id": IOS_NEXT}, action="register"
+    )
+    assert status == 200 and cross_tenant_shared["status"] == "held"
+    for organization_id in (1, 3):
+        claims["organization_id"] = organization_id
+        preflight, status = handle_pin_push_action(
+            Conn(), {**token, "source": "shared_status", "subscription_id": IOS_NEXT}, action="register"
+        )
+        assert status == 200
+        assert preflight == {"ok": True, "shared_handoff_allowed": organization_id == 3}
+
+    assert store.rows == original_rows and store.events == original_events
+
+    claims.update(organization_id=3, employee_id=28)
+    monkeypatch.setattr("backend.onesignal_client.verify_push_subscription", lambda *_args: "confirmed")
+    moved, status = handle_pin_push_action(
+        Conn(),
+        {**token, "source": "shared_pin", "subscription_id": IOS_NEXT, "platform": "ios", "opted_in": True},
+        action="register",
+    )
+    assert status == 200 and moved["linked"] is True
+    assert store.rows[IOS_NEXT]["user_id"] == 28
+    assert store.rows[IOS_NEXT]["device_class"] == "shared_operational"
+
+
 def test_missing_subscription_is_diagnostic_only_and_uses_the_session(monkeypatch):
     seen = {}
 

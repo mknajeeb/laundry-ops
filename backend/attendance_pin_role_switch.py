@@ -57,15 +57,21 @@ def _employee_first_name(matched: dict) -> str:
     return "there"
 
 
-def _current_assignment_payload(conn, session_id: int) -> dict:
+def _current_assignment_payload(conn, organization_id: int, organization_slug: str, session_id: int) -> dict:
     open_seg = get_open_job_segment(conn, int(session_id)) or {}
+    from backend.attendance_role_customers import segment_customer
     from backend.mobile_ops_labels import employee_assignment_label_from_segment
 
-    label = employee_assignment_label_from_segment(open_seg) or None
+    label = employee_assignment_label_from_segment(open_seg, organization_slug=organization_slug)
+    customer = segment_customer(conn, organization_id, open_seg.get("id"))
     return {
         "current_category_id": open_seg.get("category_id"),
         "current_role_id": open_seg.get("role_id"),
-        "current_display_label": label or open_seg.get("display_label"),
+        "current_customer_id": customer.get("customer_id"),
+        "current_customer_name": customer.get("customer_name"),
+        "current_display_label": " · ".join(filter(None, (
+            label or open_seg.get("display_label"), customer.get("customer_name"),
+        ))) or None,
         "current_assignment_started_at": open_seg.get("started_at"),
         "segment_id": open_seg.get("id"),
     }
@@ -270,12 +276,11 @@ def perform_pin_role_switch(
 
     session_id = int(active["id"])
     first_name = _employee_first_name(matched)
-    current = _current_assignment_payload(conn, session_id)
-
     has_assignment = category_id is not None and role_id is not None and str(category_id) and str(
         role_id
     )
     if not has_assignment:
+        current = _current_assignment_payload(conn, org_id, org_slug, session_id)
         c = conn.cursor(dictionary=True)
         try:
             tree = list_active_selection_tree(c, org_id)
@@ -341,26 +346,8 @@ def perform_pin_role_switch(
             int(role_id),
             change_source=change_source,
             idempotency_key=key,
+            customer_id=int(str(customer_id)) if customer_id not in (None, "") else None,
         )
-        if customer_id not in (None, ""):
-            from backend.attendance_role_customers import record_customer_choice
-
-            choice_cursor = conn.cursor(dictionary=True)
-            try:
-                record_customer_choice(
-                    choice_cursor,
-                    org_id,
-                    seg.get("id") or seg.get("segment_id"),
-                    int(customer_id),
-                    int(role_id),
-                )
-            except (TypeError, ValueError):
-                pass
-            finally:
-                try:
-                    choice_cursor.close()
-                except Exception:
-                    pass
         record_pin_attempt(
             conn, org_id, ip_address, success=True, user_id=user_id, action="pin_role_switch"
         )

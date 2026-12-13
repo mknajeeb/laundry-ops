@@ -24,19 +24,14 @@ export default function MobilePinHeader({
   onBack = null,
   onLock = null,
   backLabel = "Home",
-  identity = "",
+  identity = null,
   logoSrc = null,
   organizationSlug = "",
 }) {
   const hub = loadPinHubSession();
   const user = getSavedUser();
   const slug = organizationSlug || hub?.organization_slug || user?.organization_slug || "";
-  const name =
-    identity ||
-    hub?.employee_name ||
-    user?.display_name ||
-    user?.username ||
-    "";
+  const name = identity ?? (hub?.employee_name || user?.display_name || user?.username || "");
   const logo = logoSrc || logoFor(slug, user?.organization_logo_url);
   const washpro = String(slug || "").toLowerCase() === "washpro";
   return (

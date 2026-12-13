@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { Box, Button, CircularProgress, Collapse, Stack, Typography } from "@mui/material";
+import { Box, Collapse, Stack, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
-import CheckIcon from "@mui/icons-material/Check";
 import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
 import LocalLaundryServiceOutlinedIcon from "@mui/icons-material/LocalLaundryServiceOutlined";
 import SortOutlinedIcon from "@mui/icons-material/SortOutlined";
 import CheckroomOutlinedIcon from "@mui/icons-material/CheckroomOutlined";
+import LayersOutlinedIcon from "@mui/icons-material/LayersOutlined";
 import { useI18n } from "../i18n/I18nContext";
 import { OPS_MOBILE } from "./tokens";
 import {
@@ -13,18 +13,20 @@ import {
   translateCanonicalWorkLabel,
 } from "./mobileOpsCopy";
 import { WASHPRO_LOGO_FRAME, WASHPRO_LOGO_SRC } from "./companyLogos";
+import AttendanceCustomerList from "./AttendanceCustomerList";
+import OpsRoleChoiceCard from "./OpsRoleChoiceCard";
 import {
   flattenRoleCombos,
   groupCombosByFamily,
   isCurrentRoleAssignment,
   resolvePrimaryRoleTap,
-  workTypeLabel,
 } from "./switchRoleFlowHelpers";
 
 const ROLE_ICONS = {
   "Wash-Dry": LocalLaundryServiceOutlinedIcon,
   Sort: SortOutlinedIcon,
-  Fold: CheckroomOutlinedIcon,
+  Fold: LayersOutlinedIcon,
+  "Hang Dry": CheckroomOutlinedIcon,
   "Wash-Dry-Fold": LocalLaundryServiceOutlinedIcon,
 };
 
@@ -45,7 +47,7 @@ const FAMILY_LOGOS = {
 
 function logoForFamily(familyLabel, organizationSlug) {
   if (familyLabel === "Rinse") return FAMILY_LOGOS.Rinse;
-  if (String(organizationSlug || "").toLowerCase() === "washpro") {
+  if (familyLabel === "Washpro" || String(organizationSlug || "").toLowerCase() === "washpro") {
     return {
       src: WASHPRO_LOGO_SRC,
       alt: "Washpro",
@@ -61,7 +63,7 @@ function expandKey(familyLabel, roleLabel) {
 }
 
 /**
- * Shared family-first selector: Rinse / Non-Rinse → Wash-Dry / Sort / Fold.
+ * Shared family-first selector: work family → role → work type/customer when applicable.
  * Used by PIN Change Role, attendance clock-in, and break resume.
  * Presentation only — callers own punch/switch/resume semantics.
  */
@@ -70,11 +72,16 @@ export default function OpsRoleFirstSelector({
   organizationSlug = "",
   currentCategoryId = null,
   currentRoleId = null,
+  currentCustomerId = null,
+  currentCustomerName = "",
   markCurrent = true,
   pending = false,
   pendingCategoryId = null,
   pendingRoleId = null,
+  pendingCustomerId = null,
   onSelectCombo,
+  customerCombo = null,
+  onSelectCustomer,
   defaultExpandedRole = null,
   emptyMessage = "Role selection isn’t available right now.",
   singleWorkTypeHint = "Tap to select",
@@ -88,18 +95,19 @@ export default function OpsRoleFirstSelector({
     organizationSlug,
   });
   const [expandedKey, setExpandedKey] = useState(defaultExpandedRole);
-  const currentCombo =
-    markCurrent &&
-    combos.find((c) =>
-      isCurrentRoleAssignment(c.categoryId, c.roleId, currentCategoryId, currentRoleId),
-    );
+  const isCurrent = (combo) => markCurrent &&
+    isCurrentRoleAssignment(combo.categoryId, combo.roleId, currentCategoryId, currentRoleId);
+  const isBusy = (combo) => pending &&
+    isCurrentRoleAssignment(combo.categoryId, combo.roleId, pendingCategoryId, pendingRoleId);
   const localizedRole = (label) => translateCanonicalRoleLabel(label, t);
-  const localizedWork = (combo) => translateCanonicalWorkLabel(combo?.pickerWorkLabel || workTypeLabel(combo), t);
-  const currentCaption = (() => {
-    if (!currentCombo) return t("mobileOps.current");
-    const work = localizedWork(currentCombo);
+  const localizedWork = (workType) => translateCanonicalWorkLabel(workType.label, t);
+  const currentCaption = (workType) => {
+    const customer = currentCustomerName || workType.combo.customers?.find(
+      (option) => currentCustomerId != null && Number(option.id) === Number(currentCustomerId),
+    )?.name;
+    const work = [localizedWork(workType), customer].filter(Boolean).join(" · ");
     return work ? t("mobileOps.currentDot", { work }) : t("mobileOps.current");
-  })();
+  };
 
   const tapRole = (familyLabel, roleLabel, workTypes, groupKey) => {
     if (pending) return;
@@ -122,13 +130,24 @@ export default function OpsRoleFirstSelector({
   const tapWorkType = (combo) => {
     if (pending) return;
     if (
-      markCurrent &&
-      isCurrentRoleAssignment(combo.categoryId, combo.roleId, currentCategoryId, currentRoleId)
+      isCurrent(combo) && !combo.customers?.length
     ) {
       return;
     }
     onSelectCombo?.(combo);
   };
+
+  if (customerCombo) {
+    return (
+      <AttendanceCustomerList
+        customers={customerCombo.customers}
+        currentCustomerId={isCurrent(customerCombo) ? currentCustomerId : null}
+        pendingCustomerId={pendingCustomerId}
+        pending={pending}
+        onSelect={(customer) => onSelectCustomer?.(customerCombo, customer)}
+      />
+    );
+  }
 
   if (!families.length) {
     return (
@@ -217,125 +236,32 @@ export default function OpsRoleFirstSelector({
             {family.roleGroups.map((group) => {
               const key = expandKey(family.familyLabel, group.key ?? group.roleLabel);
               const isExpanded = expandedKey === key;
-              const isCurrentRole = Boolean(currentCombo && group.workTypes.some(({ combo, nonRinseCombos }) =>
-                [combo, ...(nonRinseCombos || [])].some((option) =>
-                  isCurrentRoleAssignment(option.categoryId, option.roleId, currentCategoryId, currentRoleId),
-                ),
-              ));
+              const currentWorkType = group.workTypes.find(({ combo, nonRinseCombos }) =>
+                [combo, ...(nonRinseCombos || [])].some(isCurrent),
+              );
+              const isCurrentRole = Boolean(currentWorkType);
+              const caption = isCurrentRole ? currentCaption(currentWorkType) : null;
               const canExpand = group.workTypes.length > 1;
-              const pendingOnRole =
-                pending &&
-                group.workTypes.some(
-                  (wt) =>
-                    Number(wt.combo.categoryId) === Number(pendingCategoryId) &&
-                    Number(wt.combo.roleId) === Number(pendingRoleId),
-                );
+              const hasCustomers = group.workTypes[0]?.combo.customers?.length > 0;
+              const pendingOnRole = group.workTypes.some(({ combo }) => isBusy(combo));
               const RoleIcon = ROLE_ICONS[group.roleLabel] || LocalLaundryServiceOutlinedIcon;
 
               return (
                 <Box key={key} sx={{ minWidth: 0 }}>
-                  <Button
-                    fullWidth
-                    disabled={pending && !pendingOnRole}
+                  <OpsRoleChoiceCard
+                    title={localizedRole(group.roleLabel)}
+                    caption={caption || (canExpand
+                      ? multiWorkTypeHint
+                      : hasCustomers ? t("mobileOps.tapToChooseCustomer") : singleWorkTypeHint)}
+                    icon={RoleIcon}
+                    current={isCurrentRole}
+                    pending={pending}
+                    busy={pendingOnRole}
+                    disabled={isCurrentRole && !canExpand && !currentWorkType.combo.customers?.length}
                     onClick={() => tapRole(family.familyLabel, group.roleLabel, group.workTypes, group.key)}
-                    aria-expanded={canExpand ? isExpanded : undefined}
-                    aria-label={
-                      isCurrentRole
-                        ? `${logo?.alt || family.familyLabel} ${localizedRole(group.roleLabel)}, ${currentCaption}`
-                        : `${logo?.alt || family.familyLabel} ${localizedRole(group.roleLabel)}`
-                    }
-                    sx={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 1.5,
-                      minHeight: { xs: 84, sm: 92, md: 96 },
-                      px: { xs: 1.5, sm: 2 },
-                      py: { xs: 1.25, sm: 1.5 },
-                      borderRadius: `${OPS_MOBILE.radius.card}px`,
-                      textTransform: "none",
-                      textAlign: "left",
-                      color: OPS_MOBILE.navy,
-                      bgcolor: isCurrentRole
-                        ? alpha(OPS_MOBILE.success, 0.12)
-                        : alpha("#fff", 0.96),
-                      border: `2px solid ${
-                        isCurrentRole
-                          ? alpha(OPS_MOBILE.success, 0.45)
-                          : isExpanded
-                            ? alpha(OPS_MOBILE.cobalt, 0.45)
-                            : alpha(OPS_MOBILE.navy, 0.1)
-                      }`,
-                      boxShadow: isExpanded
-                        ? `0 10px 28px -18px ${alpha(OPS_MOBILE.navy, 0.45)}`
-                        : `0 8px 22px -18px ${alpha(OPS_MOBILE.navy, 0.35)}`,
-                      "&:hover": {
-                        bgcolor: isCurrentRole
-                          ? alpha(OPS_MOBILE.success, 0.16)
-                          : alpha("#fff", 1),
-                        borderColor: isCurrentRole
-                          ? alpha(OPS_MOBILE.success, 0.55)
-                          : alpha(OPS_MOBILE.cobalt, 0.4),
-                      },
-                      "&.Mui-disabled": { opacity: pendingOnRole ? 1 : 0.45 },
-                    }}
-                  >
-                    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, minWidth: 0 }}>
-                      <Box
-                        sx={{
-                          width: { xs: 52, sm: 56 },
-                          height: { xs: 52, sm: 56 },
-                          borderRadius: 2,
-                          flexShrink: 0,
-                          display: "grid",
-                          placeItems: "center",
-                          bgcolor: isCurrentRole
-                            ? alpha(OPS_MOBILE.success, 0.16)
-                            : alpha(OPS_MOBILE.cobalt, 0.12),
-                          color: isCurrentRole ? OPS_MOBILE.success : OPS_MOBILE.blue,
-                        }}
-                      >
-                        <RoleIcon sx={{ fontSize: { xs: 30, sm: 32 } }} />
-                      </Box>
-                      <Box sx={{ minWidth: 0 }}>
-                        <Typography
-                          sx={{
-                            fontWeight: 900,
-                            fontSize: { xs: "1.32rem", sm: "1.42rem" },
-                            letterSpacing: "-0.03em",
-                            lineHeight: 1.1,
-                          }}
-                        >
-                          {localizedRole(group.roleLabel)}
-                        </Typography>
-                        {isCurrentRole ? (
-                          <Typography
-                            sx={{
-                              fontWeight: 700,
-                              fontSize: { xs: "0.82rem", sm: "0.88rem" },
-                              color: OPS_MOBILE.success,
-                              mt: 0.4,
-                            }}
-                          >
-                            {currentCaption}
-                          </Typography>
-                        ) : (
-                          <Typography
-                            sx={{
-                              fontWeight: 650,
-                              fontSize: { xs: "0.78rem", sm: "0.82rem" },
-                              color: OPS_MOBILE.muted,
-                              mt: 0.4,
-                            }}
-                          >
-                            {canExpand ? multiWorkTypeHint : singleWorkTypeHint}
-                          </Typography>
-                        )}
-                      </Box>
-                    </Box>
-                    <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, flexShrink: 0 }}>
-                      {pendingOnRole ? <CircularProgress size={22} /> : null}
-                      {canExpand ? (
+                    expanded={canExpand ? isExpanded : undefined}
+                    label={[`${logo?.alt || family.familyLabel} ${localizedRole(group.roleLabel)}`, caption].filter(Boolean).join(", ")}
+                    trailing={canExpand ? (
                         <KeyboardArrowDownIcon
                           sx={{
                             fontSize: 28,
@@ -344,9 +270,8 @@ export default function OpsRoleFirstSelector({
                             transition: "transform 180ms ease",
                           }}
                         />
-                      ) : null}
-                    </Box>
-                  </Button>
+                    ) : null}
+                  />
 
                   <Collapse in={isExpanded} timeout={180} unmountOnExit>
                     <Stack
@@ -359,82 +284,20 @@ export default function OpsRoleFirstSelector({
                         border: `1px solid ${alpha(OPS_MOBILE.navy, 0.08)}`,
                       }}
                     >
-                      {group.workTypes.map((wt) => {
-                        const isCurrent =
-                          markCurrent &&
-                          isCurrentRoleAssignment(
-                            wt.combo.categoryId,
-                            wt.combo.roleId,
-                            currentCategoryId,
-                            currentRoleId,
-                          );
-                        const isBusy =
-                          pending &&
-                          Number(pendingCategoryId) === Number(wt.combo.categoryId) &&
-                          Number(pendingRoleId) === Number(wt.combo.roleId);
-                        return (
-                          <Button
+                      {group.workTypes.map((wt) => (
+                          <OpsRoleChoiceCard
                             key={wt.key}
-                            fullWidth
-                            disabled={pending && !isBusy}
+                            title={localizedWork(wt)}
+                            caption={isCurrent(wt.combo) ? currentCaption(wt) : wt.combo.customers?.length
+                              ? t("mobileOps.tapToChooseCustomer") : undefined}
+                            icon={RoleIcon}
+                            current={isCurrent(wt.combo)}
+                            pending={pending}
+                            busy={isBusy(wt.combo)}
+                            disabled={isCurrent(wt.combo) && !wt.combo.customers?.length}
                             onClick={() => tapWorkType(wt.combo)}
-                            aria-label={
-                              isCurrent
-                                ? `${localizedWork(wt.combo)}, ${t("mobileOps.current")}`
-                                : localizedWork(wt.combo)
-                            }
-                            sx={{
-                              justifyContent: "space-between",
-                              minHeight: { xs: 58, sm: 62 },
-                              px: 2,
-                              py: 1.25,
-                              borderRadius: `${OPS_MOBILE.radius.button}px`,
-                              textTransform: "none",
-                              color: OPS_MOBILE.navy,
-                              bgcolor: isCurrent
-                                ? alpha(OPS_MOBILE.success, 0.12)
-                                : alpha(OPS_MOBILE.mist, 0.7),
-                              border: `1px solid ${
-                                isCurrent
-                                  ? alpha(OPS_MOBILE.success, 0.35)
-                                  : alpha(OPS_MOBILE.navy, 0.08)
-                              }`,
-                              fontWeight: isCurrent ? 800 : 700,
-                              fontSize: { xs: "1rem", sm: "1.05rem" },
-                              "&:hover": {
-                                bgcolor: isCurrent
-                                  ? alpha(OPS_MOBILE.success, 0.16)
-                                  : alpha(OPS_MOBILE.cobalt, 0.08),
-                              },
-                            }}
-                          >
-                            <Box component="span">{localizedWork(wt.combo)}</Box>
-                            {isBusy ? (
-                              <CircularProgress size={18} />
-                            ) : isCurrent ? (
-                              <Box
-                                sx={{
-                                  display: "flex",
-                                  alignItems: "center",
-                                  gap: 0.5,
-                                  color: OPS_MOBILE.success,
-                                }}
-                              >
-                                <CheckIcon sx={{ fontSize: 20 }} />
-                                <Typography
-                                  sx={{
-                                    fontWeight: 800,
-                                    fontSize: "0.78rem",
-                                    letterSpacing: 0.2,
-                                  }}
-                                >
-                                  {t("mobileOps.current")}
-                                </Typography>
-                              </Box>
-                            ) : null}
-                          </Button>
-                        );
-                      })}
+                          />
+                      ))}
                     </Stack>
                   </Collapse>
                 </Box>

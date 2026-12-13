@@ -34,6 +34,7 @@ export function pinHubSessionFromApi(body, { pin, slug } = {}) {
     expires_in_seconds: source.expires_in_seconds,
     attendance,
     selection_tree: Array.isArray(source.selection_tree) ? source.selection_tree : null,
+    notifications_enabled: source.notifications_enabled === true,
     ...(source.issue_reports_enabled === true || source.issue_reports_enabled === false
       ? { issue_reports_enabled: source.issue_reports_enabled === true }
       : {}),

@@ -24,7 +24,6 @@ import AddIcon from "@mui/icons-material/Add";
 import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
 import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
 import AttendanceCustomersPanel from "../components/AttendanceCustomersPanel";
-import AttendanceCustomerList from "../opsMobile/AttendanceCustomerList";
 import OpsRoleFirstSelector from "../opsMobile/OpsRoleFirstSelector";
 import { displayRoleLabel, roleAllowedInPicker } from "../opsMobile/switchRoleFlowHelpers";
 import { useAuth } from "../context/AuthContext";
@@ -553,11 +552,10 @@ export default function CategoryRoleMaintenancePage({ trackingEnabled: trackingF
       <Dialog open={previewTree !== null} onClose={() => setPreviewTree(null)} fullWidth maxWidth="md">
         <DialogTitle>Employee picker preview{previewRole ? ` — ${previewRole.roleLabel}` : ""}</DialogTitle>
         <DialogContent>
-          {previewRole ? (
-            previewRole.customers.length ? <AttendanceCustomerList customers={previewRole.customers} /> :
-              <Typography>No customer selection. Employees can continue with this role.</Typography>
-          ) : <OpsRoleFirstSelector selectionTree={previewTree || []} markCurrent={false}
-            organizationSlug={organizationSlug} onSelectCombo={setPreviewRole} />}
+          {previewRole && !previewRole.customers.length
+            ? <Typography>No customer selection. Employees can continue with this role.</Typography>
+            : <OpsRoleFirstSelector selectionTree={previewTree || []} markCurrent={false}
+                organizationSlug={organizationSlug} onSelectCombo={setPreviewRole} customerCombo={previewRole} />}
         </DialogContent>
         <DialogActions>
           {previewRole ? <Button onClick={() => setPreviewRole(null)}>Back to roles</Button> : null}

@@ -28,7 +28,8 @@ import TenantLogo from "../components/TenantLogo";
 import OpsLocaleToggle from "../opsMobile/OpsLocaleToggle";
 import OpsMobileShell from "../opsMobile/OpsMobileShell";
 import OpsRoleFirstSelector from "../opsMobile/OpsRoleFirstSelector";
-import OpsTopBar from "../opsMobile/OpsTopBar";
+import MobilePinHeader from "../opsMobile/MobilePinHeader";
+import { translateCanonicalRoleLabel } from "../opsMobile/mobileOpsCopy";
 import { OPS_MOBILE } from "../opsMobile";
 import { VEEWASH_LOGO_URL } from "../theme/veewashBrand";
 import { WASHPRO_LOGO_SX, washproCompanyLogoSrc } from "../opsMobile/companyLogos";
@@ -319,7 +320,7 @@ export default function AttendancePinPage() {
     return () => {
       cancelled = true;
     };
-  }, [routeSlug]);
+  }, [routeSlug, hostSlug]);
 
   useEffect(() => {
     if (!routeSlug && selectedSlug) {
@@ -520,7 +521,7 @@ export default function AttendancePinPage() {
   const confirmCategoryRolePunch = (categoryId, roleId, customerId = null) => {
     const catId = categoryId ?? pendingCategoryId;
     const rId = roleId ?? pendingRoleId;
-    if (!pendingPin || !catId || !rId) return;
+    if (!pendingPin || !catId || !rId || punchInFlightRef.current) return;
     setPendingCategoryId(catId);
     setPendingRoleId(rId);
     setCustomerPrompt(null);
@@ -605,6 +606,7 @@ export default function AttendancePinPage() {
           : undefined,
       }}
     >
+      {pickStep !== "select" ? <>
       <Paper
         elevation={0}
         sx={{
@@ -830,6 +832,7 @@ export default function AttendancePinPage() {
           </Button>
         ) : null}
       </Stack>
+      </> : null}
 
       {pickStep === "select" ? (
         <Box
@@ -845,8 +848,13 @@ export default function AttendancePinPage() {
             sx={{ px: { xs: 1.5, sm: 2.5, md: 3 }, py: { xs: 1.5, sm: 2 } }}
             contentSx={{ gap: { xs: 1.5, sm: 2 } }}
           >
-            <OpsTopBar
-              title={customerPrompt ? customerPrompt.roleLabel || t("mobileOps.selectRole") : t("mobileOps.selectRole")}
+            <MobilePinHeader
+              title={customerPrompt
+                ? `${translateCanonicalRoleLabel(customerPrompt.roleLabel, t)} · ${t("mobileOps.selectCustomer")}`
+                : t("mobileOps.selectRole")}
+              organizationSlug={slug}
+              logoSrc={logoSrc}
+              identity=""
               onBack={
                 loading
                   ? undefined
@@ -855,56 +863,8 @@ export default function AttendancePinPage() {
                     : clearRolePick
               }
               backLabel={customerPrompt ? t("mobileOps.back") : t("mobileOps.backPin")}
-              sticky
+              onLock={loading ? null : clearRolePick}
             />
-            {customerPrompt ? (
-              <Stack spacing={1.25}>
-                <Typography variant="body2" color="text.secondary">
-                  Choose the customer for this role.
-                </Typography>
-                {(customerPrompt.customers || []).map((customer) => (
-                  <Button
-                    key={customer.id}
-                    fullWidth
-                    onClick={() =>
-                      confirmCategoryRolePunch(
-                        customerPrompt.categoryId,
-                        customerPrompt.roleId,
-                        customer.id,
-                      )
-                    }
-                    sx={{
-                      minHeight: 64,
-                      justifyContent: "flex-start",
-                      textTransform: "none",
-                      fontWeight: 800,
-                      color: OPS_MOBILE.navy,
-                      bgcolor: "#fff",
-                      border: `1px solid ${OPS_MOBILE.border}`,
-                      gap: 1.25,
-                    }}
-                  >
-                    {customer.logo_url ? (
-                      <Box
-                        component="img"
-                        src={resolveOrgLogoUrl(customer.logo_url)}
-                        alt=""
-                        sx={{
-                          height: 36,
-                          width: "auto",
-                          maxWidth: 72,
-                          objectFit: "contain",
-                          objectPosition: "left center",
-                          backgroundColor: "transparent",
-                          flexShrink: 0,
-                        }}
-                      />
-                    ) : null}
-                    {customer.name}
-                  </Button>
-                ))}
-              </Stack>
-            ) : (
             <OpsRoleFirstSelector
               selectionTree={selectionTree}
               organizationSlug={slug}
@@ -913,11 +873,13 @@ export default function AttendancePinPage() {
               pendingCategoryId={pendingCategoryId}
               pendingRoleId={pendingRoleId}
               onSelectCombo={onSelectPunchCombo}
+              customerCombo={customerPrompt}
+              onSelectCustomer={(combo, customer) =>
+                confirmCategoryRolePunch(combo.categoryId, combo.roleId, customer.id)}
               emptyMessage={t("mobileOps.roleUnavailable")}
               singleWorkTypeHint={t("mobileOps.tapToClockIn")}
               multiWorkTypeHint={t("mobileOps.tapToChooseWork")}
             />
-            )}
           </OpsMobileShell>
         </Box>
       ) : null}

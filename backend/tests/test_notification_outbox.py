@@ -193,6 +193,7 @@ def test_authenticated_inbox_and_management_diagnostics(monkeypatch):
         def __init__(self, role="ADMIN"):
             super().__init__()
             self.role = role
+            self.enabled_notifications = {1, 3}
 
         def fetchone(self):
             if "auth_sessions" in self.sql:
@@ -213,6 +214,9 @@ def test_authenticated_inbox_and_management_diagnostics(monkeypatch):
             return None
 
         def fetchall(self):
+            if "FROM tenant_entitlements" in self.sql:
+                org = self.writes[-1][1][0]
+                return [{"module_key": "notifications", "enabled": 1}] if org in self.enabled_notifications else []
             if "user_roles" in self.sql:
                 return [{"code": self.role}]
             if "notification_inbox" in self.sql:
@@ -263,7 +267,7 @@ def test_authenticated_inbox_and_management_diagnostics(monkeypatch):
     )
     monkeypatch.setattr(
         "backend.ta_helpers.table_exists",
-        lambda _cursor, name: name in {"notification_inbox", "notification_outbox"},
+        lambda _cursor, name: name in {"notification_inbox", "notification_outbox", "tenant_entitlements"},
     )
 
     app.config["SECRET_KEY"] = app.config.get("SECRET_KEY") or "notification-infra-test"
@@ -276,6 +280,10 @@ def test_authenticated_inbox_and_management_diagnostics(monkeypatch):
     expired = client.get("/api/public/attendance/notification-inbox?hub_token=not-a-session")
     assert expired.status_code == 401
 
+    cursor.enabled_notifications.remove(3)
+    disabled = client.get(f"/api/public/attendance/notification-inbox?hub_token={token}")
+    assert disabled.status_code == 403
+    cursor.enabled_notifications.add(3)
     inbox = client.get(f"/api/public/attendance/notification-inbox?hub_token={token}")
     assert inbox.status_code == 200
     body = inbox.get_json()

@@ -2,12 +2,11 @@ import { Box, Button, Stack, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutline";
 import { useI18n } from "../i18n/I18nContext";
-import OpsLocaleToggle from "./OpsLocaleToggle";
 import OpsLockButton from "./OpsLockButton";
 import OpsMobileShell from "./OpsMobileShell";
 import OpsRoleFirstSelector from "./OpsRoleFirstSelector";
 import MobilePinHeader from "./MobilePinHeader";
-import { successAssignmentLabelFromBody } from "./mobileOpsCopy";
+import { successAssignmentLabelFromBody, translateCanonicalRoleLabel } from "./mobileOpsCopy";
 import { OPS_MOBILE } from "./tokens";
 
 /**
@@ -16,16 +15,23 @@ import { OPS_MOBILE } from "./tokens";
 export default function OpsSwitchRoleFlow({
   employeeName = "",
   organizationSlug = "",
+  logoSrc = null,
   selectionTree = [],
   currentCategoryId = null,
   currentRoleId = null,
+  currentCustomerId = null,
+  currentCustomerName = "",
   pending = false,
   pendingCategoryId = null,
   pendingRoleId = null,
+  pendingCustomerId = null,
   error = "",
   onClearError,
   onRetry,
   onSelectCombo,
+  customerCombo = null,
+  onSelectCustomer,
+  onBackToRoles,
   onBack,
   onLock,
   onSuccessDone,
@@ -36,13 +42,13 @@ export default function OpsSwitchRoleFlow({
   successBody = null,
   defaultExpandedRole = null,
   title = null,
+  resuming = false,
 }) {
-  void employeeName;
   const { t } = useI18n();
+  const successTitle = t(resuming ? "mobileOps.workResumed" : "mobileOps.roleChanged");
   const confirmationLabel =
-    successAssignmentLabelFromBody(successBody, t) ||
-    successLabel ||
-    t("mobileOps.roleChanged");
+    successAssignmentLabelFromBody(successBody, t, organizationSlug) ||
+    successLabel;
 
   return (
     <OpsMobileShell
@@ -54,15 +60,15 @@ export default function OpsSwitchRoleFlow({
       contentSx={{ gap: { xs: 1.5, sm: 2 } }}
     >
       <MobilePinHeader
-        title={title || t("mobileOps.changeRole")}
+        title={customerCombo && !success
+          ? `${translateCanonicalRoleLabel(customerCombo.roleLabel, t)} · ${t("mobileOps.selectCustomer")}`
+          : title || t("mobileOps.changeRole")}
         organizationSlug={organizationSlug}
-        identity=""
-        onBack={success ? null : onBack}
-        backLabel={t("mobileOps.backPin")}
+        identity={employeeName}
+        logoSrc={logoSrc}
+        onBack={success || pending ? null : customerCombo ? onBackToRoles : onBack}
+        backLabel={customerCombo ? t("mobileOps.back") : t("mobileOps.backPin")}
         onLock={success ? null : onLock}
-        lockLabel={t("mobileOps.lock")}
-        right={<OpsLocaleToggle />}
-        sticky
       />
 
       {success ? (
@@ -99,20 +105,22 @@ export default function OpsSwitchRoleFlow({
               letterSpacing: "-0.03em",
             }}
           >
-            {t("mobileOps.roleChanged")}
+            {successTitle}
           </Typography>
-          <Typography
-            sx={{
-              fontWeight: 800,
-              fontSize: { xs: "1.15rem", sm: "1.25rem" },
-              color: OPS_MOBILE.blue,
-              textAlign: "center",
-              lineHeight: 1.35,
-              px: 1,
-            }}
-          >
-            {confirmationLabel}
-          </Typography>
+          {confirmationLabel ? (
+            <Typography
+              sx={{
+                fontWeight: 800,
+                fontSize: { xs: "1.15rem", sm: "1.25rem" },
+                color: OPS_MOBILE.blue,
+                textAlign: "center",
+                lineHeight: 1.35,
+                px: 1,
+              }}
+            >
+              {confirmationLabel}
+            </Typography>
+          ) : null}
           <Button
             fullWidth
             onClick={() => onSuccessDone?.()}
@@ -184,14 +192,19 @@ export default function OpsSwitchRoleFlow({
             organizationSlug={organizationSlug}
             currentCategoryId={currentCategoryId}
             currentRoleId={currentRoleId}
+            currentCustomerId={currentCustomerId}
+            currentCustomerName={currentCustomerName}
             markCurrent
             pending={pending}
             pendingCategoryId={pendingCategoryId}
             pendingRoleId={pendingRoleId}
+            pendingCustomerId={pendingCustomerId}
             onSelectCombo={onSelectCombo}
+            customerCombo={customerCombo}
+            onSelectCustomer={onSelectCustomer}
             defaultExpandedRole={defaultExpandedRole}
             emptyMessage={t("mobileOps.roleUnavailable")}
-            singleWorkTypeHint={t("mobileOps.tapToSwitch")}
+            singleWorkTypeHint={t(resuming ? "mobileOps.tapToResume" : "mobileOps.tapToSwitch")}
             multiWorkTypeHint={t("mobileOps.tapToChooseWork")}
           />
         </>

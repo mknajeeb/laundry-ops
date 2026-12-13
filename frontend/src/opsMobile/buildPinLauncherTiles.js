@@ -177,6 +177,9 @@ export const PIN_LAUNCHER_I18N = {
   revenue_cost: "mobileOps.tile.revenueCash",
   checklist: "mobileOps.tile.checklist",
   inventory: "mobileOps.tile.inventory",
+  my_schedule: "mobileOps.tile.mySchedule",
+  my_hours: "mobileOps.tile.myHours",
+  my_paystubs: "mobileOps.tile.myPaystubs",
 };
 
 export const PIN_LAUNCHER_HELPER_I18N = {
@@ -268,13 +271,17 @@ export function buildPinLauncherTiles({
     const needsClock = feat.clock_in_required === true && att.clocked_in !== true;
     if (feat.disabled || needsClock) {
       tile.disabled = true;
-      tile.disabledHelper =
-        feat.disabled_helper ||
+      const helper = feat.disabled_helper ||
         feat.disabledHelper ||
         tile.disabledHelper ||
         (needsClock || feat.blocked_reason === "not_clocked_in"
           ? "Clock in at the attendance kiosk first."
           : "");
+      tile.disabledHelper = tr && helper === "Clock in at the attendance kiosk first."
+        ? tr("mobileOps.kioskClockFirst")
+        : tr && id === "checklist" && feat.assigned_today === false && helper === "No maintenance checklist assigned today."
+          ? tr("mobileOps.tile.checklistUnassigned")
+          : helper;
     }
     tiles.push(tile);
   }

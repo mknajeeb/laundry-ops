@@ -9,6 +9,8 @@ describe("shared Role-first selector consolidation", () => {
   it("exports one OpsRoleFirstSelector used by Change Role and attendance surfaces", () => {
     const selector = readFileSync(path.join(root, "OpsRoleFirstSelector.jsx"), "utf8");
     const switchFlow = readFileSync(path.join(root, "OpsSwitchRoleFlow.jsx"), "utf8");
+    const header = readFileSync(path.join(root, "MobilePinHeader.jsx"), "utf8");
+    const customerList = readFileSync(path.join(root, "AttendanceCustomerList.jsx"), "utf8");
     const pinPage = readFileSync(path.join(root, "../pages/AttendancePinPage.jsx"), "utf8");
     const rolePage = readFileSync(path.join(root, "../pages/AttendanceRoleSwitchPage.jsx"), "utf8");
     const clockPage = readFileSync(path.join(root, "../pages/ClockPage.jsx"), "utf8");
@@ -28,13 +30,22 @@ describe("shared Role-first selector consolidation", () => {
     expect(selector).toContain("Wash-Dry-Fold");
     expect(selector).toContain("useI18n");
     expect(switchFlow).toContain("OpsRoleFirstSelector");
-    expect(switchFlow).toContain("OpsLocaleToggle");
+    expect(switchFlow).toContain("MobilePinHeader");
+    expect(header).toContain("OpsLocaleToggle");
+    expect(selector).toContain("OpsRoleChoiceCard");
+    expect(customerList).toContain("OpsRoleChoiceCard");
+    expect(selector).toContain("AttendanceCustomerList");
     expect(switchFlow).toContain("mobileOps.roleChanged");
     expect(rolePage).toContain("OpsSwitchRoleFlow");
     expect(rolePage).toContain("ROLE_SUCCESS_DELAY_MS");
     expect(rolePage).toContain("dismissSuccess");
     expect(pinPage).toContain("OpsRoleFirstSelector");
     expect(pinPage).toContain("OpsLocaleToggle");
+    expect(switchFlow).toContain("customerCombo={customerCombo}");
+    for (const consumer of [pinPage, clockPage, timeClock]) {
+      expect(consumer).toContain("customerCombo={customerPrompt}");
+      expect(consumer).toContain("MobilePinHeader");
+    }
     expect(pinPage).not.toContain("selectCategoryTitle");
     expect(pinPage).not.toContain('pickStep === "category"');
     expect(clockPage).toContain("OpsRoleFirstSelector");

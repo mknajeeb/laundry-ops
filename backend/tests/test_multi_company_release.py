@@ -70,6 +70,9 @@ def test_module_gate_covers_plant_paths_and_leaves_payroll_open():
     veewash_notifications = [*veewash, {"module_key": "notifications", "enabled": 1}]
     assert entitlement_enabled(washpro_notifications, "notifications") is False
     assert entitlement_enabled(veewash_notifications, "notifications") is True
+    assert entitlement_enabled(washpro, "notifications") is False
+    assert entitlement_enabled(veewash, "notifications") is False
+    assert entitlement_enabled([], "notifications") is True
     assert entitlement_enabled(
         [{"module_key": "notifications", "enabled": 1}],
         "notifications",
