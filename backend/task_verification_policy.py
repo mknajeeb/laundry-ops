@@ -13,7 +13,7 @@ import json
 from datetime import date
 from typing import Any, Mapping, Optional, Sequence
 
-from backend.ta_helpers import remember_column, table_exists, table_has_column
+from backend.ta_helpers import invalidate_table_schema, remember_column, table_exists, table_has_column
 from backend.task_catalog import (
     VERIFY_EMPLOYEE,
     VERIFY_METHODS,
@@ -59,6 +59,7 @@ def ensure_verification_policy_schema(cursor) -> None:
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
             """
         )
+        invalidate_table_schema(ORG_SETTINGS_TABLE)
     if table_exists(cursor, "task_activity_groups"):
         _ensure_column(
             cursor,

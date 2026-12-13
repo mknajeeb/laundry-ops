@@ -174,13 +174,26 @@ def normalize_shift(raw: Mapping[str, Any] | None) -> tuple[dict[str, Any] | Non
             }
         )
 
-    assignments: list[dict[str, str]] = []
+    assignments: list[dict[str, Any]] = []
+    open_role_start: int | None = None
     for item in raw.get("role_assignments") or []:
         if not isinstance(item, Mapping):
             return None, "role_assignments must be objects"
         role = str(item.get("role") or "").strip()
         role_start = _hhmm(item.get("start_time"))
         role_end = _hhmm(item.get("end_time"))
+        start_min = clock_minutes(role_start)
+        if flexible and role and start_min is not None and item.get("end_time") in (None, ""):
+            if origin is not None and start_min < origin:
+                return None, "role segments must start at or after the shift"
+            if open_role_start is not None:
+                return None, "only the final role segment can have no end"
+            open_role_start = start_min
+            assignment = {"role": role, "start_time": role_start, "end_time": None}
+            if item.get("remarks"):
+                assignment["remarks"] = str(item["remarks"]).strip()
+            assignments.append(assignment)
+            continue
         piece = _interval(role_start, role_end) if role and role_start and role_end else None
         if piece is None:
             return None, "each role segment needs a role, start, and end"
@@ -188,11 +201,16 @@ def normalize_shift(raw: Mapping[str, Any] | None) -> tuple[dict[str, Any] | Non
             return None, "role segments must sit inside the shift"
         if window is None and origin is not None and clock_minutes(role_start) is not None and clock_minutes(role_start) < origin:
             return None, "role segments must start at or after the shift"
-        assignments.append({"role": role, "start_time": role_start, "end_time": role_end})
+        assignment = {"role": role, "start_time": role_start, "end_time": role_end}
+        if item.get("remarks"):
+            assignment["remarks"] = str(item["remarks"]).strip()
+        assignments.append(assignment)
     for index, item in enumerate(assignments):
         piece = _interval(item["start_time"], item["end_time"])
         if piece is None:
             continue
+        if open_role_start is not None and piece[1] > open_role_start:
+            return None, "the final role segment must start after earlier role segments end"
         for other in assignments[index + 1 :]:
             if other["role"] != item["role"]:
                 continue
@@ -200,6 +218,8 @@ def normalize_shift(raw: Mapping[str, Any] | None) -> tuple[dict[str, Any] | Non
             if other_piece is not None and _overlaps(piece, other_piece):
                 return None, "the same role cannot overlap itself on one shift"
 
+    if flexible:
+        assignments.sort(key=lambda item: item["start_time"])
     role = str(raw.get("role") or (assignments[0]["role"] if assignments else "")).strip()
     if not role:
         return None, "a role is required"

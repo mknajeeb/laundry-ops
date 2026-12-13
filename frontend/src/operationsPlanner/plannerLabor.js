@@ -8,8 +8,9 @@ import { scheduleHourReconciliation } from "./plannerModel";
  * Schedule hours are Weekly Schedule's own timeline, including its role-split break rule.
  */
 export function laborComparison(entries, employees = []) {
-  const assignment = scheduleHourReconciliation(entries);
-  const schedule = computeWeekSummary({ employees, entries }, { entries });
+  const confirmed = (entries || []).filter((entry) => !entry.flexible_end);
+  const assignment = scheduleHourReconciliation(confirmed);
+  const schedule = computeWeekSummary({ employees, entries: confirmed }, { entries: confirmed });
   return {
     assignmentGross: assignment.shiftGross,
     assignmentBreak: assignment.shiftBreak,

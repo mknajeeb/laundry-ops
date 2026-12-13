@@ -6,7 +6,23 @@ import { businessTodayYmd } from "../utils/businessTime";
 import { companyDisplayName, taskScheduleText, plannerDateLabel, taskTimingText } from "./plannerClipboard";
 import { formatWeekdayDate, recurrencePayload, recurrencePreview, weekDate } from "./plannerRecurrence";
 import { taskChanges } from "./plannerReview";
-import { hiddenTask, sharedTask, taskInPlannerDateScope, taskIsOverdue, taskStatusLabel, visibleTaskTitle } from "./plannerTaskStatus";
+import { sharedTask, taskIsOverdue, taskStatusLabel, visibleTaskTitle } from "./plannerTaskStatus";
+import {
+  PLANNER_TASK_SECTIONS,
+  plannerActiveScope,
+  plannerRecurrenceKey,
+  plannerStandingAction,
+  plannerTaskDisplay,
+  plannerTaskInScope,
+  plannerTaskIsActive,
+  plannerTaskIsHistory,
+  plannerTaskKind,
+  plannerTaskLibrary,
+  plannerTaskRowKey,
+  plannerWeeklyProgress,
+} from "./plannerTaskSections";
+import StandingTaskDetail from "./StandingTaskDetail";
+import "./plannerTaskSections.css";
 import {
   buildAssignmentDrafts,
   copyIndividual,
@@ -88,7 +104,7 @@ function useDrawerKeyboard() {
 }
 
 const SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const STATUSES = ["Assigned", "In progress", "Completed", "Pending verification", "Verified"];
+const STATUSES = ["Assigned", "In progress", "Needs redo", "Completed", "Pending verification", "Verified", "Excused", "Inactive"];
 const VIEWS = [
   ["active", "Active"],
   ["overdue", "Overdue"],
@@ -201,6 +217,7 @@ export default function TaskBoard({
     return () => cancelAnimationFrame(frame);
   }, [assignOpen, detail]);
   const [view, setView] = useState("week");
+  const [historySection, setHistorySection] = useState("");
   const [allEmployees, setAllEmployees] = useState(false);
   const [filters, setFilters] = useState({ employees: [], category: "", status: "", query: "" });
   const [menu, setMenu] = useState(null);
@@ -210,6 +227,7 @@ export default function TaskBoard({
   const [copied, setCopied] = useState(false);
   const [copyText, setCopyText] = useState("");
   const [seed, setSeed] = useState(null);
+  const [lastAssignRequest, setLastAssignRequest] = useState(0);
   const days = mode === "day" ? [Number(day)] : DAY_ORDER;
   const source = catalog && catalog.length ? catalog : scheduleRoleCatalog();
 
@@ -230,61 +248,59 @@ export default function TaskBoard({
   const minutesNow = businessMinutesNow();
   const dueContext = { today, minutes: minutesNow };
 
-  const library = useMemo(() => {
-    const currentIds = new Set((tasks || []).map((task) => String(task.id)));
-    const earlier = (reviewTasks || []).filter((task) => task.display_week !== weekStart && !currentIds.has(String(task.id)));
-    return [...(tasks || []), ...earlier];
-  }, [tasks, reviewTasks, weekStart]);
+  const library = useMemo(() => plannerTaskLibrary(tasks, reviewTasks, weekStart), [tasks, reviewTasks, weekStart]);
 
   function due(task) {
-    return taskIsOverdue(task, { ...dueContext, displayWeek: task.display_week || weekStart });
+    return !task.history_only && plannerTaskKind(task) === "daily"
+      && taskIsOverdue(task, { ...dueContext, displayWeek: task.display_week || weekStart });
   }
 
   const allDates = view === "dates";
   const dateScope = { mode, day, weekStart, allDates };
+  const activeScope = plannerActiveScope(dateScope, today);
+  const activeToday = activeScope !== dateScope;
+  const displayScope = view === "active" ? activeScope : dateScope;
   const scopeLabel = allDates
     ? "All dates"
-    : (mode === "day" ? plannerDateLabel(weekStart, day) : (weekLabel || "This week"));
+    : displayScope.mode === "day" ? plannerDateLabel(weekStart, displayScope.day) : (weekLabel || "This week");
 
-  const counts = useMemo(() => {
-    const rows = library.filter((task) => !hiddenTask(task) && taskInPlannerDateScope(task, dateScope));
-    return {
-      active: rows.filter((task) => !due(task) && ["Assigned", "In progress"].includes(taskStatusLabel(task))).length,
-      overdue: rows.filter((task) => due(task)).length,
-      completed: rows.filter((task) => ["Completed", "Pending verification", "Verified"].includes(taskStatusLabel(task))).length,
-    };
-  }, [library, mode, day, weekStart, allDates, today, minutesNow]);
-
-  const visible = library.filter((task) => {
-    if (hiddenTask(task)) return false;
-    if (!taskInPlannerDateScope(task, dateScope)) return false;
-    if (view === "active" && (due(task) || !["Assigned", "In progress"].includes(taskStatusLabel(task)))) return false;
-    if (view === "overdue" && !due(task)) return false;
-    if (view === "history" && !["Completed", "Pending verification", "Verified"].includes(taskStatusLabel(task))) return false;
+  const matching = library.filter((task) => {
     if (filters.employees.length && !filters.employees.includes(String(task.user_id))) return false;
     if (filters.category && task.category_code && task.category_code !== filters.category) return false;
-    if (filters.status && taskStatusLabel(task) !== filters.status) return false;
+    if (filters.status && taskStatusLabel(plannerTaskDisplay(task, displayScope)) !== filters.status) return false;
     if (filters.query) {
       const blob = `${taskTitle(task)} ${personName(employees, task.user_id, task.employee_name)}`.toLowerCase();
       if (!blob.includes(filters.query.toLowerCase())) return false;
     }
     return true;
   });
+  const scoped = matching.filter((task) => plannerTaskInScope(task, dateScope));
+  const active = matching.filter((task) => {
+    const taskScope = { ...activeScope, weekStart: task.display_week || weekStart };
+    return plannerTaskInScope(task, activeScope) && plannerTaskIsActive(task, taskScope);
+  });
+  const overdue = scoped.filter(due);
+  const completed = scoped.filter(plannerTaskIsHistory);
+  const visible = (view === "active" ? active : view === "overdue" ? overdue : view === "history" ? completed : scoped.filter((task) => !task.history_only || allDates))
+    .map((task) => plannerTaskDisplay(task, displayScope));
+  const dailyTasks = visible.filter((task) => plannerTaskKind(task) === "daily");
 
   const shownEmployees = employees.filter((employee) => {
     if (filters.employees.length && !filters.employees.includes(String(employee.user_id))) return false;
-    const mine = visible.filter((task) => Number(task.user_id) === Number(employee.user_id));
+    const mine = dailyTasks.filter((task) => Number(task.user_id) === Number(employee.user_id));
     if (!allEmployees && !mine.length) return false;
     if (filters.query && !mine.length && !String(employee.display_name || "").toLowerCase().includes(filters.query.toLowerCase())) return false;
     return true;
   });
 
-  useEffect(() => {
-    if (!assignRequest) return;
-    setSeed({ userId: "", day: String(day) });
-    setAssignOpen(true);
-    setDetail(null);
-  }, [assignRequest]);
+  if (assignRequest !== lastAssignRequest) {
+    setLastAssignRequest(assignRequest);
+    if (assignRequest) {
+      setSeed({ userId: "", day: String(day) });
+      setAssignOpen(true);
+      setDetail(null);
+    }
+  }
 
   function openAssign(employeeId, dayOfWeek) {
     setSeed({
@@ -317,9 +333,10 @@ export default function TaskBoard({
   function openMenu(event, task) {
     event.preventDefault();
     event.stopPropagation();
+    if (task.history_only || task.unassigned_occurrence || task.recurrence_active === false || (task.display_week && task.display_week !== weekStart)) return;
     const rect = event.currentTarget.getBoundingClientRect();
     const left = Math.min(rect.left, window.innerWidth - 220);
-    const top = Math.min(rect.bottom + 4, window.innerHeight - 180);
+    const top = Math.min(rect.bottom + 4, window.innerHeight - 210);
     setMenu({ x: Math.max(8, left), y: Math.max(8, top), task });
     setTip(null);
   }
@@ -328,25 +345,32 @@ export default function TaskBoard({
     if (drag) return;
     const rect = event.currentTarget.getBoundingClientRect();
     setTip({
-      id: task.id,
+      key: plannerTaskRowKey(task),
       top: Math.min(rect.bottom + 6, window.innerHeight - 220),
       left: Math.min(rect.left, window.innerWidth - 280),
     });
   }
 
   async function copySchedule() {
-    const text = taskScheduleText({
+    const datedText = taskScheduleText({
       orgName,
       weekStart,
       mode,
       day,
-      tasks: visible,
+      tasks: visible.filter((task) => task.history_only || plannerTaskKind(task) === "daily"),
       allTasks: tasks,
       employees,
       catalog: source,
       groupBy: "employee",
       showCompleted: view !== "active",
     });
+    const standingText = PLANNER_TASK_SECTIONS.slice(1).flatMap(([kind, heading]) => {
+      const rows = visible.filter((task) => !task.history_only && plannerTaskKind(task) === kind);
+      return rows.length ? ["", heading, ...rows.map((task) => (
+        `• ${taskTitle(task)} — ${personName(employees, task.user_id, task.employee_name)} — ${standingTimingText(task)}`
+      ))] : [];
+    });
+    const text = [datedText, ...standingText].join("\n");
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
@@ -362,14 +386,18 @@ export default function TaskBoard({
     setMenu(null);
   }
 
-  const activeTask = detail ? ((tasks || []).find((item) => item.id === detail.id) || detail) : null;
+  const activeTask = detail ? plannerTaskDisplay(library.find((item) => plannerTaskRowKey(item) === plannerTaskRowKey(detail)) || detail, displayScope) : null;
+  const showTask = (task, extra = {}) => { setDetail({ ...task, ...extra }); setTip(null); setMenu(null); };
+  const ledgerProps = { allTasks: library, employees, weekStart, onOpen: showTask, onMenu: openMenu, onTip: showTip, onTipEnd: () => setTip(null), onOpenWeek };
+  const showHistory = (section) => { setHistorySection(section); setView("history"); };
+  const hasScope = (kind) => view !== "history" || !historySection || historySection === kind;
 
   return (
     <section className="lens-board" aria-label="Tasks">
       <div className="lens-toolbar">
         <div className="seg" role="group" aria-label="Task view">
           {VIEWS.map(([id, label]) => (
-            <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>
+            <button key={id} type="button" aria-pressed={view === id} onClick={() => { setView(id); setHistorySection(""); }}>{label}</button>
           ))}
         </div>
         <input aria-label="Search employees or tasks" placeholder="Search employee or task" value={filters.query} onChange={(event) => setFilters({ ...filters, query: event.target.value })} />
@@ -390,32 +418,28 @@ export default function TaskBoard({
         <button type="button" className="btn" onClick={copySchedule}>{copied ? "Copied" : "Copy schedule"}</button>
       </div>
       <p className="task-summary">
-        <span>{counts.active} active</span>
-        <span>{counts.overdue} overdue</span>
-        <span>{counts.completed} completed or verified</span>
+        <span>{active.length} active{activeToday ? " today" : ""}</span>
+        <span>{overdue.length} overdue</span>
+        <span>{completed.length} completion {completed.length === 1 ? "record" : "records"}</span>
         <span>{scopeLabel}</span>
       </p>
       {allDates ? (
         <p className="lens-note" role="status">All dates lists every saved assignment. It is not limited to {mode === "day" ? plannerDateLabel(weekStart, day) : (weekLabel || "this week")}.</p>
       ) : null}
       {note ? <p className="lens-note" role="status">{note}</p> : null}
+      {view === "history" && historySection ? <button type="button" className="btn" onClick={() => setHistorySection("")}>Show all task history</button> : null}
+      {hasScope("daily") ? (
+      <TaskSection kind="daily" heading="Daily tasks" description="One-time tasks and repeats on specific weekdays." onHistory={view !== "history" ? () => showHistory("daily") : null}>
       {view !== "week" ? (
         <TaskLedger
-          tasks={visible}
-          allTasks={library}
-          employees={employees}
-          weekStart={weekStart}
+          {...ledgerProps}
+          tasks={dailyTasks}
           emptyLabel={allDates ? "Nothing in All dates." : `Nothing on ${scopeLabel}.`}
-          onOpen={(task) => { setDetail(task); setTip(null); }}
-          onMenu={openMenu}
-          onTip={showTip}
-          onTipEnd={() => setTip(null)}
-          onOpenWeek={onOpenWeek}
         />
       ) : mode === "day" ? (
         <DayBoard
           employees={shownEmployees}
-          tasks={visible}
+          tasks={dailyTasks}
           allTasks={tasks}
           day={Number(day)}
           drag={drag}
@@ -439,7 +463,7 @@ export default function TaskBoard({
             <div className="plan-row" role="row" key={employee.user_id}>
               <strong>{employee.display_name}</strong>
               {days.map((value) => {
-                const mine = visible.filter((task) => Number(task.user_id) === Number(employee.user_id) && Number(task.day_of_week) === Number(value));
+                const mine = dailyTasks.filter((task) => Number(task.user_id) === Number(employee.user_id) && Number(task.day_of_week) === Number(value));
                 const reject = drag && ((drag.locked) || (drag.shared && Number(drag.userId) !== Number(employee.user_id)));
                 const same = drag && Number(drag.userId) === Number(employee.user_id) && Number(drag.day) === Number(value);
                 return (
@@ -454,7 +478,6 @@ export default function TaskBoard({
                         key={task.id || `${task.role}-${task.user_id}`}
                         task={task}
                         tasks={tasks}
-                        employees={employees}
                         onOpen={() => { setDetail(task); setNote(""); setTip(null); }}
                         onMenu={(event) => openMenu(event, task)}
                         onTip={(event) => showTip(event, task)}
@@ -475,16 +498,38 @@ export default function TaskBoard({
               })}
             </div>
           ))}
-          {!shownEmployees.length ? <p className="quiet">{visible.length ? "No employees match this view." : "No tasks are assigned this week."}</p> : null}
+          {!shownEmployees.length ? <p className="quiet">{dailyTasks.length ? "No employees match this view." : "No daily tasks are assigned this week."}</p> : null}
         </div>
       )}
+      </TaskSection>
+      ) : null}
+      {PLANNER_TASK_SECTIONS.slice(1).filter(([kind]) => hasScope(kind)).map(([kind, heading]) => (
+        <TaskSection
+          key={kind}
+          kind={kind}
+          heading={heading}
+          description={kind === "times_per_week" ? "Complete the weekly target on any day." : "Unlimited completions. No fixed weekday."}
+          onHistory={view !== "history" ? () => showHistory(kind) : null}
+        >
+          <TaskLedger
+            {...ledgerProps}
+            tasks={visible.filter((task) => plannerTaskKind(task) === kind)}
+            emptyLabel={`No ${view === "history" ? "completion records" : heading.toLowerCase()} in this view.`}
+          />
+        </TaskSection>
+      ))}
       {menu ? (
         <TaskMenu
           menu={menu}
-          onEdit={() => { setDetail(menu.task); setMenu(null); }}
+          onEdit={() => showTask(menu.task, plannerTaskKind(menu.task) !== "daily" ? { intent: "edit" } : {})}
           onMove={() => { setDetail({ ...menu.task, intent: "move" }); setMenu(null); }}
           onCopy={() => { setDetail({ ...menu.task, intent: "copy" }); setMenu(null); }}
+          onStop={() => showTask(menu.task, { intent: "stop" })}
           onDelete={() => {
+            if (plannerTaskKind(menu.task) !== "daily") {
+              showTask(menu.task, { intent: "remove" });
+              return;
+            }
             if (menu.task?.recurring) {
               setDetail({ ...menu.task, startRemoval: true });
               setMenu(null);
@@ -498,8 +543,8 @@ export default function TaskBoard({
         <TaskFacts
           className="task-popover"
           style={{ top: tip.top, left: tip.left }}
-          task={(tasks || []).find((item) => item.id === tip.id)}
-          tasks={tasks}
+          task={plannerTaskDisplay(library.find((item) => plannerTaskRowKey(item) === tip.key), displayScope)}
+          tasks={library}
           employees={employees}
           entries={entries}
           weekStart={weekStart}
@@ -507,7 +552,23 @@ export default function TaskBoard({
       ) : null}
       {activeTask ? (
         <div className="assign-layer" onMouseDown={(event) => { if (event.target === event.currentTarget) setDetail(null); }}>
-        <TaskDetail
+        {plannerTaskKind(activeTask) !== "daily" && !activeTask.history_only ? (
+          <StandingTaskDetail
+            key={`${plannerTaskRowKey(activeTask)}-${detail.intent || "details"}`}
+            title={taskTitle(activeTask)}
+            name={personName(employees, activeTask.user_id, activeTask.employee_name)}
+            task={activeTask}
+            intent={detail.intent}
+            weekStart={weekStart}
+            history={library.filter((item) => item.history_only && plannerTaskKind(item) === plannerTaskKind(activeTask)
+              && item.role === activeTask.role && Number(item.user_id) === Number(activeTask.user_id))}
+            onOpenHistory={showTask}
+            onClose={() => setDetail(null)}
+            onFocusCapture={revealDrawerField}
+            onSaveRecurrence={onSaveRecurrence}
+          />
+        ) : <TaskDetail
+          key={activeTask.id}
           task={activeTask}
           intent={detail.intent}
           startRemoval={Boolean(detail.startRemoval)}
@@ -520,7 +581,7 @@ export default function TaskBoard({
           onApply={apply}
           onRemove={() => removeTask(activeTask)}
           onSaveRecurrence={onSaveRecurrence}
-        />
+        />}
         </div>
       ) : null}
       {copyText ? <CopyScheduleDialog text={copyText} onClose={() => setCopyText("")} /> : null}
@@ -542,24 +603,47 @@ export default function TaskBoard({
   );
 }
 
+function TaskSection({ kind, heading, description, onHistory, children }) {
+  const historyName = { daily: "daily", times_per_week: "weekly", ongoing: "ongoing" }[kind];
+  return (
+    <section className="planner-task-section" aria-label={heading}>
+      <header>
+        <div><h2>{heading}</h2><p>{description}</p></div>
+        {onHistory ? <button type="button" className="btn" aria-label={`View ${historyName} task history`} onClick={onHistory}>View history</button> : null}
+      </header>
+      {children}
+    </section>
+  );
+}
+
+function standingTimingText(task) {
+  if (plannerTaskKind(task) === "ongoing") return "Unlimited · Any day";
+  const { completed, required } = plannerWeeklyProgress(task);
+  if (completed != null && required != null) return `${completed} of ${required} completed this week`;
+  if (required != null) return `${required} ${required === 1 ? "time" : "times"} per week`;
+  return "Weekly · Any day";
+}
+
 function TaskLedger({ tasks, allTasks, employees, weekStart, emptyLabel = "Nothing in this view.", onOpen, onMenu, onTip, onTipEnd, onOpenWeek }) {
   if (!tasks.length) return <p className="quiet">{emptyLabel}</p>;
   return (
     <ul className="task-ledger">
       {tasks.map((task) => {
         const otherWeek = Boolean(task.display_week && task.display_week !== weekStart);
+        const standing = !task.history_only && plannerTaskKind(task) !== "daily";
         return (
           <li key={task.id || `${task.role}-${task.user_id}-${task.calendar_date}`}>
             <div className="ledger-meta">
-              <strong>{personName(employees, task.user_id, task.employee_name)}</strong>
-              <span>{task.calendar_date || plannerDateLabel(task.display_week || weekStart, task.day_of_week)}</span>
+              <strong>{task.unassigned_occurrence ? "Unassigned" : personName(employees, task.user_id, task.employee_name)}</strong>
+              <span>{standing
+                ? (otherWeek ? `Week of ${plannerDateLabel(task.display_week, 1)}` : "Any day")
+                : task.calendar_date || plannerDateLabel(task.display_week || weekStart, task.day_of_week)}</span>
               {otherWeek ? <button type="button" className="btn" onClick={() => onOpenWeek?.(task.display_week)}>Open week</button> : null}
             </div>
             <TaskCard
               task={task}
               tasks={allTasks}
-              employees={employees}
-              readOnly={otherWeek}
+              readOnly={otherWeek || Boolean(task.history_only || task.unassigned_occurrence || task.recurrence_active === false)}
               onOpen={() => onOpen(task)}
               onMenu={(event) => onMenu(event, task)}
               onTip={(event) => onTip(event, task)}
@@ -572,13 +656,15 @@ function TaskLedger({ tasks, allTasks, employees, weekStart, emptyLabel = "Nothi
   );
 }
 
-function TaskCard({ task, tasks, employees, onOpen, onMenu, onTip, onTipEnd, onDragStart, onDragEnd, readOnly = false }) {
-  const locked = readOnly || Boolean(protectionReason(task));
+function TaskCard({ task, tasks, onOpen, onMenu, onTip, onTipEnd, onDragStart, onDragEnd, readOnly = false }) {
+  const standing = !task.history_only && plannerTaskKind(task) !== "daily";
+  const locked = readOnly || (!standing && Boolean(protectionReason(task)));
+  const timing = standing ? standingTimingText(task) : task.history_only ? (recordedText(task) || "Recorded completion") : taskTimingText(task);
   const shared = sharedTask(task);
   const people = groupMembers(tasks, task);
   return (
     <div className={`task-card${locked ? " is-locked" : ""}${shared ? " is-shared" : ""}`}>
-      <span
+      {onDragStart && !standing ? <span
         className="task-grip"
         role="button"
         tabIndex={locked ? -1 : 0}
@@ -595,11 +681,11 @@ function TaskCard({ task, tasks, employees, onOpen, onMenu, onTip, onTipEnd, onD
           onDragStart?.();
         }}
         onDragEnd={onDragEnd}
-      />
+      /> : null}
       <button
         type="button"
         className="task-face"
-        aria-label={`${taskTitle(task)}, ${taskTimingText(task)}, ${shared ? "Shared" : "Individual"}, ${taskStatusLabel(task)}`}
+        aria-label={`${taskTitle(task)}, ${timing}, ${shared ? "Shared" : "Individual"}, ${taskStatusLabel(task)}`}
         onClick={onOpen}
         onMouseEnter={onTip}
         onMouseLeave={onTipEnd}
@@ -607,11 +693,11 @@ function TaskCard({ task, tasks, employees, onOpen, onMenu, onTip, onTipEnd, onD
         onBlur={onTipEnd}
         onKeyDown={(event) => {
           if (event.key === "Escape") onTipEnd?.();
-          if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) onMenu(event);
+          if (!readOnly && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) onMenu(event);
         }}
       >
         <strong>{taskTitle(task)}</strong>
-        <span>{taskTimingText(task)}</span>
+        <span>{timing}</span>
         <span title={shared ? `${people.length} participants` : undefined}>{shared ? `Shared · ${taskStatusLabel(task)}` : taskStatusLabel(task)}</span>
       </button>
       <span className="task-side">
@@ -626,9 +712,9 @@ function TaskCard({ task, tasks, employees, onOpen, onMenu, onTip, onTipEnd, onD
   );
 }
 
-function TaskMenu({ menu, onEdit, onMove, onCopy, onDelete }) {
+function TaskMenu({ menu, onEdit, onMove, onCopy, onStop, onDelete }) {
   const model = taskActionMenu(menu.task);
-  const run = { view: onEdit, edit: onEdit, move: onMove, copy: onCopy, delete: onDelete };
+  const run = { view: onEdit, edit: onEdit, move: onMove, copy: onCopy, stop: onStop, delete: onDelete };
   return (
     <div className="context-menu" role="menu" style={{ left: menu.x, top: menu.y }} onMouseDown={(event) => event.stopPropagation()}>
       {model.items.map((item) => (
@@ -636,7 +722,7 @@ function TaskMenu({ menu, onEdit, onMove, onCopy, onDelete }) {
           key={item.id}
           type="button"
           role="menuitem"
-          className={item.id === "delete" ? "danger" : undefined}
+          className={["delete", "stop"].includes(item.id) ? "danger" : undefined}
           disabled={!item.enabled}
           title={item.reason || undefined}
           onClick={() => { if (item.enabled) run[item.id]?.(); }}
@@ -654,6 +740,7 @@ function TaskMenu({ menu, onEdit, onMove, onCopy, onDelete }) {
 
 function TaskFacts({ task, tasks, employees, entries, weekStart, className, style }) {
   if (!task) return null;
+  const standing = !task.history_only && plannerTaskKind(task) !== "daily";
   const shared = sharedTask(task);
   const people = groupMembers(tasks, task);
   const shifts = (entries || []).filter((entry) => Number(entry.user_id) === Number(task.user_id) && Number(entry.day_of_week) === Number(task.day_of_week));
@@ -662,8 +749,8 @@ function TaskFacts({ task, tasks, employees, entries, weekStart, className, styl
   return (
     <div className={className || "task-facts"} style={style} role="tooltip">
       <strong>{taskTitle(task)}</strong>
-      <p>{personName(employees, task.user_id)} · {plannerDateLabel(weekStart, task.day_of_week) || SHORT[Number(task.day_of_week)]}</p>
-      <p>Scheduled · {taskTimingText(task)}</p>
+      <p>{personName(employees, task.user_id, task.employee_name)} · {standing ? "Any day" : task.calendar_date || plannerDateLabel(task.display_week || weekStart, task.day_of_week)}</p>
+      {standing ? <p>{standingTimingText(task)}</p> : task.history_only ? null : <p>Scheduled · {taskTimingText(task)}</p>}
       <p>{recorded || "Recorded activity time is not on this assignment."}</p>
       <p>{shared ? "Shared" : "Individual"} · {taskStatusLabel(task)}</p>
       {shared ? <p>Participants · {people.map((item) => `${personName(employees, item.user_id)} (${taskStatusLabel(item)})`).join(", ")}</p> : null}
@@ -672,7 +759,7 @@ function TaskFacts({ task, tasks, employees, entries, weekStart, className, styl
       {visibleAssignmentNote(task.remarks) && visibleAssignmentNote(task.remarks) !== taskTitle(task) ? <p>Note · {visibleAssignmentNote(task.remarks)}</p> : null}
       {steps.length ? <p>Checklist · {steps.map((item) => item.task_name || item.task_code).filter(Boolean).join(", ")}</p> : null}
       {!shifts.length && task.timing_mode === "specific_time" ? <p>This timed task is outside a scheduled shift.</p> : null}
-      {protectionReason(task) ? <p>{protectionReason(task)}</p> : null}
+      {!standing && protectionReason(task) ? <p>{protectionReason(task)}</p> : null}
     </div>
   );
 }
@@ -709,7 +796,6 @@ function DayBoard({ employees, tasks, allTasks, day, drag, onDrag, onDrop, onOpe
                     <TaskCard
                       task={task}
                       tasks={allTasks}
-                      employees={employees}
                       onOpen={() => onOpen(task)}
                       onMenu={(event) => onMenu(event, task)}
                       onTip={(event) => onTip(event, task)}
@@ -728,7 +814,6 @@ function DayBoard({ employees, tasks, allTasks, day, drag, onDrag, onDrop, onOpe
                     key={task.id}
                     task={task}
                     tasks={allTasks}
-                    employees={employees}
                     onOpen={() => onOpen(task)}
                     onMenu={(event) => onMenu(event, task)}
                     onTip={(event) => onTip(event, task)}
@@ -792,8 +877,9 @@ function PeoplePicker({ label, employees, selected, onChange }) {
 }
 
 function TaskDetail({ task, intent, startRemoval = false, tasks, roster, employees, entries, weekStart, onClose, onApply, onRemove, onSaveRecurrence }) {
-  const locked = Boolean(protectionReason(task));
+  const locked = Boolean(task.history_only || protectionReason(task));
   const otherWeek = Boolean(task.display_week && task.display_week !== weekStart);
+  const canStopRepeats = task.recurring && !task.history_only && !otherWeek && Boolean(onSaveRecurrence);
   const shared = sharedTask(task);
   const people = groupMembers(roster || tasks, task);
   const [placement, setPlacement] = useState(task.timing_mode === "specific_time" ? "timed" : (Number(task.estimated_minutes) > 0 ? "duration" : "anytime"));
@@ -825,6 +911,7 @@ function TaskDetail({ task, intent, startRemoval = false, tasks, roster, employe
         occurrence: true,
         action: editScope === "series" ? "update_series" : "update_future",
         task_code: task.role,
+        recurrence_key: plannerRecurrenceKey(task),
         calendar_date: anchor,
         week_start: weekStart,
         user_ids: [Number(task.user_id)],
@@ -949,7 +1036,12 @@ function TaskDetail({ task, intent, startRemoval = false, tasks, roster, employe
       ) : null}
       </div>
       <footer>
-        {locked || otherWeek ? <button type="button" className="btn" onClick={onClose}>Close</button> : (
+        {locked || otherWeek ? (
+          <>
+            <button type="button" className="btn" onClick={onClose}>Close</button>
+            {canStopRepeats ? <button type="button" className="btn danger" onClick={() => setRemovalOpen(true)}>Stop repeats</button> : null}
+          </>
+        ) : (
           <>
             <button type="button" className="btn primary" disabled={Boolean(shiftNote)} onClick={() => save(true)}>Save</button>
             <button type="button" className="btn" onClick={onClose}>Cancel</button>
@@ -963,6 +1055,7 @@ function TaskDetail({ task, intent, startRemoval = false, tasks, roster, employe
           tasks={roster || tasks}
           employees={employees}
           weekStart={weekStart}
+          futureOnly={locked}
           onClose={() => setRemovalOpen(false)}
           onRemoveDraft={() => { onRemove(); setRemovalOpen(false); }}
           onRemoved={() => { setRemovalOpen(false); onClose(); }}
@@ -973,12 +1066,14 @@ function TaskDetail({ task, intent, startRemoval = false, tasks, roster, employe
   );
 }
 
-function RemovalDialog({ task, tasks, employees, weekStart, onClose, onRemoveDraft, onRemoved, onSaveRecurrence }) {
-  const [scope, setScope] = useState(task.recurring ? "remove_occurrence" : "draft");
+function RemovalDialog({ task, tasks, employees, weekStart, futureOnly, onClose, onRemoveDraft, onRemoved, onSaveRecurrence }) {
+  const [scope, setScope] = useState(task.recurring ? futureOnly ? "remove_future" : "remove_occurrence" : "draft");
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
   const name = personName(employees, task.user_id, task.employee_name);
   const anchor = task.calendar_date || weekDate(weekStart, task.day_of_week);
+  const request = useMemo(() => plannerStandingAction(task, weekStart, scope), [task, weekStart, scope]);
   const mine = (tasks || []).filter((item) => (
     item.role === task.role
     && Number(item.user_id) === Number(task.user_id)
@@ -988,34 +1083,23 @@ function RemovalDialog({ task, tasks, employees, weekStart, onClose, onRemoveDra
   const protectedCount = mine.filter((item) => protectionReason(item)).length;
   const others = new Set((tasks || []).filter((item) => item.role === task.role && Number(item.user_id) !== Number(task.user_id)).map((item) => item.user_id)).size;
 
-  async function loadPreview(next) {
-    setScope(next);
-    setError("");
-    if (next === "draft" || !onSaveRecurrence) {
-      setPreview(null);
-      return;
-    }
-    const result = await onSaveRecurrence({
-      occurrence: true,
-      preview: true,
-      action: next,
-      task_code: task.role,
-      recurrence_key: task.recurrence_key || String(task.remarks || "").replace(/^recurring:/, ""),
-      calendar_date: anchor,
-      week_start: weekStart,
-      user_ids: [Number(task.user_id)],
-    });
-    if (result?.ok === false || result?.error) {
-      setError(result?.error || "This scope could not be checked.");
-      setPreview(null);
-      return;
-    }
-    setPreview(result);
-  }
-
   useEffect(() => {
-    if (task.recurring) loadPreview("remove_occurrence");
-  }, []);
+    if (scope === "draft" || !onSaveRecurrence) return undefined;
+    let active = true;
+    async function check() {
+      try {
+        const result = await onSaveRecurrence({ ...request, preview: true });
+        if (!active) return;
+        if (!result || result.ok === false || result.error) setError(result?.error || "This scope could not be checked.");
+        else setPreview({ scope, result });
+      } catch (err) {
+        if (active) setError(err?.message || "This scope could not be checked.");
+      }
+    }
+    check();
+    return () => { active = false; };
+  }, [scope, request, onSaveRecurrence]);
+  const plan = preview?.scope === scope ? preview.result : null;
 
   const localCopy = {
     draft: `Delete this one-time assignment for ${name} on ${formatWeekdayDate(anchor) || anchor}. It stays in the draft until you save the week.`,
@@ -1023,10 +1107,10 @@ function RemovalDialog({ task, tasks, employees, weekStart, onClose, onRemoveDra
     remove_future: `This removes ${future.length} open assignment${future.length === 1 ? "" : "s"} for ${name} on or after ${formatWeekdayDate(anchor) || anchor}. ${protectedCount} completed or in-progress record${protectedCount === 1 ? "" : "s"} stay. ${others ? "Other employees on this task stay assigned." : "No other employee is on this task."}`,
     remove_series: `This stops the repeating task for ${name}. ${protectedCount} completed or in-progress record${protectedCount === 1 ? "" : "s"} stay in history. ${others ? "Other employees keep their own assignments." : "No other employee is on this task."} Future dates are not generated again.`,
   };
-  const serverNote = preview
-    ? ` ${preview.remove_count} open assignment${preview.remove_count === 1 ? "" : "s"} can be removed. ${preview.protected_count} protected record${preview.protected_count === 1 ? "" : "s"} stay.`
+  const serverNote = plan
+    ? ` ${plan.remove_count} open assignment${plan.remove_count === 1 ? "" : "s"} can be removed. ${plan.protected_count} protected record${plan.protected_count === 1 ? "" : "s"} stay.`
     : "";
-  const retireNote = preview && preview.rule_active_after === false
+  const retireNote = plan && plan.rule_active_after === false
     ? " This is the last employee on the series. Removing them stops the repeating rule, and later weeks are not generated."
     : "";
 
@@ -1038,21 +1122,21 @@ function RemovalDialog({ task, tasks, employees, weekStart, onClose, onRemoveDra
           onRemoveDraft();
           return;
         }
-        const result = await onSaveRecurrence({
-          occurrence: true,
-          action: scope,
-          task_code: task.role,
-          recurrence_key: task.recurrence_key || String(task.remarks || "").replace(/^recurring:/, ""),
-          calendar_date: anchor,
-          week_start: weekStart,
-          user_ids: [Number(task.user_id)],
-        });
-        if (result?.ok === false || result?.error) {
-          setError(result?.error || "The assignment was not removed.");
-          return;
+        if (!plan || pending || !onSaveRecurrence) return;
+        setPending(true);
+        try {
+          const result = await onSaveRecurrence(request);
+          if (!result || result.ok === false || result.error) {
+            setError(result?.error || "The assignment was not removed.");
+            return;
+          }
+          if (onRemoved) onRemoved();
+          else onClose();
+        } catch (err) {
+          setError(err?.message || "The assignment was not removed.");
+        } finally {
+          setPending(false);
         }
-        if (onRemoved) onRemoved();
-        else onClose();
       }}>
         <h2>{task.recurring ? "Remove a repeating assignment" : "Delete this assignment?"}</h2>
         {task.recurring ? (
@@ -1061,9 +1145,9 @@ function RemovalDialog({ task, tasks, employees, weekStart, onClose, onRemoveDra
               ["remove_occurrence", "This occurrence only"],
               ["remove_future", "This and future occurrences"],
               ["remove_series", "Entire series"],
-            ].map(([value, label]) => (
+            ].filter(([value]) => !futureOnly || value !== "remove_occurrence").map(([value, label]) => (
               <label key={value} className="scope-choice">
-                <input type="radio" name="removal-scope" checked={scope === value} onChange={() => loadPreview(value)} />
+                <input type="radio" name="removal-scope" checked={scope === value} disabled={pending} onChange={() => { setError(""); setPreview(null); setScope(value); }} />
                 <span>{label}</span>
               </label>
             ))}
@@ -1073,7 +1157,7 @@ function RemovalDialog({ task, tasks, employees, weekStart, onClose, onRemoveDra
         {error ? <p className="ops-warn">{error}</p> : null}
         <div className="dialog-actions">
           <button type="button" className="btn" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn danger">Remove</button>
+          <button type="submit" className="btn danger" disabled={pending || (scope !== "draft" && !plan)}>Remove</button>
         </div>
       </form>
     </div>
@@ -1098,6 +1182,7 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
   const [endDate, setEndDate] = useState("");
   const [noEnd, setNoEnd] = useState(true);
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
   useEffect(() => {
     const field = document.querySelector(
       '[aria-label="Assign task"] [aria-label="Estimated minutes"], [aria-label="Assign task"] [aria-label="Planned end"], [aria-label="Assign task"] [aria-label="Series end"]',
@@ -1113,9 +1198,11 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
 
   async function submit(event) {
     event.preventDefault();
+    if (saving) return;
+    const openWeek = frequency === "times_per_week" || frequency === "ongoing";
     const built = buildAssignmentDrafts({
       people,
-      days: frequency === "daily" ? ["1"] : days,
+      days: frequency === "daily" || openWeek ? ["1"] : days,
       role,
       category,
       placement,
@@ -1141,18 +1228,18 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
       setError("Choose the date this repetition starts.");
       return;
     }
-    const openWeek = frequency === "times_per_week" || frequency === "ongoing";
     const weekdays = frequency === "daily" ? [0, 1, 2, 3, 4, 5, 6] : days.map(Number);
     if (!openWeek && !weekdays.length) {
       setError("Choose at least one weekday.");
       return;
     }
-    const weeklyCount = Math.max(1, Math.round(Number(timesPerWeek) || 1));
-    if (frequency === "times_per_week" && !Number.isInteger(weeklyCount)) {
+    const weeklyCount = Number(timesPerWeek);
+    if (frequency === "times_per_week" && (!Number.isInteger(weeklyCount) || weeklyCount < 1)) {
       setError("Choose how many times this task is required each week.");
       return;
     }
     let result;
+    setSaving(true);
     try {
       result = await onSaveRecurrence(recurrencePayload({
         taskCode: role,
@@ -1172,6 +1259,8 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
     } catch (err) {
       setError(err?.message || "The recurring assignment was not saved.");
       return;
+    } finally {
+      setSaving(false);
     }
     if (!result || result.ok === false || result.error) {
       setError(result?.error || "The recurring assignment was not saved.");
@@ -1345,7 +1434,7 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
         </div>
         <footer>
           <button type="button" className="btn" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn primary">{frequency === "once" ? "Add to draft" : "Save recurring assignment"}</button>
+          <button type="submit" className="btn primary" disabled={saving}>{saving ? "Saving…" : frequency === "once" ? "Add to draft" : "Save recurring assignment"}</button>
         </footer>
       </form>
     </div>

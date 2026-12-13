@@ -25,10 +25,11 @@ import { scheduleCsv } from "./scheduleExport";
 import { companyDisplayName } from "./plannerClipboard";
 import { employeeWeekHtml, employeeWeekModel, employeeWeekPdf, employeeWeekSvg, teamScheduleHtml } from "./plannerScheduleDocument";
 import PlannerWorkspace from "./PlannerWorkspace";
-import { asList, draftOperations, operationsWereSaved, relocateShift, shiftKey, splitHalves, storedRoleSegments, untouchedAdd } from "./plannerGeometry";
-import { copyDay, copyEmployeeDay, copyEmployeeWeek, copyWeekShifts, copiedShift } from "./plannerCopy";
+import { asList, draftOperations, operationsWereSaved, relocateShift, shiftKey, splitHalves, untouchedAdd } from "./plannerGeometry";
+import { copyDay, copyEmployeeDay, copyEmployeeWeek, copyWeekShifts, copiedShift, entryShift } from "./plannerCopy";
 import { laborComparison } from "./plannerLabor";
-import { affectedShiftCount, draftIsUnchanged, dropPersistedTasks, explainSaveError, incompleteShiftLines, interpretSaveResponse, patternCells, recurrenceSavedNotice, removedTaskIds, reviewLines, scopeDecision, staffingChanges, taskChanges } from "./plannerReview";
+import { affectedShiftCount, draftIsUnchanged, explainSaveError, incompleteShiftLines, interpretSaveResponse, patternCells, recurrenceSavedNotice, removedTaskIds, reviewLines, scopeDecision, staffingChanges, taskChanges } from "./plannerReview";
+import { refreshPlannerTaskDraft } from "./plannerTaskSections";
 import { recordDraft, redoDraftHistory, undoDraftHistory } from "./draftHistory";
 import { setScheduleRoleCatalog } from "../components/weeklySchedule/weeklyScheduleRoles";
 import { useAuth } from "../context/AuthContext";
@@ -107,20 +108,6 @@ async function copyCard(svg) {
     download("schedule.svg", svg, "image/svg+xml");
     return "downloaded";
   }
-}
-
-function entryShift(entry) {
-  return {
-    id: entry.id,
-    user_id: Number(entry.user_id),
-    day_of_week: Number(entry.day_of_week),
-    start_time: String(entry.start_time || "").slice(0, 5),
-    end_time: String(entry.end_time || "").slice(0, 5),
-    role: entry.role || "",
-    break_minutes: Number(entry.break_minutes || 0),
-    break_slots: asList(entry.break_slots),
-    role_assignments: storedRoleSegments(entry),
-  };
 }
 
 export default function OperationsPlannerV2Page() {
@@ -690,9 +677,10 @@ export default function OperationsPlannerV2Page() {
       setError("");
       return;
     }
-    const next = dropPersistedTasks(draftBundle, removedIds);
-    const nextHistory = history.map((item) => dropPersistedTasks(item, removedIds));
-    const nextFuture = future.map((item) => dropPersistedTasks(item, removedIds));
+    const refreshed = (bundle) => refreshPlannerTaskDraft(bundle, baseline.tasks, removedIds);
+    const next = refreshed(draftBundle);
+    const nextHistory = history.map(refreshed);
+    const nextFuture = future.map(refreshed);
     if (draftIsUnchanged(baseline, next)) {
       setDraftBundle(null);
       setHistory([]);
@@ -716,8 +704,9 @@ export default function OperationsPlannerV2Page() {
       validateStatus: () => true,
     });
     if (response.status >= 400) {
-      setError(response.data?.error || "The recurring assignment was not saved.");
-      return response.data;
+      const error = response.data?.error || (body?.preview ? "The recurring change could not be checked." : "The recurring assignment was not saved.");
+      if (!body?.preview) setError(error);
+      return { ...response.data, ok: false, error };
     }
     if (body?.preview) return response.data;
     const savedNotice = recurrenceSavedNotice(body?.action)
@@ -726,7 +715,8 @@ export default function OperationsPlannerV2Page() {
         : "Saved the recurring assignment. Other task definitions were left unchanged.");
     const beforeTasks = responsibilities;
     try {
-      const loaded = await load(week);
+      const loaded = await load(week, { refreshFlags: false });
+      if (!loaded) throw new Error("Could not reload the assigned tasks.");
       const removed = removedTaskIds(beforeTasks, loaded?.daily_responsibilities || [], response.data?.remove_ids);
       settlePersistedTasks(loaded, removed, savedNotice);
     } catch {
@@ -931,7 +921,7 @@ export default function OperationsPlannerV2Page() {
     const lane = event.currentTarget.getBoundingClientRect();
     const minutes = pointerToMinutes(event.clientX, lane);
     const startTime = drag.kind === "timeline" && minutes != null ? minutesToClock(minutes) : drag.shift.start_time;
-    const next = movedShift(drag.shift, { dayOfWeek, startTime });
+    const next = drag.shift.flexible_end ? relocateShift(drag.shift, startTime, dayOfWeek) : movedShift(drag.shift, { dayOfWeek, startTime });
     const userIds = copy ? targetsFor(userId) : [Number(userId)];
     queueChange({
       action: copy ? "copy" : "move",
@@ -951,7 +941,7 @@ export default function OperationsPlannerV2Page() {
     const clock = minutesToClock(minutes);
     if (!clock) return;
     if (kind === "shift-move") {
-      const next = movedShift(entry, { dayOfWeek: entry.day_of_week, startTime: clock });
+      const next = entry.flexible_end ? relocateShift(entry, clock) : movedShift(entry, { dayOfWeek: entry.day_of_week, startTime: clock });
       queueChange({
         action: "move",
         user_id: Number(entry.user_id),
@@ -1011,7 +1001,8 @@ export default function OperationsPlannerV2Page() {
   const labor = laborComparison(entries, employees);
   const breakTotals = breakAccounting(entries);
   const scheduledCount = new Set(entries.map((entry) => Number(entry.user_id))).size;
-  const unsplitCount = entries.filter((entry) => !asList(entry.role_assignments).length).length;
+  const flexibleCount = entries.filter((entry) => entry.flexible_end).length;
+  const unsplitCount = entries.filter((entry) => !entry.flexible_end && !asList(entry.role_assignments).length).length;
   const coverageLabel = loadedRequirements.length ? "Set" : "Not set";
   const statusName = snapshot ? "snapshot" : (planner.status || "draft");
   const unpublishedChanges = Boolean(planner.unpublished_changes);
@@ -1193,14 +1184,18 @@ export default function OperationsPlannerV2Page() {
         <details className="warnings">
           <summary>{(breakTotals.unscheduledCount || unsplitCount || labor.overlapHours > 0) ? "Warnings" : "Schedule checks"}</summary>
           <div>
-            <span>{labor.assignmentGross.toFixed(1)}h assignment gross</span>
-            <span>{labor.uniqueGross.toFixed(1)}h unique working</span>
-            <span>{labor.scheduleGross.toFixed(1)}h schedule gross</span>
-            <span>{labor.scheduleNet.toFixed(1)}h schedule net</span>
-            <span>{labor.scheduleBreak.toFixed(1)}h breaks</span>
+            {flexibleCount && !labor.scheduleGross ? <span>Hours not determined</span> : (
+              <>
+                <span>{labor.assignmentGross.toFixed(1)}h assignment gross</span>
+                <span>{labor.uniqueGross.toFixed(1)}h unique working</span>
+                <span>{labor.scheduleGross.toFixed(1)}h schedule gross</span>
+                <span>{labor.scheduleNet.toFixed(1)}h schedule net</span>
+                <span>{labor.scheduleBreak.toFixed(1)}h breaks</span>
+              </>
+            )}
             <span>{scheduledCount} scheduled</span>
             <span>Coverage {coverageLabel}</span>
-            {entries.some((entry) => entry.flexible_end) ? <span>{entries.filter((entry) => entry.flexible_end).length} shifts have no fixed end. Those hours are not included.</span> : null}
+            {flexibleCount ? <span>{flexibleCount === 1 ? "1 shift has" : `${flexibleCount} shifts have`} no fixed end. Those hours are not included.</span> : null}
             {breakTotals.unscheduledCount ? <span>{breakTotals.unscheduledCount} breaks have no clock time</span> : null}
             {unsplitCount ? <span>{unsplitCount} shifts have no role split</span> : null}
             {labor.overlapHours > 0 ? <span>{labor.overlapHours.toFixed(1)}h overlap</span> : null}

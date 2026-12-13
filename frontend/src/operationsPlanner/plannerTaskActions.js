@@ -1,4 +1,5 @@
 import { copyTaskAssignments, moveTaskTo } from "./plannerGeometry";
+import { plannerRecurrenceKey, plannerTaskKind } from "./plannerTaskSections";
 import { hiddenTask, lockedTask, sharedTask } from "./plannerTaskStatus";
 
 export function protectionReason(task) {
@@ -8,6 +9,17 @@ export function protectionReason(task) {
 
 /** Assigned work, including overdue work that has not started, can still be scheduled. */
 export function taskActionMenu(task) {
+  if (!task?.history_only && plannerTaskKind(task) !== "daily") {
+    return {
+      locked: false,
+      items: [
+        { id: "edit", label: "Edit repeating task", enabled: true },
+        { id: "stop", label: "Stop repeating for this employee", enabled: true },
+        { id: "delete", label: "Remove from this employee", enabled: true },
+      ],
+      note: "Completed work stays in history.",
+    };
+  }
   const reason = protectionReason(task);
   const shared = sharedTask(task);
   if (reason) {
@@ -34,10 +46,14 @@ export function taskActionMenu(task) {
 
 export function groupMembers(tasks, source) {
   if (!source?.assignment_group_id) return source ? [source] : [];
+  const recurrenceKey = plannerRecurrenceKey(source);
   return (tasks || []).filter((item) => (
     !hiddenTask(item)
+    && !item.history_only
     && item.assignment_group_id === source.assignment_group_id
     && Number(item.day_of_week) === Number(source.day_of_week)
+    && (!item.display_week || !source.display_week || item.display_week === source.display_week)
+    && (!recurrenceKey || plannerRecurrenceKey(item) === recurrenceKey)
   ));
 }
 

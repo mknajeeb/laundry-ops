@@ -210,7 +210,12 @@ def _audit_stamp(value: Any) -> Any:
     return value
 
 
-def load_state(cursor, organization_id: int) -> dict[str, Any]:
+# Pattern and exception IDs are table-wide primary keys, not company-local keys.
+# The writer holds this reserved lock through commit when allocating new IDs.
+PLANNER_ID_ALLOCATION_LOCK = 0
+
+
+def load_state(cursor, organization_id: int, *, allocate_ids: bool = False) -> dict[str, Any]:
     require_schema(cursor)
     state = empty_state()
     org = int(organization_id)
@@ -260,6 +265,10 @@ def load_state(cursor, organization_id: int) -> dict[str, Any]:
             }
         )
     state["next_exception_id"] = max_exception + 1
+    if allocate_ids:
+        for table, field in ((PATTERNS, "next_pattern_id"), (EXCEPTIONS, "next_exception_id")):
+            cursor.execute(f"SELECT COALESCE(MAX(id), 0) AS max_id FROM {table}")
+            state[field] = int(cursor.fetchone()["max_id"]) + 1
     audit_columns = _stored_week_audit_columns(cursor)
     extra = "".join(f", {name}" for name in audit_columns)
     cursor.execute(
@@ -394,9 +403,10 @@ def planner_shift_assignments(shift: Mapping[str, Any]) -> list[dict[str, Any]]:
     placeholder. Weekly schedule persistence skips those placeholders, so the combined
     label is kept and the unallocated hours are not written as the first role.
     """
-    from backend.planned_weekly_schedule import parse_weekly_roles
+    from backend.planned_weekly_schedule import entry_has_flexible_end, parse_weekly_roles
 
     timed: dict[str, list[dict[str, Any]]] = {}
+    flexible = entry_has_flexible_end(shift)
     for item in shift.get("role_assignments") or []:
         if not isinstance(item, Mapping):
             continue
@@ -405,10 +415,13 @@ def planner_shift_assignments(shift: Mapping[str, Any]) -> list[dict[str, Any]]:
             continue
         start = item.get("start_time")
         end = item.get("end_time")
-        if not start or not end:
+        if not start or (not end and not flexible):
             continue
         timed.setdefault(role, []).append(
-            {"role": role, "start_time": start, "end_time": end, "full_shift": False}
+            {
+                "role": role, "start_time": start, "end_time": end or None,
+                "full_shift": False, "remarks": item.get("remarks"),
+            }
         )
     roles = parse_weekly_roles(shift.get("role")) or list(timed)
     ordered: list[dict[str, Any]] = []
@@ -497,10 +510,10 @@ def _segment_pairs(raw: Any) -> list[tuple]:
             continue
         start = item.get("start_time")
         end = item.get("end_time")
-        if not start or not end:
+        if not start:
             continue
         pairs.append((str(item.get("role") or ""), _clock_pair(start), _clock_pair(end), item.get("remarks") or None))
-    return pairs
+    return sorted(pairs, key=lambda pair: (*pair[:3], pair[3] or ""))
 
 
 def _end_matches(stored: Mapping[str, Any], body: Mapping[str, Any]) -> bool:
@@ -512,11 +525,20 @@ def _end_matches(stored: Mapping[str, Any], body: Mapping[str, Any]) -> bool:
 
 def shift_already_stored(stored: Mapping[str, Any], body: Mapping[str, Any]) -> bool:
     """True when a rewrite would store the same clocks, role, breaks, and segments."""
+    from backend.planned_weekly_schedule import entry_has_flexible_end, parse_weekly_roles
+
+    flexible = entry_has_flexible_end(body)
+    if entry_has_flexible_end(stored) != flexible:
+        return False
     if not _same_clock(stored.get("start_time"), body.get("start_time")):
         return False
     if not _end_matches(stored, body):
         return False
-    if str(stored.get("role") or "") != str(body.get("role") or ""):
+    roles_match = (
+        parse_weekly_roles(stored.get("role")) == parse_weekly_roles(body.get("role"))
+        if flexible else str(stored.get("role") or "") == str(body.get("role") or "")
+    )
+    if not roles_match:
         return False
     try:
         if int(stored.get("break_minutes") or 0) != int(body.get("break_minutes") or 0):

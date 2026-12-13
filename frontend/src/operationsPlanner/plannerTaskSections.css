@@ -1,0 +1,41 @@
+.ops-v2 .planner-task-section {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.ops-v2 .planner-task-section > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.ops-v2 .planner-task-section > header h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.ops-v2 .planner-task-section > header p {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ops-v2 .planner-task-section:not([aria-label="Daily tasks"]) > .task-ledger {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+}
+
+.ops-v2 .planner-task-section .task-ledger .task-card {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "face" "side";
+}
+
+.ops-v2 .planner-standing-form {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}

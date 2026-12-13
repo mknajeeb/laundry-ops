@@ -1,6 +1,6 @@
 import { formatTime12 } from "../components/datetime/scheduleTimeUi";
 import { DAY_NAMES, breakOverlapBands, minutesToClock } from "./plannerModel";
-import { visibleBreaks } from "./plannerGeometry";
+import { flexibleAssignedRole, flexibleRoleChanges, storedRoleSegments, visibleBreaks } from "./plannerGeometry";
 import { hiddenTask, sharedTask, taskStatusLabel } from "./plannerTaskStatus";
 
 const SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -322,8 +322,19 @@ function roleText(role, locale) {
 }
 
 function roleLines(entry, phrase, locale) {
-  const segments = (Array.isArray(entry.role_assignments) ? entry.role_assignments : [])
-    .filter((segment) => segment?.role && segment.full_shift !== true && segment.start_time && segment.end_time);
+  const segments = storedRoleSegments(entry).filter((segment) => segment.start_time && segment.end_time);
+  if (entry.flexible_end) {
+    const assigned = roleText(flexibleAssignedRole(entry), locale);
+    const lines = assigned ? [`${phrase.role}: ${assigned}`] : [];
+    const changes = flexibleRoleChanges(entry);
+    if (changes.some((segment) => !segment.end_time)) {
+      return [...lines, ...changes.map((segment) => `${phrase.roleChange}: ${roleText(segment.role, locale)} ${
+        segment.end_time ? formatRange12(segment.start_time, segment.end_time) : phrase.onwards(formatTime12(segment.start_time))
+      }`)];
+    }
+    // Older flexible shifts may have explicitly bounded roles, without a final open segment.
+    return [...lines, ...segments.map((segment) => `${phrase.roleChange}: ${roleText(segment.role, locale)} ${formatRange12(segment.start_time, segment.end_time)}`)];
+  }
   if (!segments.length) {
     const role = roleText(entry.role, locale);
     return role ? [`${phrase.role}: ${role}`] : [];

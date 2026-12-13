@@ -2,6 +2,7 @@ const LABELS = {
   assigned: "Assigned",
   pending: "Assigned",
   not_started: "Assigned",
+  overdue: "Assigned",
   in_progress: "In progress",
   partial: "In progress",
   completed: "Completed",
@@ -10,6 +11,10 @@ const LABELS = {
   waiting: "Pending verification",
   approved: "Verified",
   verified: "Verified",
+  rejected: "Needs redo",
+  excused: "Excused",
+  skipped: "Skipped",
+  inactive: "Inactive",
 };
 
 const LOCKED = new Set([
@@ -64,7 +69,7 @@ export function historyTask(task) {
 }
 
 export function hiddenTask(task) {
-  return HIDDEN.has(taskStatusCode(task)) || Boolean(task?.remove);
+  return HIDDEN.has(taskStatusCode(task)) || HIDDEN.has(String(task?.status || "").toLowerCase()) || Boolean(task?.remove);
 }
 
 export function sharedTask(task) {

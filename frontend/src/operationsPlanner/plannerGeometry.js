@@ -47,7 +47,8 @@ function roleKey(value) {
 /** The schedule a save still shows after the server stores a full-span role on the shift itself. */
 export function canonicalSchedule(entry) {
   const start = clockKey(entry?.start_time);
-  const end = clockKey(entry?.end_time);
+  const flexible = Boolean(entry?.flexible_end);
+  const end = flexible ? "" : clockKey(entry?.end_time);
   const segments = storedRoleSegments(entry);
   const partial = [];
   const spanned = [];
@@ -92,6 +93,8 @@ export function canonicalSchedule(entry) {
     day: Number(entry?.day_of_week),
     start,
     end,
+    flexible,
+    ...(flexible ? { assigned: roleKey(flexibleAssignedRole(entry)) } : {}),
     full: [...new Set(full)].sort(),
     partial: partial.slice().sort(),
     timed,
@@ -185,6 +188,46 @@ export function storedRoleSegments(entry) {
     ? explicit
     : entry?.assignments;
   return asList(source).filter((item) => item && item.full_shift !== true && item.role);
+}
+
+export function flexibleAssignedRole(entry) {
+  const first = String(entry?.role || "").split(",")[0].trim();
+  const anchored = storedRoleSegments(entry).filter((segment) => segment.start_time && clockKey(segment.start_time) === clockKey(entry?.start_time));
+  // The backend sorts the role labels by catalog order, independently of the timeline.
+  return anchored.length === 1 ? anchored[0].role : first || anchored[0]?.role || "";
+}
+
+export function flexibleRoleChanges(entry) {
+  const start = clockMinutes(entry?.start_time);
+  return storedRoleSegments(entry).filter((segment) => {
+    const minute = clockMinutes(segment.start_time);
+    return minute != null && (start == null || minute > start);
+  }).sort((a, b) => clockMinutes(a.start_time) - clockMinutes(b.start_time));
+}
+
+/** Role changes partition a start-only shift. The last role never supplies a shift end. */
+export function applyFlexibleRoleChanges(entry, assigned, changes) {
+  const start = clockMinutes(entry?.start_time);
+  const ordered = [...changes].sort((a, b) => clockMinutes(a.start_time) - clockMinutes(b.start_time));
+  let previous = start;
+  for (const change of ordered) {
+    const minute = clockMinutes(change.start_time);
+    if (!assigned || !change.role || previous == null || minute == null || minute <= previous) return null;
+    previous = minute;
+  }
+  const roles = [...new Set([assigned, ...ordered.map((change) => change.role)].filter(Boolean))];
+  const segments = [{ role: assigned, start_time: entry.start_time }, ...ordered];
+  return {
+    ...entry,
+    flexible_end: true,
+    end_time: "",
+    role: roles.join(","),
+    role_assignments: ordered.length ? segments.map((segment, index) => ({
+      ...segment,
+      start_time: clockKey(segment.start_time),
+      end_time: segments[index + 1] ? clockKey(segments[index + 1].start_time) : null,
+    })) : [],
+  };
 }
 
 export function shiftKey(entry) {
@@ -294,6 +337,7 @@ function slotsInside(entry, from, to) {
 
 /** Two independent halves. The caller gives the second half its own draft id. */
 export function splitHalves(entry) {
+  if (entry?.flexible_end) return null;
   const start = clockMinutes(entry?.start_time);
   let end = clockMinutes(entry?.end_time);
   if (start == null || end == null) return null;
@@ -378,6 +422,7 @@ export function pieceBox(shift, piece) {
  * string, including a combined label. It is not assigned to the first role.
  */
 export function visualPieces(entry) {
+  if (entry?.flexible_end) return [];
   const label = String(entry?.role || "").trim();
   const assigned = storedRoleSegments(entry).map((segment) => {
     const segStart = clockMinutes(segment.start_time);
@@ -465,7 +510,7 @@ function breakCutMinutes(entries, intervals) {
  * The stored shift start and end are not added on top.
  */
 export function scheduledRoleHours(entries) {
-  const list = Array.isArray(entries) ? entries : [entries];
+  const list = (Array.isArray(entries) ? entries : [entries]).filter((entry) => entry && !entry.flexible_end);
   const groups = new Map();
   list.forEach((entry) => {
     const key = `${entry?.user_id}:${Number(entry?.day_of_week)}`;
@@ -573,15 +618,16 @@ export function staffingFigures(entries) {
     group.forEach((entry) => {
       if (entry?.flexible_end || (clockMinutes(entry?.start_time) != null && clockMinutes(entry?.end_time) == null)) openShifts += 1;
     });
-    const spans = group.map((entry) => clockRange(entry?.start_time, entry?.end_time)).filter(Boolean);
-    const roles = group.flatMap((entry) => allocatedRanges(entry));
+    const confirmed = group.filter((entry) => !entry.flexible_end);
+    const spans = confirmed.map((entry) => clockRange(entry.start_time, entry.end_time)).filter(Boolean);
+    const roles = confirmed.flatMap((entry) => allocatedRanges(entry));
     const total = rangeMinutes(spans);
     const role = rangeMinutes(roles);
     totalMin += total;
     roleMin += role;
     const timed = [];
     const untimed = [];
-    group.forEach((entry) => {
+    confirmed.forEach((entry) => {
       const span = clockRange(entry?.start_time, entry?.end_time);
       visibleBreaks(entry).forEach((slot) => {
         if (slot.start_time) {
@@ -615,6 +661,12 @@ export function staffingFigures(entries) {
 
 /** Keep the stored envelope unless the manager confirms a trim or an extension. */
 export function applyRoleEdits(entry, segments, mode) {
+  if (entry?.flexible_end) {
+    const start = clockMinutes(entry.start_time);
+    const atStart = segments.find((segment) => clockMinutes(segment.start_time) === start);
+    const changes = segments.filter((segment) => clockMinutes(segment.start_time) > start);
+    return { entry: applyFlexibleRoleChanges(entry, atStart?.role || flexibleAssignedRole(entry), changes) || entry };
+  }
   const clean = (segments || []).filter((segment) => segment?.role && spanMinutes(segment.start_time, segment.end_time));
   const names = [];
   clean.forEach((segment) => {
@@ -638,10 +690,6 @@ export function applyRoleEdits(entry, segments, mode) {
       end_time: String(segment.end_time).slice(0, 5),
     })),
   };
-  if (entry?.flexible_end) {
-    const start = entry.start_time || (needStart != null ? minutesToClock(needStart) : "");
-    return { entry: { ...draft, flexible_end: true, start_time: start, end_time: "" } };
-  }
   if (!stored && needStart != null) {
     return { entry: { ...draft, start_time: minutesToClock(needStart), end_time: minutesToClock(needEnd) } };
   }
@@ -680,7 +728,8 @@ export function applyRoleEdits(entry, segments, mode) {
 
 /** Stored segments only. A missing list stays missing; the display label is not written back. */
 export function storedSegments(entry) {
-  return asList(entry?.role_assignments).map((segment) => ({
+  return storedRoleSegments(entry).map((segment) => ({
+    ...segment,
     role: segment.role,
     start_time: String(segment.start_time || "").slice(0, 5),
     end_time: String(segment.end_time || "").slice(0, 5),
@@ -720,6 +769,11 @@ export function visibleBreaks(entry) {
     minutes: Number(slot.minutes),
     timed: false,
   }));
+  if (entry?.flexible_end && timed.length && !untimed.length) {
+    // Older rows can store the duration-only remainder in the total, without a separate slot.
+    const minutes = Number(entry.break_minutes) - rangeMinutes(timed.map((slot) => clockRange(slot.start_time, slot.end_time)));
+    if (minutes > 0) untimed.push({ unscheduled: true, minutes, timed: false });
+  }
   if (timed.length || untimed.length) return [...timed, ...untimed];
   const minutes = Number(entry?.break_minutes) || 0;
   if (!minutes) return [];
@@ -794,6 +848,19 @@ export function proposeBreak(entry, { mode = "timed", minutes = 30, start = "12:
  * A combined role with no stored split lists each name and does not invent a time for each name.
  */
 export function scheduleCardRows(entry) {
+  if (entry?.flexible_end) {
+    const segments = storedRoleSegments(entry);
+    const start = clockKey(entry.start_time);
+    const role = flexibleAssignedRole(entry);
+    const first = segments.find((segment) => segment.role === role && clockKey(segment.start_time) === start);
+    return [{ ...first, role, start_time: start, end_time: first?.end_time }, ...flexibleRoleChanges(entry)].map((segment) => ({
+      role: segment.role,
+      start_time: clockKey(segment.start_time),
+      end_time: clockKey(segment.end_time),
+      allocated: Boolean(segment.end_time),
+      unsplit: !segment.role,
+    }));
+  }
   const stored = storedRoleSegments(entry).filter((segment) => segment.start_time && segment.end_time);
   if (stored.length) {
     return stored.map((segment) => ({
@@ -845,6 +912,7 @@ export function dayScheduleSummary(entries, day) {
   const roles = {};
   const rolePeople = {};
   const rolePieces = {};
+  const flexibleRoles = new Set();
   const booked = scheduledRoleHours(shifts);
   const gross = booked.gross;
   const net = booked.net;
@@ -856,6 +924,14 @@ export function dayScheduleSummary(entries, day) {
   for (const entry of shifts) {
     const hours = scheduledRoleHours(entry);
     const rows = scheduleCardRows(entry);
+    if (entry.flexible_end) {
+      rows.forEach((row) => {
+        if (!row.role) return;
+        countPerson(row.role, entry.user_id);
+        flexibleRoles.add(row.role);
+      });
+      continue;
+    }
     let namedUnsplit = false;
     for (const row of rows) {
       if (row.allocated && row.role && row.start_time) {
@@ -900,6 +976,7 @@ export function dayScheduleSummary(entries, day) {
     net,
     roles,
     roleCounts,
+    flexibleRoles: [...flexibleRoles],
     scheduled: staffingFigures(shifts),
   };
 }
@@ -919,22 +996,21 @@ export function relocateShift(entry, startTime, dayOfWeek = entry.day_of_week) {
     ...entry,
     day_of_week: dayOfWeek,
     start_time: nextStart || entry.start_time,
-    end_time: duration == null ? entry.end_time : shiftClock(entry.start_time, duration + delta),
+    end_time: entry.flexible_end ? "" : duration == null ? entry.end_time : shiftClock(entry.start_time, duration + delta),
   };
-  if (asList(entry.role_assignments).length) {
+  if (storedRoleSegments(entry).length) {
     next.role_assignments = storedSegments(entry).map((segment) => ({
-      role: segment.role,
+      ...segment,
       start_time: shiftClock(segment.start_time, delta),
       end_time: shiftClock(segment.end_time, delta),
     }));
   }
-  const slots = asList(entry.break_slots).filter((slot) => slot?.start_time && slot?.end_time);
-  if (slots.length) {
-    next.break_slots = slots.map((slot) => ({
+  if (asList(entry.break_slots).length) {
+    next.break_slots = asList(entry.break_slots).map((slot) => slot?.start_time && slot?.end_time ? ({
+      ...slot,
       start_time: shiftClock(slot.start_time, delta),
       end_time: shiftClock(slot.end_time, delta),
-      timed: slot.timed !== false,
-    }));
+    }) : { ...slot });
   }
   return next;
 }

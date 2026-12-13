@@ -167,6 +167,7 @@ function breakMinutesOf(entry) {
 export function scheduleHourReconciliation(entries) {
   const groups = new Map();
   for (const entry of entries || []) {
+    if (entry?.flexible_end) continue;
     const start = clockMinutes(entry.start_time);
     let end = clockMinutes(entry.end_time);
     if (start == null || end == null || start === end) continue;
@@ -282,6 +283,7 @@ function intervalMinutes(ranges) {
 }
 
 function shiftWindow(entry) {
+  if (entry?.flexible_end) return null;
   const start = clockMinutes(entry?.start_time);
   let end = clockMinutes(entry?.end_time);
   if (start == null || end == null || start === end) return null;
@@ -791,6 +793,7 @@ export function coverageShiftLedger(entries, day) {
 }
 
 function coversRoleInWindow(entry, role, begin, end) {
+  if (entry?.flexible_end) return false;
   const segments = (entry?.role_assignments || []).filter((item) => item?.role && item.start_time && item.end_time);
   const named = segments.filter((item) => rolesMatch(item.role, role));
   if (named.length) return named.some((item) => intervalOverlaps(item.start_time, item.end_time, begin, end));

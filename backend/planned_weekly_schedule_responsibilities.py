@@ -367,6 +367,7 @@ def list_task_review(cursor, organization_id: int, *, through: date | None = Non
     do not hide earlier weeks. Each person keeps their own activity status.
     """
     del through, weeks
+    from backend.task_recurrence import project_open_week_tasks
     from backend.weekly_schedule_week import schedule_monday_containing
 
     ensure_responsibilities_table(cursor)
@@ -389,6 +390,7 @@ def list_task_review(cursor, organization_id: int, *, through: date | None = Non
         row["display_week"] = display.isoformat() if display else ""
         row["calendar_date"] = calendar.isoformat()
     annotated = annotate_responsibility_activity(cursor, organization_id, loaded)
+    annotated = project_open_week_tasks(cursor, organization_id, annotated)
     annotated = attach_role_names(cursor, organization_id, annotated)
     user_ids = sorted({int(row.get("user_id") or 0) for row in annotated if int(row.get("user_id") or 0)})
     names: dict[int, str] = {}
@@ -1921,6 +1923,7 @@ def insert_responsibility_rows(
         start_time = row[6] if len(row) > 6 else None
         end_time = row[7] if len(row) > 7 else None
         minutes = stored_allocated_minutes(row[8]) if len(row) > 8 else None
+        execution = row[9] if len(row) > 9 else EXECUTION_INDIVIDUAL
         payload.append(
             (
                 int(organization_id),
@@ -1934,15 +1937,16 @@ def insert_responsibility_rows(
                 start_time,
                 end_time,
                 minutes,
+                execution,
             )
         )
     cursor.executemany(
         f"""
         INSERT IGNORE INTO {TABLE} (
           organization_id, week_start, user_id, day_of_week, role, remarks,
-          assignment_group_id, timing_mode, start_time, end_time, estimated_minutes
+          assignment_group_id, timing_mode, start_time, end_time, estimated_minutes, execution_mode
         )
-        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
         """,
         payload,
     )

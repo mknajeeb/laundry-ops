@@ -807,13 +807,12 @@ def parse_role_assignments_storage(raw: Any) -> list[dict[str, Any]]:
             continue
         start = _time_to_str(item.get("start_time"))
         end = _time_to_str(item.get("end_time"))
-        timed = bool(start and end)
         remarks = str(item.get("remarks") or "").strip() or None
         out.append(
             {
                 "role": role,
-                "start_time": start if timed else None,
-                "end_time": end if timed else None,
+                "start_time": start,
+                "end_time": end if start else None,
                 "remarks": remarks,
             }
         )
@@ -826,6 +825,7 @@ def expand_role_assignments(
     *,
     start_time: str | None,
     end_time: str | None,
+    flexible_end: bool = False,
 ) -> list[dict[str, Any]]:
     """Every role on a shift as an assignment; roles without a stored range span the whole shift."""
     out: list[dict[str, Any]] = []
@@ -834,7 +834,7 @@ def expand_role_assignments(
         role = item.get("role")
         if role not in roles:
             continue
-        timed = bool(item.get("start_time") and item.get("end_time"))
+        timed = bool(item.get("start_time") and (item.get("end_time") or flexible_end))
         out.append(
             {
                 "role": role,
@@ -879,7 +879,8 @@ def entry_role_assignments(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
         roles,
         parse_role_assignments_storage(entry.get("role_assignments")),
         start_time=_time_to_str(entry.get("start_time")),
-        end_time=_time_to_str(entry.get("end_time")),
+        end_time=None if entry_has_flexible_end(entry) else _time_to_str(entry.get("end_time")),
+        flexible_end=entry_has_flexible_end(entry),
     )
 
 
@@ -888,7 +889,7 @@ def role_assignments_storage(assignments: Sequence[Mapping[str, Any]]) -> str | 
     items: list[dict[str, Any]] = []
     for assignment in assignments or []:
         timed = bool(assignment.get("start_time") and assignment.get("end_time"))
-        full_shift = bool(assignment.get("full_shift", not timed)) or not timed
+        full_shift = not assignment.get("start_time") or bool(assignment.get("full_shift", not timed))
         remarks = assignment.get("remarks") or None
         if full_shift and not remarks:
             continue
@@ -1036,6 +1037,7 @@ def serialize_entry(
             stored_assignments,
             start_time=start_time,
             end_time=end_time,
+            flexible_end=flexible,
         ),
     }
     if employer_affiliation:
@@ -1420,6 +1422,7 @@ def _validate_role_assignments(
     out: list[dict[str, Any]] = []
     full_roles: set[str] = set()
     timed_by_role: dict[str, list[tuple[int, int]]] = defaultdict(list)
+    open_segment_start: int | None = None
     for item in raw:
         if not isinstance(item, Mapping):
             return None, "each assignment must be an object"
@@ -1442,45 +1445,58 @@ def _validate_role_assignments(
         )
         placed: tuple[int, int] | None = None
         if not full:
-            if seg_start is None or seg_end is None:
-                return None, f"{label}: start and end time are required"
-            placed = _place_on_shift_timeline(
-                seg_start.hour * 60 + seg_start.minute,
-                seg_end.hour * 60 + seg_end.minute,
-                int(shift_start_min),  # type: ignore[arg-type]
-            )
-            if open_end and seg_start is not None and shift_start_min is not None:
-                if seg_start.hour * 60 + seg_start.minute < shift_start_min:
+            if open_end and seg_start is not None and seg_end is None and item.get("end_time") in (None, ""):
+                minute = seg_start.hour * 60 + seg_start.minute
+                if shift_start_min is not None and minute < shift_start_min:
                     return None, f"{label} must start at or after the shift"
-            elif shift_end_min is not None and placed[1] > int(shift_end_min):
-                return None, f"{label} time range must be within the shift"
-            if placed == (shift_start_min, shift_end_min):
-                full = True
+                if open_segment_start is not None:
+                    return None, "only the final role segment can have no end"
+                open_segment_start = minute
+            elif seg_start is None or seg_end is None:
+                return None, f"{label}: start and end time are required"
+            else:
+                placed = _place_on_shift_timeline(
+                    seg_start.hour * 60 + seg_start.minute,
+                    seg_end.hour * 60 + seg_end.minute,
+                    int(shift_start_min),  # type: ignore[arg-type]
+                )
+                if open_end and shift_start_min is not None:
+                    if seg_start.hour * 60 + seg_start.minute < shift_start_min:
+                        return None, f"{label} must start at or after the shift"
+                elif shift_end_min is not None and placed[1] > int(shift_end_min):
+                    return None, f"{label} time range must be within the shift"
+                if placed == (shift_start_min, shift_end_min):
+                    full = True
         remarks = accept_remarks(
             role,
             normalize_remarks(item.get("remarks")),
             index,
             existing=existing_remarks.get(role),
         )
-        if role in full_roles or (full and timed_by_role[role]):
+        if role in full_roles or (full and any(a["role"] == role for a in out)):
             return None, f"{label} is assigned more than once on this shift"
         if full:
             full_roles.add(role)
             out.append({"role": role, "start_time": None, "end_time": None, "remarks": remarks, "full_shift": True})
             continue
-        assert placed is not None and seg_start is not None and seg_end is not None
-        if any(_intervals_overlap(placed, other) for other in timed_by_role[role]):
-            return None, f"{label} time ranges overlap"
-        timed_by_role[role].append(placed)
+        assert seg_start is not None
+        if placed is not None:
+            if any(_intervals_overlap(placed, other) for other in timed_by_role[role]):
+                return None, f"{label} time ranges overlap"
+            timed_by_role[role].append(placed)
         out.append(
             {
                 "role": role,
                 "start_time": seg_start.strftime("%H:%M"),
-                "end_time": seg_end.strftime("%H:%M"),
+                "end_time": seg_end.strftime("%H:%M") if seg_end is not None else None,
                 "remarks": remarks,
                 "full_shift": False,
             }
         )
+    if open_segment_start is not None and any(
+        end > open_segment_start for ranges in timed_by_role.values() for _, end in ranges
+    ):
+        return None, "the final role segment must start after earlier role segments end"
     return out, None
 
 
@@ -2683,9 +2699,8 @@ def build_week_payload(
     responsibilities = attach_checklist_responsibilities(cursor, organization_id, responsibilities)
     shown_week = display_monday or week_start
     try:
-        from backend.task_recurrence import list_occurrences, materialize_schedule_weeks, schedule_occurrence_rows
+        from backend.task_recurrence import list_occurrences, project_open_week_tasks
 
-        created_slots += int(materialize_schedule_weeks(cursor, organization_id, shown_week) or 0)
         occurrence_rows = []
         for storage in storage_weeks:
             occurrence_rows.extend(list_occurrences(cursor, organization_id, storage))
@@ -2693,24 +2708,7 @@ def build_week_payload(
             from backend.task_recurrence import occurrence_in_display_week
 
             occurrence_rows = [row for row in occurrence_rows if occurrence_in_display_week(row, display_monday)]
-        for row in responsibilities:
-            if str(row.get("remarks") or "").startswith("recurring:"):
-                row["recurring"] = True
-        from backend.task_recurrence import role_cadence_map
-
-        cadence_codes = [
-            str(row.get("role") or "")
-            for row in responsibilities
-            if str(row.get("remarks") or "").startswith("recurring:")
-        ]
-        cadences = role_cadence_map(cursor, organization_id, cadence_codes)
-        for row in responsibilities:
-            rule = cadences.get(str(row.get("role") or ""))
-            if not rule:
-                continue
-            row["cadence"] = rule["cadence"]
-            row["weekly_frequency"] = rule["weekly_frequency"]
-        responsibilities = list(responsibilities) + schedule_occurrence_rows(occurrence_rows, responsibilities)
+        responsibilities = project_open_week_tasks(cursor, organization_id, list(responsibilities), occurrence_rows)
     except Exception:
         pass
     known_workers = {int(row.get("user_id") or 0) for row in employee_rows}

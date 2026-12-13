@@ -1,6 +1,7 @@
 import { useState } from "react";
 import BreakBoard from "./BreakBoard";
 import TaskBoard from "./TaskBoard";
+import { plannerTaskCadenceFixture } from "./fixtures/plannerTaskCadence";
 import "./plannerSurface.css";
 
 const EMPLOYEES = [
@@ -45,15 +46,47 @@ const STARTER = [
 ];
 
 export default function PlannerUxHarness() {
-  const [tasks, setTasks] = useState(STARTER);
+  const company = new URLSearchParams(window.location.search).get("tasks");
+  const fixture = ["Rinse", "VeeWash"].includes(company) ? plannerTaskCadenceFixture(company) : null;
+  const [tasks, setTasks] = useState(fixture?.tasks || STARTER);
   const [entries, setEntries] = useState(ENTRIES);
   const [log, setLog] = useState([]);
   const [surface, setSurface] = useState("tasks");
   const [breakMode, setBreakMode] = useState("week");
   const [breakDay, setBreakDay] = useState(1);
+  const [taskMode, setTaskMode] = useState("week");
+  const [taskDay, setTaskDay] = useState(1);
 
   function record(label) {
     setLog((rows) => [`${label} · ${tasks.length} assignments`, ...rows].slice(0, 6));
+  }
+
+  async function saveTaskFixture(body) {
+    if (!body.occurrence) return { ok: false, error: "This fixture only edits its existing rules." };
+    const matches = (task) => task.role === body.task_code && body.user_ids?.includes(task.user_id);
+    if (body.preview) {
+      const selected = tasks.filter(matches);
+      return { ok: true, remove_count: 0, protected_count: selected.reduce((total, task) => total + (task.completion_history?.length || 0), 0), rule_active_after: false };
+    }
+    if (body.action === "future") {
+      setTasks((rows) => rows.map((row) => row.role === body.task_code ? {
+        ...row,
+        recurrence: { ...row.recurrence, ...body.recurrence },
+        weekly_progress: { ...row.weekly_progress, required: body.recurrence.weekly_frequency ?? row.weekly_progress?.required },
+      } : row));
+    } else if (body.action === "update_future") {
+      setTasks((rows) => rows.map((row) => matches(row) ? {
+        ...row,
+        allocated_minutes: body.placement === "duration" ? Number(body.minutes) : null,
+        time_window: body.placement === "timed" ? { start: body.start, end: body.end } : null,
+      } : row));
+    } else if (body.action.startsWith("remove_")) {
+      setTasks((rows) => rows.map((row) => matches(row) ? { ...row, recurrence_active: false } : row));
+    } else {
+      return { ok: false, error: "This action is not available in the fixture." };
+    }
+    record(body.action);
+    return { ok: true };
   }
 
   return (
@@ -64,17 +97,23 @@ export default function PlannerUxHarness() {
           <button type="button" aria-pressed={surface === "tasks"} onClick={() => setSurface("tasks")}>Tasks</button>
           <button type="button" aria-pressed={surface === "breaks"} onClick={() => setSurface("breaks")}>Breaks</button>
         </div>
-        {surface === "breaks" && breakMode === "day" ? (
-          <button type="button" className="btn" onClick={() => setBreakMode("week")}>Week</button>
+        {(surface === "breaks" && breakMode === "day") || (surface === "tasks" && taskMode === "day") ? (
+          <button type="button" className="btn" onClick={() => surface === "tasks" ? setTaskMode("week") : setBreakMode("week")}>Week</button>
         ) : null}
       </header>
       {surface === "tasks" ? (
         <TaskBoard
           tasks={tasks}
-          employees={EMPLOYEES}
+          employees={fixture?.employees || EMPLOYEES}
           entries={entries}
-          weekStart="2026-12-07"
+          orgName={fixture?.orgName}
+          weekStart={fixture?.weekStart || "2026-12-07"}
           weekLabel="Dec 7–13, 2026"
+          mode={taskMode}
+          day={taskDay}
+          onMode={setTaskMode}
+          onDay={setTaskDay}
+          onSaveRecurrence={fixture ? saveTaskFixture : undefined}
           onChange={(next) => {
             const added = next.filter((item) => !tasks.some((current) => current.id === item.id)).length;
             const removed = tasks.filter((item) => !next.some((current) => current.id === item.id && !item.remove)).length;

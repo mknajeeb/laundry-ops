@@ -1,10 +1,15 @@
-import { asList } from "./plannerGeometry";
+import { asList, storedRoleSegments } from "./plannerGeometry";
 
 let draftSerial = 0;
 
 export function nextDraftId() {
   draftSerial += 1;
   return `draft-${Date.now()}-${draftSerial}`;
+}
+
+/** Normalize a saved API entry without losing the open-end setting on reload. */
+export function entryShift(entry) {
+  return copiedShift(entry, { id: entry.id });
 }
 
 /** A schedule copy. Task rows and completion history are not part of the shift. */
@@ -19,9 +24,7 @@ export function copiedShift(entry, { userId = entry.user_id, dayOfWeek = entry.d
     role: entry.role || "",
     break_minutes: Number(entry.break_minutes || 0),
     break_slots: asList(entry.break_slots).map((slot) => ({ ...slot })),
-    role_assignments: asList(entry.role_assignments)
-      .filter((item) => item && item.full_shift !== true && item.role)
-      .map((item) => ({ ...item })),
+    role_assignments: storedRoleSegments(entry).map((item) => ({ ...item })),
   };
 }
 

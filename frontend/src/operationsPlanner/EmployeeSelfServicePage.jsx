@@ -139,13 +139,13 @@ function PublishedWeek({ schedule, employeeName, orgName }) {
   return (
     <section className="ops-board" aria-label="Published week">
       <p>{model.weekLabel} · {model.publishedRevision ? `Published revision ${model.publishedRevision}` : "Published"}</p>
-      <p>{model.net} net hours · {model.gross} gross hours</p>
+      <p>{model.days.some((day) => day.open) ? model.hoursCaption : `${model.net} net hours · ${model.gross} gross hours`}</p>
       {model.days.map((day) => (
         <article key={day.dow}>
           <h2>{day.name}</h2>
           {day.off ? <p>Day off</p> : day.shifts.map((shift) => (
             <p key={`${shift.start}-${shift.end}`}>
-              {shift.start}–{shift.end}
+              {shift.when}
               {shift.role ? ` · ${shift.role}` : ""}
               {shift.breaks ? ` · Break ${shift.breaks}` : ""}
             </p>
@@ -153,7 +153,7 @@ function PublishedWeek({ schedule, employeeName, orgName }) {
           {day.tasks.map((task) => (
             <p key={`${task.name}-${task.when}`}>{task.name} · {task.when}</p>
           ))}
-          <p>{day.net} net · {day.gross} gross</p>
+          <p>{day.open ? day.hoursCaption : `${day.net} net · ${day.gross} gross`}</p>
         </article>
       ))}
       <button

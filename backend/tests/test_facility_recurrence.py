@@ -47,6 +47,11 @@ def test_frequency_without_days_stays_unscheduled():
     assert all(slot["day_of_week"] is None for slot in slots)
 
 
+def test_daily_start_after_storage_sunday_does_not_add_an_undated_task():
+    rules = {"mode": "recurring", "cadence": "daily", "effective_start": "2026-12-07"}
+    assert [slot["day_of_week"] for slot in plan_slots(rules, date(2026, 12, 6))] == [1, 2, 3, 4, 5, 6]
+
+
 def test_generation_is_idempotent_and_keeps_completed_slots():
     planned = plan_slots(
         normalize_recurrence({"mode": "recurring", "weekly_frequency": 2, "weekdays": [1, 3]}),

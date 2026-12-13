@@ -1,6 +1,7 @@
 /** Visual employee and team schedules. Hours come from the planner's shiftHours helper. */
 
 import { scheduleRoleLabel } from "../components/weeklySchedule/weeklyScheduleRoles";
+import { scheduleCardRows } from "./plannerGeometry";
 import { DAY_NAMES, DAY_ORDER, shiftHours } from "./plannerModel";
 import { visibleTaskTitle } from "./plannerTaskStatus";
 import { addIsoDays, formatLongDate, weekDate } from "./plannerRecurrence";
@@ -41,7 +42,9 @@ function statusCaption(model) {
 
 function roleText(entry) {
   const assigned = (entry.role_assignments || []).map((item) => item.role || item).filter(Boolean);
-  const roles = assigned.length ? assigned : String(entry.role || "").split(",");
+  const roles = entry.flexible_end
+    ? [...new Set(scheduleCardRows(entry).map((row) => row.role))]
+    : assigned.length ? assigned : String(entry.role || "").split(",");
   return roles.map((role) => scheduleRoleLabel(String(role).trim()) || String(role).trim()).filter(Boolean).join(", ");
 }
 
@@ -82,7 +85,7 @@ export function employeeWeekModel({
       net += hours.net;
     });
     const hoursCaption = open && !gross
-      ? "Hours not set"
+      ? "Hours not determined"
       : open
         ? `${hoursText(net)} net confirmed`
         : `${hoursText(net)} net / ${hoursText(gross)} gross`;
@@ -127,8 +130,8 @@ export function employeeWeekModel({
     days,
     gross: days.reduce((sum, day) => sum + day.gross, 0),
     net: days.reduce((sum, day) => sum + day.net, 0),
-    hoursCaption: days.some((day) => day.open) && !days.reduce((sum, day) => sum + day.gross, 0)
-      ? "Hours not set"
+    hoursCaption: days.some((day) => day.open)
+      ? (days.some((day) => day.gross) ? `Week ${hoursText(days.reduce((sum, day) => sum + day.net, 0))} net confirmed · Start-only hours not determined` : "Hours not determined")
       : `Week ${hoursText(days.reduce((sum, day) => sum + day.net, 0))} net hours · ${hoursText(days.reduce((sum, day) => sum + day.gross, 0))} gross hours`,
   };
 }
@@ -200,7 +203,7 @@ function dayCards(model) {
     return `<article class="${day.off ? "off-day" : ""}">
       <header><strong>${escapeXml(day.name)}</strong><span>${escapeXml(dateLabel)}</span></header>
       ${body}
-      <footer>${escapeXml(day.open ? (day.hoursCaption || "Hours not set") : `${hoursText(day.net)} net · ${hoursText(day.gross)} gross`)}</footer>
+      <footer>${escapeXml(day.open ? day.hoursCaption : `${hoursText(day.net)} net · ${hoursText(day.gross)} gross`)}</footer>
     </article>`;
   }).join("");
 }
@@ -327,7 +330,10 @@ export function employeeWeekPdf(model) {
     });
     commands.push(`BT /F1 7 Tf 0.2 0.25 0.33 rg ${x + 6} 52 Td (${pdfEscape(day.hoursCaption || `${hoursText(day.net)} net / ${hoursText(day.gross)} gross`)}) Tj ET`);
   });
-  commands.push(`BT /F1 11 Tf 0.07 0.13 0.2 rg 24 28 Td (${pdfEscape(model.hoursCaption === "Hours not set" ? "Hours not set" : `Week ${hoursText(model.net)} net hours, ${hoursText(model.gross)} gross hours`)}) Tj ET`);
+  const weekHours = model.days.some((day) => day.open)
+    ? model.hoursCaption
+    : `Week ${hoursText(model.net)} net hours, ${hoursText(model.gross)} gross hours`;
+  commands.push(`BT /F1 11 Tf 0.07 0.13 0.2 rg 24 28 Td (${pdfEscape(weekHours)}) Tj ET`);
   const stream = commands.join("\n");
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",

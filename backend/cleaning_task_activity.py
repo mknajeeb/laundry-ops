@@ -141,7 +141,8 @@ class CleaningTaskError(Exception):
 def ensure_cleaning_task_activity_tables(cursor) -> None:
     activities_ready = table_exists(cursor, TABLE)
     events_ready = table_exists(cursor, EVENTS)
-    cursor.execute(
+    if not activities_ready:
+        cursor.execute(
         f"""
         CREATE TABLE IF NOT EXISTS {TABLE} (
           id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -172,8 +173,10 @@ def ensure_cleaning_task_activity_tables(cursor) -> None:
           INDEX idx_cta_open_user (organization_id, user_id, status)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
         """
-    )
-    cursor.execute(
+        )
+        invalidate_table_schema(TABLE)
+    if not events_ready:
+        cursor.execute(
         f"""
         CREATE TABLE IF NOT EXISTS {EVENTS} (
           id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -187,10 +190,7 @@ def ensure_cleaning_task_activity_tables(cursor) -> None:
           INDEX idx_ctae_org (organization_id, created_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
         """
-    )
-    if not activities_ready:
-        invalidate_table_schema(TABLE)
-    if not events_ready:
+        )
         invalidate_table_schema(EVENTS)
     for col, ddl in _ACTIVITY_EXTRA_COLUMNS:
         if not table_has_column(cursor, TABLE, col):
@@ -483,13 +483,13 @@ def get_open_activity(cursor, organization_id: int, user_id: int) -> dict[str, A
     return row if isinstance(row, dict) else None
 
 
-def get_activity(cursor, organization_id: int, activity_id: int) -> dict[str, Any] | None:
+def get_activity(cursor, organization_id: int, activity_id: int, *, for_update: bool = False) -> dict[str, Any] | None:
     ensure_cleaning_task_activity_tables(cursor)
     cursor.execute(
         f"""
         SELECT * FROM {TABLE}
         WHERE organization_id = %s AND id = %s
-        LIMIT 1
+        LIMIT 1 {'FOR UPDATE' if for_update else ''}
         """,
         (int(organization_id), int(activity_id)),
     )
@@ -503,63 +503,59 @@ def _day_responsibilities(
     *,
     business_date: date,
     user_id: int | None = None,
+    include_inactive_open_week: bool = False,
 ) -> list[dict[str, Any]]:
+    from backend.task_recurrence import (
+        OPEN_STATUSES,
+        open_week_assignee_excluded,
+        open_week_overlaps,
+        open_week_responsibilities,
+    )
+
     ensure_responsibilities_table(cursor)
     week = normalize_week_start(business_date)
     if not week:
         return []
     dow = _dow_for_date(business_date)
     catalog = _role_catalog(cursor, int(organization_id))
-    week_key = (int(organization_id), week)
     week_store = getattr(cursor, "_vw_week_resp", None)
-    if isinstance(week_store, dict) and week_key in week_store:
-        week_rows = week_store[week_key]
-    else:
-        week_rows = list_week_responsibilities(cursor, int(organization_id), week_start=week)
-        if not isinstance(week_store, dict):
-            week_store = {}
-            try:
-                setattr(cursor, "_vw_week_resp", week_store)
-            except Exception:
-                week_store = None
-        if isinstance(week_store, dict):
-            week_store[week_key] = week_rows
+    if not isinstance(week_store, dict):
+        week_store = {}
+        setattr(cursor, "_vw_week_resp", week_store)
+
+    def load(storage):
+        key = (int(organization_id), storage)
+        if key not in week_store:
+            rows = list_week_responsibilities(cursor, int(organization_id), week_start=storage)
+            week_store[key] = (rows, open_week_responsibilities(cursor, organization_id, rows))
+        return week_store[key]
+
+    week_rows, week_open = load(week)
+    open_rows, open_rules = load(week - timedelta(days=7)) if dow == 0 else (week_rows, week_open)
+
+    def belongs(item):
+        return (user_id is None or int(item.get("user_id") or 0) == int(user_id)) and is_task_role(
+            item.get("role") or "", catalog
+        )
+
     items = []
     for item in week_rows:
         # Sunday is stored as 0. `or -1` treats that as missing and hides the day.
         raw_dow = item.get("day_of_week")
-        if raw_dow is None or int(raw_dow) != dow:
+        if raw_dow is not None and int(raw_dow) == dow and int(item["id"]) not in week_open and belongs(item):
+            items.append(item)
+    for item in open_rows:
+        rule = open_rules.get(int(item["id"]))
+        if not rule or not belongs(item) or not rule["week_start"] <= business_date <= rule["week_start"] + timedelta(days=6):
             continue
-        if not is_task_role(item.get("role") or "", catalog):
-            continue
-        if user_id is not None and int(item.get("user_id") or 0) != int(user_id):
-            continue
-        items.append(item)
-    # A times-per-week or ongoing requirement is stored on Monday because the
-    # table requires a weekday. It stays available every day of that week.
-    present = {int(item.get("id") or 0) for item in items}
-    extra_codes = []
-    for item in week_rows:
-        if int(item.get("id") or 0) in present:
-            continue
-        if user_id is not None and int(item.get("user_id") or 0) != int(user_id):
-            continue
-        if not is_task_role(item.get("role") or "", catalog):
-            continue
-        extra_codes.append(str(item.get("role") or ""))
-    if extra_codes:
-        from backend.task_recurrence import role_cadence_map
-
-        cadences = role_cadence_map(cursor, int(organization_id), extra_codes)
-        for item in week_rows:
-            rid = int(item.get("id") or 0)
-            if rid in present:
-                continue
-            if user_id is not None and int(item.get("user_id") or 0) != int(user_id):
-                continue
-            if cadences.get(str(item.get("role") or "")):
-                items.append(item)
-                present.add(rid)
+        active = (
+            rule["status"] in OPEN_STATUSES
+            and int(item["user_id"]) in rule.get("assignee_user_ids", [])
+            and not open_week_assignee_excluded(rule, rule["recurrence_key"], item["user_id"])
+            and open_week_overlaps(rule, business_date, business_date)
+        )
+        if active or include_inactive_open_week:
+            items.append({**item, "_open_week_rule": rule, "_open_week_active": active})
     return items
 
 
@@ -636,6 +632,9 @@ def _completions_by_responsibility(
     cursor,
     organization_id: int,
     responsibility_ids: Sequence[int],
+    *,
+    for_update: bool = False,
+    include_rejected: bool = False,
 ) -> dict[int, list[dict[str, Any]]]:
     """Counted completions for one responsibility, across the days it stays open."""
     ids = sorted({int(item) for item in responsibility_ids if item})
@@ -653,18 +652,24 @@ def _completions_by_responsibility(
     sql = f"""
         SELECT * FROM {TABLE}
         WHERE organization_id = %s AND responsibility_id IN ({placeholders})
-          AND status IN (%s, %s, %s)
+          AND status IN (%s, %s, %s{', %s' if include_rejected else ''})
           AND parent_activity_id IS NULL
     """
+    if include_rejected:
+        params.append(STATUS_REJECTED)
     from backend.ta_helpers import table_has_column
 
     if table_has_column(cursor, TABLE, "voided_at"):
         sql += " AND voided_at IS NULL"
     sql += " ORDER BY id ASC"
+    if for_update:
+        sql += " FOR UPDATE"
     try:
         cursor.execute(sql, tuple(params))
         fetched = cursor.fetchall() or []
     except Exception:
+        if for_update:
+            raise
         return {}
     grouped: dict[int, list[dict[str, Any]]] = {}
     for row in fetched:
@@ -674,7 +679,7 @@ def _completions_by_responsibility(
     return grouped
 
 
-def _activity_for_submission(cursor, organization_id: int, user_id: int, submission_id: str | None):
+def _activity_for_submission(cursor, organization_id: int, user_id: int, responsibility_id: int, submission_id: str | None):
     token = str(submission_id or "").strip()
     if not token or len(token) > 80:
         return None
@@ -683,13 +688,28 @@ def _activity_for_submission(cursor, organization_id: int, user_id: int, submiss
         f"""
         SELECT * FROM {TABLE}
         WHERE organization_id = %s AND user_id = %s
-          AND completion_input_json LIKE %s
-        ORDER BY id DESC LIMIT 1
+          AND responsibility_id = %s
+          AND BINARY JSON_UNQUOTE(JSON_EXTRACT(
+              IF(JSON_VALID(completion_input_json), completion_input_json, NULL),
+              '$._submission_id'
+          )) = BINARY %s
+        ORDER BY id DESC LIMIT 1 FOR UPDATE
         """,
-        (int(organization_id), int(user_id), f'%"{token}"%'),
+        (int(organization_id), int(user_id), int(responsibility_id), token),
     )
     row = cursor.fetchone()
     return row if isinstance(row, dict) else None
+
+
+def _lock_responsibility(cursor, organization_id: int, user_id: int, responsibility_id: int) -> bool:
+    cursor.execute(
+        """
+        SELECT id FROM planned_weekly_schedule_responsibilities
+        WHERE organization_id=%s AND user_id=%s AND id=%s FOR UPDATE
+        """,
+        (organization_id, user_id, responsibility_id),
+    )
+    return bool(cursor.fetchone())
 
 
 def _repeat_block_message(cadence: str | None, done: int, required: int | None, latest_status: str | None) -> str | None:
@@ -939,13 +959,19 @@ def list_employee_day_tasks(
 ) -> dict[str, Any]:
     """Tasks assigned to one employee for the business day, with activity status."""
     day = business_date or business_today()
+    if day == business_today():
+        from backend.task_recurrence import materialize_task_day
+
+        materialize_task_day(cursor, organization_id, day)
     try:
         seed_builtin_categories(cursor, int(organization_id))
     except Exception:
         pass
     catalog = _role_catalog(cursor, int(organization_id))
     categories = list_categories(cursor, int(organization_id), include_inactive=False)
-    assignments = _day_responsibilities(cursor, organization_id, business_date=day, user_id=user_id)
+    assignments = _day_responsibilities(
+        cursor, organization_id, business_date=day, user_id=user_id, include_inactive_open_week=True
+    )
     activities = _activities_for_day(cursor, organization_id, day, user_id=user_id)
     by_resp = _latest_activity_by_resp(activities)
     open_row = get_open_activity(cursor, organization_id, user_id)
@@ -978,19 +1004,11 @@ def list_employee_day_tasks(
     in_progress: list[dict] = []
     completed: list[dict] = []
     by_category: dict[str, list[dict]] = {c["code"]: [] for c in categories}
-    from backend.task_recurrence import role_cadence_map
-
-    cadence_by_role = role_cadence_map(
-        cursor, int(organization_id), [item.get("role") for item in assignments]
-    )
     completions_by_rid = _completions_by_responsibility(
         cursor,
         int(organization_id),
-        [
-            int(item["id"])
-            for item in assignments
-            if cadence_by_role.get(str(item.get("role") or ""))
-        ],
+        [int(item["id"]) for item in assignments if item.get("_open_week_rule")],
+        include_rejected=True,
     )
 
     from backend.task_activity_groups import get_activity_group, is_activity_group_code
@@ -1070,21 +1088,27 @@ def list_employee_day_tasks(
             "group_item_count": int((group_cfg or {}).get("item_count") or 0) if is_group else None,
         }
         viewer_excused = int(user_id) in excused_by_group.get(str(item.get("assignment_group_id") or "").strip(), set())
-        cadence_rule = cadence_by_role.get(role_code) or {}
+        cadence_rule = item.get("_open_week_rule") or {}
         cadence = cadence_rule.get("cadence")
-        done_rows = completions_by_rid.get(rid) or []
+        history_rows = [
+            row for row in completions_by_rid.get(rid, [])
+            if str(row["business_date"])[:10] <= day.isoformat()
+        ]
+        done_count = sum(row["status"] != STATUS_REJECTED for row in history_rows)
         required = (
             int(cadence_rule.get("weekly_frequency") or 0) if cadence == "times_per_week" else None
         )
         if cadence:
             base["cadence"] = cadence
-            base["weekly_progress"] = {"completed": len(done_rows), "required": required}
+            base["weekly_progress"] = {"completed": done_count, "required": required}
             base["recurrence_label"] = (
-                "Ongoing" if cadence == "ongoing" else f"{len(done_rows)}/{required} this week"
+                "Ongoing" if cadence == "ongoing" else f"{done_count}/{required} this week"
             )
+        if cadence_rule and open_row and day == business_today() and int(open_row.get("responsibility_id") or 0) == rid:
+            act = open_row
         in_progress_now = bool(act and str(act.get("status")) == STATUS_IN_PROGRESS)
         quota_met = bool(
-            cadence == "times_per_week" and required is not None and len(done_rows) >= required and not in_progress_now
+            cadence == "times_per_week" and required is not None and done_count >= required and not in_progress_now
         )
         def _history_row(finished: Mapping[str, Any]) -> dict[str, Any]:
             st = str(finished.get("status") or "")
@@ -1109,11 +1133,13 @@ def list_employee_day_tasks(
                 "activity": serialize_activity(act, catalog=catalog) if act else None,
             }
             completed.append(row)
-        elif cadence and not quota_met:
+        elif cadence_rule:
+            for finished in history_rows:
+                completed.append(_history_row(finished))
             if in_progress_now:
                 row = {**base, "status": DISPLAY_IN_PROGRESS, "activity": serialize_activity(act, catalog=catalog)}
                 in_progress.append(row)
-            else:
+            elif item["_open_week_active"] and not quota_met:
                 overdue = _is_overdue(
                     timing_mode=str(item.get("timing_mode") or "anytime"),
                     planned_start_time=item.get("start_time"),
@@ -1124,17 +1150,6 @@ def list_employee_day_tasks(
                 status = DISPLAY_OVERDUE if overdue else DISPLAY_PENDING
                 row = {**base, "status": status, "activity": None}
                 pending.append(row)
-            for finished in done_rows:
-                completed.append(_history_row(finished))
-        elif quota_met:
-            for finished in done_rows:
-                completed.append(_history_row(finished))
-            if not done_rows:
-                row = {**base, "status": DISPLAY_COMPLETED, "activity": None}
-                completed.append(row)
-                # The summary is the only completed record. Keep it in the category list.
-            else:
-                row = None
         elif act and str(act.get("status")) == STATUS_IN_PROGRESS:
             row = {**base, "status": DISPLAY_IN_PROGRESS, "activity": serialize_activity(act, catalog=catalog)}
             in_progress.append(row)
@@ -1291,6 +1306,10 @@ def start_task(
     if shift_session_id and get_open_break(conn, int(shift_session_id)):
         raise CleaningTaskError("Finish your break before starting a task.", status=400)
 
+    if not historical:
+        from backend.task_recurrence import materialize_task_day
+
+        materialize_task_day(cursor, oid, day)
     assignments = _day_responsibilities(cursor, oid, business_date=day, user_id=uid)
     target = next((a for a in assignments if int(a["id"]) == int(responsibility_id)), None)
     if not target:
@@ -1317,11 +1336,24 @@ def start_task(
 
     activities = _activities_for_day(cursor, oid, day, user_id=uid)
     latest = _latest_activity_by_resp(activities).get(int(responsibility_id))
-    from backend.task_recurrence import role_cadence_map
-
-    cadence_rule = role_cadence_map(cursor, oid, [target.get("role")]).get(str(target.get("role") or ""), {})
+    cadence_rule = target.get("_open_week_rule") or {}
+    if cadence_rule:
+        if not _lock_responsibility(cursor, oid, uid, int(responsibility_id)):
+            raise CleaningTaskError("That task is not assigned to you today.", status=404)
+        cursor.execute(
+            f"""
+            SELECT id FROM {TABLE}
+            WHERE organization_id=%s AND responsibility_id=%s AND status=%s
+            LIMIT 1 FOR UPDATE
+            """,
+            (oid, int(responsibility_id), STATUS_IN_PROGRESS),
+        )
+        if cursor.fetchone():
+            raise CleaningTaskError("This task is already in progress or completed.", status=400)
     done = len(
-        _completions_by_responsibility(cursor, oid, [int(responsibility_id)]).get(int(responsibility_id), [])
+        _completions_by_responsibility(
+            cursor, oid, [int(responsibility_id)], for_update=bool(cadence_rule)
+        ).get(int(responsibility_id), [])
     )
     required = (
         int(cadence_rule.get("weekly_frequency") or 0)
@@ -1548,7 +1580,7 @@ def complete_task(
     ensure_cleaning_task_activity_tables(cursor)
     oid = int(organization_id)
     uid = int(user_id)
-    row = get_activity(cursor, oid, int(activity_id))
+    row = get_activity(cursor, oid, int(activity_id), for_update=True)
     if not row or int(row.get("user_id") or 0) != uid:
         raise CleaningTaskError("Active task not found.", status=404)
     if str(row.get("status")) != STATUS_IN_PROGRESS:
@@ -1612,11 +1644,24 @@ def complete_untimed_task(
 ) -> dict[str, Any]:
     """Mark an untimed task complete without pausing the production role."""
     ensure_cleaning_task_activity_tables(cursor)
+    from backend.task_verification_policy import ensure_verification_policy_schema
+
+    ensure_verification_policy_schema(cursor)
     oid = int(organization_id)
     uid = int(user_id)
     day = business_today()
+    token = str(submission_id or "").strip()
+    if len(token) > 80:
+        raise CleaningTaskError("The task submission ID is too long.", status=400)
+    if token and _lock_responsibility(cursor, oid, uid, int(responsibility_id)):
+        prior = _activity_for_submission(cursor, oid, uid, int(responsibility_id), token)
+        if prior:
+            return serialize_activity(prior, catalog=_role_catalog(cursor, oid))
     if get_open_activity(cursor, oid, uid):
         raise CleaningTaskError("Finish your current timed task first.", status=400)
+    from backend.task_recurrence import materialize_task_day
+
+    materialize_task_day(cursor, oid, day)
     assignments = _day_responsibilities(cursor, oid, business_date=day, user_id=uid)
     target = next((a for a in assignments if int(a["id"]) == int(responsibility_id)), None)
     if not target:
@@ -1624,16 +1669,17 @@ def complete_untimed_task(
     meta = _task_meta_for_role(cursor, oid, str(target.get("role") or ""))
     if bool(meta.get("timer_enabled", True)):
         raise CleaningTaskError("This task requires a timer. Start the task first.", status=400)
-    prior = _activity_for_submission(cursor, oid, uid, submission_id)
-    if prior:
-        return serialize_activity(prior, catalog=_role_catalog(cursor, oid))
+    if not _lock_responsibility(cursor, oid, uid, int(responsibility_id)):
+        raise CleaningTaskError("That task is not assigned to you today.", status=404)
+    if token:
+        prior = _activity_for_submission(cursor, oid, uid, int(responsibility_id), token)
+        if prior:
+            return serialize_activity(prior, catalog=_role_catalog(cursor, oid))
     activities = _activities_for_day(cursor, oid, day, user_id=uid)
     latest = _latest_activity_by_resp(activities).get(int(responsibility_id))
-    from backend.task_recurrence import role_cadence_map
-
-    cadence_rule = role_cadence_map(cursor, oid, [target.get("role")]).get(str(target.get("role") or ""), {})
+    cadence_rule = target.get("_open_week_rule") or {}
     done = len(
-        _completions_by_responsibility(cursor, oid, [int(responsibility_id)]).get(int(responsibility_id), [])
+        _completions_by_responsibility(cursor, oid, [int(responsibility_id)], for_update=True).get(int(responsibility_id), [])
     )
     required = (
         int(cadence_rule.get("weekly_frequency") or 0)
@@ -1644,7 +1690,7 @@ def complete_untimed_task(
         cadence_rule.get("cadence"),
         done,
         required,
-        str(latest.get("status")) if latest else None,
+        str(latest.get("status")) if latest else STATUS_COMPLETED if done and not cadence_rule else None,
     )
     if repeat_message:
         raise CleaningTaskError(
@@ -1658,11 +1704,10 @@ def complete_untimed_task(
 
     at = eastern_now_naive()
     validated = _with_employee_remark(validated, remark, uid, at)
-    token = str(submission_id or "").strip()
     if token:
         if not isinstance(validated, dict):
             validated = {"values": validated} if validated else {}
-        validated = {**validated, "_submission_id": token[:80]}
+        validated = {**validated, "_submission_id": token}
     from backend.task_verification_policy import resolve_verification_policy, snapshot_columns
 
     policy = resolve_verification_policy(

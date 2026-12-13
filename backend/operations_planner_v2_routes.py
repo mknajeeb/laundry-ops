@@ -46,6 +46,7 @@ from backend.operations_planner_v2_store import (
     materialize_plans,
     materialize_shift_set,
     PaystubSecurityHold,
+    PLANNER_ID_ALLOCATION_LOCK,
     PlannerAuditError,
     PlannerSchemaNotApplied,
     release_lock,
@@ -439,9 +440,14 @@ def register_operations_planner_v2_routes(
                 return jsonify({"error": "Operations Planner pilot is off", "code": "manager_pilot_disabled"}), 403
             if not acquire_lock(cursor, org):
                 return jsonify({"error": "Another manager is saving this schedule", "code": "busy"}), 409
+            allocation_locked = False
             try:
-                begin_locked_read(conn)
                 action = str(body.get("action") or "")
+                if action != "apply_shift_set":
+                    allocation_locked = acquire_lock(cursor, PLANNER_ID_ALLOCATION_LOCK)
+                    if not allocation_locked:
+                        return jsonify({"error": "Another manager is saving a repeating schedule", "code": "busy"}), 409
+                begin_locked_read(conn)
                 if action in ("apply_shift_set", "apply_cell_scopes"):
                     monday = _monday_arg(body.get("week_start") or body.get("anchor"))
                     expected = body.get("expected_schedule_token")
@@ -456,7 +462,7 @@ def register_operations_planner_v2_routes(
                                 }
                             ), 409
                 if action == "apply_cell_scopes":
-                    result = plan_cell_scopes(load_state(cursor, org), _command(body, org, cursor))
+                    result = plan_cell_scopes(load_state(cursor, org, allocate_ids=True), _command(body, org, cursor))
                     if not result.get("ok"):
                         result.pop("state", None)
                         return jsonify(result), 409
@@ -524,7 +530,7 @@ def register_operations_planner_v2_routes(
                         return jsonify({"ok": False, "code": "rolled_back", "rolled_back": True, "error": outcome["error"]}), 409
                     result = outcome.get("result") or {}
                     return jsonify({"ok": True, **result, "republish_required": [monday.isoformat()] if status["status"] in ("approved", "published") else []})
-                result = plan_change(load_state(cursor, org), _command(body, org, cursor))
+                result = plan_change(load_state(cursor, org, allocate_ids=True), _command(body, org, cursor))
                 if not result.get("ok"):
                     result.pop("state", None)
                     return jsonify(result), 409
@@ -550,6 +556,8 @@ def register_operations_planner_v2_routes(
                 if not outcome["ok"]:
                     return jsonify({"ok": False, "code": "rolled_back", "rolled_back": True, "error": outcome["error"]}), 409
             finally:
+                if allocation_locked:
+                    release_lock(cursor, PLANNER_ID_ALLOCATION_LOCK)
                 release_lock(cursor, org)
             return jsonify(
                 {
@@ -796,8 +804,16 @@ def register_operations_planner_v2_routes(
                 return blocked
             body = request.get_json(silent=True) or {}
             org = user_org_id(me)
-            from backend.task_recurrence import materialize_schedule_weeks, save_task_recurrence
+            from backend.task_recurrence import (
+                OPEN_WEEK_CADENCES,
+                ensure_recurrence_tables,
+                materialize_schedule_weeks,
+                missing_opened_week_assignees,
+                reconcile_materialized_task_weeks,
+                save_task_recurrence,
+            )
 
+            ensure_recurrence_tables(cursor)
             code = str(body.get("task_code") or body.get("role") or "")
             rule = save_task_recurrence(
                 cursor,
@@ -806,14 +822,18 @@ def register_operations_planner_v2_routes(
                 body.get("recurrence") or {},
                 actor_id=_actor_id(me),
             )
-            monday = _monday_arg(body.get("week_start"))
+            monday = _monday_arg(body.get("week_start")) or current_schedule_monday(business_today())
             created = 0
-            if monday is not None and rule.get("mode") == "recurring":
-                from backend.task_recurrence import missing_opened_week_assignees
-
+            if rule.get("mode") == "recurring":
                 created = materialize_schedule_weeks(cursor, org, monday)
+                if rule.get("cadence") in OPEN_WEEK_CADENCES:
+                    reconcile_materialized_task_weeks(cursor, org, code, rule)
                 missing = missing_opened_week_assignees(cursor, org, code, monday, rule)
                 if missing:
+                    if any(item.get("previously_removed") for item in missing):
+                        raise ValueError(
+                            "This week was previously removed from the series. No changes were saved."
+                        )
                     raise ValueError(
                         "The recurring assignment was not written onto this week. Nothing was kept."
                     )
@@ -879,7 +899,12 @@ def register_operations_planner_v2_routes(
                 return jsonify({"ok": True, **{key: plan[key] for key in plan if key != "timing"}})
             if action not in ("this", "future", "end") or not code:
                 return jsonify({"error": "Choose this occurrence, future occurrences, or an end date."}), 400
-            from backend.task_recurrence import materialize_schedule_weeks, save_task_recurrence
+            from backend.task_recurrence import (
+                OPEN_WEEK_CADENCES,
+                materialize_schedule_weeks,
+                reconcile_materialized_task_weeks,
+                save_task_recurrence,
+            )
 
             if action == "this":
                 key = str(body.get("recurrence_key") or "")
@@ -890,10 +915,11 @@ def register_operations_planner_v2_routes(
                     """
                     UPDATE task_schedule_occurrences
                        SET day_of_week=%s, status='adjusted', schedule_reason=%s
-                     WHERE organization_id=%s AND recurrence_key=%s
+                     WHERE organization_id=%s AND task_code=%s AND recurrence_key=%s
+                       AND day_of_week IS NOT NULL
                        AND status IN ('due', 'scheduled', 'adjusted')
                     """,
-                    (int(day), "Changed this occurrence only", org, key),
+                    (int(day), "Changed this occurrence only", org, code, key),
                 )
             else:
                 cursor.execute(
@@ -911,7 +937,9 @@ def register_operations_planner_v2_routes(
                 else:
                     stored.update(body.get("recurrence") or {})
                     stored["mode"] = "recurring"
-                save_task_recurrence(cursor, org, code, stored, actor_id=_actor_id(me))
+                rule = save_task_recurrence(cursor, org, code, stored, actor_id=_actor_id(me))
+                if rule.get("cadence") in OPEN_WEEK_CADENCES:
+                    reconcile_materialized_task_weeks(cursor, org, code, rule)
             monday = _monday_arg(body.get("week_start"))
             if monday is not None:
                 materialize_schedule_weeks(cursor, org, monday)

@@ -97,7 +97,10 @@ function clockLabel(entry) {
   const slots = Array.isArray(entry.break_slots) ? entry.break_slots : [];
   const timed = slots.filter((slot) => slot?.start_time && slot?.end_time).map((slot) => `${String(slot.start_time).slice(0, 5)}–${String(slot.end_time).slice(0, 5)}`);
   const breakText = timed.length ? `break ${timed.join(", ")}` : (Number(entry.break_minutes) > 0 ? `break ${entry.break_minutes} min, no clock time` : "no break");
-  const segments = storedRoleSegments(entry).map((segment) => `${roleText(segment.role)} ${String(segment.start_time).slice(0, 5)}–${String(segment.end_time).slice(0, 5)}`);
+  const segments = storedRoleSegments(entry).map((segment) => {
+    const start = String(segment.start_time || "").slice(0, 5);
+    return `${roleText(segment.role)} ${start}${entry.flexible_end && !segment.end_time ? " onwards" : `–${String(segment.end_time || "").slice(0, 5)}`}`;
+  });
   const roles = segments.length ? segments.join(", ") : roleText(entry.role);
   const when = entry.flexible_end || !entry.end_time
     ? `${String(entry.start_time || "").slice(0, 5)} onwards`

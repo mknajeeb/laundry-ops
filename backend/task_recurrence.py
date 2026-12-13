@@ -21,6 +21,7 @@ MACHINE_CLEANINGS = "task_machine_cleanings"
 
 PROTECTED_STATUSES = frozenset({"completed", "verified", "skipped", "cancelled"})
 OPEN_STATUSES = frozenset({"due", "scheduled"})
+OPEN_WEEK_CADENCES = frozenset({"times_per_week", "ongoing"})
 
 
 def normalize_recurrence(raw: Any) -> dict[str, Any]:
@@ -30,7 +31,7 @@ def normalize_recurrence(raw: Any) -> dict[str, Any]:
         mode = "manual"
     try:
         frequency = int(data.get("weekly_frequency") or 1)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         frequency = 1
     frequency = max(1, frequency)
     cadence = str(data.get("cadence") or "weekdays").strip().lower()
@@ -46,7 +47,8 @@ def normalize_recurrence(raw: Any) -> dict[str, Any]:
             weekdays.append(dow)
     if cadence == "daily":
         weekdays = [0, 1, 2, 3, 4, 5, 6]
-    if cadence in ("times_per_week", "ongoing"):
+        frequency = len(weekdays)
+    if cadence in OPEN_WEEK_CADENCES:
         weekdays = []
     if cadence == "ongoing":
         frequency = 0
@@ -99,7 +101,28 @@ def normalize_recurrence(raw: Any) -> dict[str, Any]:
         "active": bool(data.get("active", True)),
         "temporary_exceptions": exceptions,
         "assignee_overrides": _assignee_overrides(data),
+        "open_week_exclusions": _open_week_exclusions(data),
     }
+
+
+def _open_week_exclusions(data: Mapping[str, Any]) -> list[dict[str, Any]]:
+    exclusions = []
+    for item in data.get("open_week_exclusions") or []:
+        if not isinstance(item, Mapping):
+            continue
+        key = str(item.get("recurrence_key") or "")
+        try:
+            uid = int(item.get("user_id"))
+        except (TypeError, ValueError):
+            continue
+        pair = {"recurrence_key": key, "user_id": uid}
+        if key and uid > 0 and pair not in exclusions:
+            exclusions.append(pair)
+    return exclusions
+
+
+def open_week_assignee_excluded(rule: Mapping[str, Any], recurrence_key: str, user_id: int) -> bool:
+    return {"recurrence_key": recurrence_key, "user_id": int(user_id)} in (rule.get("open_week_exclusions") or [])
 
 
 def _assignee_overrides(data: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -192,11 +215,10 @@ def plan_slots(recurrence: Mapping[str, Any], week_start: date) -> list[dict[str
     rule = normalize_recurrence(recurrence)
     if rule["mode"] != "recurring" or not rule["active"] or rule["paused"]:
         return []
-    if rule["cadence"] in ("times_per_week", "ongoing"):
-        week_end = week_start + timedelta(days=6)
-        if rule["effective_start"] and date.fromisoformat(rule["effective_start"]) > week_end:
-            return []
-        if rule["effective_end"] and date.fromisoformat(rule["effective_end"]) < week_start:
+    if rule["cadence"] in OPEN_WEEK_CADENCES:
+        # The key remains the Sunday before the displayed Monday. The actual
+        # availability range is Monday through the following Sunday.
+        if not open_week_overlaps(rule, week_start + timedelta(days=1), week_start + timedelta(days=7)):
             return []
         return [{
             "day_of_week": None,
@@ -221,7 +243,9 @@ def plan_slots(recurrence: Mapping[str, Any], week_start: date) -> list[dict[str
         if day.isoformat() in exception_days:
             continue
         slots.append({"day_of_week": dow, "slot_index": len(slots) + 1, "scheduled": True})
-    target = rule["weekly_frequency"]
+    # A date limit or exception removes that dated requirement. Only genuine
+    # surplus frequency on a legacy rule creates an undated placeholder.
+    target = len(slots) + max(0, rule["weekly_frequency"] - len(rule["weekdays"]))
     while len(slots) < target:
         slots.append({"day_of_week": None, "slot_index": len(slots) + 1, "scheduled": False})
     return slots[: max(target, len(rule["weekdays"]))] if rule["weekdays"] else slots
@@ -235,20 +259,24 @@ def cancelled_slot_may_return(row: Mapping[str, Any]) -> bool:
     return reason in ("", "No longer required")
 
 
-def generation_week_starts(today: date, anchor: date | None = None) -> list[date]:
+def generation_week_starts(today: date, *anchors: Any) -> list[date]:
     """Sunday week starts that materialize_schedule_weeks would generate."""
-    seeds: list[date] = [today, today - timedelta(days=7), today + timedelta(days=7)]
-    if isinstance(anchor, date):
-        seeds.append(anchor)
     weeks: list[date] = []
-    for parsed in seeds:
-        week = parsed - timedelta(days=(parsed.weekday() + 1) % 7)
+    for seed in (today, today - timedelta(days=7), today + timedelta(days=7), *anchors):
+        parsed = _week_date(seed)
+        if parsed is None:
+            continue
+        week = normalize_week_start(parsed)
         if week not in weeks:
             weeks.append(week)
         if parsed.weekday() == 0:
             ending = parsed + timedelta(days=6)
             if ending not in weeks:
                 weeks.append(ending)
+        elif parsed.weekday() == 6:
+            preceding = parsed - timedelta(days=7)
+            if preceding not in weeks:
+                weeks.append(preceding)
     return weeks
 
 
@@ -494,6 +522,21 @@ def weekly_task_progress(
     }
 
 
+def open_week_overlaps(rule: Mapping[str, Any], start: date, end: date) -> bool:
+    return (
+        rule.get("mode") == "recurring"
+        and bool(rule.get("active", True))
+        and not rule.get("paused")
+        and (not rule.get("effective_start") or rule["effective_start"] <= end.isoformat())
+        and (not rule.get("effective_end") or rule["effective_end"] >= start.isoformat())
+    )
+
+
+def responsibility_recurrence_key(row: Mapping[str, Any]) -> str:
+    remarks = str(row.get("remarks") or "")
+    return remarks.removeprefix("recurring:") if remarks.startswith("recurring:") else ""
+
+
 def role_cadence_map(cursor, organization_id: int, codes: Sequence[str]) -> dict[str, dict[str, Any]]:
     """Times-per-week and ongoing rules for the given task codes. Other codes are omitted."""
     wanted = sorted({str(code or "").strip() for code in codes if str(code or "").strip()})
@@ -523,13 +566,51 @@ def role_cadence_map(cursor, organization_id: int, codes: Sequence[str]) -> dict
             except (TypeError, ValueError):
                 raw = {}
         rule = normalize_recurrence(raw)
-        if rule.get("cadence") not in ("times_per_week", "ongoing"):
+        if rule.get("cadence") not in OPEN_WEEK_CADENCES:
             continue
-        out[str(row.get("code") or "")] = {
-            "cadence": rule["cadence"],
-            "weekly_frequency": int(rule.get("weekly_frequency") or 0),
-        }
+        out[str(row.get("code") or "")] = rule
     return out
+
+
+def open_week_responsibilities(cursor, organization_id: int, rows, occurrences=None) -> dict[int, dict[str, Any]]:
+    """Resolve cadence by the persisted undated occurrence, never by role alone."""
+    recurring = {int(row["id"]): row for row in rows if responsibility_recurrence_key(row)}
+    if not recurring:
+        return {}
+    keys = sorted({responsibility_recurrence_key(row) for row in recurring.values()})
+    if occurrences is None:
+        if not table_exists(cursor, OCCURRENCES):
+            return {}
+        cursor.execute(
+            f"""
+            SELECT recurrence_key, task_code, week_start, status FROM {OCCURRENCES}
+            WHERE organization_id=%s AND day_of_week IS NULL
+              AND recurrence_key IN ({', '.join('%s' for _ in keys)})
+            """,
+            (int(organization_id), *keys),
+        )
+        occurrences = cursor.fetchall() or []
+    by_key = {
+        row["recurrence_key"]: row for row in occurrences
+        if isinstance(row, dict) and row.get("day_of_week") is None
+    }
+    rules = role_cadence_map(cursor, organization_id, [row.get("task_code") for row in by_key.values()])
+    result = {}
+    for rid, row in recurring.items():
+        marker = by_key.get(responsibility_recurrence_key(row))
+        if marker is None or marker["task_code"] != row.get("role"):
+            continue
+        week = _week_date(marker["week_start"])
+        if week is None or _week_date(row.get("week_start")) != week or row.get("day_of_week") != 1:
+            continue
+        rule = rules.get(marker["task_code"], {})
+        result[rid] = {
+            **rule,
+            "week_start": week + timedelta(days=1),
+            "status": marker["status"],
+            "recurrence_key": marker["recurrence_key"],
+        }
+    return result
 
 
 def machine_week_targets(
@@ -666,6 +747,8 @@ def _rule_snapshot(rule: Mapping[str, Any] | None) -> dict[str, Any] | None:
         return None
     return {
         "mode": rule.get("mode"),
+        "cadence": rule.get("cadence"),
+        "weekly_frequency": rule.get("weekly_frequency"),
         "active": rule.get("active", True),
         "paused": rule.get("paused", False),
         "weekdays": list(rule.get("weekdays") or []),
@@ -675,6 +758,8 @@ def _rule_snapshot(rule: Mapping[str, Any] | None) -> dict[str, Any] | None:
         "effective_end": rule.get("effective_end"),
         "execution_mode": rule.get("execution_mode"),
         "allocated_minutes": rule.get("allocated_minutes"),
+        "assignee_overrides": rule.get("assignee_overrides"),
+        "temporary_exceptions": rule.get("temporary_exceptions"),
     }
 
 
@@ -769,10 +854,18 @@ def save_task_recurrence(
         raise ValueError("A task is required.")
     if rule["mode"] == "recurring" and rule["cadence"] == "weekdays" and not rule["weekdays"]:
         raise ValueError("Choose the days this task repeats.")
-    if rule["cadence"] == "times_per_week" and int(rule["weekly_frequency"] or 0) < 1:
-        raise ValueError("Choose how many times this task is required each week.")
+    if rule["effective_start"] and rule["effective_end"] and rule["effective_end"] < rule["effective_start"]:
+        raise ValueError("The end date must be on or after the start date.")
+    if rule["mode"] == "recurring" and rule["cadence"] == "times_per_week":
+        supplied = raw.get("weekly_frequency")
+        try:
+            count = int(supplied or 0)
+        except (TypeError, ValueError, OverflowError):
+            count = 0
+        if count < 1 or isinstance(supplied, bool) or (count != supplied and str(count) != str(supplied)):
+            raise ValueError("Choose a positive whole number of times this task is required each week.")
     cursor.execute(
-        "SELECT recurrence_json FROM weekly_schedule_roles WHERE organization_id=%s AND code=%s",
+        "SELECT recurrence_json FROM weekly_schedule_roles WHERE organization_id=%s AND code=%s FOR UPDATE",
         (int(organization_id), code),
     )
     found = cursor.fetchone()
@@ -783,10 +876,20 @@ def save_task_recurrence(
     if current not in (None, ""):
         stored = current if isinstance(current, dict) else json.loads(current or "{}")
         existing = normalize_recurrence(stored)
+        if not allow_retirement:
+            rule["open_week_exclusions"] = existing["open_week_exclusions"]
     if not allow_retirement:
         blocked = recurrence_retirement_block(existing, rule)
         if blocked:
             raise ValueError(blocked)
+    assignees = rule["assignee_user_ids"]
+    if assignees and not allow_retirement:
+        cursor.execute(
+            f"SELECT id FROM users WHERE organization_id=%s AND id IN ({', '.join('%s' for _ in assignees)})",
+            (int(organization_id), *assignees),
+        )
+        if {int(row["id"]) for row in cursor.fetchall()} != set(assignees):
+            raise ValueError("Choose employees from this organization.")
     cursor.execute(
         """
         UPDATE weekly_schedule_roles
@@ -814,44 +917,31 @@ def list_occurrences(cursor, organization_id: int, week_start: date, task_code: 
     return [dict(row) for row in (cursor.fetchall() or []) if isinstance(row, dict)]
 
 
-def _retire_open_recurring_responsibility(cursor, organization_id: int, recurrence_key: str) -> None:
-    """Remove an open recurring placement. Completed or in-progress work stays."""
-    from backend.ta_helpers import table_exists
-
-    remarks = f"recurring:{recurrence_key}"
+def _recurring_placement_can_change(cursor, organization_id: int, recurrence_key: str) -> bool:
+    if not table_exists(cursor, "cleaning_task_activities"):
+        return True
     cursor.execute(
         """
-        SELECT id FROM planned_weekly_schedule_responsibilities
+        SELECT 1
+        FROM planned_weekly_schedule_responsibilities r
+        JOIN cleaning_task_activities a
+          ON a.organization_id=r.organization_id AND a.responsibility_id=r.id
+        WHERE r.organization_id=%s AND r.remarks=%s
+          AND a.status IN ('in_progress','pending_approval','completed','approved','rejected')
+        LIMIT 1
+        """,
+        (int(organization_id), f"recurring:{recurrence_key}"),
+    )
+    return not cursor.fetchone()
+
+
+def _retire_open_recurring_responsibility(cursor, organization_id: int, recurrence_key: str) -> None:
+    cursor.execute(
+        """
+        DELETE FROM planned_weekly_schedule_responsibilities
         WHERE organization_id=%s AND remarks=%s
         """,
-        (int(organization_id), remarks),
-    )
-    ids = []
-    for row in cursor.fetchall() or []:
-        ids.append(int(row.get("id") if isinstance(row, dict) else row[0]))
-    if not ids:
-        return
-    if table_exists(cursor, "cleaning_task_activities"):
-        marks = ",".join(["%s"] * len(ids))
-        cursor.execute(
-            f"""
-            SELECT status FROM cleaning_task_activities
-            WHERE organization_id=%s AND responsibility_id IN ({marks})
-            """,
-            (int(organization_id), *ids),
-        )
-        locked = {"in_progress", "pending_approval", "completed", "approved", "rejected"}
-        for row in cursor.fetchall() or []:
-            status = str((row.get("status") if isinstance(row, dict) else row[0]) or "")
-            if status in locked:
-                return
-    marks = ",".join(["%s"] * len(ids))
-    cursor.execute(
-        f"""
-        DELETE FROM planned_weekly_schedule_responsibilities
-        WHERE organization_id=%s AND id IN ({marks})
-        """,
-        (int(organization_id), *ids),
+        (int(organization_id), f"recurring:{recurrence_key}"),
     )
 
 
@@ -870,6 +960,8 @@ def generate_week(cursor, organization_id: int, week_start: date, tasks: Sequenc
         planned = plan_slots(rule, week)
         existing = list_occurrences(cursor, organization_id, week, code)
         for update in reconcile_open_slots(existing, planned, task_code=code, week_start=week):
+            if not _recurring_placement_can_change(cursor, organization_id, update["recurrence_key"]):
+                continue
             cursor.execute(
                 f"""
                 UPDATE {OCCURRENCES}
@@ -885,23 +977,32 @@ def generate_week(cursor, organization_id: int, week_start: date, tasks: Sequenc
                     update["recurrence_key"],
                 ),
             )
-            if update["status"] == "cancelled":
+            if cursor.rowcount:
                 _retire_open_recurring_responsibility(cursor, organization_id, update["recurrence_key"])
+                if update["status"] != "cancelled":
+                    _place_slot_employees(cursor, organization_id, week, code, rule, update)
         existing = list_occurrences(cursor, organization_id, week, code)
         by_key = {str(row.get("recurrence_key") or ""): row for row in existing}
         for slot in planned:
-            if slot.get("day_of_week") is None and rule.get("cadence") not in ("times_per_week", "ongoing"):
+            if slot.get("day_of_week") is None and rule.get("cadence") not in OPEN_WEEK_CADENCES:
                 continue
             key = occurrence_key(code, week, slot)
             row = by_key.get(key)
-            if row and cancelled_slot_may_return(row):
+            if row and row["status"] in OPEN_STATUSES and row.get("day_of_week") is None and rule["cadence"] in OPEN_WEEK_CADENCES:
+                # Retry missing placements for a live or future open week without
+                # touching existing rows or re-adding a removed assignee.
+                from backend.business_time import business_today
+
+                if week + timedelta(days=7) >= business_today():
+                    _place_slot_employees(cursor, organization_id, week, code, rule, row)
+            elif row and cancelled_slot_may_return(row):
                 cursor.execute(
                     f"""
                     UPDATE {OCCURRENCES}
-                       SET status='scheduled', day_of_week=%s, skip_reason=NULL
+                       SET status=%s, day_of_week=%s, skip_reason=NULL
                      WHERE organization_id=%s AND recurrence_key=%s AND status='cancelled'
                     """,
-                    (slot.get("day_of_week"), int(organization_id), key),
+                    ("scheduled" if slot.get("scheduled") else "due", slot.get("day_of_week"), int(organization_id), key),
                 )
                 _place_slot_employees(cursor, organization_id, week, code, rule, {
                     "day_of_week": slot.get("day_of_week"),
@@ -934,7 +1035,7 @@ def generate_week(cursor, organization_id: int, week_start: date, tasks: Sequenc
 
 
 def _place_slot_employees(cursor, organization_id, week, code, rule, row) -> None:
-    if rule.get("cadence") in ("times_per_week", "ongoing"):
+    if rule.get("cadence") in OPEN_WEEK_CADENCES:
         _assign_open_week_employees(cursor, organization_id, week, code, rule, row)
         return
     _assign_defined_employees(cursor, organization_id, week, code, rule, row)
@@ -954,13 +1055,28 @@ def _assign_open_week_employees(cursor, organization_id, week, code, rule, row) 
         return
     from backend.planned_weekly_schedule_responsibilities import insert_responsibility_rows
 
-    assignees = list(rule["assignee_user_ids"])
+    assignees = [
+        uid for uid in rule["assignee_user_ids"] if not open_week_assignee_excluded(rule, row["recurrence_key"], uid)
+    ]
     execution_shared = rule.get("execution_mode") == "shared" and len(assignees) > 1
-    group = str(row["recurrence_key"])[:36] if execution_shared else None
+    if execution_shared:
+        from uuid import NAMESPACE_OID, uuid5
+
+        group = uuid5(NAMESPACE_OID, f"{organization_id}:{row['recurrence_key']}").hex
+    else:
+        group = None
     remarks = f"recurring:{row['recurrence_key']}"
+    cursor.execute(
+        """
+        SELECT user_id FROM planned_weekly_schedule_responsibilities
+        WHERE organization_id=%s AND week_start=%s AND role=%s AND remarks=%s
+        """,
+        (int(organization_id), week, code, remarks),
+    )
+    existing = {int(item["user_id"]) for item in cursor.fetchall()}
     rows = [
-        (uid, 1, code, remarks, group, "anytime", None, None, None)
-        for uid in assignees
+        (uid, 1, code, remarks, group, "anytime", None, None, None, "shared" if execution_shared else "individual")
+        for uid in assignees if uid not in existing
     ]
     insert_responsibility_rows(cursor, int(organization_id), week_start=week, rows=rows)
 
@@ -993,6 +1109,7 @@ def _assign_defined_employees(cursor, organization_id, week, code, rule, row) ->
                 clock["start_time"],
                 clock["end_time"],
                 clock["estimated_minutes"],
+                "shared" if execution_shared else "individual",
             )
         )
     insert_responsibility_rows(cursor, int(organization_id), week_start=storage, rows=rows)
@@ -1069,6 +1186,7 @@ def generation_task_definitions(cursor, organization_id: int) -> list[dict[str, 
     oid = int(organization_id)
     tasks = list(list_task_definitions(cursor, oid))
     known = {str(item.get("code") or "") for item in tasks}
+    categories = {item["code"]: item for item in list_categories(cursor, oid)}
     cursor.execute(
         """
         SELECT code, task_category_code, completion_type, timer_enabled, verification_required,
@@ -1080,7 +1198,6 @@ def generation_task_definitions(cursor, organization_id: int) -> list[dict[str, 
         """,
         (oid,),
     )
-    categories = {item["code"]: item for item in list_categories(cursor, oid)}
     for row in cursor.fetchall() or []:
         if not isinstance(row, dict):
             continue
@@ -1100,6 +1217,7 @@ def opened_week_assignment_dates(rule: Mapping[str, Any], monday: date) -> list[
     if normalized["mode"] != "recurring" or not normalized["active"] or normalized["paused"]:
         return []
     week_end = monday + timedelta(days=6)
+    exceptions = {item["date"] for item in normalized["temporary_exceptions"]}
     found: list[tuple[date, int]] = []
     for dow in normalized["weekdays"]:
         storage = storage_week_for_dow(monday, int(dow))
@@ -1109,6 +1227,8 @@ def opened_week_assignment_dates(rule: Mapping[str, Any], monday: date) -> list[
         if normalized["effective_start"] and day < date.fromisoformat(normalized["effective_start"]):
             continue
         if normalized["effective_end"] and day > date.fromisoformat(normalized["effective_end"]):
+            continue
+        if day.isoformat() in exceptions:
             continue
         found.append((day, int(dow)))
     return found
@@ -1126,6 +1246,35 @@ def missing_opened_week_assignees(
 
     normalized = normalize_recurrence(rule)
     missing: list[dict[str, Any]] = []
+    if normalized["cadence"] in OPEN_WEEK_CADENCES:
+        storage = monday - timedelta(days=1)
+        if not open_week_overlaps(normalized, monday, monday + timedelta(days=6)):
+            return []
+        key = occurrence_key(task_code, storage, {"slot_index": 1})
+        occurrence = next((row for row in list_occurrences(cursor, organization_id, storage, task_code)
+                           if row["recurrence_key"] == key), None)
+        if occurrence and occurrence["status"] == "skipped":
+            return []
+        cursor.execute(
+            """
+            SELECT user_id FROM planned_weekly_schedule_responsibilities
+            WHERE organization_id=%s AND week_start=%s AND day_of_week=1 AND role=%s AND remarks=%s
+            """,
+            (int(organization_id), storage, task_code, f"recurring:{key}"),
+        )
+        rows = cursor.fetchall()
+        present = {int(row["user_id"]) for row in rows} if occurrence and occurrence["day_of_week"] is None else set()
+        previously_removed = bool(
+            occurrence and occurrence["status"] == "cancelled" and not cancelled_slot_may_return(occurrence)
+        )
+        return [
+            {
+                "date": monday.isoformat(), "user_id": uid, "day_of_week": None,
+                "previously_removed": previously_removed,
+            }
+            for uid in normalized["assignee_user_ids"] if uid not in present
+            and not open_week_assignee_excluded(normalized, key, uid)
+        ]
     for day, dow in opened_week_assignment_dates(normalized, monday):
         storage = storage_week_for_dow(monday, dow)
         cursor.execute(
@@ -1157,34 +1306,39 @@ def materialize_schedule_weeks(cursor, organization_id: int, *anchors: Any) -> i
     """
     from backend.business_time import business_today
 
-    weeks: list[date] = []
-    seeds: list[Any] = [business_today(), business_today() - timedelta(days=7), business_today() + timedelta(days=7)]
-    seeds.extend(anchors)
-    parsed_seeds: list[date] = []
-    for raw in seeds:
-        if isinstance(raw, datetime):
-            parsed_seeds.append(raw.date())
-        elif isinstance(raw, date):
-            parsed_seeds.append(raw)
-        else:
-            text = str(raw or "")[:10]
-            try:
-                parsed_seeds.append(date.fromisoformat(text))
-            except ValueError:
-                continue
-    for parsed in parsed_seeds:
-        week = normalize_week_start(parsed)
-        if week and week not in weeks:
-            weeks.append(week)
-        if parsed.weekday() == 0:
-            ending = parsed + timedelta(days=6)
-            if ending not in weeks:
-                weeks.append(ending)
+    weeks = generation_week_starts(business_today(), *anchors)
     tasks = generation_task_definitions(cursor, int(organization_id))
     created = 0
     for week in weeks:
         created += len(generate_week(cursor, int(organization_id), week, tasks))
     return created
+
+
+def materialize_task_day(cursor, organization_id: int, business_date: date) -> None:
+    """Keep live PIN tasks working when a manager has not opened the week."""
+    if not table_exists(cursor, OCCURRENCES):
+        return
+    key = (int(organization_id), business_date)
+    loaded = getattr(cursor, "_vw_materialized_task_days", set())
+    if key in loaded:
+        return
+    week = normalize_week_start(business_date)
+    tasks = generation_task_definitions(cursor, int(organization_id))
+    generate_week(cursor, organization_id, week, tasks)
+    if business_date.weekday() == 6:
+        generate_week(cursor, organization_id, week - timedelta(days=7), tasks)
+    loaded.add(key)
+    cursor._vw_materialized_task_days = loaded
+
+
+def reconcile_materialized_task_weeks(cursor, organization_id: int, task_code: str, rule: Mapping[str, Any]) -> None:
+    """Reconcile open slots already written outside the ordinary generation window."""
+    cursor.execute(
+        f"SELECT DISTINCT week_start FROM {OCCURRENCES} WHERE organization_id=%s AND task_code=%s",
+        (int(organization_id), task_code),
+    )
+    for row in cursor.fetchall():
+        generate_week(cursor, organization_id, row["week_start"], [{"code": task_code, "recurrence": rule}])
 
 
 def schedule_occurrence_rows(
@@ -1236,6 +1390,92 @@ def schedule_occurrence_rows(
     return rows
 
 
+def project_open_week_tasks(cursor, organization_id: int, responsibilities, occurrences=None):
+    """Week payload metadata is computed from assignments and their actual activity rows."""
+    from backend.cleaning_task_activity import _completions_by_responsibility
+
+    assigned = open_week_responsibilities(cursor, organization_id, responsibilities, occurrences)
+    completions = _completions_by_responsibility(cursor, organization_id, list(assigned), include_rejected=True)
+    for row in responsibilities:
+        key = responsibility_recurrence_key(row)
+        if not key:
+            continue
+        row["recurring"] = True
+        row["recurrence_key"] = key
+        rid = int(row["id"])
+        rule = assigned.get(rid)
+        if not rule:
+            continue
+        activity_rows = completions.get(rid, [])
+        done = [item for item in activity_rows if item["status"] != "rejected"]
+        start = rule["week_start"]
+        row["completion_history"] = [
+            {
+                "id": int(item["id"]),
+                "status": item["status"],
+                "business_date": str(item["business_date"])[:10],
+                "started_at": str(item["started_at"])[:19] if item.get("started_at") else None,
+                "ended_at": str(item["ended_at"])[:19] if item.get("ended_at") else None,
+                "duration_seconds": item.get("duration_seconds"),
+            }
+            for item in activity_rows
+        ]
+        if not rule.get("cadence"):
+            continue
+        preferred = assignee_clock(rule, int(row["user_id"]), start)
+        row.update({
+            "cadence": rule["cadence"],
+            "weekly_frequency": rule["weekly_frequency"],
+            "effective_start": rule.get("effective_start"),
+            "effective_end": rule.get("effective_end"),
+            "time_window": (
+                {"start": preferred["start_time"], "end": preferred["end_time"]}
+                if preferred["timing_mode"] == "specific_time" else None
+            ),
+            "allocated_minutes": preferred["estimated_minutes"],
+            "weekly_progress": {
+                "completed": len(done),
+                "required": rule["weekly_frequency"] if rule["cadence"] == "times_per_week" else None,
+            },
+            "actual_duration_seconds": sum(int(item.get("duration_seconds") or 0) for item in done),
+            "recurrence_active": (
+                rule["status"] in OPEN_STATUSES
+                and int(row["user_id"]) in rule["assignee_user_ids"]
+                and not open_week_assignee_excluded(rule, key, row["user_id"])
+                and open_week_overlaps(rule, start, start + timedelta(days=6))
+            ),
+        })
+    if occurrences is None:
+        return responsibilities
+    unassigned = schedule_occurrence_rows(occurrences, responsibilities)
+    by_key = {row["recurrence_key"]: row for row in occurrences}
+    rules = role_cadence_map(cursor, organization_id, [row["role"] for row in unassigned if row["day_of_week"] is None])
+    for row in unassigned:
+        rule = rules.get(row["role"]) if row["day_of_week"] is None else None
+        if rule is not None:
+            occurrence = by_key[row["recurrence_key"]]
+            start = _week_date(occurrence["week_start"]) + timedelta(days=1)
+            if not open_week_overlaps(rule, start, start + timedelta(days=6)) or rule["assignee_user_ids"]:
+                # Assigned rules whose placements were removed or could not be written
+                # must not reappear as new unassigned work.
+                continue
+            row.update({
+                "cadence": rule["cadence"],
+                "weekly_frequency": rule["weekly_frequency"],
+                "effective_start": rule.get("effective_start"),
+                "effective_end": rule.get("effective_end"),
+                "time_window": rule.get("time_window"),
+                "allocated_minutes": rule.get("allocated_minutes"),
+                "weekly_progress": {
+                    "completed": 0,
+                    "required": rule["weekly_frequency"] if rule["cadence"] == "times_per_week" else None,
+                },
+                "recurrence_active": True,
+            })
+        responsibilities.append(row)
+    return responsibilities
+
+
 def _calendar_from_storage(week_start: Any, day_of_week: Any) -> date:
     stored = week_start if isinstance(week_start, date) else date.fromisoformat(str(week_start)[:10])
     return stored + timedelta(days=int(day_of_week))
@@ -1265,24 +1505,19 @@ def plan_task_removal(cursor, organization_id: int, body: Mapping[str, Any]) -> 
     recurrence_key = str(body.get("recurrence_key") or "")
     if scope == "this" and not recurrence_key:
         return {"ok": False, "error": "This occurrence needs its recurring key."}
-    cursor.execute(
-        """
-        SELECT id, user_id, week_start, day_of_week, role, remarks
-        FROM planned_weekly_schedule_responsibilities
-        WHERE organization_id=%s AND role=%s
-        """,
-        (int(organization_id), code),
-    )
-    from backend.operations_planner_v2_store import _activity_status
+    loaded, rule = _load_task_rows(cursor, int(organization_id), code)
+    open_rows = open_week_responsibilities(cursor, organization_id, loaded)
+    from backend.weekly_schedule_week import schedule_monday_containing
 
-    loaded = []
-    for row in cursor.fetchall() or []:
-        if not isinstance(row, dict):
-            continue
-        item = dict(row)
-        item["calendar"] = _calendar_from_storage(item.get("week_start"), item.get("day_of_week"))
-        item["activity_status"] = _activity_status(cursor, int(organization_id), int(item["id"]))
-        loaded.append(item)
+    anchor_week = schedule_monday_containing(anchor)
+    for row in loaded:
+        opened = open_rows.get(int(row["id"]))
+        if opened:
+            if scope == "future":
+                # An undated assignment covers the week containing the anchor.
+                row["calendar"] = anchor if opened["week_start"] == anchor_week else opened["week_start"]
+            if open_week_assignee_excluded(rule, opened["recurrence_key"], row["user_id"]):
+                row["remarks"] = None
     choice = classify_removal_rows(
         loaded,
         user_ids=user_ids,
@@ -1290,14 +1525,6 @@ def plan_task_removal(cursor, organization_id: int, body: Mapping[str, Any]) -> 
         anchor=anchor,
         recurrence_key=recurrence_key,
     )
-    cursor.execute(
-        "SELECT recurrence_json FROM weekly_schedule_roles WHERE organization_id=%s AND code=%s",
-        (int(organization_id), code),
-    )
-    found = cursor.fetchone() or {}
-    current = found.get("recurrence_json") if isinstance(found, dict) else None
-    stored = current if isinstance(current, dict) else json.loads(current or "{}")
-    rule = normalize_recurrence(stored)
     remaining = [uid for uid in rule.get("assignee_user_ids") or [] if uid not in set(user_ids)]
     if scope == "this":
         remaining = list(rule.get("assignee_user_ids") or [])
@@ -1308,6 +1535,7 @@ def plan_task_removal(cursor, organization_id: int, body: Mapping[str, Any]) -> 
         "user_ids": user_ids,
         "anchor": anchor.isoformat(),
         "recurrence_key": recurrence_key,
+        "open_week": any(row["recurrence_key"] == recurrence_key for row in open_rows.values()),
         "remove_ids": choice["remove_ids"],
         "protected_ids": choice["protected_ids"],
         "remove_count": len(choice["remove_ids"]),
@@ -1328,10 +1556,40 @@ def apply_task_removal(
     """Remove only the open rows in the plan. Completed rows are not deleted."""
     if not plan.get("ok"):
         raise ValueError(plan.get("error") or "This removal cannot be saved.")
-    assert_removal_matches_rows(plan)
     scope = str(plan.get("scope") or "")
     code = str(plan.get("task_code") or "")
     user_ids = [int(item) for item in plan.get("user_ids") or []]
+    key = str(plan.get("recurrence_key") or "")
+    if scope in ("series", "future") and not (plan.get("remove_ids") or plan.get("protected_ids")):
+        # A retry after deleting every open row has no placement left to match.
+        # Only an exact, previously audited removal may turn that into success.
+        from backend.operations_planner_v2_store import AUDIT
+
+        if table_exists(cursor, AUDIT):
+            cursor.execute(
+                f"""
+                SELECT detail_json FROM {AUDIT}
+                WHERE organization_id=%s
+                  AND JSON_UNQUOTE(JSON_EXTRACT(detail_json,'$.task_code'))=%s
+                  AND JSON_UNQUOTE(JSON_EXTRACT(detail_json,'$.scope'))=%s
+                  AND JSON_UNQUOTE(JSON_EXTRACT(detail_json,'$.dates[0]'))=%s
+                """,
+                (int(organization_id), code, scope, plan.get("anchor")),
+            )
+            for record in cursor.fetchall():
+                raw = record["detail_json"]
+                previous = raw if isinstance(raw, dict) else json.loads(raw)
+                if previous.get("action") in ("series_removed", "future_removed") and set(previous["employees"]) == set(user_ids):
+                    return {"ok": True, "removed": []}
+    assert_removal_matches_rows(plan)
+    if scope == "this" and not (plan.get("remove_ids") or plan.get("protected_ids")):
+        return {"ok": True, "removed": []}
+    if scope == "this" and plan.get("open_week"):
+        _, rule = _load_task_rows(cursor, int(organization_id), code)
+        for uid in user_ids:
+            if not open_week_assignee_excluded(rule, key, uid):
+                rule["open_week_exclusions"].append({"recurrence_key": key, "user_id": uid})
+        save_task_recurrence(cursor, organization_id, code, rule, allow_retirement=True, actor_id=actor_id)
     if scope in ("future", "series"):
         cursor.execute(
             "SELECT recurrence_json FROM weekly_schedule_roles WHERE organization_id=%s AND code=%s",
@@ -1342,6 +1600,8 @@ def apply_task_removal(
         stored = current if isinstance(current, dict) else json.loads(current or "{}")
         rule = normalize_recurrence(stored)
         wanted = set(user_ids)
+        if not (wanted.intersection(rule["assignee_user_ids"]) or plan.get("remove_ids")):
+            return {"ok": True, "removed": []}
         rule["assignee_user_ids"] = [uid for uid in rule.get("assignee_user_ids") or [] if uid not in wanted]
         rule["assignee_overrides"] = [
             item for item in rule.get("assignee_overrides") or []
@@ -1349,6 +1609,12 @@ def apply_task_removal(
         ]
         if len(rule["assignee_user_ids"]) < 2:
             rule["execution_mode"] = "individual"
+        if not rule["assignee_user_ids"] and scope == "future" and rule.get("cadence") in OPEN_WEEK_CADENCES:
+            from backend.weekly_schedule_week import schedule_monday_containing
+
+            cutoff = schedule_monday_containing(plan.get("anchor")) - timedelta(days=1)
+            if not rule["effective_start"] or rule["effective_start"] <= cutoff.isoformat():
+                rule["effective_end"] = min(rule["effective_end"] or cutoff.isoformat(), cutoff.isoformat())
         if not rule["assignee_user_ids"]:
             rule["active"] = False
         rule["mode"] = "recurring"
@@ -1361,26 +1627,26 @@ def apply_task_removal(
             actor_id=actor_id,
         )
         if not rule["assignee_user_ids"]:
-            if scope == "series":
+            cursor.execute(
+                f"""
+                SELECT recurrence_key, day_of_week FROM {OCCURRENCES}
+                WHERE organization_id=%s AND task_code=%s
+                  AND status IN ('due', 'scheduled', 'adjusted')
+                  AND (%s='series' OR DATE_ADD(week_start, INTERVAL COALESCE(day_of_week, 7) DAY) >= %s)
+                """,
+                (int(organization_id), code, scope, plan.get("anchor")),
+            )
+            for row in cursor.fetchall():
+                if row["day_of_week"] is None and not _recurring_placement_can_change(cursor, organization_id, row["recurrence_key"]):
+                    continue
                 cursor.execute(
                     f"""
                     UPDATE {OCCURRENCES}
                        SET status='cancelled', skip_reason=%s
-                     WHERE organization_id=%s AND task_code=%s
+                     WHERE organization_id=%s AND recurrence_key=%s
                        AND status IN ('due', 'scheduled', 'adjusted')
                     """,
-                    ("Removed from series", int(organization_id), code),
-                )
-            else:
-                cursor.execute(
-                    f"""
-                    UPDATE {OCCURRENCES}
-                       SET status='cancelled', skip_reason=%s
-                     WHERE organization_id=%s AND task_code=%s
-                       AND status IN ('due', 'scheduled', 'adjusted')
-                       AND DATE_ADD(week_start, INTERVAL COALESCE(day_of_week, 0) DAY) >= %s
-                    """,
-                    ("Removed from series", int(organization_id), code, plan.get("anchor")),
+                    ("Removed from series", int(organization_id), row["recurrence_key"]),
                 )
     from backend.operations_planner_v2_store import remove_unlocked_assignment
 
@@ -1411,8 +1677,7 @@ def apply_task_removal(
         "scope": scope,
         "recurrence_key": plan.get("recurrence_key"),
     })
-    key = str(plan.get("recurrence_key") or "")
-    if scope == "this" and key and plan.get("remove_ids"):
+    if scope == "this" and key and removed and not plan.get("open_week"):
         cursor.execute(
             f"""
             UPDATE {OCCURRENCES}
@@ -1590,7 +1855,7 @@ def apply_task_timing(
             ]
     save_task_recurrence(cursor, int(organization_id), code, rule, actor_id=actor_id)
     changed = []
-    for row_id in plan.get("change_ids") or []:
+    for row_id in ([] if rule.get("cadence") in OPEN_WEEK_CADENCES else plan.get("change_ids")) or []:
         cursor.execute(
             """
             UPDATE planned_weekly_schedule_responsibilities

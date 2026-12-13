@@ -86,6 +86,37 @@ def test_a_failed_bulk_write_leaves_no_pattern_rows():
         conn.close()
 
 
+def test_pattern_and_exception_identity_allocation_is_global_but_rows_stay_company_scoped():
+    from backend.operations_planner_v2_store import PLANNER_ID_ALLOCATION_LOCK, acquire_lock, release_lock
+
+    conn = connect()
+    cursor = conn.cursor(dictionary=True)
+    assert acquire_lock(cursor, PLANNER_ID_ALLOCATION_LOCK)
+    try:
+        for org in (123456, 123457):
+            state = load_state(cursor, org, allocate_ids=True)
+            assert not state["patterns"] and not state["exceptions"]
+            state["patterns"].append({
+                "id": state["next_pattern_id"], "user_id": org, "day_of_week": 1,
+                "effective_from": date(2027, 1, 4), "shift": {"start_time": "08:00", "flexible_end": True},
+            })
+            state["exceptions"].append({
+                "id": state["next_exception_id"], "user_id": org, "day_of_week": 1,
+                "week_monday": date(2027, 1, 11), "kind": "deleted",
+            })
+            save_state(cursor, org, state, None, None)
+        first, second = (load_state(cursor, org) for org in (123456, 123457))
+        for collection in ("patterns", "exceptions"):
+            assert [row["user_id"] for row in first[collection]] == [123456]
+            assert [row["user_id"] for row in second[collection]] == [123457]
+            assert first[collection][0]["id"] != second[collection][0]["id"]
+    finally:
+        conn.rollback()
+        release_lock(cursor, PLANNER_ID_ALLOCATION_LOCK)
+        cursor.close()
+        conn.close()
+
+
 def test_completed_task_rows_survive_a_schedule_sync():
     conn = connect()
     cursor = conn.cursor(dictionary=True)
