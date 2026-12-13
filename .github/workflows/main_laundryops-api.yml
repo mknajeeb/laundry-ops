@@ -145,6 +145,26 @@ jobs:
           grep -q "incoming.effective_status" backend/rinse_veewash_shift_day.py
           ls -la scripts/rinse-cleanertickets/
 
+      - name: Require API deployment identity
+        env:
+          AZUREAPPSERVICE_CLIENTID_2D83462BC08F44C381C6256584851BA1: ${{ secrets.AZUREAPPSERVICE_CLIENTID_2D83462BC08F44C381C6256584851BA1 }}
+          AZUREAPPSERVICE_TENANTID_980B3988625145B8950C00217BB86C65: ${{ secrets.AZUREAPPSERVICE_TENANTID_980B3988625145B8950C00217BB86C65 }}
+          AZUREAPPSERVICE_SUBSCRIPTIONID_1D4160C7070D4EB49054DE2E4C8AE35C: ${{ secrets.AZUREAPPSERVICE_SUBSCRIPTIONID_1D4160C7070D4EB49054DE2E4C8AE35C }}
+        run: |
+          for name in \
+            AZUREAPPSERVICE_CLIENTID_2D83462BC08F44C381C6256584851BA1 \
+            AZUREAPPSERVICE_TENANTID_980B3988625145B8950C00217BB86C65 \
+            AZUREAPPSERVICE_SUBSCRIPTIONID_1D4160C7070D4EB49054DE2E4C8AE35C
+          do
+            value="$(printenv "$name" 2>/dev/null || true)"
+            if [ -z "$value" ]; then
+              echo "Deployment secret ${name} is not configured."
+              echo "Do not print it and do not commit it."
+              exit 1
+            fi
+            echo "Deployment secret ${name} is configured."
+          done
+
       - name: Login to Azure
         uses: azure/login@v2
         with:

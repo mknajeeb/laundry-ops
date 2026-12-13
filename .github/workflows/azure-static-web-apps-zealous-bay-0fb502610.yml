@@ -25,6 +25,11 @@ jobs:
           npm ci
           npx vitest run src/opsMobile/employeeReleaseGates.test.js src/opsMobile/peopleSaveReleaseGate.test.js src/opsMobile/buildPinLauncherTiles.test.js src/opsMobile/checkoutLanes.test.js
 
+      - name: Require VeeWash deployment token
+        env:
+          AZURE_STATIC_WEB_APPS_API_TOKEN_ZEALOUS_BAY_0FB502610: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN_ZEALOUS_BAY_0FB502610 }}
+        run: scripts/require_deploy_secret.sh AZURE_STATIC_WEB_APPS_API_TOKEN_ZEALOUS_BAY_0FB502610
+
       - name: Build And Deploy
         id: builddeploy
         env:
