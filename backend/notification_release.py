@@ -7,14 +7,14 @@ Nothing in this module enables them.
 from __future__ import annotations
 
 ACTIVATION_SEQUENCE = (
-    "Back up the database. Deploy the API with NOTIFICATION_OUTBOX_DISPATCH unset. Do not change ONESIGNAL_WASHPRO_DISPATCH.",
-    "Apply backend/sql/notification_infra_v2.sql. Running it again is safe and does not drop history.",
-    "Confirm a new event is stored once and the immediate sender does not also send it.",
-    "Start the worker App Service with NOTIFICATION_WORKER_HTTP=1, NOTIFICATION_OUTBOX_WORKER=0, and NOTIFICATION_OUTBOX_DISPATCH=0. Confirm GET /health/live returns 200 and no MySQL connection is opened.",
-    "Set NOTIFICATION_OUTBOX_WORKER=1. Confirm the heartbeat updates and still no provider call is made.",
-    "Set NOTIFICATION_OUTBOX_DISPATCH=1 on the worker only after a controlled test event looks right.",
+    "Back up the database. Do not change ONESIGNAL_WASHPRO_DISPATCH.",
+    "Start the worker App Service with NOTIFICATION_WORKER_HTTP=1, NOTIFICATION_OUTBOX_WORKER=0, and NOTIFICATION_OUTBOX_DISPATCH=0 before any event uses the outbox. Confirm GET /health/live returns 200 and no MySQL connection is opened.",
+    "Apply backend/sql/notification_infra_v2.sql while the current API is still running. Running it again is safe and does not drop history. The current API keeps sending immediately.",
+    "Copy the existing database and OneSignal settings onto the worker. Set NOTIFICATION_OUTBOX_WORKER=1 and leave dispatch off. Confirm the heartbeat updates and still no provider call is made.",
+    "Set NOTIFICATION_OUTBOX_DISPATCH=1 on the worker only.",
+    "Deploy the API with NOTIFICATION_OUTBOX_DISPATCH unset. A new event is stored once and the request does not also send it. The worker sends it.",
     "Keep the Washpro and VeeWash OneSignal applications, recipient assignments, entitlements, and administrator mobile permissions as they are. An organization without its own credentials still sends nothing.",
-    "Do not enable broadcast dispatch. Do not activate Planner or Inventory events from this rollout.",
+    "Do not enable broadcast dispatch. Do not activate Planner or Inventory events from this rollout. Do not classify an existing phone as shared until that phone is approved.",
 )
 
 ROLLBACK_SEQUENCE = (

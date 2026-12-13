@@ -913,22 +913,31 @@ def test_photo_storage_is_private_and_org_scoped(tmp_path, monkeypatch):
         save_found_item_image(3, b"%PDF", "note.pdf")
 
 
-def _issues_enabled_conn(*, organization_name=None):
+def _issues_enabled_conn(*, organization_name=None, report_issue=False):
     """Company fixture with the issues module on. Other queries stay empty.
 
     This does not turn the module on in production. The route still rejects a
-    company whose entitlement rows do not enable issues.
+    company whose entitlement rows do not enable issues. report_issue is an
+    explicit employee grant for the one test that files a report. Omitting it
+    leaves Report Issue off.
     """
 
     class Conn:
         def __init__(self):
             self.sql = ""
+            self.params = ()
 
         def cursor(self, dictionary=True):
             return self
 
-        def execute(self, sql, *_args, **_kwargs):
+        def execute(self, sql, params=None, *_args, **_kwargs):
             self.sql = " ".join(str(sql).split())
+            if isinstance(params, (list, tuple)):
+                self.params = tuple(params)
+            elif isinstance(params, dict):
+                self.params = tuple(params.values())
+            else:
+                self.params = ()
 
         def fetchall(self):
             if "tenant_entitlements" in self.sql:
@@ -936,6 +945,15 @@ def _issues_enabled_conn(*, organization_name=None):
             return []
 
         def fetchone(self):
+            if (
+                report_issue
+                and "INFORMATION_SCHEMA.TABLES" in self.sql
+                and self.params
+                and self.params[0] == "employee_mobile_pin_access"
+            ):
+                return {"1": 1}
+            if report_issue and "FROM employee_mobile_pin_access" in self.sql:
+                return {"allow_report_issue": 1, "allow_issues": 1}
             if organization_name and "FROM organizations" in self.sql:
                 return {"display_name": organization_name}
             return None
@@ -1303,7 +1321,7 @@ def test_staff_photo_submission_is_saved_and_listed(monkeypatch, tmp_path):
         get_request_ip=lambda: "127.0.0.1",
     )
 
-    monkeypatch.setattr("backend.db.get_db", _issues_enabled_conn)
+    monkeypatch.setattr("backend.db.get_db", lambda: _issues_enabled_conn(report_issue=True))
     monkeypatch.setattr("backend.portal_system_users.user_is_reporting_service_account", lambda *_a, **_k: False)
 
     def _record(*_a, **kwargs):

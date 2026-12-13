@@ -21,7 +21,7 @@ PHONE = "266c8207-0000-4000-8000-000000000001"
 OTHER = "5eb2f9b1-0000-4000-8000-000000000002"
 
 
-def _register(store, user_id, subscription_id):
+def _register(store, user_id, subscription_id, device_class=""):
     return register_device(
         store,
         {
@@ -36,6 +36,7 @@ def _register(store, user_id, subscription_id):
             "source": "pin_login",
             "now": datetime(2026, 12, 10, 10, 14, 0),
             "employee_active": True,
+            "device_class": device_class,
         },
         employee_name="employee",
     )
@@ -63,10 +64,11 @@ def test_mobile_pin_grants_do_not_carry_other_people_sections():
 
 def test_shared_phone_returns_to_the_signed_in_employee_and_stays_off_the_previous_one():
     store = MemoryDeviceStore()
-    _register(store, 23, PHONE)
-    _register(store, 60, PHONE)
-    _register(store, 23, PHONE)
+    _register(store, 23, PHONE, "shared_operational")
+    _register(store, 60, PHONE, "shared_operational")
+    _register(store, 23, PHONE, "shared_operational")
     assert store.rows[PHONE]["user_id"] == 23
+    assert store.rows[PHONE]["device_class"] == "shared_operational"
     assert store.rows[PHONE]["status"] == "active"
     current = blocked_subscription_ids_from(store.list_for_user(3, 23), store.events, 3, 23)
     previous = blocked_subscription_ids_from(store.list_for_user(3, 60), store.events, 3, 60)
@@ -77,6 +79,26 @@ def test_shared_phone_returns_to_the_signed_in_employee_and_stays_off_the_previo
     assert plan["subscription_ids"] == [OTHER]
     clear = legacy_delivery_plan(current, "ok", [PHONE, OTHER])
     assert clear["mode"] == "external"
+
+
+def test_personal_phone_stays_with_its_owner():
+    store = MemoryDeviceStore()
+    _register(store, 23, PHONE, "personal_employee")
+    held = _register(store, 60, PHONE, "personal_employee")
+    assert held["status"] == "held"
+    assert held["linked"] is False
+    assert store.rows[PHONE]["user_id"] == 23
+    assert store.rows[PHONE]["device_class"] == "personal_employee"
+
+
+def test_unclassified_phone_does_not_transfer_ownership():
+    store = MemoryDeviceStore()
+    _register(store, 23, PHONE, "")
+    held = _register(store, 60, PHONE, "personal_employee")
+    assert held["status"] == "held"
+    assert held["linked"] is False
+    assert store.rows[PHONE]["user_id"] == 23
+    assert store.rows[PHONE].get("device_class") in ("", None)
 
 
 def test_another_company_device_does_not_change_this_company_plan():

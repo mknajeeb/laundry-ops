@@ -46,7 +46,7 @@ def test_module_gate_covers_plant_paths_and_leaves_payroll_open():
     assert module_key_for_path("/api/rinse/sync/both") == "scoreboard"
     assert module_key_for_path("/api/management/revenue") == "finance"
     assert module_key_for_path("/api/lost-found") == "issues"
-    assert module_key_for_path("/operations-planner/v2/week") is None
+    assert module_key_for_path("/operations-planner/v2/week") == "operations_planner"
     assert module_key_for_path("/auth/notifications/management/outbox") == "notifications"
     assert module_key_for_path("/auth/notifications/center/broadcast") == "notifications"
 
