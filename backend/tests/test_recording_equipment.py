@@ -104,7 +104,8 @@ def lab(monkeypatch, request):
             cur.execute("""CREATE TABLE roles (
                          id INT PRIMARY KEY, organization_id INT, code VARCHAR(64), name VARCHAR(64))""")
             cur.execute("""CREATE TABLE payroll_profiles (
-                           user_id INT PRIMARY KEY, first_name VARCHAR(80), last_name VARCHAR(80), active TINYINT)""")
+                           user_id INT PRIMARY KEY, first_name VARCHAR(80), last_name VARCHAR(80),
+                           active TINYINT, termination_date DATE NULL)""")
             cur.execute("CREATE TABLE user_roles (user_id INT, role_id INT)")
             cur.execute(
                 """CREATE TABLE permissions (id INT AUTO_INCREMENT PRIMARY KEY,
@@ -130,7 +131,7 @@ def lab(monkeypatch, request):
                         (oid * 10 + n, oid, f"user{n}", f"{oid} Employee {n}"),
                     )
                     if n < 6:
-                        cur.execute("INSERT INTO payroll_profiles VALUES (%s,%s,%s,1)",
+                        cur.execute("INSERT INTO payroll_profiles (user_id,first_name,last_name,active) VALUES (%s,%s,%s,1)",
                                     (oid * 10 + n, f"Payroll{n}", f"Tenant{oid}"))
             ensure_employee_mobile_pin_access_tables(cur)
             for oid in (1, 3):
@@ -729,6 +730,31 @@ def test_fixed_assignment_directory_and_persistent_reservation(lab, oid):
     assert c.get(f"{audit}?before_id={events[0]['id']}", headers=_auth(oid, "manager")).get_json()["history"] == events[1:]
     assert c.get(f"{audit}?before_id=0", headers=_auth(oid, "manager")).status_code == 400
     assert len(_management(c, oid).get_json()["history"]) == 2  # audit is separate from the assignment ledger
+
+
+@pytest.mark.parametrize("oid", [1, 3])
+def test_terminated_assignee_is_excluded_but_can_return_existing_equipment(lab, oid):
+    app, connect = lab
+    c, employee_id = app.test_client(), oid * 10 + 1
+    employee = _headers(app, oid, employee_id)
+    _enable(connect, oid)
+    _grant(connect, oid, employee_id)
+    assert _mapping(c, oid, 5, assigned_employee_id=employee_id, fixed_assignment=True).status_code == 200
+    assignment = _collect(c, employee, 5).get_json()["assignment"]
+
+    with connect() as db, db.cursor() as cur:
+        # Match production: both active flags remain set after termination.
+        cur.execute("UPDATE payroll_profiles SET termination_date=%s WHERE user_id=%s", ("2026-05-19", employee_id))
+        db.commit()
+    directory = c.get(routes.MAINTENANCE_PATH + "/employees?q=Payroll1", headers=_auth(oid, "admin"))
+    assert directory.status_code == 200 and directory.get_json() == {"employees": []}
+    denied = _mapping(c, oid, 6, assigned_employee_id=employee_id, fixed_assignment=True)
+    assert denied.status_code == 400
+    assert _return(c, employee, assignment["id"]).status_code == 200
+    assert _collect(c, employee, 5).get_json()["code"] == "phone_inactive"
+    status = _management(c, oid).get_json()["phones"][4]
+    assert status["fixed_assignment"] and not status["assigned_employee_active"]
+    assert _mapping(c, oid, 5, assigned_employee_id=employee_id, fixed_assignment=False).status_code == 200
 
 
 @pytest.mark.parametrize("oid", [1, 3])

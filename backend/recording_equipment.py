@@ -13,7 +13,9 @@ HISTORY_PAGE_SIZE = 50
 UNCHANGED = object()
 EMPLOYEE_NAME = """COALESCE(NULLIF(TRIM(u.display_name), ''),
     NULLIF(TRIM(CONCAT_WS(' ', pp.first_name, pp.last_name)), ''), u.username)"""
-ACTIVE_EMPLOYEE = "(COALESCE(u.active, 0)=1 AND COALESCE(pp.active, 0)=1)"
+# People and attendance treat a populated termination date as terminated even
+# when an older profile still has both account and payroll active flags set.
+ACTIVE_EMPLOYEE = "(COALESCE(u.active, 0)=1 AND COALESCE(pp.active, 0)=1 AND pp.termination_date IS NULL)"
 FIELDS = (
     "id, employee_id, employee_name, phone_number, collected_at, returned_at, "
     "recording_username, serial_number, returned_by_user_id, returned_by_name, return_reason"
