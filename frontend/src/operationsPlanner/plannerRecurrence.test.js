@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { datesForRule, describeRecurrence, recurrencePayload } from "./plannerRecurrence";
+import { datesForRule, describeRecurrence, recurrencePayload, restartRepeatSettings } from "./plannerRecurrence";
 import { visibleTaskTitle } from "./plannerTaskStatus";
 import { employeeWeekModel, employeeWeekPdf, employeeWeekSvg } from "./plannerScheduleDocument";
 
@@ -39,6 +39,24 @@ describe("recurrence preview matches generation", () => {
     expect(body.recurrence.effective_end).toBeNull();
     expect(body.recurrence.weekdays).toEqual([1, 3]);
     expect(body.recurrence.time_window).toBeNull();
+    expect(body.action).toBeUndefined();
+  });
+
+  it("restarts the selected definition with an explicit run and a forward start", () => {
+    const stopped = { cadence: "weekdays", weekdays: [0, 3], weekly_frequency: 2, generation: 1 };
+    const settings = restartRepeatSettings(stopped, "2026-12-07", "2026-12-09");
+    expect(settings).toEqual({ frequency: "weekly", days: ["0", "3"], start: "2026-12-09", timesPerWeek: "2" });
+    const body = recurrencePayload({
+      taskCode: "lint_cleaning", weekStart: "2026-12-07", weekdays: settings.days,
+      start: settings.start, people: ["34"], placement: "anytime", frequency: settings.frequency, stopped,
+    });
+    expect(body).toMatchObject({
+      task_code: "lint_cleaning",
+      action: "restart",
+      restart_generation: 1,
+      recurrence: { weekdays: [0, 3], effective_start: "2026-12-09", assignee_user_ids: [34] },
+    });
+    expect(body.recurrence.generation).toBeUndefined();
   });
 });
 

@@ -136,12 +136,20 @@ def prepare() -> None:
     conn = connect()
     cursor = conn.cursor()
     apply_statements(cursor, PLANNER_SQL.read_text(encoding="utf-8"))
+    from backend.planned_weekly_schedule import ensure_planned_weekly_schedule_table
+    from backend.planned_weekly_schedule_responsibilities import ensure_responsibilities_table
+    from backend.planner_allocated_minutes_migration import apply_allocated_minutes_migration
+    from backend.ta_helpers import invalidate_schema_cache
     from backend.weekly_schedule_roles import ensure_weekly_schedule_roles_table
 
+    invalidate_schema_cache()
     ensure_weekly_schedule_roles_table(cursor)
     short_code_sql = PLANNER_SQL.parent / "weekly_schedule_roles_short_code_v1.sql"
     apply_statements(cursor, short_code_sql.read_text(encoding="utf-8"))
     apply_statements(cursor, SEED)
+    ensure_planned_weekly_schedule_table(cursor)
+    ensure_responsibilities_table(cursor)
+    apply_allocated_minutes_migration(cursor)
     cursor.execute(
         """
         INSERT INTO ops_planner_org_flags (organization_id, manager_pilot, employee_pilot, paystub_access)

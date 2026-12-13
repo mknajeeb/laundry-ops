@@ -118,6 +118,7 @@ describe("a saved series removal", () => {
     expect(withoutRemovedTasks(draft.tasks, gone).map((task) => task.id)).toEqual([4]);
     expect(draftIsUnchanged({ entries: [shift], requirements: [], tasks: [kept] }, draft)).toBe(true);
     expect(recurrenceSavedNotice("remove_series")).toContain("already saved");
+    expect(recurrenceSavedNotice("restart")).toContain("Earlier cancellations and completed work stay in history.");
   });
 
   it("keeps an unrelated shift edit after the series rows are dropped", () => {

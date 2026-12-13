@@ -40,6 +40,15 @@ function clockKey(value) {
   return `${match[1].padStart(2, "0")}:${match[2]}`;
 }
 
+function exactClock(minute) {
+  const wrapped = ((minute % 1440) + 1440) % 1440;
+  return `${String(Math.floor(wrapped / 60)).padStart(2, "0")}:${String(wrapped % 60).padStart(2, "0")}`;
+}
+
+function openRole(segment, entry) {
+  return segment.flexible_end === true || (segment.flexible_end == null && Boolean(entry?.flexible_end) && !segment.end_time);
+}
+
 function roleKey(value) {
   return String(value || "").trim().toLowerCase();
 }
@@ -56,7 +65,7 @@ export function canonicalSchedule(entry) {
     const role = roleKey(segment?.role);
     if (!role) return;
     const segStart = clockKey(segment.start_time);
-    const segEnd = clockKey(segment.end_time);
+    const segEnd = openRole(segment, entry) ? "" : clockKey(segment.end_time);
     if (segStart === start && segEnd === end) spanned.push(role);
     else partial.push(`${role}@${segStart}-${segEnd}`);
   });
@@ -188,6 +197,34 @@ export function storedRoleSegments(entry) {
     ? explicit
     : entry?.assignments;
   return asList(source).filter((item) => item && item.full_shift !== true && item.role);
+}
+
+/** Resolve only known boundaries; retain whether the manager opted out of a fixed role end. */
+export function effectiveRoleRows(entry) {
+  const start = clockMinutes(entry?.start_time);
+  if (start == null) return [];
+  const relative = (value) => {
+    const minute = clockMinutes(value);
+    if (minute == null) return null;
+    return minute < start ? minute + 1440 : minute;
+  };
+  const rawEnd = entry?.flexible_end ? null : relative(entry?.end_time);
+  const end = rawEnd === start ? start + 1440 : rawEnd;
+  const rows = storedRoleSegments(entry).map((segment, index) => ({
+    ...segment, index, begin: relative(segment.start_time),
+  })).filter((segment) => segment.begin != null).sort((a, b) => a.begin - b.begin);
+  return rows.map((row, i) => {
+    const open = openRole(row, entry);
+    const next = rows.slice(i + 1).find((item) => openRole(item, entry) || clockMinutes(item.end_time) != null);
+    const duration = spanMinutes(row.start_time, row.end_time);
+    const stop = open ? (next?.begin ?? end) : duration == null ? null : row.begin + duration;
+    return {
+      ...row,
+      flexible_end: open,
+      end_time: stop != null && stop > row.begin ? exactClock(stop) : "",
+      finish: stop != null && stop > row.begin ? stop : null,
+    };
+  });
 }
 
 export function flexibleAssignedRole(entry) {
@@ -424,13 +461,8 @@ export function pieceBox(shift, piece) {
 export function visualPieces(entry) {
   if (entry?.flexible_end) return [];
   const label = String(entry?.role || "").trim();
-  const assigned = storedRoleSegments(entry).map((segment) => {
-    const segStart = clockMinutes(segment.start_time);
-    let segEnd = clockMinutes(segment.end_time);
-    if (segStart == null || segEnd == null) return null;
-    if (segEnd <= segStart) segEnd += 24 * 60;
-    return { role: segment.role || label, start: segStart, end: segEnd, allocated: true };
-  }).filter(Boolean).sort((a, b) => a.start - b.start);
+  const assigned = effectiveRoleRows(entry).filter((row) => row.finish != null)
+    .map((row) => ({ role: row.role || label, start: row.begin, end: row.finish, allocated: true }));
   if (assigned.length) return assigned;
   const start = clockMinutes(entry?.start_time);
   let end = clockMinutes(entry?.end_time);
@@ -455,15 +487,9 @@ function rangeMinutes(ranges) {
 
 /** Role intervals are the schedule. A legacy row with no stored split uses its one span. */
 export function roleIntervals(entry) {
-  const pieces = [];
-  storedRoleSegments(entry).forEach((segment) => {
-    const start = clockMinutes(segment.start_time);
-    let end = clockMinutes(segment.end_time);
-    if (start == null || end == null || start === end) return;
-    if (end <= start) end += 24 * 60;
-    pieces.push([start, end]);
-  });
-  if (pieces.length) return pieces;
+  const rows = effectiveRoleRows(entry);
+  if (rows.length) return rows.filter((row) => row.finish != null).map((row) => [row.begin, row.finish]);
+  if (entry?.flexible_end) return [];
   const start = clockMinutes(entry?.start_time);
   let end = clockMinutes(entry?.end_time);
   if (start == null || end == null || start === end) return [];
@@ -542,12 +568,8 @@ function clockRange(start, end) {
 }
 
 function allocatedRanges(entry) {
-  const pieces = [];
-  storedRoleSegments(entry).forEach((segment) => {
-    const span = clockRange(segment.start_time, segment.end_time);
-    if (span) pieces.push(span);
-  });
-  if (pieces.length) return pieces;
+  const rows = effectiveRoleRows(entry);
+  if (rows.length) return rows.filter((row) => row.finish != null).map((row) => [row.begin, row.finish]);
   const role = String(entry?.role || "").trim();
   const span = clockRange(entry?.start_time, entry?.end_time);
   if (role && span) return [span];
@@ -737,6 +759,10 @@ export function storedSegments(entry) {
 }
 
 export function displaySegments(entry) {
+  const effective = effectiveRoleRows(entry);
+  if (effective.length) return effective.map((row) => ({
+    role: row.role, start_time: clockKey(row.start_time), end_time: row.end_time, allocated: row.finish != null,
+  }));
   const assigned = asList(entry?.role_assignments);
   if (assigned.length) {
     return assigned.map((segment) => ({
@@ -848,28 +874,14 @@ export function proposeBreak(entry, { mode = "timed", minutes = 30, start = "12:
  * A combined role with no stored split lists each name and does not invent a time for each name.
  */
 export function scheduleCardRows(entry) {
+  const effective = effectiveRoleRows(entry);
+  if (effective.length) return effective.map((row) => ({
+    role: row.role, start_time: clockKey(row.start_time), end_time: row.end_time,
+    allocated: row.finish != null, unsplit: false,
+  }));
   if (entry?.flexible_end) {
-    const segments = storedRoleSegments(entry);
-    const start = clockKey(entry.start_time);
     const role = flexibleAssignedRole(entry);
-    const first = segments.find((segment) => segment.role === role && clockKey(segment.start_time) === start);
-    return [{ ...first, role, start_time: start, end_time: first?.end_time }, ...flexibleRoleChanges(entry)].map((segment) => ({
-      role: segment.role,
-      start_time: clockKey(segment.start_time),
-      end_time: clockKey(segment.end_time),
-      allocated: Boolean(segment.end_time),
-      unsplit: !segment.role,
-    }));
-  }
-  const stored = storedRoleSegments(entry).filter((segment) => segment.start_time && segment.end_time);
-  if (stored.length) {
-    return stored.map((segment) => ({
-      role: segment.role,
-      start_time: String(segment.start_time).slice(0, 5),
-      end_time: String(segment.end_time).slice(0, 5),
-      allocated: true,
-      unsplit: false,
-    })).sort((a, b) => String(a.start_time).localeCompare(String(b.start_time)));
+    return [{ role, start_time: clockKey(entry.start_time), end_time: "", allocated: false, unsplit: !role }];
   }
   const codes = String(entry?.role || "").split(",").map((part) => part.trim()).filter(Boolean);
   if (codes.length <= 1) {
@@ -984,12 +996,11 @@ export function dayScheduleSummary(entries, day) {
 function shiftClock(start, delta) {
   const begin = clockMinutes(start);
   if (begin == null) return start;
-  const total = ((begin + delta) % (24 * 60) + 24 * 60) % (24 * 60);
-  return minutesToClock(total);
+  return exactClock(begin + delta);
 }
 
 export function relocateShift(entry, startTime, dayOfWeek = entry.day_of_week) {
-  const nextStart = minutesToClock(clockMinutes(startTime));
+  const nextStart = clockKey(startTime);
   const delta = (clockMinutes(nextStart) ?? 0) - (clockMinutes(entry.start_time) ?? 0);
   const duration = spanMinutes(entry.start_time, entry.end_time);
   const next = {
@@ -999,7 +1010,7 @@ export function relocateShift(entry, startTime, dayOfWeek = entry.day_of_week) {
     end_time: entry.flexible_end ? "" : duration == null ? entry.end_time : shiftClock(entry.start_time, duration + delta),
   };
   if (storedRoleSegments(entry).length) {
-    next.role_assignments = storedSegments(entry).map((segment) => ({
+    next.role_assignments = storedSegments(entry).map(({ effective_end_time, ...segment }) => ({
       ...segment,
       start_time: shiftClock(segment.start_time, delta),
       end_time: shiftClock(segment.end_time, delta),
@@ -1043,17 +1054,10 @@ export function resizeSegment(entry, index, edge, minutes) {
 
 export function resizeBreak(entry, index, edge, minutes) {
   const clock = minutesToClock(minutes);
-  const slots = asList(entry?.break_slots)
-    .filter((slot) => slot?.start_time && slot?.end_time)
-    .map((slot) => ({
-      start_time: String(slot.start_time).slice(0, 5),
-      end_time: String(slot.end_time).slice(0, 5),
-      timed: slot.timed !== false,
-    }));
-  if (!clock || !slots[index]) return entry;
+  const slots = visibleBreaks(entry);
+  if (!clock || !slots[index]?.timed) return entry;
   slots[index] = { ...slots[index], [edge === "end" ? "end_time" : "start_time"]: clock, timed: true };
-  const breakMinutes = slots.reduce((sum, slot) => sum + (spanMinutes(slot.start_time, slot.end_time) || 0), 0);
-  return { ...entry, break_slots: slots, break_minutes: breakMinutes };
+  return breakAssignment(entry, slots);
 }
 
 /** Take the clock off a break and keep its duration. The break is not given a guessed time. */

@@ -110,7 +110,8 @@ export function plannerTaskLibrary(tasks, reviewTasks, weekStart) {
         duration_seconds: task.activity_duration_seconds,
       }));
     }
-    return [...(task.history_only ? [] : [task]), ...history.filter((record) => {
+    const historyContainer = task.open_week_history_only && taskStatusCode(task) !== "in_progress";
+    return [...(task.history_only || historyContainer ? [] : [task]), ...history.filter((record) => {
       if (seen.has(record.id)) return false;
       seen.add(record.id);
       return true;

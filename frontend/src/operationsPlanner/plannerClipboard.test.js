@@ -131,7 +131,7 @@ describe("one employee schedule message", () => {
     expect(text.startsWith("Amina Cole\nWashpro")).toBe(true);
     expect(text).toContain("Week of December 7–13, 2026");
     expect(text).toContain("6:00 AM onwards");
-    expect(text).toContain("Role change: fold 6:00–10:00 AM");
+    expect(text).toContain("Role: fold 6:00–10:00 AM");
     expect(text).toContain("Role change: wash 10:00 AM–2:00 PM");
     expect(text).toContain("Break: 12:00–12:30 PM");
     expect(text).toContain("Break, no set time: 15 min");
@@ -169,7 +169,7 @@ describe("one employee schedule message", () => {
     });
     expect(text).toContain("Semana del 7 al 13 de diciembre de 2026");
     expect(text).toContain("6:00 AM en adelante");
-    expect(text).toContain("Cambio de rol: Doblar 6:00–10:00 AM");
+    expect(text).toContain("Rol: Doblar 6:00–10:00 AM");
     expect(text).toContain("Cambio de rol: Lavar-Secar 10:00 AM–2:00 PM");
     expect(text).toContain("Tarea: Restock supplies — En cualquier momento");
     expect(text).toContain("Día libre");

@@ -21,6 +21,8 @@ from backend.operations_planner_v2 import (
     plan_entry_write,
     plan_task_links,
 )
+from backend.planned_weekly_schedule import planner_shift_assignments
+from backend.planner_shift_timing import role_has_flexible_end
 from backend.ta_helpers import table_exists, table_has_column
 from backend.weekly_schedule_week import parse_schedule_date, storage_week_for_dow
 
@@ -396,46 +398,6 @@ def _entry_rows(cursor, organization_id: int, storage_week: date, user_id: int, 
     return [row for row in (cursor.fetchall() or []) if isinstance(row, dict)]
 
 
-def planner_shift_assignments(shift: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """Turn planner segments into weekly-schedule assignments without inventing ranges.
-
-    A role named on the shift but missing from the stored segments stays a full-shift
-    placeholder. Weekly schedule persistence skips those placeholders, so the combined
-    label is kept and the unallocated hours are not written as the first role.
-    """
-    from backend.planned_weekly_schedule import entry_has_flexible_end, parse_weekly_roles
-
-    timed: dict[str, list[dict[str, Any]]] = {}
-    flexible = entry_has_flexible_end(shift)
-    for item in shift.get("role_assignments") or []:
-        if not isinstance(item, Mapping):
-            continue
-        role = str(item.get("role") or "").strip()
-        if not role or item.get("full_shift") is True:
-            continue
-        start = item.get("start_time")
-        end = item.get("end_time")
-        if not start or (not end and not flexible):
-            continue
-        timed.setdefault(role, []).append(
-            {
-                "role": role, "start_time": start, "end_time": end or None,
-                "full_shift": False, "remarks": item.get("remarks"),
-            }
-        )
-    roles = parse_weekly_roles(shift.get("role")) or list(timed)
-    ordered: list[dict[str, Any]] = []
-    for role in roles:
-        pieces = timed.pop(role, None)
-        if pieces:
-            ordered.extend(sorted(pieces, key=lambda piece: str(piece.get("start_time"))))
-        else:
-            ordered.append({"role": role, "full_shift": True})
-    for pieces in timed.values():
-        ordered.extend(pieces)
-    return ordered
-
-
 def _shift_row(cursor, organization_id: int, entry_id: int) -> dict[str, Any] | None:
     cursor.execute(
         """
@@ -484,13 +446,13 @@ def _slot_pairs(raw: Any) -> list[tuple]:
         if not isinstance(item, Mapping):
             continue
         if item.get("start_time") and item.get("end_time"):
-            pairs.append(("t", _clock_pair(item.get("start_time")), _clock_pair(item.get("end_time"))))
+            pairs.append(("t", _clock_pair(item.get("start_time")), _clock_pair(item.get("end_time")), item.get("timed") is not False))
         elif item.get("minutes") not in (None, ""):
             try:
                 pairs.append(("m", int(item.get("minutes") or 0)))
             except (TypeError, ValueError):
                 return []
-    return pairs
+    return sorted(pairs)
 
 
 def _segment_pairs(raw: Any) -> list[tuple]:
@@ -509,7 +471,7 @@ def _segment_pairs(raw: Any) -> list[tuple]:
         if not isinstance(item, Mapping) or item.get("full_shift") is True:
             continue
         start = item.get("start_time")
-        end = item.get("end_time")
+        end = None if role_has_flexible_end(item) else item.get("end_time")
         if not start:
             continue
         pairs.append((str(item.get("role") or ""), _clock_pair(start), _clock_pair(end), item.get("remarks") or None))
@@ -593,8 +555,6 @@ def materialize_shift_set(
         day = int(decision["day_of_week"])
         shift["user_id"] = user_id
         shift["day_of_week"] = day
-        if "assignments" not in shift and "role_assignments" in shift:
-            shift["assignments"] = planner_shift_assignments(shift)
         if action == "update":
             entry_id = int(decision["entry_id"])
             if _shift_row(cursor, organization_id, entry_id) is None:
@@ -703,8 +663,6 @@ def _replace_cell_shifts(
         body = dict(shift)
         body["user_id"] = user_id
         body["day_of_week"] = day
-        if "assignments" not in body and "role_assignments" in body:
-            body["assignments"] = planner_shift_assignments(body)
         if index < len(rows):
             stored = rows[index]
             if shift_already_stored(stored, body):
@@ -759,8 +717,6 @@ def materialize_plans(conn, cursor, organization_id: int, plans: list[Mapping[st
             entry_id = None
         elif action in ("create", "update"):
             body = dict(plan.get("shift") or {})
-            if "assignments" not in body and "role_assignments" in body:
-                body["assignments"] = planner_shift_assignments(body)
             body["user_id"] = user_id
             body["day_of_week"] = day
             if action == "create":

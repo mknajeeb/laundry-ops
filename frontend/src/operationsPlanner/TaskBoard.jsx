@@ -4,7 +4,7 @@ import { scheduleRoleCatalog, scheduleRoleLabel } from "../components/weeklySche
 import { DAY_ORDER } from "./plannerModel";
 import { businessTodayYmd } from "../utils/businessTime";
 import { companyDisplayName, taskScheduleText, plannerDateLabel, taskTimingText } from "./plannerClipboard";
-import { formatWeekdayDate, recurrencePayload, recurrencePreview, weekDate } from "./plannerRecurrence";
+import { formatWeekdayDate, recurrencePayload, recurrencePreview, restartRepeatSettings, weekDate } from "./plannerRecurrence";
 import { taskChanges } from "./plannerReview";
 import { sharedTask, taskIsOverdue, taskStatusLabel, visibleTaskTitle } from "./plannerTaskStatus";
 import {
@@ -1195,6 +1195,8 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
     && item.company_defined === true
     && `${item.name || ""} ${item.code || ""}`.toLowerCase().includes(query.trim().toLowerCase())
   ));
+  const stopped = (catalog || []).find((item) => item.code === role)?.stopped_recurrence;
+  const today = businessTodayYmd();
 
   async function submit(event) {
     event.preventDefault();
@@ -1228,6 +1230,10 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
       setError("Choose the date this repetition starts.");
       return;
     }
+    if (stopped && startDate < today) {
+      setError("Choose a restart date of today or later (ET).");
+      return;
+    }
     const weekdays = frequency === "daily" ? [0, 1, 2, 3, 4, 5, 6] : days.map(Number);
     if (!openWeek && !weekdays.length) {
       setError("Choose at least one weekday.");
@@ -1255,6 +1261,7 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
         endTime: end,
         frequency,
         timesPerWeek: weeklyCount,
+        stopped,
       }));
     } catch (err) {
       setError(err?.message || "The recurring assignment was not saved.");
@@ -1274,7 +1281,7 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
     weekdays: frequency === "daily" ? [0, 1, 2, 3, 4, 5, 6] : days.map(Number),
     start: frequency === "once" ? "" : startDate,
     end: frequency === "once" || noEnd ? "" : endDate,
-    today: businessTodayYmd(),
+    today,
     anchor: weekStart,
     dates: frequency === "once" ? days.map((value) => weekDate(weekStart, Number(value))).filter(Boolean) : [],
     timesPerWeek,
@@ -1282,6 +1289,19 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
 
   function setAllDays() {
     setDays(DAY_ORDER.map(String));
+  }
+
+  function chooseTask(item) {
+    setRole(item.code);
+    if (item.stopped_recurrence && startDate < today) setStartDate(today);
+  }
+
+  function usePreviousRepeat() {
+    const settings = restartRepeatSettings(stopped, startDate, today);
+    setFrequency(settings.frequency);
+    if (settings.days.length) setDays(settings.days);
+    setStartDate(settings.start);
+    setTimesPerWeek(settings.timesPerWeek);
   }
 
   return (
@@ -1311,8 +1331,8 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
             <ul className="picker-list" aria-label="Task">
               {choices.map((item) => (
                 <li key={item.code}>
-                  <button type="button" aria-pressed={role === item.code} onClick={() => setRole(item.code)}>
-                    {item.name || scheduleRoleLabel(item.code)}
+                  <button type="button" aria-pressed={role === item.code} onClick={() => chooseTask(item)}>
+                    {item.name || scheduleRoleLabel(item.code)}{item.stopped_recurrence ? " (repeat stopped)" : ""}
                   </button>
                 </li>
               ))}
@@ -1353,6 +1373,12 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
           </section>
           <section>
             <h3>Repeat and dates</h3>
+            {stopped ? (
+              <>
+                <p className="quiet">This task's repeating series was stopped. A one-time assignment leaves it stopped. Restarting creates new work and keeps the previous cancellations and completions.</p>
+                <button type="button" className="btn" onClick={usePreviousRepeat}>Use previous repeat pattern</button>
+              </>
+            ) : null}
             <div className="choice-row" role="group" aria-label="Repeat">
               <button type="button" aria-pressed={frequency === "once"} onClick={() => setFrequency("once")}>One time</button>
               <button type="button" aria-pressed={frequency === "daily"} onClick={() => setFrequency("daily")}>Every day</button>
@@ -1410,7 +1436,7 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
               <>
                 <label>
                   Starts
-                  <input aria-label="Series start" type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} />
+                  <input aria-label="Series start" type="date" min={stopped ? today : undefined} value={startDate} onChange={(event) => setStartDate(event.target.value)} />
                 </label>
                 <label className="check">
                   <input type="checkbox" checked={noEnd} onChange={(event) => setNoEnd(event.target.checked)} /> No end date
@@ -1434,7 +1460,7 @@ function AssignTask({ employees, catalog, seed, weekStart, onClose, onAdd, onSav
         </div>
         <footer>
           <button type="button" className="btn" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn primary" disabled={saving}>{saving ? "Saving…" : frequency === "once" ? "Add to draft" : "Save recurring assignment"}</button>
+          <button type="submit" className="btn primary" disabled={saving}>{saving ? "Saving…" : frequency === "once" ? "Add to draft" : stopped ? "Restart recurring assignment" : "Save recurring assignment"}</button>
         </footer>
       </form>
     </div>

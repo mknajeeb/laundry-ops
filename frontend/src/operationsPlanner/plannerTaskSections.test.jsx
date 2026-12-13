@@ -92,6 +92,28 @@ it("never guesses a weekly count or classifies a one-time assignment by role", (
   expect(plannerWeeklyProgress({ ...sameRole, weekly_frequency: 3 })).toEqual({ completed: null, required: 3 });
 });
 
+it("offers a stopped repeating task from the same library in the one-time assignment drawer", () => {
+  const html = renderToStaticMarkup(createElement(TaskBoard, {
+    weekStart,
+    assignRequest: 1,
+    catalog: [{
+      code: "custom_reusable", name: "Refill supplies", uses_time_slots: false, company_defined: true, active: true,
+      stopped_recurrence: { cadence: "ongoing", generation: 0 },
+    }],
+  }));
+  expect(html).toContain("Refill supplies (repeat stopped)");
+  expect(html).toContain("Add to draft");
+});
+
+it("shows completions once without republishing a prior run's open-week anchor", () => {
+  const past = {
+    id: 8, role: "custom_reusable", day_of_week: 1, open_week_history_only: true, activity_status: "completed",
+    completion_history: [{ id: 23, business_date: weekStart, status: "completed" }],
+  };
+  const current = { ...past, id: 9, open_week_history_only: false, activity_status: "assigned", completion_history: [] };
+  expect(plannerTaskLibrary([past, current], [], weekStart).map((row) => row.id)).toEqual(["completion:8:23", 9]);
+});
+
 it("keeps ongoing work available off Monday only while the rule applies", () => {
   const base = {
     cadence: "ongoing",

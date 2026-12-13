@@ -8,6 +8,7 @@ import {
   applyFlexibleRoleChanges,
   dayScheduleSummary,
   draftOperations,
+  effectiveRoleRows,
   flexibleAssignedRole,
   operationsWereSaved,
   relocateShift,
@@ -114,21 +115,18 @@ describe("start-only shift roles", () => {
 
   it("renders a simple flexible editor and leaves the fixed split and timed break fields intact", () => {
     const flexibleHtml = renderShift(persisted);
-    expect(flexibleHtml).toContain('aria-label="Assigned role"');
-    expect(flexibleHtml).toContain('aria-label="New role change start"');
     expect(flexibleHtml).toContain("11:00 AM onwards");
     expect(flexibleHtml).toMatch(/Hours not determined/i);
-    expect(flexibleHtml).toContain("08:00–08:15");
-    expect(flexibleHtml).toContain('aria-label="Task to assign"');
-    for (const control of ["Shift end", "Segment end", "Open time start", "Break start", "Break 1 start"]) {
-      expect(flexibleHtml).not.toContain(`aria-label="${control}"`);
-    }
-
     const fixedHtml = renderShift(fixed);
-    for (const control of ["Shift end", "Segment end", "Open time start", "Break start", "Break 1 start"]) {
-      expect(fixedHtml).toContain(`aria-label="${control}"`);
+    for (const markup of [flexibleHtml, fixedHtml]) {
+      for (const control of ["Initial role start", "Initial role end", "Initial role no fixed end time", "New role start", "New role end", "New role no fixed end time", "Break 1 start", "Task to assign"]) {
+        expect(markup).toContain(`aria-label="${control}"`);
+      }
+      expect(markup).toContain("> Timed");
+      expect(markup).toContain("> Untimed");
     }
-    expect(fixedHtml).not.toContain('aria-label="Assigned role"');
+    expect(flexibleHtml).not.toContain('aria-label="Shift end"');
+    expect(fixedHtml).toContain('aria-label="Shift end"');
   });
 
   it("copies the assigned role and role changes for the employee", () => {
@@ -138,5 +136,26 @@ describe("start-only shift roles", () => {
     expect(text).toContain("Role change: sort 11:00 AM onwards");
     expect(text).toContain("Break, no set time: 15 min");
     expect(text).toContain("Task:");
+  });
+
+  it("keeps precise effective limits and mixed breaks through overnight sharing and copying", () => {
+    const mixed = {
+      ...startOnly, start_time: "21:09", role: "fold,wash,sort",
+      role_assignments: [
+        { role: "fold", start_time: "21:09", end_time: null, flexible_end: true },
+        { role: "wash", start_time: "22:11", end_time: "00:02" },
+        { role: "sort", start_time: "00:02", end_time: null, flexible_end: true },
+      ],
+      break_slots: [{ start_time: "23:00", end_time: "23:15" }, { minutes: 12 }],
+      break_minutes: 27,
+    };
+    expect(effectiveRoleRows(mixed).map((role) => [role.end_time, role.flexible_end])).toEqual([["22:11", true], ["00:02", false], ["", true]]);
+    expect(copyWeekShifts([mixed])[0]).toMatchObject({ role_assignments: mixed.role_assignments, break_slots: mixed.break_slots });
+    const spanish = employeeScheduleText({ locale: "es", entries: [mixed] });
+    expect(spanish).toContain("Rol: Doblar 9:09–10:11 PM");
+    expect(spanish).toContain("12:02 AM en adelante");
+    const week = employeeWeekModel({ entries: [mixed] });
+    expect(week.days[0].shifts[0]).toMatchObject({ breaks: "11 PM–11:15 PM, 12 min untimed" });
+    expect(week.hoursCaption).toBe("Hours not determined");
   });
 });
