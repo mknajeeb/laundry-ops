@@ -19,7 +19,9 @@ import {
   createRecordingActionState,
   recordingPhoneAvailable,
 } from "../opsMobile/recordingEquipment";
-import { clearRecordingPinCredentials, confirmedRecordingReturn } from "../opsMobile/recordingEquipmentConfirmation";
+import {
+  clearRecordingPinCredentials, confirmedRecordingCollection, confirmedRecordingReturn,
+} from "../opsMobile/recordingEquipmentConfirmation";
 import { loadPinHubSession, pinHubMenuPath } from "../utils/pinHubSession";
 import { formatFriendlyEtWall } from "../utils/rinseTimeFormat";
 
@@ -34,7 +36,7 @@ function endEquipmentPinSession(token) {
   return true;
 }
 
-function EquipmentSession({ slug, token, employeeName, returnOnly, onReturned }) {
+function EquipmentSession({ slug, token, employeeName, returnOnly, onConfirmed }) {
   const { t } = useI18n();
   const navigate = useNavigate();
   const [status, setStatus] = useState(null);
@@ -95,14 +97,11 @@ function EquipmentSession({ slug, token, employeeName, returnOnly, onReturned })
         checkOut: (id) => checkOutPinRecordingEquipment(token, id),
       });
       if (!sessionIsCurrent()) return;
-      if (assignment) {
-        const receipt = confirmedRecordingReturn(assignment, data, employeeName);
-        if (receipt) onReturned(receipt);
-        else setErrorKey("recordingEquipment.uncertain");
-        return;
-      }
-      setStatus(data);
-      setSelected(null);
+      const receipt = assignment
+        ? confirmedRecordingReturn(assignment, data, employeeName)
+        : confirmedRecordingCollection(selected, data, employeeName);
+      if (receipt) onConfirmed(receipt, assignment ? "return" : "collection");
+      else setErrorKey("recordingEquipment.uncertain");
     } catch (error) {
       if (!sessionIsCurrent()) return;
       const code = error?.response?.status;
@@ -192,8 +191,8 @@ function EquipmentSession({ slug, token, employeeName, returnOnly, onReturned })
 }
 
 function RecordingEquipmentRoute({ slug }) {
-  const [receipt, setReceipt] = useState(null);
-  if (receipt) return <RecordingEquipmentReturnConfirmation receipt={receipt} slug={slug} />;
+  const [confirmation, setConfirmation] = useState(null);
+  if (confirmation) return <RecordingEquipmentReturnConfirmation {...confirmation} slug={slug} />;
 
   const hub = loadPinHubSession();
   if (!hub?.token || hub.organization_slug !== slug) return <Navigate to={pinHubMenuPath(slug)} replace />;
@@ -204,8 +203,8 @@ function RecordingEquipmentRoute({ slug }) {
       token={hub.token}
       employeeName={hub.employee_name || hub.employee_first_name}
       returnOnly={hub.attendance?.on_break === true}
-      onReturned={(confirmed) => {
-        if (endEquipmentPinSession(hub.token)) setReceipt(confirmed);
+      onConfirmed={(receipt, kind) => {
+        if (endEquipmentPinSession(hub.token)) setConfirmation({ receipt, kind });
       }}
     />
   );

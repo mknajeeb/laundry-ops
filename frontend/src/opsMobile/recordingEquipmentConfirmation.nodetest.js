@@ -6,7 +6,7 @@ import {
 } from "../utils/pinHubSession.js";
 import { recordingPhoneAvailable, recordingPhoneStatus } from "./recordingEquipment.js";
 import {
-  clearRecordingPinCredentials, confirmedRecordingReturn, formatRecordingReturnDuration,
+  clearRecordingPinCredentials, confirmedRecordingCollection, confirmedRecordingReturn, formatRecordingReturnDuration,
   formatRecordingReturnTime, startRecordingReturnCountdown,
 } from "./recordingEquipmentConfirmation.js";
 
@@ -17,6 +17,18 @@ const receipt = {
   returned_at: "2026-12-13T15:02:07-05:00",
   duration_seconds: 3727,
 };
+
+test("confirms only an active server assignment for the selected phone with a real collection time", () => {
+  assert.deepEqual(confirmedRecordingCollection(4, { assignment }, "Ana Smith"), {
+    employee_name: "Ana Smith", phone_number: 4, collected_at: assignment.collected_at,
+  });
+  for (const data of [null, {}, { assignment: null }, { assignment: { ...assignment, id: 0 } },
+    { assignment: { ...assignment, phone_number: 9 } },
+    { assignment: { ...assignment, returned_at: receipt.returned_at } },
+    { assignment: { ...assignment, collected_at: "2026-12-13T14:00:00" } }]) {
+    assert.equal(confirmedRecordingCollection(4, data, "Ana Smith"), null);
+  }
+});
 
 test("requires a matching checkout receipt or the legacy explicit cleared assignment", () => {
   assert.deepEqual(

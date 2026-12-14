@@ -10,7 +10,7 @@ import {
   startRecordingReturnCountdown,
 } from "./recordingEquipmentConfirmation";
 
-export default function RecordingEquipmentReturnConfirmation({ receipt, slug }) {
+export default function RecordingEquipmentReturnConfirmation({ receipt, slug, kind = "return" }) {
   const { t, locale } = useI18n();
   const navigate = useNavigate();
   const [seconds, setSeconds] = useState(RECORDING_RETURN_CONFIRMATION_SECONDS);
@@ -34,13 +34,18 @@ export default function RecordingEquipmentReturnConfirmation({ receipt, slug }) 
     };
   }, [lock]);
 
+  const isCollection = kind === "collection";
   const fields = [
     ["recordingEquipment.pinReturn.employee", receipt.employee_name || "—"],
     ["recordingEquipment.phone", receipt.phone_number],
     ["recordingEquipment.collectedAt", formatRecordingReturnTime(receipt.collected_at, locale)],
-    ["recordingEquipment.returnedAt", formatRecordingReturnTime(receipt.returned_at, locale)],
-    ["recordingEquipment.pinReturn.duration", formatRecordingReturnDuration(receipt.duration_seconds, t)],
   ];
+  if (!isCollection) {
+    fields.push(
+      ["recordingEquipment.returnedAt", formatRecordingReturnTime(receipt.returned_at, locale)],
+      ["recordingEquipment.pinReturn.duration", formatRecordingReturnDuration(receipt.duration_seconds, t)],
+    );
+  }
 
   return (
     <OpsMobileShell>
@@ -50,7 +55,7 @@ export default function RecordingEquipmentReturnConfirmation({ receipt, slug }) 
         identity={receipt.employee_name || ""}
         onLock={lock}
       />
-      <Alert severity="success">{t("recordingEquipment.returned")}</Alert>
+      <Alert severity="success">{t(isCollection ? "recordingEquipment.collected" : "recordingEquipment.returned")}</Alert>
       <Box component="dl" sx={{ m: 0, py: 0.5 }}>
         {fields.map(([key, value]) => (
           <Box key={key} sx={{ py: 0.5 }}>

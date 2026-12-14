@@ -3,6 +3,19 @@ import { formatBusinessDateTime, parseRinseApiInstant } from "../utils/rinseTime
 
 export const RECORDING_RETURN_CONFIRMATION_SECONDS = 5;
 
+/** A successful check-in response must confirm this phone is now assigned to this PIN session. */
+export function confirmedRecordingCollection(phoneNumber, data, employeeName) {
+  const assignment = data?.assignment;
+  if (!Number.isInteger(assignment?.id) || assignment.id < 1 ||
+      assignment.phone_number !== phoneNumber || assignment.returned_at ||
+      !Number.isFinite(parseRinseApiInstant(assignment.collected_at))) return null;
+  return {
+    employee_name: employeeName,
+    phone_number: assignment.phone_number,
+    collected_at: assignment.collected_at,
+  };
+}
+
 /** Successful legacy responses returned status only, with the employee's assignment cleared. */
 export function confirmedRecordingReturn(assignment, data, employeeName) {
   const receipt = data?.returned_assignment;

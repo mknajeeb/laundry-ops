@@ -133,6 +133,26 @@ it.each(["en", "es"])("renders distinct employee phone states and no assignee de
   }
 });
 
+it.each(["en", "es"])("renders the confirmed collection and only offers a PIN exit in %s", (locale) => {
+  const html = renderLocalized(
+    <RecordingEquipmentReturnConfirmation
+      slug="washpro"
+      kind="collection"
+      receipt={{ ...assignment, employee_name: "Ana Smith" }}
+    />,
+    locale,
+  );
+  const strings = TRANSLATIONS[locale];
+  for (const text of [
+    strings["recordingEquipment.collected"], strings["recordingEquipment.collectedAt"], "Ana Smith",
+    "2:00:00", "ET", strings["recordingEquipment.pinReturn.countdown"].replace("{seconds}", "5"),
+    strings["recordingEquipment.pinReturn.lock"],
+  ]) expect(html).toContain(text);
+  for (const key of ["returned", "returnedAt", "return", "collect", "pinReturn.duration"]) {
+    expect(html).not.toContain(strings[`recordingEquipment.${key}`]);
+  }
+});
+
 it.each(["en", "es"])("renders the confirmed return and only offers a PIN exit in %s", (locale) => {
   const html = renderLocalized(
     <RecordingEquipmentReturnConfirmation
