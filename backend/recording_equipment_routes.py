@@ -69,11 +69,9 @@ def _schema_gate(cursor):
 
 
 def _partner_schema_gate(cursor):
-    if not all(table_exists(cursor, table) for table in (
-        equipment.TABLE, equipment.REGISTER, partner_equipment.COLLECTION_SCOPE,
-    )) or not all(table_has_column(cursor, table, "recording_username") for table in (
-        equipment.TABLE, equipment.REGISTER,
-    )):
+    tables = (equipment.TABLE, equipment.REGISTER)
+    if not all(table_exists(cursor, table) and table_has_column(cursor, table, "recording_username")
+               for table in tables):
         return _error("equipment_unavailable", "Recording Equipment is unavailable.", 503)
     return None
 
@@ -129,10 +127,7 @@ def _check_in(conn, cursor, organization_id, employee_id, employee_name, data, c
         return pin_clock_error(equipment.MODULE, True, clocked_in=False)
     try:
         equipment.collect(cursor, organization_id, employee_id, employee_name, phone, request_id)
-        # Both base and W5 end a newly created checkout with a single INSERT.
-        # Their racing-idempotent early return ends with a SELECT, which cannot
-        # supply a new lastrowid. Read the result before any other SQL runs.
-        assignment_id = cursor.lastrowid if cursor.rowcount == 1 else None
+        conn.commit()
     except equipment.InactivePhone:
         conn.rollback()
         return _error("phone_inactive", "That phone is inactive.", 409)
@@ -140,10 +135,10 @@ def _check_in(conn, cursor, organization_id, employee_id, employee_name, data, c
         conn.rollback()
         return _error("phone_reserved", "That phone is reserved for another employee.", 409)
     except IntegrityError as exc:
-        if exc.errno != errorcode.ER_DUP_ENTRY:
-            raise
         # Release the old read snapshot before inspecting the winning transaction.
         conn.rollback()
+        if exc.errno != errorcode.ER_DUP_ENTRY:
+            raise
         prior = equipment.request_phone(cursor, organization_id, employee_id, request_id)
         if prior == phone:
             return None
@@ -152,17 +147,6 @@ def _check_in(conn, cursor, organization_id, employee_id, employee_name, data, c
         if equipment.has_active_assignment(cursor, organization_id, employee_id):
             return _error("already_assigned", "Return your current phone first.", 409)
         return _error("phone_unavailable", "That phone is already assigned.", 409)
-    try:
-        if assignment_id:
-            customer = partner_access.equipment_capture_customer(cursor, organization_id, phone)
-            if customer is not None and partner_equipment.is_customer_employee(
-                cursor, organization_id, employee_id, customer,
-            ):
-                if not table_exists(cursor, partner_equipment.COLLECTION_SCOPE):
-                    conn.rollback()
-                    return _error("equipment_unavailable", "Recording Equipment is unavailable.", 503)
-                partner_equipment.record_collection(cursor, organization_id, assignment_id, customer)
-        conn.commit()
     except Exception:
         conn.rollback()
         raise

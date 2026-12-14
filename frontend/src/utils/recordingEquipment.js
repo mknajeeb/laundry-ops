@@ -16,6 +16,45 @@ export function recordingHistoryParams(filters, cursor) {
   return Object.keys(params).length ? params : undefined;
 }
 
+export function partnerRecordingParams(historyRequest) {
+  if (!historyRequest) return { summary_only: 1 };
+  return {
+    summary_only: 0,
+    ...recordingHistoryParams(historyRequest.filters, historyRequest.cursors.at(-1)),
+  };
+}
+
+export function partnerRecordingPhoneScope(phones) {
+  return phones.map(({ phone_number }) => phone_number).sort((a, b) => a - b).join(",");
+}
+
+export function applyPartnerRecordingResponse(previous, result, historyRequest) {
+  const { phones = [], summary, history_available, history_scope } = result ?? {};
+  const board = {
+    phones,
+    summary,
+    history_available: history_available === true,
+    history_scope: typeof history_scope === "string" && history_scope ? history_scope : null,
+  };
+  // The same phones can be re-shared under a new authorization window between polls.
+  let history = null;
+  if (board.history_available) {
+    if (historyRequest) {
+      const shared = new Set(phones.map(({ phone_number }) => phone_number));
+      history = {
+        ...historyRequest,
+        rows: (result.history ?? []).filter(({ phone_number }) => shared.has(phone_number)),
+        next: result.next_before_id,
+      };
+    } else if (board.history_scope && previous?.board?.history_available &&
+      board.history_scope === previous.board.history_scope &&
+      partnerRecordingPhoneScope(phones) === partnerRecordingPhoneScope(previous.board.phones)) {
+      history = previous.history;
+    }
+  }
+  return { board, history };
+}
+
 export function recordingPhones(phones, current = []) {
   const phonesByNumber = new Map(phones.map((phone) => [phone.phone_number, phone]));
   const assignmentsByNumber = new Map(current.map((assignment) => [assignment.phone_number, assignment]));

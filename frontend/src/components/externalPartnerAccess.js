@@ -8,7 +8,7 @@ export const PARTNER_MODULES = [
   ["weekly_schedule", "Weekly Schedule"],
   ["task_review", "Task Review"],
   ["inventory", "Inventory"],
-  [EQUIPMENT, "Recording Equipment"],
+  [EQUIPMENT, "Recording Equipment Dashboard"],
 ];
 export const PARTNER_PHONE_NUMBERS = RECORDING_PHONE_NUMBERS;
 
@@ -27,7 +27,7 @@ export function putExternalPartnerAccess(snapshot, config) {
   return axios.put(`${getWashproApiBase()}${ACCESS_PATH}`, {
     company_id,
     partner_key,
-    config,
+    config: normalizePartnerConfig(config),
     version,
   });
 }
@@ -53,10 +53,11 @@ export function normalizePartnerConfig(config) {
     equipment: {
       account_ids: Array.isArray(config?.equipment?.account_ids)
         ? sortedUnique(config.equipment.account_ids) : [],
-      customer_key: config?.equipment?.customer_key === "rinse" ? "rinse" : null,
       phone_numbers: sortedUnique(
-        (config?.equipment?.phone_numbers || []).filter((number) => PARTNER_PHONE_NUMBERS.includes(number)),
+        (Array.isArray(config?.equipment?.phone_numbers) ? config.equipment.phone_numbers : [])
+          .filter((number) => PARTNER_PHONE_NUMBERS.includes(number)),
       ),
+      include_history: config?.equipment?.include_history === true,
     },
   };
 }
@@ -77,13 +78,10 @@ export function partnerConfigError(config, accounts) {
   }
   if (!config.modules[EQUIPMENT]) return "";
   if (!config.equipment.account_ids.length) {
-    return "Recording Equipment requires at least one named active Rinse account.";
-  }
-  if (config.equipment.customer_key !== "rinse") {
-    return "Choose Rinse as the equipment customer.";
+    return "Recording Equipment Dashboard requires at least one named active Rinse account.";
   }
   if (!config.equipment.phone_numbers.length) {
-    return "Select at least one phone for the dedicated pool.";
+    return "Select at least one phone to show on the dashboard.";
   }
   return "";
 }
@@ -104,9 +102,9 @@ export function partnerEffectiveStatus(config, companyModules, module, accounts)
   if (mode === null) return "Existing restrictions apply";
   if (module === EQUIPMENT && (
     !config.equipment.account_ids.some((id) => accounts.some((account) => account.id === id)) ||
-    config.equipment.customer_key !== "rinse" || !config.equipment.phone_numbers.length
+    !config.equipment.phone_numbers.length
   )) {
-    return "Off — equipment scope or roster incomplete";
+    return "Off — dashboard phone selection or account roster incomplete";
   }
   return "On for eligible accounts";
 }
@@ -126,8 +124,7 @@ export function partnerAuditSummary(config, accounts) {
     accounts: accountNames ? accountNames.join(", ") || "No named accounts" : "Inherit existing account access",
     modules: PARTNER_MODULES.map(([key, label]) => `${label}: ${partnerModeLabel(modules[key])}`),
     equipmentAccounts: equipment.account_ids.map(displayAccount).join(", ") || "No named accounts",
-    equipment: equipment.customer_key
-      ? `Rinse · ${equipment.phone_numbers.length ? `Phones ${equipment.phone_numbers.join(", ")}` : "No phones selected"}`
-      : "No customer selected",
+    equipment: equipment.phone_numbers.length ? `Phones ${equipment.phone_numbers.join(", ")}` : "No phones selected",
+    equipmentHistory: partnerModeLabel(equipment.include_history),
   };
 }

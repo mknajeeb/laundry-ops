@@ -16,7 +16,6 @@ from mysql.connector import IntegrityError, errorcode
 from backend import external_partner_equipment as partner
 from backend import external_partner_gate
 from backend import recording_equipment_routes as routes
-from backend.business_entity import ENTITY_RINSE_EXCLUSIVE
 from backend.business_time import ET
 from backend.ta_helpers import invalidate_schema_cache
 from backend.tests.test_recording_equipment import _collect, _enable, _grant, _headers, lab
@@ -41,22 +40,19 @@ class SqliteCursor:
         return [dict(row) for row in self.cursor.fetchall()]
 
 
-def public_id(number):
-    return f"{number:032x}"
-
-
 @pytest.fixture
 def api(monkeypatch):
     db = sqlite3.connect(":memory:", detect_types=sqlite3.PARSE_DECLTYPES)
     db.row_factory = sqlite3.Row
     db.create_function("LOCATE", 2, lambda needle, name: name.lower().find(needle.lower()) + 1)
+    db.create_function("CONCAT_WS", 3, lambda sep, *parts: sep.join(part for part in parts if part is not None))
     db.executescript(f"""
         CREATE TABLE {routes.equipment.REGISTER} (
           organization_id INTEGER, phone_number INTEGER, active INTEGER,
           recording_username TEXT, serial_number TEXT, assigned_employee_id INTEGER, fixed_assignment INTEGER
         );
         CREATE TABLE users (id INTEGER, organization_id INTEGER, display_name TEXT);
-        CREATE TABLE payroll_worker_profiles (user_id INTEGER, organization_id INTEGER, business_entity TEXT);
+        CREATE TABLE payroll_profiles (user_id INTEGER PRIMARY KEY, first_name TEXT, last_name TEXT);
         CREATE TABLE {routes.equipment.TABLE} (
           id INTEGER PRIMARY KEY, organization_id INTEGER, phone_number INTEGER,
           employee_id INTEGER, employee_name TEXT, recording_username TEXT,
@@ -64,13 +60,9 @@ def api(monkeypatch):
           collected_at TIMESTAMP, returned_at TIMESTAMP,
           active_phone INTEGER GENERATED ALWAYS AS (CASE WHEN returned_at IS NULL THEN phone_number END)
         );
-        CREATE TABLE {partner.COLLECTION_SCOPE} (
-          assignment_id INTEGER PRIMARY KEY, organization_id INTEGER, customer_key TEXT, public_id TEXT UNIQUE
-        );
         INSERT INTO users VALUES (1, 3, 'Permanent VeeWash'), (9, 1, 'Other tenant');
+        INSERT INTO payroll_profiles VALUES (1, 'Directory', 'Employee'), (9, 'Other', 'Tenant');
     """)
-    db.execute("INSERT INTO payroll_worker_profiles VALUES (1, 3, ?), (9, 1, ?)",
-               (ENTITY_RINSE_EXCLUSIVE, ENTITY_RINSE_EXCLUSIVE))
     db.executemany(f"INSERT INTO {routes.equipment.REGISTER} VALUES (?, ?, ?, ?, 'SERIAL-PRIVATE', ?, 1)", [
         (3, 1, 1, "Recorder-One", 1), (3, 2, 1, "Recorder-Two", 9),
         (3, 3, 1, "Recorder-Three", None), (3, 4, 0, "Recorder-Four", None),
@@ -81,31 +73,32 @@ def api(monkeypatch):
             VALUES (?, ?, ?, 123456, ?, 'Recorder-At-Collection',
                     'SERIAL-PRIVATE', 'NOTE-PRIVATE', 345678, ?, ?)""",
         [
-            (100, 3, 1, "Rinse Holder", "2026-11-02 04:59:59", None),
-            (99, 3, 2, "Unattributed Holder", "2026-11-02 06:00:00", None),
-            (98, 3, 3, "Other Customer", "2026-11-02 06:00:00", None),
+            (100, 3, 1, "Shared Holder", "2026-11-02 04:59:59", None),
+            (99, 3, 2, "Held Before Sharing", "2026-10-31 06:00:00", None),
+            (98, 3, 3, "Unknown Cutoff Holder", "2026-11-02 06:00:00", None),
             (97, 3, 7, "Removed Slot", "2026-11-02 06:00:00", None),
             (96, 1, 1, "Washpro Holder", "2026-11-02 06:00:00", None),
-            (95, 3, 1, "Rinse Before DST", "2026-11-01 05:50:00", "2026-11-01 06:10:00"),
-            (94, 3, 1, "Unattributed History", "2026-11-01 05:45:00", "2026-11-01 06:45:00"),
-            (93, 3, 2, "Rinse Returned", "2026-11-01 04:00:00", "2026-11-01 05:00:00"),
+            (95, 3, 1, "Shared Before DST", "2026-11-01 05:50:00", "2026-11-01 06:10:00"),
+            (94, 3, 1, "Returned Before Sharing", "2026-11-01 05:45:00", "2026-11-01 06:45:00"),
+            (93, 3, 2, "Shared Returned", "2026-11-01 04:00:00", "2026-11-01 05:00:00"),
         ],
     )
-    db.executemany(f"INSERT INTO {partner.COLLECTION_SCOPE} VALUES (?, ?, ?, ?)", [
-        (number, 1 if number == 96 else 3, key, public_id(number))
-        for number, key in ((100, "rinse"), (98, "other"), (97, "rinse"), (96, "rinse"), (95, "rinse"), (93, "rinse"))
-    ])
     cursor = SqliteCursor(db)
     monkeypatch.setattr(routes, "get_db", lambda: Mock(cursor=lambda **_: cursor))
     cursor.close = lambda: None
     # Patch only integration gates; exercise the real route/SQL/serialization.
+    config = {
+        "phone_numbers": [1, 2, 3, 4, 5],
+        "shared_since": {1: datetime(2026, 11, 1, 5, 50), 2: datetime(2026, 11, 1, 4), 3: None},
+    }
     monkeypatch.setattr(routes.partner_access, "partner_for_user", lambda me: me.get("test_partner"))
-    monkeypatch.setattr(routes.partner_access, "equipment_scope", lambda _c, me: {
-        "customer_key": "rinse", "phone_numbers": [1, 2, 3, 4, 5],
-    } if me["test_scope"] else None)
+    monkeypatch.setattr(routes.partner_access, "equipment_scope", lambda _c, me: (
+        {**config, "viewer_user_id": me["user_id"]} if me["test_scope"] else None
+    ))
     monkeypatch.setattr(routes, "organization_module_enabled", lambda *_a, **_kw: True)
     monkeypatch.setattr(routes, "table_exists", lambda *_: True)
     monkeypatch.setattr(routes, "table_has_column", lambda *_: True)
+    monkeypatch.setattr(partner, "table_exists", lambda *_: True)
     monkeypatch.setattr(partner, "table_has_column", lambda *_: True)
     monkeypatch.setattr(partner, "business_now", lambda: datetime(2026, 11, 2, 12, tzinfo=ET))
 
@@ -119,36 +112,38 @@ def api(monkeypatch):
     def require_user(_):
         profile = request.headers.get("Authorization", "rinse")
         return {
-            "user_id": 88, "organization_id": 1 if profile == "rinse-washpro" else 3,
+            "user_id": 89 if profile == "rinse-other-viewer" else 88,
+            "organization_id": 1 if profile == "rinse-washpro" else 3,
             "test_partner": "retail" if profile == "retail" else (None if profile == "staff" else "rinse"),
             "test_scope": profile != "no-scope", "roles": ["ADMIN"],
         }, None, None
 
     app = Flask(__name__)
-    app.config["TESTING"] = True
+    app.config.update(TESTING=True, SECRET_KEY="sqlite-partner-equipment-test")
     routes.register_recording_equipment_routes(app, require_user=require_user)
     try:
-        yield app.test_client(), db, cursor
+        yield app.test_client(), db, cursor, config
     finally:
         db.close()
 
 
-def test_summary_redacts_nonpartner_current_without_revealing_occupancy(api):
-    client, db, cursor = api
-    url = f"{routes.MANAGEMENT_PATH}?summary_only=1&organization_id=1"
+def test_summary_shows_physical_status_but_redacts_pre_share_and_unknown_cutoffs(api):
+    client, db, cursor, _ = api
+    url = f"{routes.MANAGEMENT_PATH}?organization_id=1"
     first = client.get(url)
     board = first.get_json()
     assert first.status_code == 200 and first.cache_control.no_store
     assert [row["phone_number"] for row in board["phones"]] == [1, 2, 3, 4, 5]
     assert [row["status"] for row in board["phones"]] == [
-        "overdue", "unavailable", "unavailable", "inactive", "unavailable",
+        "overdue", "in_use", "in_use", "inactive", "available",
     ]
     assert [row["assigned_employee_name"] for row in board["phones"]] == [
         "Permanent VeeWash", None, None, None, None,
     ]
     assert board["summary"] == {
-        "active": 4, "available": 0, "in_use": 1, "overdue": 1, "inactive": 1, "unavailable": 3,
+        "active": 4, "available": 1, "in_use": 3, "overdue": 1, "inactive": 1,
     }
+    assert board["history_available"] is False and board["history_scope"] is None
     assert board["history"] == [] and board["next_before_id"] is None
     assert len(board["current"]) == 1
     assert set(board["phones"][0]) == {
@@ -158,48 +153,77 @@ def test_summary_redacts_nonpartner_current_without_revealing_occupancy(api):
         "id", "phone_number", "employee_name", "recording_username", "collected_at", "returned_at",
         "duration_seconds", "status",
     }
-    assert board["current"][0]["id"] == public_id(100)
-    assert board["current"][0]["employee_name"] == "Rinse Holder"
+    assert board["current"][0]["employee_name"] == "Shared Holder"
     assert board["current"][0]["collected_at"].startswith("2026-11-01T23:59:59")
-    assert not any("ORDER BY s.assignment_id DESC" in query for query in cursor.queries)
+    assert board["phones"][0]["recording_username"] == "Recorder-One"
+    assert board["phones"][1]["assignment"] is board["phones"][2]["assignment"] is None
+    for private in ("Held Before Sharing", "Unknown Cutoff Holder", "SERIAL-PRIVATE", "NOTE-PRIVATE", "123456", "345678"):
+        assert private not in first.get_data(as_text=True)
+    assert not any("ORDER BY" in query for query in cursor.queries)
+    db.execute("UPDATE users SET display_name='' WHERE id=1")
+    assert client.get(url).get_json()["phones"][0]["assigned_employee_name"] == "Directory Employee"
     db.execute(f"UPDATE {routes.equipment.REGISTER} SET fixed_assignment=0 WHERE organization_id=3 AND phone_number=1")
     assert client.get(url).get_json()["phones"][0]["assigned_employee_name"] is None
     db.execute(f"UPDATE {routes.equipment.REGISTER} SET fixed_assignment=1 WHERE organization_id=3 AND phone_number=1")
     db.execute(f"UPDATE {routes.equipment.TABLE} SET returned_at=collected_at WHERE id IN (98,99)")
-    assert client.get(url).get_json() == board
+    new_board = client.get(url).get_json()
+    assert new_board["current"] == board["current"]
+    assert new_board["summary"]["available"] == 3 and new_board["summary"]["in_use"] == 1
 
 
 def test_detail_search_history_and_opaque_pagination_are_scoped(api, monkeypatch):
-    client, _, _ = api
+    client, _, cursor, config = api
+    config["include_history"] = True
     monkeypatch.setattr(routes.equipment, "HISTORY_PAGE_SIZE", 2)
 
     def fetch(query="", profile="rinse"):
-        response = client.get(f"{routes.MANAGEMENT_PATH}?{query}", headers={"Authorization": profile})
+        response = client.get(f"{routes.MANAGEMENT_PATH}?summary_only=0&{query}", headers={"Authorization": profile})
         assert response.status_code == 200
         return response.get_json()
 
+    summary = client.get(routes.MANAGEMENT_PATH).json
+    assert summary["history_available"] is True and summary["history"] == []
+    assert not any("ORDER BY" in query for query in cursor.queries)
+
     first = fetch()
     tail = first["next_before_id"]
-    assert [row["id"] for row in first["history"]] == [public_id(100), public_id(95)]
-    assert tail == public_id(95)
+    assert summary["history_scope"] and first["history_scope"] == summary["history_scope"]
+    assert [row["employee_name"] for row in first["history"]] == ["Shared Holder", "Shared Before DST"]
+    assert first["history"][0]["id"] == first["current"][0]["id"] == summary["current"][0]["id"]
+    assert first["history"][0]["id"] != fetch(profile="rinse-other-viewer")["history"][0]["id"]
+    assert isinstance(tail, str) and tail != first["history"][-1]["id"]
     second = fetch(f"before_id={tail}")
-    assert [row["id"] for row in second["history"]] == [public_id(93)]
+    assert [row["employee_name"] for row in second["history"]] == ["Shared Returned"]
     assert second["next_before_id"] is None
-    for candidate in ("95", public_id(96), public_id(97), public_id(98), public_id(99)):
-        assert client.get(f"{routes.MANAGEMENT_PATH}?before_id={candidate}").status_code == 400
-    for query in ("employee=Unattributed", "employee=123456", "phone_number=3", "phone_number=7"):
+    for candidate in ("95", first["history"][-1]["id"], ("X" if tail[0] != "X" else "Y") + tail[1:]):
+        assert client.get(f"{routes.MANAGEMENT_PATH}?summary_only=0&before_id={candidate}").status_code == 400
+    assert client.get(f"{routes.MANAGEMENT_PATH}?summary_only=0&before_id={tail}",
+                      headers={"Authorization": "rinse-other-viewer"}).status_code == 400
+    for query in ("employee=Before+Sharing", "employee=123456", "phone_number=3", "phone_number=7"):
         assert fetch(query)["history"] == []
     [returned] = fetch("date=2026-11-01&status=returned&phone_number=1&employee=Before+DST")["history"]
     assert returned["collected_at"].endswith("-04:00") and returned["returned_at"].endswith("-05:00")
     assert returned["duration_seconds"] == 1200
     assert returned["recording_username"] == "Recorder-At-Collection"
     assert fetch("date=2026-11-02")["history"] == []
-    assert [row["id"] for row in fetch("status=overdue")["history"]] == [public_id(100)]
+    assert fetch("status=overdue")["history"] == [first["history"][0]]
     assert client.get(routes.MANAGEMENT_PATH, headers={"Authorization": "rinse-washpro"}).status_code == 403
+    # Removing a phone or starting a newer grant doesn't allow an old cursor to advance.
+    config["phone_numbers"] = [2, 3]
+    assert client.get(f"{routes.MANAGEMENT_PATH}?summary_only=0&before_id={tail}").status_code == 400
+    config["phone_numbers"] = [1, 2, 3, 4, 5]
+    config["shared_since"][1] = datetime(2026, 11, 1, 5, 51)
+    assert client.get(routes.MANAGEMENT_PATH).json["history_scope"] != first["history_scope"]
+    assert client.get(f"{routes.MANAGEMENT_PATH}?summary_only=0&before_id={tail}").status_code == 400
+    config["include_history"] = False
+    cursor.queries.clear()
+    assert fetch()["history"] == []
+    assert client.get(f"{routes.MANAGEMENT_PATH}?summary_only=0&before_id={tail}").status_code == 400
+    assert not any("ORDER BY" in query for query in cursor.queries)
 
 
 def test_pre_w5_projection_and_deny_without_falling_back(api, monkeypatch):
-    client, _, cursor = api
+    client, _, cursor, _ = api
     monkeypatch.setattr(partner, "table_has_column", lambda *_: False)
     assert all(
         phone["assigned_employee_name"] is None
@@ -208,11 +232,13 @@ def test_pre_w5_projection_and_deny_without_falling_back(api, monkeypatch):
     assert all("assigned_employee_id" not in query for query in cursor.queries)
     for profile in ("retail", "no-scope"):
         assert client.get(routes.MANAGEMENT_PATH, headers={"Authorization": profile}).status_code == 403
-    monkeypatch.setattr(routes, "table_exists", lambda _, name: name != partner.COLLECTION_SCOPE)
+    monkeypatch.setattr(routes, "table_exists", lambda _, name: name != routes.equipment.REGISTER)
     assert client.get(routes.MANAGEMENT_PATH).status_code == 503
     for verb, path in (
         ("POST", routes.MANAGEMENT_PATH + "/exceptional-return"),
+        ("GET", routes.MANAGEMENT_PATH + "/1/reservation-history"),
         ("GET", routes.MAINTENANCE_PATH),
+        ("GET", routes.MAINTENANCE_PATH + "/employees"),
         ("PUT", routes.MAINTENANCE_PATH + "/1"),
     ):
         for profile in ("rinse", "retail"):
@@ -248,7 +274,7 @@ def test_perimeter_blocks_w5_and_future_staff_routes_before_handlers():
     reached.assert_not_called()
 
 
-def test_mysql_attribution_uses_dedication_at_checkout_without_backfill(lab, monkeypatch):
+def test_mysql_dashboard_reads_ordinary_checkouts_without_affecting_pin_workflows(lab, monkeypatch):
     # Reuse the staff suite's explicitly provisioned disposable MySQL test lab.
     staff_app, connect = lab
     staff = staff_app.test_client()
@@ -258,12 +284,16 @@ def test_mysql_attribution_uses_dedication_at_checkout_without_backfill(lab, mon
     _grant(connect, oid, employee)
     _grant(connect, oid, external)
     _grant(connect, oid, 33)
+    _enable(connect, 1)
+    _grant(connect, 1, 11)
+    washpro_pin = _headers(staff_app, 1, 11)
+    washpro = _collect(staff, washpro_pin, 1).get_json()["assignment"]
     staff_pin = _headers(staff_app, oid, employee)
     external_pin = _headers(staff_app, oid, external)
     old_request = str(uuid4())
     old = _collect(staff, staff_pin, 1, old_request).get_json()["assignment"]
     app = Flask(__name__)
-    app.config["TESTING"] = True
+    app.config.update(TESTING=True, SECRET_KEY="mysql-partner-equipment-test")
     principal = {"user_id": external, "organization_id": oid, "roles": ["RINSE", access.EQUIPMENT_ROLE]}
     routes.register_recording_equipment_routes(app, require_user=lambda _: (
         principal, None, None,
@@ -278,12 +308,8 @@ def test_mysql_attribution_uses_dedication_at_checkout_without_backfill(lab, mon
                 "display_name VARCHAR(64), active TINYINT)"
             )
             cur.execute("INSERT INTO organizations VALUES (3,'veewash','VeeWash',1)")
-            cur.execute(
-                "CREATE TABLE payroll_worker_profiles (user_id INT, organization_id INT, business_entity VARCHAR(64))"
-            )
-            cur.execute("INSERT INTO payroll_worker_profiles VALUES (31,3,%s)", (ENTITY_RINSE_EXCLUSIVE,))
             for _ in range(2):
-                for script in ("external_partner_access_v1.sql", "external_partner_equipment_v1.sql"):
+                for script in ("external_partner_access_v1.sql", "external_partner_equipment_dashboard_v2.sql"):
                     cur.execute((sql_dir / script).read_text())
                     for _result in cur.fetchsets():
                         pass
@@ -295,21 +321,29 @@ def test_mysql_attribution_uses_dedication_at_checkout_without_backfill(lab, mon
                 (access.EQUIPMENT_PARTNER_PERMISSION,),
             )
             config = access.default_config()
-            config["equipment"].update(customer_key="rinse", phone_numbers=[1, 2], account_ids=[external])
+            config["equipment"].update(phone_numbers=[1, 2], account_ids=[external], include_history=True)
             config["modules"]["recording_equipment"] = True
             cur.execute(f"INSERT INTO {access.CONFIG_TABLE} VALUES (3,'rinse',%s,1)", (json.dumps(config),))
+            cur.execute(
+                f"INSERT INTO {access.DASHBOARD_WINDOWS} VALUES (3,'rinse',32,1,UTC_TIMESTAMP(6)),"
+                " (3,'rinse',32,2,UTC_TIMESTAMP(6))"
+            )
+            cur.execute(f"SELECT * FROM {access.DASHBOARD_WINDOWS} ORDER BY phone_number")
+            windows = cur.fetchall()
             db.commit()
         invalidate_schema_cache()
 
         assert _collect(staff, external_pin, 2).status_code == 403  # Even with a real PIN grant.
+        mixed_headers = {**_headers(app, oid, employee), "Authorization": "Bearer partner"}
+        assert _collect(client, mixed_headers, 2).status_code == 403
         assert _collect(staff, staff_pin, 1, old_request).status_code == 200
-        board = client.get(routes.MANAGEMENT_PATH).get_json()
+        board = client.get(f"{routes.MANAGEMENT_PATH}?summary_only=0").get_json()
         assert board["current"] == board["history"] == []
-        assert [phone["status"] for phone in board["phones"]] == ["unavailable", "unavailable"]
+        assert [phone["status"] for phone in board["phones"]] == ["in_use", "available"]
         assert all(phone["assigned_employee_name"] is None for phone in board["phones"])
 
-        # The W5 fixture already applied v3. A non-Rinse fixed reservation and
-        # a non-fixed Rinse assignment must both remain private.
+        # A fixed assignee needs no Rinse/customer classification. A non-fixed
+        # register assignment is not the fixed assignee shown to the partner.
         with connect() as db, db.cursor() as cur:
             cur.execute(
                 f"""INSERT INTO {routes.equipment.REGISTER}
@@ -320,7 +354,8 @@ def test_mysql_attribution_uses_dedication_at_checkout_without_backfill(lab, mon
             )
             db.commit()
         invalidate_schema_cache()
-        assert all(phone["assigned_employee_name"] is None for phone in client.get(routes.MANAGEMENT_PATH).json["phones"])
+        phones = client.get(routes.MANAGEMENT_PATH).json["phones"]
+        assert [phone["assigned_employee_name"] for phone in phones] == ["3 Employee 3", None]
         with connect() as db, db.cursor() as cur:
             cur.execute(f"UPDATE {routes.equipment.REGISTER} SET fixed_assignment=1 WHERE organization_id=3 AND phone_number=2")
             db.commit()
@@ -328,7 +363,13 @@ def test_mysql_attribution_uses_dedication_at_checkout_without_backfill(lab, mon
 
         assert staff.post(routes.EMPLOYEE_PATH + "/check-out", headers=staff_pin,
                           json={"assignment_id": old["id"]}).status_code == 200
-        assert _collect(staff, _headers(staff_app, oid, 33), 1).status_code == 200
+        assert staff.post(routes.EMPLOYEE_PATH + "/check-out", headers=washpro_pin,
+                          json={"assignment_id": washpro["id"]}).status_code == 200
+        assert _collect(staff, staff_pin, 1).json["code"] == "phone_reserved"
+        other_pin = _headers(staff_app, oid, 33)
+        other = _collect(staff, other_pin, 1).json["assignment"]
+        assert staff.post(routes.EMPLOYEE_PATH + "/check-out", headers=other_pin,
+                          json={"assignment_id": other["id"]}).status_code == 200
         request_id = str(uuid4())
         original_collect = routes.equipment.collect
         barrier = Barrier(2, timeout=5)
@@ -344,19 +385,34 @@ def test_mysql_attribution_uses_dedication_at_checkout_without_backfill(lab, mon
         assert [response.status_code for response in collected] == [200, 200]
         fresh = collected[0].get_json()["assignment"]
         assert collected[1].get_json()["assignment"] == fresh
-        board = client.get(routes.MANAGEMENT_PATH).get_json()
+        board = client.get(f"{routes.MANAGEMENT_PATH}?summary_only=0").get_json()
         [assignment] = board["current"]
-        assert board["history"] == [assignment]
+        assert board["history"][0] == assignment
+        assert [a["employee_name"] for a in board["history"]] == ["3 Employee 1", "3 Employee 3"]
+        assert board["history"][1]["status"] == "returned"
         assert assignment["phone_number"] == 2 and assignment["id"] != fresh["id"]
         assert assignment["employee_name"] == "3 Employee 1"
         with connect() as db, db.cursor() as cur:
-            cur.execute(f"SELECT assignment_id, customer_key, public_id FROM {partner.COLLECTION_SCOPE}")
-            assert cur.fetchall() == [(fresh["id"], "rinse", assignment["id"])]
+            cur.execute(f"SELECT * FROM {access.DASHBOARD_WINDOWS} ORDER BY phone_number")
+            assert cur.fetchall() == windows
+            cur.execute("SHOW TABLES LIKE 'external_partner_equipment_collections'")
+            assert cur.fetchall() == []
+            cur.execute("SELECT COUNT(*) FROM shift_sessions")
+            assert cur.fetchone() == (0,)
+            cur.execute("SELECT cents FROM payroll_sentinel")
+            assert cur.fetchone() == (14250,)
+            config["equipment"]["include_history"] = False
+            cur.execute(f"UPDATE {access.CONFIG_TABLE} SET config_json=%s", (json.dumps(config),))
+            db.commit()
+        board = client.get(f"{routes.MANAGEMENT_PATH}?summary_only=0").get_json()
+        assert [a["id"] for a in board["current"]] == [assignment["id"]]
+        assert board["history"] == []
+        with connect() as db, db.cursor() as cur:
             config["equipment"]["phone_numbers"] = [1]
             cur.execute(f"UPDATE {access.CONFIG_TABLE} SET config_json=%s", (json.dumps(config),))
             cur.execute("INSERT INTO user_roles VALUES (32,34)")  # Real staff register-manage grant.
             db.commit()
-        assert client.get(routes.MANAGEMENT_PATH).get_json()["history"] == []
+        assert client.get(routes.MANAGEMENT_PATH).get_json()["current"] == []
         principal["roles"].append("ADMIN")
         for verb, path in (("GET", routes.MANAGEMENT_PATH), ("GET", routes.MAINTENANCE_PATH),
                            ("POST", routes.MANAGEMENT_PATH + "/exceptional-return")):
@@ -365,66 +421,36 @@ def test_mysql_attribution_uses_dedication_at_checkout_without_backfill(lab, mon
     finally:
         with connect() as db, db.cursor() as cur:
             for name in (
-                partner.COLLECTION_SCOPE, access.AUDIT_TABLE, access.CONFIG_TABLE,
-                "payroll_worker_profiles", "organizations",
+                access.DASHBOARD_WINDOWS, access.AUDIT_TABLE, access.CONFIG_TABLE, "organizations",
             ):
                 cur.execute(f"DROP TABLE IF EXISTS {name}")
         invalidate_schema_cache()
 
 
 @pytest.mark.parametrize("scenario", [
-    "new", "outside_pool", "wrong_customer", "existing", "racing_select", "racing_duplicate", "failure", "missing_schema",
+    "new", "existing", "racing_duplicate",
 ])
-def test_checkout_attributes_only_new_rows_before_commit(monkeypatch, scenario):
+@pytest.mark.parametrize("organization_id", [1, 3])
+def test_check_in_does_not_consult_partner_config(monkeypatch, scenario, organization_id):
     events = []
     conn = Mock(commit=lambda: events.append("commit"), rollback=lambda: events.append("rollback"))
-    cursor = Mock(rowcount=1, lastrowid=92)
+    cursor = Mock()
     request_id = str(uuid4())
     queries = iter((1 if scenario == "existing" else None, 1))
     monkeypatch.setattr(routes.equipment, "request_phone", lambda *_: next(queries))
-    monkeypatch.setattr(routes, "table_exists", lambda *_: scenario != "missing_schema")
 
     def collect(*_):
         events.append("collect")
-        if scenario == "racing_select":
-            cursor.lastrowid = None
         if scenario == "racing_duplicate":
             raise IntegrityError(errno=errorcode.ER_DUP_ENTRY)
 
-    def capture(_, organization_id, number):
-        assert (organization_id, number) == (1, 1)
-        events.append("lookup")
-        return None if scenario == "outside_pool" else "rinse"
-
-    def tag(_, organization_id, assignment_id, customer_key):
-        assert (organization_id, assignment_id, customer_key) == (1, 92, "rinse")
-        events.append("tag")
-        if scenario == "failure":
-            raise IntegrityError(errno=errorcode.ER_DUP_ENTRY)
-
     monkeypatch.setattr(routes.equipment, "collect", collect)
-    monkeypatch.setattr(routes.partner_access, "equipment_capture_customer", capture)
-    monkeypatch.setattr(partner, "is_customer_employee", lambda *_: scenario != "wrong_customer")
-    monkeypatch.setattr(partner, "record_collection", tag)
-
-    def check_in():
-        return routes._check_in(conn, cursor, 1, 10, "Staff", {"phone_number": 1, "request_id": request_id}, True)
-
-    with Flask(__name__).app_context():
-        if scenario == "failure":
-            with pytest.raises(IntegrityError):
-                check_in()
-        elif scenario == "missing_schema":
-            assert check_in()[1] == 503
-        else:
-            assert check_in() is None
+    monkeypatch.setattr(routes.partner_access, "equipment_scope", lambda *_: pytest.fail("Partner scope consulted"))
+    data = {"phone_number": 1, "request_id": request_id}
+    assert routes._check_in(conn, cursor, organization_id, 10, "Staff", data, True) is None
+    assert cursor.mock_calls == []
     assert events == {
-        "new": ["collect", "lookup", "tag", "commit"],
-        "outside_pool": ["collect", "lookup", "commit"],
-        "wrong_customer": ["collect", "lookup", "commit"],
+        "new": ["collect", "commit"],
         "existing": [],
-        "racing_select": ["collect", "commit"],
         "racing_duplicate": ["collect", "rollback"],
-        "failure": ["collect", "lookup", "tag", "rollback"],
-        "missing_schema": ["collect", "lookup", "rollback"],
     }[scenario]

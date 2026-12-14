@@ -36,6 +36,7 @@ ADMIN_PATH = "/auth/organization/external-partner-access"
 ME_PATH = "/auth/external-partner-access/me"
 CONFIG_TABLE = "external_partner_access_configs"
 AUDIT_TABLE = "external_partner_access_audit"
+DASHBOARD_WINDOWS = "external_partner_equipment_dashboard_windows"
 HISTORY_LIMIT = 50
 MAX_JSON_INT = 2**53 - 1
 _MISSING_TABLE = errorcode.ER_NO_SUCH_TABLE
@@ -54,7 +55,7 @@ def default_config():
     return {
         "account_ids": None,
         "modules": {**dict.fromkeys(LEGACY_MODULES), EQUIPMENT: False},
-        "equipment": {"customer_key": None, "phone_numbers": [], "account_ids": []},
+        "equipment": {"phone_numbers": [], "account_ids": [], "include_history": False},
     }
 
 
@@ -80,9 +81,11 @@ def normalize_config(config):
     _require_keys(config, ("account_ids", "modules", "equipment"), "config")
     _require_keys(config["modules"], MODULE_ENTITLEMENTS, "modules")
     equipment = config["equipment"]
-    legacy_equipment_shape = isinstance(equipment, dict) and set(equipment) == {"customer_key", "phone_numbers"}
-    if not legacy_equipment_shape:
-        _require_keys(equipment, ("customer_key", "phone_numbers", "account_ids"), "equipment")
+    keys = set(equipment) if isinstance(equipment, dict) else set()
+    legacy_equipment_shape = keys == {"customer_key", "phone_numbers"}
+    legacy_roster_shape = keys == {"customer_key", "phone_numbers", "account_ids"}
+    if not (legacy_equipment_shape or legacy_roster_shape or keys == {"phone_numbers", "account_ids"}):
+        _require_keys(equipment, ("phone_numbers", "account_ids", "include_history"), "equipment")
 
     account_ids = config["account_ids"]
     if account_ids is not None:
@@ -99,7 +102,6 @@ def normalize_config(config):
         raise InvalidConfig(f"{EQUIPMENT} must be true or false.")
     modules[EQUIPMENT] = equipment_enabled
 
-    customer_key = equipment["customer_key"]
     phone_numbers = _sorted_numbers(
         equipment["phone_numbers"], maximum=20, label="phone_numbers",
     )
@@ -111,16 +113,20 @@ def normalize_config(config):
     equipment_accounts = _sorted_numbers(
         equipment_accounts_raw, maximum=MAX_JSON_INT, label="equipment account_ids",
     )
-    if customer_key not in (None, PARTNER_KEY):
+    # Older saved configurations and clients may still carry this retired
+    # field. It is not a condition of sharing, and is never persisted again.
+    if equipment.get("customer_key") not in (None, PARTNER_KEY):
         raise InvalidConfig("customer_key must be rinse or null.")
-    if phone_numbers and customer_key is None:
-        raise InvalidConfig("Choose the Rinse customer before declaring dedicated phones.")
+    include_history = equipment.get("include_history", False)
+    if type(include_history) is not bool:
+        raise InvalidConfig("include_history must be true or false.")
     if equipment_enabled and (not equipment_accounts or not phone_numbers):
-        raise InvalidConfig("Recording Equipment requires named accounts and at least one dedicated phone.")
+        raise InvalidConfig("Recording Equipment Dashboard requires named accounts and at least one shared phone.")
     return {
         "account_ids": account_ids,
         "modules": modules,
-        "equipment": {"customer_key": customer_key, "phone_numbers": phone_numbers, "account_ids": equipment_accounts},
+        "equipment": {"phone_numbers": phone_numbers, "account_ids": equipment_accounts,
+                      "include_history": include_history},
     }
 
 
@@ -242,32 +248,74 @@ def _has_equipment_grant(cursor, user_id):
         return False
 
 
-def _equipment_dedication(config):
+def _dashboard_config(config):
     scope = config["equipment"]
-    if (config["modules"][EQUIPMENT] is True and scope["account_ids"]
-            and scope["customer_key"] == PARTNER_KEY and scope["phone_numbers"]):
+    if config["modules"][EQUIPMENT] is True and scope["account_ids"] and scope["phone_numbers"]:
         return scope
     return None
 
 
 def _equipment_user_scope(cursor, me, config, entitled):
     user_id = me.get("user_id")
-    scope = _equipment_dedication(config)
+    scope = _dashboard_config(config)
     if (not entitled or not scope or not _pure_partner(me) or not _integer(user_id)
             or user_id not in scope["account_ids"] or not _has_equipment_grant(cursor, user_id)):
         return None
-    return {"customer_key": scope["customer_key"], "phone_numbers": scope["phone_numbers"]}
+    return scope
+
+
+def _config_changed_at(cursor, version):
+    if version == 0:
+        return None
+    try:
+        cursor.execute(
+            f"""SELECT changed_at FROM {AUDIT_TABLE}
+                WHERE organization_id=%s AND partner_key=%s AND version=%s""",
+            (COMPANY_ID, PARTNER_KEY, version),
+        )
+    except ProgrammingError as exc:
+        if exc.errno != _MISSING_TABLE:
+            raise
+        return None
+    row = cursor.fetchone()
+    return row["changed_at"] if row else None
 
 
 def equipment_scope(cursor, me) -> dict | None:
     """For authenticated partner equipment reads only; never authorizes staff/PIN actions."""
     if not _supported_identity(me) or not _pure_partner(me):
         return None
-    config = _runtime_config(cursor)
-    if not _equipment_dedication(config):
+    try:
+        config, version = _config_row(cursor, COMPANY_ID)
+    except ProgrammingError as exc:
+        if exc.errno != _MISSING_TABLE:
+            raise
         return None
     enabled = explicit_entitlement(_entitlements(cursor, COMPANY_ID), EQUIPMENT) is True
-    return _equipment_user_scope(cursor, me, config, enabled)
+    scope = _equipment_user_scope(cursor, me, config, enabled)
+    if not scope:
+        return None
+
+    viewer = me["user_id"]
+    stored = {}
+    windows_available = table_exists(cursor, DASHBOARD_WINDOWS)
+    if windows_available:
+        cursor.execute(
+            f"""SELECT phone_number, shared_at FROM {DASHBOARD_WINDOWS}
+                WHERE organization_id=%s AND partner_key=%s AND viewer_user_id=%s""",
+            (COMPANY_ID, PARTNER_KEY, viewer),
+        )
+        stored = {row["phone_number"]: row["shared_at"] for row in cursor.fetchall()}
+    # Legacy grants had no per-viewer/phone clock. The latest audited config
+    # save is a conservative lower bound; an absent audit exposes no details.
+    numbers = scope["phone_numbers"]
+    fallback = _config_changed_at(cursor, version) if any(n not in stored for n in numbers) else None
+    return {
+        "phone_numbers": numbers,
+        "shared_since": {n: stored.get(n, fallback) for n in numbers},
+        "include_history": scope["include_history"] and windows_available,
+        "viewer_user_id": viewer,
+    }
 
 
 def _company(cursor, *, lock=""):
@@ -277,39 +325,6 @@ def _company(cursor, *, lock=""):
         (COMPANY_ID,),
     )
     return cursor.fetchone()
-
-
-def equipment_capture_customer(cursor, organization_id, phone_number) -> str | None:
-    """Read dedication for an immutable event, in the same transaction as its insert.
-
-    Share-lock the company even if the config does not exist yet; admin writes
-    acquire the same lock exclusively. This avoids an absent-row race even at
-    READ COMMITTED. No equipment or employee authorization comes from this helper.
-    """
-    if organization_id != COMPANY_ID or not _integer(phone_number, maximum=20):
-        return None
-    try:
-        if not _company(cursor, lock="FOR SHARE"):
-            return None
-        config, _ = _config_row(cursor, organization_id, lock="FOR SHARE")
-        scope = _equipment_dedication(config)
-        if not scope or phone_number not in scope["phone_numbers"]:
-            return None
-        # A current, locking read of the explicit flag also handles a caller
-        # that already opened a consistent read snapshot during PIN validation.
-        cursor.execute(
-            """SELECT module_key, enabled FROM tenant_entitlements
-               WHERE organization_id=%s AND module_key=%s FOR SHARE""",
-            (organization_id, EQUIPMENT),
-        )
-        entitlement = cursor.fetchone()
-        if explicit_entitlement([entitlement] if entitlement else [], EQUIPMENT) is True:
-            return scope["customer_key"]
-        return None
-    except ProgrammingError as exc:
-        if exc.errno != _MISSING_TABLE:
-            raise
-        return None
 
 
 def _accounts(cursor, account_ids=None, *, locking=False):
@@ -432,7 +447,7 @@ def _sync_equipment_membership(cursor, account_ids):
             return
         cursor.execute(
             "INSERT INTO roles (organization_id, code, name, is_system) VALUES (%s,%s,%s,1)",
-            (COMPANY_ID, EQUIPMENT_ROLE, "Rinse: Shared Recording Equipment"),
+            (COMPANY_ID, EQUIPMENT_ROLE, "Rinse: Recording Equipment Dashboard"),
         )
         role_id = cursor.lastrowid
     elif not existing["is_system"]:
@@ -441,8 +456,6 @@ def _sync_equipment_membership(cursor, account_ids):
         role_id = existing["id"]
 
     if account_ids:
-        if not table_exists(cursor, "external_partner_equipment_collections"):
-            raise InvalidConfig("Recording Equipment sharing storage is unavailable.")
         cursor.execute("SELECT id FROM permissions WHERE perm_key=%s", (EQUIPMENT_PARTNER_PERMISSION,))
         permission = cursor.fetchone()
         if not permission:
@@ -467,7 +480,53 @@ def _sync_equipment_membership(cursor, account_ids):
         )
 
 
-def _save(cursor, me, config, version, *, legacy_equipment_shape=False):
+def _dashboard_pairs(config):
+    scope = _dashboard_config(config)
+    if not scope:
+        return set()
+    return {(viewer, phone) for viewer in scope["account_ids"] for phone in scope["phone_numbers"]}
+
+
+def _sync_dashboard_windows(cursor, previous, config, previous_version, authorized_at):
+    old, new = _dashboard_pairs(previous), _dashboard_pairs(config)
+    if not (old or new):
+        return
+    available = table_exists(cursor, DASHBOARD_WINDOWS)
+    if not available:
+        if new and (new - old or config["equipment"]["include_history"]):
+            raise InvalidConfig("Recording Equipment Dashboard sharing storage is unavailable.")
+        return  # Do not block revocation or unrelated legacy changes.
+
+    scope = (COMPANY_ID, PARTNER_KEY)
+    removed, retained, added = old - new, old & new, new - old
+    if removed:
+        cursor.executemany(
+            f"""DELETE FROM {DASHBOARD_WINDOWS} WHERE organization_id=%s AND partner_key=%s
+                AND viewer_user_id=%s AND phone_number=%s""",
+            [(*scope, *pair) for pair in sorted(removed)],
+        )
+    if retained:
+        fallback = _config_changed_at(cursor, previous_version)
+        # Materialize conservative legacy bounds before writing a newer audit
+        # row. Keep the existing opening instant for each retained grant.
+        cursor.executemany(
+            f"""INSERT INTO {DASHBOARD_WINDOWS}
+                (organization_id, partner_key, viewer_user_id, phone_number, shared_at)
+                VALUES (%s, %s, %s, %s, %s)
+                ON DUPLICATE KEY UPDATE shared_at={DASHBOARD_WINDOWS}.shared_at""",
+            [(*scope, *pair, fallback or authorized_at) for pair in sorted(retained)],
+        )
+    if added:
+        cursor.executemany(
+            f"""INSERT INTO {DASHBOARD_WINDOWS}
+                (organization_id, partner_key, viewer_user_id, phone_number, shared_at)
+                VALUES (%s, %s, %s, %s, %s)
+                ON DUPLICATE KEY UPDATE shared_at=VALUES(shared_at)""",
+            [(*scope, *pair, authorized_at) for pair in sorted(added)],
+        )
+
+
+def _save(cursor, me, config, version, *, legacy_equipment_shape=False, preserve_history=False):
     previous, actual_version = _config_row(cursor, COMPANY_ID, lock="FOR UPDATE")
     if version != actual_version:
         raise VersionConflict(actual_version)
@@ -476,6 +535,8 @@ def _save(cursor, me, config, version, *, legacy_equipment_shape=False):
         if (existing_equipment_ids and existing_equipment_ids != previous["account_ids"]
                 and existing_equipment_ids != config["equipment"]["account_ids"]):
             raise InvalidConfig("Include the named equipment roster when changing an independent roster.")
+    if preserve_history:
+        config["equipment"]["include_history"] = previous["equipment"]["include_history"]
     if config == previous:
         return previous, actual_version
 
@@ -514,6 +575,10 @@ def _save(cursor, me, config, version, *, legacy_equipment_shape=False):
         (COMPANY_ID, PARTNER_KEY, next_version, me["user_id"],
          actor_name or f"User {me['user_id']}", previous_json, current_json),
     )
+    if _dashboard_config(previous) or _dashboard_config(config):
+        # A sharing window anchors to the same persisted UTC instant as its
+        # administrator authorization, not when this transaction first began.
+        _sync_dashboard_windows(cursor, previous, config, actual_version, _config_changed_at(cursor, next_version))
     return config, next_version
 
 
@@ -640,6 +705,7 @@ def register_external_partner_access_routes(app, *, require_user, require_admin)
                 state = _save(
                     cursor, me, config, body["version"],
                     legacy_equipment_shape="account_ids" not in body["config"]["equipment"],
+                    preserve_history="include_history" not in body["config"]["equipment"],
                 )
                 payload = _admin_payload(cursor, company, state=state)
                 conn.commit()

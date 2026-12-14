@@ -1,5 +1,5 @@
--- Apply after Recording Equipment v2 and before configuring a dedicated partner pool.
--- No seed, history backfill, account grants, or pool changes.
+-- Historical W6 attribution storage. Preserve any existing rows; the
+-- dashboard-only correction does not read or write this table.
 CREATE TABLE IF NOT EXISTS external_partner_equipment_collections (
   assignment_id BIGINT UNSIGNED NOT NULL,
   organization_id INT NOT NULL,

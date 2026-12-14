@@ -8,7 +8,7 @@ export const PARTNER_MODULE_ROUTES = [
   { module: "weekly_schedule", to: "/performance/weekly-schedule", labelKey: "nav.weeklySchedule", label: "Weekly Schedule" },
   { module: "task_review", to: "/management/tasks", labelKey: "nav.taskReview", label: "Task Review" },
   { module: "inventory", to: "/inventory", labelKey: "nav.inventory", label: "Inventory" },
-  { module: "recording_equipment", to: "/management/recording-equipment", labelKey: "shell.hub.recording_equipment", label: "Recording Equipment" },
+  { module: "recording_equipment", to: "/management/recording-equipment", labelKey: "recordingEquipment.partnerTitle", label: "Recording Equipment Dashboard" },
 ];
 
 export function partnerModuleVisible(user, module) {

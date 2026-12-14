@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import {
   Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Checkbox, Divider,
-  FormControlLabel, Stack, TextField, Typography,
+  FormControlLabel, Stack, Switch, TextField, Typography,
 } from "@mui/material";
 import { formatBusinessDateTime } from "../utils/rinseTimeFormat";
 import {
@@ -14,9 +14,10 @@ import {
 const FIELDSET = { m: 0, p: 0, border: 0, minWidth: 0 };
 const NATIVE_SELECT = { select: { native: true } };
 
-function OptionSelect({ label, children, ...props }) {
+function OptionSelect({ label, children, shrinkLabel = false, ...props }) {
   return (
-    <TextField select size="small" label={label} slotProps={NATIVE_SELECT} {...props}>
+    <TextField select size="small" label={label}
+      slotProps={shrinkLabel ? { ...NATIVE_SELECT, inputLabel: { shrink: true } } : NATIVE_SELECT} {...props}>
       {children}
     </TextField>
   );
@@ -31,8 +32,9 @@ function AuditConfig({ title, config, accounts }) {
         <Box component="ul" sx={{ my: 0.5, pl: 2.5, typography: "body2" }}>
           <li>Existing module accounts: {summary.accounts}</li>
           {summary.modules.map((module) => <li key={module}>{module}</li>)}
-          <li>Equipment accounts: {summary.equipmentAccounts}</li>
-          <li>Equipment scope: {summary.equipment}</li>
+          <li>Dashboard accounts: {summary.equipmentAccounts}</li>
+          <li>Dashboard scope: {summary.equipment}</li>
+          <li>Dashboard history: {summary.equipmentHistory}</li>
         </Box>
       ) : <Typography variant="body2">No saved configuration</Typography>}
     </Box>
@@ -70,7 +72,6 @@ export function PartnerAccessEditor({ snapshot, draft, setDraft, busy, conflict,
   const named = draft.account_ids !== null;
   const equipmentOn = draft.modules[EQUIPMENT];
   const phoneNumbers = draft.equipment.phone_numbers;
-  const phoneScopeEditable = equipmentOn && draft.equipment.customer_key === "rinse";
 
   function changeModule(key, value) {
     setDraft((current) => ({ ...current, modules: { ...current.modules, [key]: value } }));
@@ -174,19 +175,14 @@ export function PartnerAccessEditor({ snapshot, draft, setDraft, busy, conflict,
 
           <Divider />
           <Stack spacing={1}>
-            <Typography component="h3" variant="subtitle1" fontWeight={700}>Recording Equipment scope</Typography>
+            <Typography component="h3" variant="subtitle1" fontWeight={700}>Recording Equipment Dashboard access</Typography>
             <Typography variant="body2" color="text.secondary">
-              When sharing is effective, the selected phones form a dedicated Rinse pool. Reserve them for
-              Rinse work. Only new checkouts by explicitly Rinse Exclusive workers are tagged Rinse;
-              earlier checkouts are not reclassified.
-              History with an unknown or unassigned customer stays internal, even for selected phones.
+              Only the Rinse accounts selected here can see the chosen phones when the dashboard is enabled.
+              Selecting phones changes only what is visible on the read-only dashboard. It does not change
+              employee eligibility, phone assignments, or checkout and return rules.
             </Typography>
-            <Typography variant="body2" color="text.secondary">
-              Saving while Equipment is on grants a scoped read-only permission to the Equipment accounts
-              selected here. The other Rinse modules and the staff equipment permissions are unchanged.
-            </Typography>
-            <Box role="group" aria-label="Recording Equipment accounts">
-              <Typography variant="subtitle2">Recording Equipment accounts</Typography>
+            <Box role="group" aria-label="Recording Equipment Dashboard accounts">
+              <Typography variant="subtitle2">Recording Equipment Dashboard accounts</Typography>
               {!accounts.length && <Typography variant="body2" color="text.secondary">No active Rinse accounts are available.</Typography>}
               {accounts.map(({ id, name, username }) => (
                 <FormControlLabel
@@ -203,24 +199,12 @@ export function PartnerAccessEditor({ snapshot, draft, setDraft, busy, conflict,
                 />
               ))}
             </Box>
-            <OptionSelect
-              label="Equipment customer"
-              value={draft.equipment.customer_key ?? ""}
-              disabled={!equipmentOn}
-              onChange={(event) => changeEquipment({
-                customer_key: event.target.value || null,
-                ...(!event.target.value && { phone_numbers: [] }),
-              })}
-            >
-              <option value="">No customer selected</option>
-              <option value="rinse">Rinse</option>
-            </OptionSelect>
             <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-              <Button size="small" type="button" disabled={!phoneScopeEditable || phoneNumbers.length === PARTNER_PHONE_NUMBERS.length}
+              <Button size="small" type="button" disabled={!equipmentOn || phoneNumbers.length === PARTNER_PHONE_NUMBERS.length}
                 onClick={() => changeEquipment({ phone_numbers: [...PARTNER_PHONE_NUMBERS] })}>
                 Select All
               </Button>
-              <Button size="small" type="button" disabled={!phoneScopeEditable || !phoneNumbers.length}
+              <Button size="small" type="button" disabled={!equipmentOn || !phoneNumbers.length}
                 onClick={() => changeEquipment({ phone_numbers: [] })}>
                 Clear selection
               </Button>
@@ -228,7 +212,7 @@ export function PartnerAccessEditor({ snapshot, draft, setDraft, busy, conflict,
                 {phoneNumbers.length} of {PARTNER_PHONE_NUMBERS.length} phones selected
               </Typography>
             </Stack>
-            <Box role="group" aria-label="Dedicated pool phone numbers"
+            <Box role="group" aria-label="Dashboard phone numbers"
               sx={{ display: "grid", gridTemplateColumns: { xs: "repeat(4, minmax(0, 1fr))", sm: "repeat(5, minmax(0, 1fr))" } }}>
               {PARTNER_PHONE_NUMBERS.map((number) => (
                 <FormControlLabel
@@ -236,7 +220,7 @@ export function PartnerAccessEditor({ snapshot, draft, setDraft, busy, conflict,
                   sx={{ m: 0 }}
                   control={<Checkbox
                     size="small"
-                    disabled={!phoneScopeEditable}
+                    disabled={!equipmentOn}
                     checked={phoneNumbers.includes(number)}
                     slotProps={{ input: { "aria-label": `Phone ${number}` } }}
                     onChange={(event) => changeEquipment({
@@ -247,6 +231,18 @@ export function PartnerAccessEditor({ snapshot, draft, setDraft, busy, conflict,
                 />
               ))}
             </Box>
+            <FormControlLabel
+              control={<Switch
+                checked={draft.equipment.include_history}
+                slotProps={{ input: { role: "switch", "aria-describedby": "equipment-dashboard-history-help" } }}
+                onChange={(event) => changeEquipment({ include_history: event.target.checked })}
+              />}
+              label="Include assignment history"
+            />
+            <Typography id="equipment-dashboard-history-help" variant="body2" color="text.secondary">
+              History is off by default and can stay off even when the dashboard is enabled.
+              History never includes activity from before that account was authorized to view that phone.
+            </Typography>
           </Stack>
         </Stack>
 
@@ -261,7 +257,7 @@ export function PartnerAccessEditor({ snapshot, draft, setDraft, busy, conflict,
       <Divider />
       <Stack spacing={0.75}>
         <Typography component="h3" variant="subtitle1" fontWeight={700}>Saved access by account</Typography>
-        <OptionSelect label="Review account" value={effectiveAccount ? effectiveAccountId : ""}
+        <OptionSelect label="Review account" shrinkLabel value={effectiveAccount ? effectiveAccountId : ""}
           onChange={(event) => setEffectiveAccountId(event.target.value)}>
           <option value="">Select a Rinse account</option>
           {accounts.map(({ id, name, username }) => (
@@ -382,7 +378,7 @@ function PartnerAccessSettings() {
   return (
     <Stack spacing={2} aria-busy={loading || saving}>
       <Typography variant="body2" color="text.secondary">
-        Manage the named partner accounts, module permissions and equipment pool for one company at a time.
+        Manage named partner accounts, module permissions, and dashboard visibility for one company at a time.
       </Typography>
       {snapshot && selection && (
         <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>

@@ -1,12 +1,10 @@
 """Partner policy unit tests and optional disposable MySQL contract tests."""
 
-from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from copy import deepcopy
 from datetime import datetime
 import json
 import os
 from pathlib import Path
-import threading
 from unittest.mock import Mock
 from uuid import UUID
 
@@ -16,6 +14,7 @@ from mysql.connector import ProgrammingError, errorcode
 import pytest
 
 from backend import external_partner_access as access
+from backend.ta_helpers import invalidate_schema_cache
 
 
 MODULE = access.EQUIPMENT
@@ -29,14 +28,14 @@ BASE_COMPANY = (
 )
 
 
-def enabled_config(*, accounts=(41,), phones=(2, 4), equipment_accounts=None):
+def enabled_config(*, accounts=(41,), phones=(2, 4), equipment_accounts=None, include_history=False):
     config = access.default_config()
     config["account_ids"] = None if accounts is None else list(accounts)
     config["modules"][MODULE] = True
     config["equipment"] = {
-        "customer_key": "rinse",
         "phone_numbers": list(phones),
         "account_ids": list(equipment_accounts if equipment_accounts is not None else accounts or (41,)),
+        "include_history": include_history,
     }
     return config
 
@@ -68,9 +67,22 @@ def test_normalization_preserves_inherit_vs_revoke_all_and_sorts():
 def test_original_equipment_shape_uses_only_an_explicit_shared_roster():
     supplied = enabled_config()
     supplied["equipment"].pop("account_ids")
+    supplied["equipment"].pop("include_history")
+    supplied["equipment"]["customer_key"] = "rinse"
     assert access.normalize_config(supplied) == enabled_config()
     with pytest.raises(access.InvalidConfig):
         access.normalize_config(change(supplied, "account_ids", None))
+
+
+def test_legacy_named_dashboard_ignores_customer_and_does_not_opt_in_to_history():
+    supplied = enabled_config(equipment_accounts=(42,))
+    supplied["equipment"].pop("include_history")
+    for customer in ("rinse", None):
+        supplied["equipment"]["customer_key"] = customer
+        assert access.normalize_config(supplied) == enabled_config(equipment_accounts=(42,))
+    supplied["equipment"]["customer_key"] = "washpro"
+    with pytest.raises(access.InvalidConfig):
+        access.normalize_config(supplied)
 
 
 @pytest.mark.parametrize(
@@ -86,8 +98,8 @@ def test_original_equipment_shape_uses_only_an_explicit_shared_roster():
         change(enabled_config(), "account_ids", [True]),
         change(enabled_config(), "account_ids", [41, 41]),
         change(enabled_config(), "account_ids", [2**53]),
-        change(enabled_config(), "equipment", "customer_key", "washpro"),
-        change(enabled_config(), "equipment", "customer_key", None),
+        change(enabled_config(), "equipment", "include_history", "true"),
+        change(enabled_config(), "equipment", "include_history", None),
         change(enabled_config(), "equipment", "phone_numbers", [21]),
         change(enabled_config(), "equipment", "phone_numbers", ["2"]),
         change(enabled_config(), "equipment", "phone_numbers", [2, 2]),
@@ -129,7 +141,6 @@ def test_missing_schema_inherits_legacy_but_never_equipment():
     cursor.execute.side_effect = ProgrammingError(errno=errorcode.ER_NO_SUCH_TABLE)
     assert access.partner_module_allowed(cursor, RINSE, "performance")
     assert access.equipment_scope(cursor, RINSE) is None
-    assert access.equipment_capture_customer(cursor, 3, 2) is None
 
     cursor.execute.side_effect = ProgrammingError(errno=errorcode.ER_PARSE_ERROR)
     with pytest.raises(ProgrammingError):
@@ -170,15 +181,18 @@ def test_me_intersects_company_permissions_and_configuration_without_hiding_lega
 
 
 @pytest.mark.parametrize("entitled, granted, expected", [(True, True, True), (False, True, False), (True, False, False)])
-def test_equipment_is_independent_and_requires_explicit_tenant_grant(entitled, granted, expected):
+def test_equipment_is_independent_and_requires_explicit_tenant_grant(entitled, granted, expected, monkeypatch):
     cursor = Mock()
-    cursor.fetchone.side_effect = [stored(enabled_config()), {} if granted else None]
+    changed_at = datetime(2026, 12, 12)
+    cursor.fetchone.side_effect = [stored(enabled_config()), {} if granted else None, {"changed_at": changed_at}]
     cursor.fetchall.return_value = [{"module_key": MODULE, "enabled": entitled}]
+    monkeypatch.setattr(access, "table_exists", lambda *args: False)
     scope = access.equipment_scope(cursor, RINSE)
     assert (scope is not None) is expected
     if expected:
-        assert scope == {"customer_key": "rinse", "phone_numbers": [2, 4]}
-        sql, params = cursor.execute.call_args.args
+        assert scope == {"phone_numbers": [2, 4], "viewer_user_id": 41,
+                         "shared_since": {2: changed_at, 4: changed_at}, "include_history": False}
+        sql, params = cursor.execute.call_args_list[2].args
         assert "r.organization_id=u.organization_id" in sql
         assert "recording_equipment.status.view" not in params
         assert params == (access.EQUIPMENT_ROLE, access.EQUIPMENT_PARTNER_PERMISSION, 3, 41)
@@ -186,25 +200,6 @@ def test_equipment_is_independent_and_requires_explicit_tenant_grant(entitled, g
     assert access.equipment_scope(cursor, {**RINSE, "roles": ["RINSE", "ADMIN"]}) is None
     assert access.equipment_scope(cursor, {**RINSE, "organization_id": 1}) is None
     cursor.execute.assert_not_called()
-
-
-def test_capture_uses_current_locks_and_dedicated_slots_only():
-    cursor = Mock()
-    cursor.fetchone.side_effect = [
-        {"id": 3, "name": "VeeWash"}, stored(enabled_config()),
-        {"module_key": MODULE, "enabled": 1},
-    ]
-    assert access.equipment_capture_customer(cursor, 3, 2) == "rinse"
-    assert all("FOR SHARE" in call.args[0] for call in cursor.execute.call_args_list)
-
-    cursor.reset_mock()
-    assert access.equipment_capture_customer(cursor, 1, 2) is None
-    assert access.equipment_capture_customer(cursor, 3, True) is None
-    cursor.execute.assert_not_called()
-
-    cursor.fetchone.side_effect = [{"id": 3}, stored(enabled_config())]
-    assert access.equipment_capture_customer(cursor, 3, 1) is None
-    assert cursor.execute.call_count == 2
 
 
 def test_audit_changed_at_converts_utc_to_eastern():
@@ -263,7 +258,7 @@ def db(request):
     def cleanup():
         with connect() as connection, connection.cursor() as cursor:
             for table in (
-                access.AUDIT_TABLE, access.CONFIG_TABLE, "external_partner_equipment_collections",
+                access.DASHBOARD_WINDOWS, access.AUDIT_TABLE, access.CONFIG_TABLE,
                 "tenant_entitlements", "role_permissions", "permissions", "user_roles", "roles",
                 "users", "organizations",
             ):
@@ -312,21 +307,24 @@ def db(request):
             """CREATE TABLE tenant_entitlements
                (organization_id INT, module_key VARCHAR(100), enabled BOOLEAN, PRIMARY KEY (organization_id,module_key))"""
         )
-        cursor.execute("CREATE TABLE external_partner_equipment_collections (id INT PRIMARY KEY)")
         cursor.executemany(
             "INSERT INTO tenant_entitlements VALUES (3,%s,%s)",
             [(row["module_key"], row["enabled"]) for row in BASE_COMPANY],
         )
-        migration = Path(__file__).parents[1] / "sql" / "external_partner_access_v1.sql"
-        for _ in range(2):
-            for statement in migration.read_text().split(";"):
-                if statement.strip():
-                    cursor.execute(statement)
+        for name in ("external_partner_access_v1.sql", "external_partner_equipment_dashboard_v2.sql"):
+            migration = Path(__file__).parents[1] / "sql" / name
+            for _ in range(2):
+                cursor.execute(migration.read_text())
+                for _result in cursor.fetchsets():
+                    pass
         cursor.execute(f"SELECT COUNT(*) FROM {access.CONFIG_TABLE}")
         assert cursor.fetchone()[0] == 0
         cursor.execute("SELECT COUNT(*) FROM role_permissions")
         assert cursor.fetchone()[0] == 0
+        cursor.execute(f"SELECT COUNT(*) FROM {access.DASHBOARD_WINDOWS}")
+        assert cursor.fetchone()[0] == 0
         connection.commit()
+    invalidate_schema_cache()
     return connect
 
 
@@ -442,17 +440,18 @@ def test_mysql_scope_obeys_roster_role_company_entitlement_and_revocation(db, cl
         connection.commit()
     old_shape = enabled_config(accounts=(41, 42))
     old_shape["equipment"].pop("account_ids")
+    old_shape["equipment"].pop("include_history")
+    old_shape["equipment"]["customer_key"] = "rinse"
     assert put(client, old_shape, version=1).status_code == 400
     assert not my_modules(client, 42)[MODULE]
     with db() as connection, connection.cursor(dictionary=True) as cursor:
-        assert access.equipment_capture_customer(cursor, 3, 4) == "rinse"
-        assert access.equipment_capture_customer(cursor, 3, 5) is None
-        assert access.equipment_capture_customer(cursor, 1, 4) is None
+        assert access.equipment_scope(cursor, RINSE)["phone_numbers"] == [2, 4]
+        assert access.equipment_scope(cursor, {**RINSE, "organization_id": 1}) is None
         cursor.execute("UPDATE tenant_entitlements SET enabled=0 WHERE organization_id=3 AND module_key=%s", (MODULE,))
         connection.commit()
     assert not my_modules(client, 41)[MODULE]
     with db() as connection, connection.cursor(dictionary=True) as cursor:
-        assert access.equipment_capture_customer(cursor, 3, 4) is None
+        assert access.equipment_scope(cursor, RINSE) is None
         cursor.execute("UPDATE tenant_entitlements SET enabled=1 WHERE organization_id=3 AND module_key=%s", (MODULE,))
         connection.commit()
     assert put(client, enabled_config(accounts=(42,), equipment_accounts=(41,)), version=1).status_code == 200
@@ -498,6 +497,8 @@ def test_mysql_missing_audit_rolls_back_and_missing_config_preserves_legacy(db, 
         assert cursor.fetchone() is None
         cursor.execute("SELECT COUNT(*) FROM role_permissions")
         assert cursor.fetchone()[0] == 0
+        cursor.execute(f"SELECT COUNT(*) FROM {access.DASHBOARD_WINDOWS}")
+        assert cursor.fetchone()[0] == 0
         cursor.execute(f"DROP TABLE {access.CONFIG_TABLE}")
         connection.commit()
     assert my_modules(client, 41)["performance"]
@@ -506,23 +507,58 @@ def test_mysql_missing_audit_rolls_back_and_missing_config_preserves_legacy(db, 
     assert put(client, enabled_config()).status_code == 503
 
 
-def test_mysql_capture_and_first_configuration_serialize(db, client):
-    started = threading.Event()
+def dashboard_scope(db, viewer=41):
+    with db() as connection, connection.cursor(dictionary=True) as cursor:
+        return access.equipment_scope(cursor, {**RINSE, "user_id": viewer})
 
-    def save():
-        started.set()
-        return put(client, enabled_config()).status_code
 
-    with ThreadPoolExecutor(max_workers=1) as pool, db() as connection:
-        connection.start_transaction(isolation_level="READ COMMITTED")
-        with connection.cursor(dictionary=True) as cursor:
-            assert access.equipment_capture_customer(cursor, 3, 2) is None
-            pending = pool.submit(save)
-            assert started.wait(timeout=3)
-            try:
-                with pytest.raises(TimeoutError):
-                    pending.result(timeout=0.25)
-            finally:
-                connection.commit()
-            assert pending.result(timeout=5) == 200
-            assert access.equipment_capture_customer(cursor, 3, 2) == "rinse"
+def test_mysql_history_windows_follow_each_uninterrupted_viewer_and_phone(db, client):
+    original = enabled_config(accounts=(41,), phones=(2, 4))
+    assert put(client, original).status_code == 200
+    before = dashboard_scope(db)
+    assert not before["include_history"] and before["phone_numbers"] == [2, 4]
+    assert dashboard_scope(db, 42) is None
+
+    updated = enabled_config(accounts=(41, 42), phones=(2, 6), include_history=True)
+    assert put(client, updated, version=1).status_code == 200
+    first, second = dashboard_scope(db), dashboard_scope(db, 42)
+    assert first["include_history"] and second["include_history"]
+    assert first["shared_since"][2] == before["shared_since"][2] < second["shared_since"][2]
+    assert first["shared_since"][6] > before["shared_since"][4]
+
+    # Clearing a phone removes its cutoff. Adding it back does not expose
+    # assignments created in the gap or revive the previous window.
+    readded = change(updated, "equipment", "phone_numbers", [2, 4, 6])
+    assert put(client, readded, version=2).status_code == 200
+    first = dashboard_scope(db)
+    assert first["shared_since"][4] > before["shared_since"][4]
+    assert first["shared_since"][2] == before["shared_since"][2]
+
+    assert put(client, change(readded, "modules", MODULE, False), version=3).status_code == 200
+    assert dashboard_scope(db) is None
+    assert put(client, readded, version=4).status_code == 200
+    assert all(at > first["shared_since"][phone] for phone, at in dashboard_scope(db)["shared_since"].items())
+
+
+def test_mysql_legacy_config_keeps_roster_and_defaults_to_no_history(db, client):
+    legacy = enabled_config()
+    legacy["equipment"].pop("include_history")
+    legacy["equipment"]["customer_key"] = "rinse"
+    assert put(client, legacy).status_code == 200
+    audited = datetime(2026, 12, 12, 3, 4, 5)
+    with db() as connection, connection.cursor() as cursor:
+        # Model the deployed v1 document and its original audit with no v2 windows.
+        cursor.execute(f"DELETE FROM {access.DASHBOARD_WINDOWS}")
+        cursor.execute(f"UPDATE {access.CONFIG_TABLE} SET config_json=%s", (json.dumps(legacy),))
+        cursor.execute(f"UPDATE {access.AUDIT_TABLE} SET changed_at=%s, current_json=%s", (audited, json.dumps(legacy)))
+        connection.commit()
+
+    assert client.get(access.ADMIN_PATH).json["config"] == enabled_config()
+    assert dashboard_scope(db)["shared_since"] == {2: audited, 4: audited}
+    assert not dashboard_scope(db)["include_history"]
+    assert put(client, enabled_config(include_history=True), version=1).status_code == 200
+    assert dashboard_scope(db)["shared_since"] == {2: audited, 4: audited}
+    assert dashboard_scope(db)["include_history"]
+    # A cached pre-correction client must not reset an explicitly chosen history setting.
+    assert put(client, legacy, version=2).json["version"] == 2
+    assert dashboard_scope(db)["include_history"]
