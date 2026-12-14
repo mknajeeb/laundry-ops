@@ -3,13 +3,12 @@
 import base64
 import hmac
 import re
-from datetime import datetime, time, timedelta, timezone
 
 from cryptography.fernet import Fernet, InvalidToken
 from flask import current_app
 
 from backend import recording_equipment as equipment
-from backend.business_time import ET, business_now
+from backend.business_time import business_now
 from backend.rinse_scan_time import system_datetime_to_et
 from backend.ta_helpers import table_exists, table_has_column
 
@@ -73,11 +72,6 @@ def _serialize(row, now, refs):
     }
 
 
-def _utc_start(day):
-    # Business-day boundaries are ET; translate to the UTC ledger's storage zone.
-    return datetime.combine(day, time.min, tzinfo=ET).astimezone(timezone.utc).replace(tzinfo=None)
-
-
 def _register(cursor, organization_id, numbers, slots):
     # The optional W5 mapping contributes only the fixed assignee's display name.
     has_assignee = all(
@@ -128,9 +122,7 @@ def _active_phones(cursor, organization_id, numbers, slots, visible, bounds):
     return {row["active_phone"]: row for row in cursor.fetchall()}
 
 
-def _history(cursor, organization_id, visible, visibility_bounds, filters, now, refs, before_id):
-    scoped = f"FROM {equipment.TABLE} a WHERE a.organization_id=%s AND ({visible})"
-    params = (organization_id, *visibility_bounds)
+def _history(cursor, scoped, params, filters, now, refs, before_id):
     conditions, bounds = [], []
     if before_id is not None:
         boundary = refs.decode_cursor(before_id)
@@ -142,11 +134,16 @@ def _history(cursor, organization_id, visible, visibility_bounds, filters, now, 
         conditions.append("a.id < %s")
         bounds.append(boundary)
 
-    day, employee = filters.get("day"), filters.get("employee")
+    employee, username = filters.get("employee"), filters.get("recording_username")
     phone, status = filters.get("phone_number"), filters.get("status")
-    if day is not None:
-        conditions.extend(("a.collected_at >= %s", "a.collected_at < %s"))
-        bounds.extend((_utc_start(day), _utc_start(day + timedelta(days=1))))
+    range_conditions, range_bounds = equipment.history_range_conditions(
+        "a.collected_at", filters.get("day"), filters.get("from_date"), filters.get("to_date"),
+    )
+    conditions.extend(range_conditions)
+    bounds.extend(range_bounds)
+    if username:
+        conditions.append("a.recording_username COLLATE utf8mb4_bin = %s")
+        bounds.append(username)
     if employee:
         conditions.append("LOCATE(%s, a.employee_name)>0")
         bounds.append(employee)
@@ -158,7 +155,7 @@ def _history(cursor, organization_id, visible, visibility_bounds, filters, now, 
     elif status in ("in_use", "overdue"):
         conditions.append("a.returned_at IS NULL")
         conditions.append("a.collected_at < %s" if status == "overdue" else "a.collected_at >= %s")
-        bounds.append(_utc_start(now.date()))
+        bounds.append(equipment.history_utc_start(now.date()))
     elif status in ("inactive", "available", "unavailable"):
         return [], None  # Phone states, not assignment states.
 
@@ -183,6 +180,7 @@ def management_status(cursor, organization_id, scope, *, before_id=None, summary
     shared_since = scope["shared_since"]
     summary = dict.fromkeys(("active", "available", "in_use", "overdue", "inactive"), 0)
     phones, current, history, next_before_id = [], [], [], None
+    username_options = {}
     history_scope = None
     if numbers:
         now = business_now()
@@ -216,8 +214,12 @@ def management_status(cursor, organization_id, scope, *, before_id=None, summary
             if assignment:
                 current.append(assignment)
 
-        if wants_history and (bounds or before_id is not None):
-            history, next_before_id = _history(cursor, organization_id, visible, bounds, filters, now, refs, before_id)
+        if wants_history:
+            scoped = f"FROM {equipment.TABLE} a WHERE a.organization_id=%s AND ({visible})"
+            params = (organization_id, *bounds)
+            if bounds or before_id is not None:
+                history, next_before_id = _history(cursor, scoped, params, filters, now, refs, before_id)
+            username_options["history_recording_usernames"] = equipment.history_usernames(cursor, scoped, params, phones)
     elif before_id is not None:
         raise ValueError("Invalid history cursor")
 
@@ -229,4 +231,5 @@ def management_status(cursor, organization_id, scope, *, before_id=None, summary
         "history_scope": history_scope,
         "history": history,
         "next_before_id": next_before_id,
+        **username_options,
     }

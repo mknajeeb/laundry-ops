@@ -560,10 +560,15 @@ def test_register_maintenance_replacement_and_isolation(lab, oid):
     assert _return(c, alice, second["id"]).status_code == 200
     assert _mapping(c, oid, 5, active=False).status_code == 200
 
-    history = _management(c, oid).get_json()["history"]
+    board = _management(c, oid).get_json()
+    history = board["history"]
     assert [(r["recording_username"], r["serial_number"]) for r in history] == [
         ("Recorder-2", "Serial-B"), ("Recorder", "Serial-A"),
     ]
+    assert board["history_recording_usernames"] == ["Recorder", "Recorder-2"]
+    assert _management(c, other).get_json()["history_recording_usernames"] == ["Recorder"]
+    by_username = _management(c, oid, f"{routes.MANAGEMENT_PATH}?recording_username=Recorder&phone_number=5")
+    assert [row["id"] for row in by_username.json["history"]] == [first["id"]]
     other_board = _management(c, other).get_json()
     assert other_board["phones"][4]["serial_number"] == "Serial-A"
     assert other_board["phones"][4]["assignment"]["employee_id"] == other * 10 + 1
@@ -590,6 +595,7 @@ def test_overnight_et_filter_and_exceptional_return_audit(lab, monkeypatch, oid)
         db.commit()
     summary = _management(c, oid, f"{routes.MANAGEMENT_PATH}?summary_only=1").get_json()
     assert not summary["history"]
+    assert "history_recording_usernames" not in summary
     assert summary["summary"] == {"active": 19, "available": 17, "in_use": 2, "overdue": 1, "inactive": 1}
     assert summary["phones"][4]["status"] == "overdue"
     assert summary["phones"][5]["status"] == "in_use"
@@ -597,6 +603,9 @@ def test_overnight_et_filter_and_exceptional_return_audit(lab, monkeypatch, oid)
     for query, expected in (
         ("date=2026-10-31&status=overdue&phone_number=5", [first]),
         ("date=2026-11-01&status=in_use", [second]),
+        ("from_date=2026-11-01&to_date=2026-11-01", [second]),
+        ("from_date=2026-10-31&to_date=2026-11-01", [second, first]),
+        ("to_date=2026-10-31", [first]),
         ("employee=Employee+2", [second]),
         ("date=2026-11-01&status=overdue", []),
     ):

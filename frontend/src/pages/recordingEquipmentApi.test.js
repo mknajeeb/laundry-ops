@@ -61,8 +61,9 @@ describe("Recording Equipment API contracts", () => {
     const requests = trackRequests();
     await getManagementRecordingEquipment(recordingHistoryParams(EMPTY_RECORDING_HISTORY_FILTERS, null));
     await getManagementRecordingEquipment(recordingHistoryParams({
-      date: "2026-12-13",
-      employee: "  Ana Pérez ",
+      from_date: "2026-12-12",
+      to_date: "2026-12-13",
+      recording_username: "Archive-8",
       phone_number: "8",
       status: "overdue",
     }, 55));
@@ -72,7 +73,8 @@ describe("Recording Equipment API contracts", () => {
     ]);
     expect(requests[0].params).toBeUndefined();
     expect(requests[1].params).toEqual({
-      date: "2026-12-13", employee: "Ana Pérez", phone_number: 8, status: "overdue", before_id: 55,
+      from_date: "2026-12-12", to_date: "2026-12-13", recording_username: "Archive-8",
+      phone_number: 8, status: "overdue", before_id: 55,
     });
     expect(requests[1].headers.get("Authorization")).toBe("Bearer manager-session");
     expect(requests[1].headers.has("X-Pin-Hub-Token")).toBe(false);

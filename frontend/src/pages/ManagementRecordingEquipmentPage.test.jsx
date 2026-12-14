@@ -89,12 +89,16 @@ it("keeps history on demand, scopes rows and invalidates loaded history when the
 
   const detail = applyPartnerRecordingResponse(summary, {
     ...granted, history: [assignment, { ...assignment, phone_number: 1, employee_name: "Unshared Employee" }],
-    next_before_id: "opaque-cursor",
+    next_before_id: "opaque-cursor", history_recording_usernames: ["recorder8"],
   }, historyRequest);
-  expect(detail.history).toEqual({ ...historyRequest, rows: [assignment], next: "opaque-cursor" });
+  expect(detail.history).toEqual({ ...historyRequest, rows: [assignment], usernames: ["recorder8"], next: "opaque-cursor" });
   const html = render(<PartnerRecordingEquipmentHistory {...detail} />);
   expect(html).toContain("Current Employee");
   expect(html).toContain("2026-12-14 00:10:00 ET");
+  for (const label of ["From Date (ET)", "To Date (ET)", "All Usernames", "All Mobile Phones", "All statuses"]) {
+    expect(html).toContain(label);
+  }
+  expect(html).not.toContain('name="employee"');
   expect(html).not.toMatch(/Unshared Employee|Serial number|private serial|private actor|exceptional return/i);
   expect(applyPartnerRecordingResponse(detail, granted, null).history).toBe(detail.history);
   expect(applyPartnerRecordingResponse(detail, { ...granted, history_scope: "new-window" }, null).history).toBeNull();

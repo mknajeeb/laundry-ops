@@ -44,6 +44,7 @@ class SqliteCursor:
 def api(monkeypatch):
     db = sqlite3.connect(":memory:", detect_types=sqlite3.PARSE_DECLTYPES)
     db.row_factory = sqlite3.Row
+    db.create_collation("utf8mb4_bin", lambda a, b: (a > b) - (a < b))
     db.create_function("LOCATE", 2, lambda needle, name: name.lower().find(needle.lower()) + 1)
     db.create_function("CONCAT_WS", 3, lambda sep, *parts: sep.join(part for part in parts if part is not None))
     db.executescript(f"""
@@ -220,6 +221,33 @@ def test_detail_search_history_and_opaque_pagination_are_scoped(api, monkeypatch
     assert fetch()["history"] == []
     assert client.get(f"{routes.MANAGEMENT_PATH}?summary_only=0&before_id={tail}").status_code == 400
     assert not any("ORDER BY" in query for query in cursor.queries)
+
+
+def test_range_and_username_options_use_the_same_partner_visibility(api):
+    client, db, _, config = api
+    for row_id, username in {
+        94: "Before sharing", 97: "Unshared phone", 96: "Other tenant",
+        98: "No cutoff", 99: "Held before sharing", 93: "Older page username",
+    }.items():
+        db.execute(f"UPDATE {routes.equipment.TABLE} SET recording_username=? WHERE id=?", (username, row_id))
+    url = f"{routes.MANAGEMENT_PATH}?summary_only=0"
+    assert "history_recording_usernames" not in client.get(url).json
+    config["include_history"] = True
+    assert "history_recording_usernames" not in client.get(routes.MANAGEMENT_PATH).json
+    response = client.get(url + "&from_date=2026-11-01&to_date=2026-11-01&recording_username=Recorder-At-Collection").json
+    assert [row["employee_name"] for row in response["history"]] == ["Shared Holder", "Shared Before DST"]
+    assert response["history_recording_usernames"] == [
+        "Older page username", "Recorder-At-Collection", "Recorder-Four", "Recorder-One", "Recorder-Three", "Recorder-Two",
+    ]
+    for name in ("Recorder-One", "Before sharing", "Unshared phone", "Other tenant", "No cutoff", "Held before sharing"):
+        assert client.get(routes.MANAGEMENT_PATH, query_string={"summary_only": "0", "recording_username": name}).json["history"] == []
+    assert client.get(url + "&from_date=2026-11-02").json["history"] == []
+    assert client.get(url + "&to_date=2026-10-31").json["history"] == []
+    for query in ("from_date=2026-11-02&to_date=2026-11-01", "to_date=2026-02-29", "recording_username="):
+        assert client.get(url + "&" + query).status_code == 400
+    config["shared_since"][1] = datetime(2026, 11, 2, 5)
+    revoked = client.get(url).json
+    assert "Recorder-At-Collection" not in revoked["history_recording_usernames"]
 
 
 def test_pre_w5_projection_and_deny_without_falling_back(api, monkeypatch):

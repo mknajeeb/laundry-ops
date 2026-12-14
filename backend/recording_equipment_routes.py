@@ -214,11 +214,21 @@ def _history_filters(args, *, partner=False):
             if not _positive_id(before_id):
                 raise ValueError()
             filters["before_id"] = before_id
-    if "date" in args:
-        day = date.fromisoformat(args["date"])
-        if day.isoformat() != args["date"] or day == date.max or day.year < 1000:
+    for key, field in (("date", "day"), ("from_date", "from_date"), ("to_date", "to_date")):
+        if key not in args:
+            continue
+        day = date.fromisoformat(args[key])
+        if day.isoformat() != args[key] or day.year < 1000 or day >= date(9999, 12, 31):
             raise ValueError()
-        filters["day"] = day
+        filters[field] = day
+    start, end = filters.get("from_date"), filters.get("to_date")
+    if ("day" in filters and (start or end)) or (start and end and start > end):
+        raise ValueError()
+    if "recording_username" in args:
+        username = args["recording_username"]
+        if not username.strip() or len(username) > 191:
+            raise ValueError()
+        filters["recording_username"] = username
     if "phone_number" in args:
         phone_number = int(args["phone_number"])
         if not 1 <= phone_number <= 20:

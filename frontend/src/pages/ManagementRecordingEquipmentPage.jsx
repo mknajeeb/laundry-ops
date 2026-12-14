@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Alert, Box, Button, ButtonBase, LinearProgress, MenuItem, Paper, Stack, Table, TableBody,
+  Alert, Autocomplete, Box, Button, ButtonBase, LinearProgress, MenuItem, Paper, Stack, Table, TableBody,
   TableCell, TableContainer, TableHead, TableRow, TextField, Typography,
 } from "@mui/material";
 import { getManagementRecordingEquipment } from "../api";
@@ -18,36 +18,69 @@ import { usesExternalPartnerAccess } from "../utils/platformAccess";
 import {
   applyPartnerRecordingResponse, EMPTY_RECORDING_HISTORY_FILTERS, formatRecordingDuration,
   partnerRecordingParams, partnerRecordingPhoneScope, RECORDING_EQUIPMENT_HISTORY_STATUSES, RECORDING_EQUIPMENT_SUMMARY,
-  recordingAssignedEmployee, recordingAssignmentModeKey, recordingHistoryParams, recordingPhones,
+  RECORDING_HISTORY_PRESETS, recordingAssignedEmployee, recordingAssignmentModeKey, recordingHistoryParams,
+  recordingHistoryRange, recordingPhones,
 } from "../utils/recordingEquipment";
 
 const cardBorders = { available: "success.light", in_use: "warning.light", overdue: "error.light", inactive: "grey.400" };
 
-function HistoryFilters({ draft, setDraft, applied, loading, onSearch, phoneNumbers }) {
+function HistoryFilters({ draft, setDraft, applied, loading, onSearch, phoneNumbers, usernames = [] }) {
   const { t } = useI18n();
+  const allUsernames = t("recordingEquipment.allUsernames");
+  const selectedUsername = usernames.includes(draft.recording_username) ? draft.recording_username : "";
+  const invalidRange = Boolean(draft.from_date && draft.to_date && draft.from_date > draft.to_date);
   const change = (event) => {
     const { name, value } = event.target;
-    setDraft((old) => ({ ...old, [name]: value }));
+    setDraft((old) => {
+      if (name === "preset") {
+        return { ...old, preset: value, ...(value === "custom" ? {} : recordingHistoryRange(value)) };
+      }
+      const preset = name === "from_date" || name === "to_date" ? "custom" : old.preset;
+      return { ...old, [name]: value, preset };
+    });
   };
   const hasFilters = Object.values(draft).some(Boolean) || Object.values(applied).some(Boolean);
+  const selectDefaults = (empty, display = (value) => value) => ({
+    inputLabel: { shrink: true },
+    select: { displayEmpty: true, renderValue: (value) => value ? display(value) : empty },
+  });
   return (
-    <Stack component="form" onSubmit={(event) => { event.preventDefault(); onSearch(draft); }} spacing={1}>
-      <Box sx={{ display: "grid", gap: 1, gridTemplateColumns: { xs: "repeat(2, minmax(0, 1fr))", sm: "repeat(4, minmax(0, 1fr))" } }}>
-        <TextField size="small" name="date" type="date" label={t("recordingEquipment.historyDate")} value={draft.date}
-          onChange={change} slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: "1000-01-01", max: "9999-12-30" } }} />
-        <TextField size="small" name="employee" label={t("pinMgmt.employee")} value={draft.employee}
-          onChange={change} slotProps={{ htmlInput: { maxLength: 255 } }} />
-        <TextField size="small" name="phone_number" select label={t("recordingEquipment.phone")} value={draft.phone_number} onChange={change}>
+    <Stack component="form" onSubmit={(event) => {
+      event.preventDefault();
+      if (!invalidRange && !loading) onSearch({ ...draft, recording_username: selectedUsername });
+    }} spacing={1.25}>
+      <Box sx={{ display: "grid", gap: 1.25, gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 183px), 1fr))" }}>
+        <TextField size="small" name="preset" select label={t("recordingEquipment.dateRange")} value={draft.preset} onChange={change}
+          slotProps={selectDefaults(t("recordingEquipment.allDates"), (value) => t(`recordingEquipment.range.${value}`))}>
+          <MenuItem value="">{t("recordingEquipment.allDates")}</MenuItem>
+          {RECORDING_HISTORY_PRESETS.map((preset) => (
+            <MenuItem key={preset} value={preset}>{t(`recordingEquipment.range.${preset}`)}</MenuItem>
+          ))}
+        </TextField>
+        {["from_date", "to_date"].map((key) => (
+          <TextField key={key} size="small" name={key} type="date" label={t(`recordingEquipment.${key}`)}
+            value={draft[key]} onChange={change} error={invalidRange}
+            slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: "1000-01-01", max: "9999-12-30" } }} />
+        ))}
+        <Autocomplete size="small" disableClearable options={["", ...usernames]} value={selectedUsername}
+          getOptionLabel={(option) => option || allUsernames}
+          getOptionKey={(option) => option}
+          onChange={(_, value) => setDraft((old) => ({ ...old, recording_username: value }))}
+          renderInput={(params) => <TextField {...params} label={t("recordingEquipment.username")} />} />
+        <TextField size="small" name="phone_number" select label={t("recordingEquipment.phone")} value={draft.phone_number}
+          onChange={change} slotProps={selectDefaults(t("recordingEquipment.allPhones"))}>
           <MenuItem value="">{t("recordingEquipment.allPhones")}</MenuItem>
           {phoneNumbers.map((number) => <MenuItem key={number} value={number}>{number}</MenuItem>)}
         </TextField>
-        <TextField size="small" name="status" select label={t("recordingEquipment.status")} value={draft.status} onChange={change}>
+        <TextField size="small" name="status" select label={t("recordingEquipment.status")} value={draft.status} onChange={change}
+          slotProps={selectDefaults(t("recordingEquipment.allStatuses"), (value) => t(`recordingEquipment.status.${value}`))}>
           <MenuItem value="">{t("recordingEquipment.allStatuses")}</MenuItem>
           {RECORDING_EQUIPMENT_HISTORY_STATUSES.map((status) => <MenuItem key={status} value={status}>{t(`recordingEquipment.status.${status}`)}</MenuItem>)}
         </TextField>
       </Box>
+      {invalidRange && <Typography role="alert" variant="body2" color="error">{t("recordingEquipment.invalidRange")}</Typography>}
       <Stack direction="row" spacing={1}>
-        <Button type="submit" variant="contained" disabled={loading}>{t("common.search")}</Button>
+        <Button type="submit" variant="contained" disabled={loading || invalidRange}>{t("common.search")}</Button>
         <Button disabled={loading || !hasFilters} onClick={() => {
           setDraft(EMPTY_RECORDING_HISTORY_FILTERS);
           onSearch(EMPTY_RECORDING_HISTORY_FILTERS);
@@ -170,7 +203,7 @@ export function PartnerRecordingEquipmentHistory({ board, history, loading, onLo
       {history ? (
         <>
           <HistoryFilters draft={draft} setDraft={setDraft} applied={history.filters} loading={loading}
-            phoneNumbers={board.phones.map(({ phone_number }) => phone_number)}
+            phoneNumbers={board.phones.map(({ phone_number }) => phone_number)} usernames={history.usernames}
             onSearch={(filters) => onLoad({ filters, cursors: [null] })} />
           {!loading && <HistoryTable history={history.rows} partnerReadOnly />}
           <Stack direction="row" spacing={1}>
@@ -247,7 +280,7 @@ function PartnerRecordingEquipmentDashboard() {
 
   return (
     <Box className="page" sx={{
-      width: "100%", maxWidth: 1050, minHeight: "100%", mx: "auto",
+      width: "100%", maxWidth: 1600, minWidth: 0, minHeight: "100%", mx: "auto",
       px: { xs: 1.5, sm: 2 }, pb: 3, bgcolor: VEEWASH_DASHBOARD.pageBackground,
     }}>
       <Stack spacing={2.25} sx={{ mt: 2 }}>
@@ -350,7 +383,7 @@ function StaffRecordingEquipmentPage({ user }) {
     ? currentAssignment : selected?.assignment;
   return (
     <Box className="page" sx={{
-      width: "100%", maxWidth: 1050, minHeight: "100%", mx: "auto",
+      width: "100%", maxWidth: 1600, minWidth: 0, minHeight: "100%", mx: "auto",
       px: { xs: 1.5, sm: 2 }, pb: 3, bgcolor: VEEWASH_DASHBOARD.pageBackground,
     }}>
       <ManagementHubNav activeId="recording_equipment" shellUser={user} />
@@ -428,7 +461,7 @@ function StaffRecordingEquipmentPage({ user }) {
           {query.history ? (
             <>
               <HistoryFilters draft={draft} setDraft={setDraft} applied={query.filters} loading={loading}
-                phoneNumbers={RECORDING_PHONE_NUMBERS}
+                phoneNumbers={RECORDING_PHONE_NUMBERS} usernames={data?.history_recording_usernames}
                 onSearch={(filters) => load(filters, [null])} />
               {!loading && !failed && data ? <HistoryTable history={data.history ?? []}
                 open={(assignment) => setSelected({ assignment })} /> : null}

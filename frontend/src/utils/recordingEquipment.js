@@ -1,15 +1,32 @@
 import { RECORDING_PHONE_NUMBERS } from "../opsMobile/recordingEquipment";
+import { addDaysYmd, businessTodayYmd, weekStartFromDate } from "./businessTime";
 
 export const RECORDING_EQUIPMENT_SUMMARY = ["active", "available", "in_use", "overdue", "inactive"];
 // Available and inactive describe phones, not assignment rows.
 export const RECORDING_EQUIPMENT_HISTORY_STATUSES = ["in_use", "overdue", "returned"];
-export const EMPTY_RECORDING_HISTORY_FILTERS = { date: "", employee: "", phone_number: "", status: "" };
+export const EMPTY_RECORDING_HISTORY_FILTERS = { preset: "", from_date: "", to_date: "", recording_username: "", phone_number: "", status: "" };
+export const RECORDING_HISTORY_PRESETS = ["today", "yesterday", "thisWeek", "lastWeek", "last7", "last30", "custom"];
+
+export function recordingHistoryRange(preset, today = businessTodayYmd()) {
+  const monday = weekStartFromDate(today);
+  const yesterday = addDaysYmd(today, -1);
+  switch (preset) {
+    case "today": return { from_date: today, to_date: today };
+    case "yesterday": return { from_date: yesterday, to_date: yesterday };
+    case "thisWeek": return { from_date: monday, to_date: addDaysYmd(monday, 6) };
+    case "lastWeek": return { from_date: addDaysYmd(monday, -7), to_date: addDaysYmd(monday, -1) };
+    case "last7": return { from_date: addDaysYmd(today, -6), to_date: today };
+    case "last30": return { from_date: addDaysYmd(today, -29), to_date: today };
+    default: return { from_date: "", to_date: "" };
+  }
+}
 
 export function recordingHistoryParams(filters, cursor) {
   const params = {};
   const phone = Number(filters.phone_number);
-  if (filters.date) params.date = filters.date;
-  if (filters.employee.trim()) params.employee = filters.employee.trim();
+  for (const key of ["from_date", "to_date", "recording_username"]) {
+    if (filters[key]) params[key] = filters[key];
+  }
   if (RECORDING_PHONE_NUMBERS.includes(phone)) params.phone_number = phone;
   if (RECORDING_EQUIPMENT_HISTORY_STATUSES.includes(filters.status)) params.status = filters.status;
   if (cursor != null) params.before_id = cursor;
@@ -44,6 +61,7 @@ export function applyPartnerRecordingResponse(previous, result, historyRequest) 
       history = {
         ...historyRequest,
         rows: (result.history ?? []).filter(({ phone_number }) => shared.has(phone_number)),
+        usernames: result.history_recording_usernames ?? [],
         next: result.next_before_id,
       };
     } else if (board.history_scope && previous?.board?.history_available &&

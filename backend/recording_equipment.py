@@ -2,7 +2,7 @@
 
 from datetime import datetime, time, timedelta, timezone
 
-from backend.business_time import business_now
+from backend.business_time import ET, business_now
 from backend.rinse_scan_time import system_datetime_to_et
 
 MODULE = "recording_equipment"
@@ -375,13 +375,38 @@ def phone_status(cursor, organization_id, *, now=None, include_assignment=True, 
     return result
 
 
-def _start_utc(day, now):
+def history_utc_start(day):
     # The business boundary is ET midnight (including DST), then translated to
     # a UTC storage bound so the database compares timestamps in the same zone.
-    return datetime.combine(day, time.min, tzinfo=now.tzinfo).astimezone(timezone.utc).replace(tzinfo=None)
+    return datetime.combine(day, time.min, tzinfo=ET).astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def history_range_conditions(column, day, from_date, to_date):
+    start, end = (day, day) if day is not None else (from_date, to_date)
+    conditions, bounds = [], []
+    if start is not None:
+        conditions.append(f"{column} >= %s")
+        bounds.append(history_utc_start(start))
+    if end is not None:
+        conditions.append(f"{column} < %s")
+        bounds.append(history_utc_start(end + timedelta(days=1)))
+    return conditions, bounds
+
+
+def history_usernames(cursor, scoped, params, phones):
+    """Only enumerate ledger usernames from the same authorized scope as history."""
+    cursor.execute(
+        f"""SELECT DISTINCT a.recording_username COLLATE utf8mb4_bin AS recording_username {scoped}
+            AND a.recording_username IS NOT NULL AND a.recording_username <> ''""",
+        params,
+    )
+    return sorted({
+        row["recording_username"] for row in [*phones, *cursor.fetchall()] if row.get("recording_username")
+    }, key=lambda value: (value.casefold(), value))
 
 
 def management_status(cursor, organization_id, *, before_id=None, day=None, employee=None,
+                      from_date=None, to_date=None, recording_username=None,
                       phone_number=None, status=None, summary_only=False):
     now = business_now()
     phones = phone_status(cursor, organization_id, now=now)
@@ -398,13 +423,17 @@ def management_status(cursor, organization_id, *, before_id=None, day=None, empl
     }
     if summary_only:
         return {**board, "history": [], "next_before_id": None}
+    usernames = history_usernames(cursor, f"FROM {TABLE} a WHERE a.organization_id=%s", (organization_id,), phones)
     conditions, params = ["organization_id=%s"], [organization_id]
     if before_id is not None:
         conditions.append("id < %s")
         params.append(before_id)
-    if day is not None:
-        conditions.extend(("collected_at >= %s", "collected_at < %s"))
-        params.extend((_start_utc(day, now), _start_utc(day + timedelta(days=1), now)))
+    range_conditions, range_bounds = history_range_conditions("collected_at", day, from_date, to_date)
+    conditions.extend(range_conditions)
+    params.extend(range_bounds)
+    if recording_username:
+        conditions.append("recording_username COLLATE utf8mb4_bin = %s")
+        params.append(recording_username)
     if employee:
         conditions.append("(LOCATE(%s, employee_name)>0 OR CAST(employee_id AS CHAR)=%s)")
         params.extend((employee, employee))
@@ -416,7 +445,7 @@ def management_status(cursor, organization_id, *, before_id=None, day=None, empl
     elif status in ("in_use", "overdue"):
         conditions.append("returned_at IS NULL")
         conditions.append("collected_at < %s" if status == "overdue" else "collected_at >= %s")
-        params.append(_start_utc(now.date(), now))
+        params.append(history_utc_start(now.date()))
     elif status in ("inactive", "available"):
         # These are phone states, not assignment states.
         conditions.append("1=0")
@@ -429,6 +458,7 @@ def management_status(cursor, organization_id, *, before_id=None, day=None, empl
     page = history[:HISTORY_PAGE_SIZE]
     return {
         **board,
+        "history_recording_usernames": usernames,
         "history": [_serialize(row, now=now) for row in page],
         "next_before_id": page[-1]["id"] if len(history) > HISTORY_PAGE_SIZE else None,
     }

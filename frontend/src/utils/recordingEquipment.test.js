@@ -1,9 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { canAccessRecordingEquipment, RECORDING_EQUIPMENT_PERMISSIONS } from "../constants/recordingEquipmentAccess";
 import {
   canEditRecordingPhone, EMPTY_RECORDING_HISTORY_FILTERS, formatRecordingDuration,
   isOpenEquipmentAssignment, recordingAssignedEmployee, recordingAssignmentModeKey,
-  recordingHistoryParams, recordingPhones,
+  recordingHistoryParams, recordingHistoryRange, recordingPhones,
 } from "./recordingEquipment";
 
 describe("equipment register and board", () => {
@@ -50,6 +50,27 @@ describe("equipment register and board", () => {
     expect(formatRecordingDuration(null)).toBe("—");
     const translate = (key, values) => [key, values];
     expect(formatRecordingDuration(3660, translate)).toEqual(["recordingEquipment.hoursAndMinutes", { hours: 1, minutes: 1 }]);
+  });
+
+  it("uses the current ET date and Monday–Sunday weeks, even across a UTC day boundary", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-11-02T03:00:00Z")); // Sunday 10 PM ET.
+      for (const [preset, from_date, to_date] of [
+        ["today", "2026-11-01", "2026-11-01"], ["yesterday", "2026-10-31", "2026-10-31"],
+        ["thisWeek", "2026-10-26", "2026-11-01"], ["lastWeek", "2026-10-19", "2026-10-25"],
+        ["last7", "2026-10-26", "2026-11-01"], ["last30", "2026-10-03", "2026-11-01"],
+      ]) expect(recordingHistoryRange(preset)).toEqual({ from_date, to_date });
+      expect(recordingHistoryParams({
+        ...EMPTY_RECORDING_HISTORY_FILTERS, ...recordingHistoryRange("today"), preset: "today",
+        recording_username: "Archive-1", phone_number: "5", status: "returned",
+      }, "opaque")).toEqual({
+        from_date: "2026-11-01", to_date: "2026-11-01", recording_username: "Archive-1",
+        phone_number: 5, status: "returned", before_id: "opaque",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
