@@ -1,5 +1,6 @@
 """Tests for payout details, accountant confirmation, paystub workflow."""
 
+import json
 from unittest.mock import MagicMock, patch
 
 from backend.payroll_payout_details import (
@@ -605,6 +606,7 @@ def test_paystub_html_zero_deductions():
         emp = generate_paystub_html(conn, 1, 1, 10, copy_mode="employee")
         assert "EMPLOYEE COPY" in emp
         assert "Hours worked" in emp
+        assert "YTD through 2026-06-15 (payment date, not pay period end)." in emp
         assert "YTD" in emp
         assert "$1,200.00" in emp or "$800.00" in emp
         assert "Earnings" in emp
@@ -984,13 +986,104 @@ def test_employee_paystub_prior_collection_shows_single_net_pay():
         111.0,
         45.85,
         {"net_pay": 1000.0, "amount_paid": 900.0},
-        gross=120.19,
-        withheld=74.34,
     )
     assert "Net pay (after taxes)" not in html
     assert "Amount paid to employee" not in html
     assert "$45.85" in html
+    assert "$900.00" in html
     assert "$111.00" not in html
+
+
+def test_employee_net_ytd_keeps_prior_payment_difference_on_a_normal_stub():
+    from backend.payroll_payout_details import _employee_net_pay_ytd_html
+
+    html = _employee_net_pay_ytd_html(
+        100.0, 100.0, {"net_pay": 180.0, "amount_paid": 200.0},
+    )
+    assert "$200.00" in html
+    assert "$180.00" not in html
+
+
+def test_employee_correction_stub_net_ytd_uses_corrected_wages_in_both_columns():
+    from backend.payroll_payout_details import _employee_net_pay_ytd_html
+
+    html = _employee_net_pay_ytd_html(
+        100.0, 80.0, {"net_pay": 220.0, "amount_paid": 200.0},
+        correction_accounting=True,
+    )
+    assert "Net pay (after deductions)" in html
+    assert "$100.00" in html
+    assert "$220.00" in html
+    assert "$200.00" not in html
+
+
+def test_employee_paystub_paths_share_paid_date_and_cumulative_cash_basis():
+    from backend import payroll_payout_details as payout
+
+    def line(line_id, gross, date, *, full_gross=False):
+        return {
+            "id": line_id,
+            "line_id": line_id,
+            "user_id": 7,
+            "worker_name_snapshot": "Test Employee",
+            "gross_amount": gross,
+            "payment_status": "approved_unpaid",
+            "payout_details_json": json.dumps({
+                "employee_deductions": {"fit": 20 if full_gross else 0},
+                "payment": {"method": "zelle", "date": date},
+                "settlement": {
+                    "payment_recorded": "paid",
+                    "paid_full_gross_without_withholding": full_gross,
+                },
+            }),
+        }
+
+    current = line(30, 100, "2026-12-09")
+    batch = {
+        "id": 13,
+        "organization_id": 3,
+        "worker_category": "w2",
+        "pay_period_start": "2026-11-30",
+        "pay_period_end": "2026-12-06",
+        "status": "approved_for_payment",
+        "payout_details_finalized_at": "2026-12-12",
+        "lines": [current],
+    }
+    history = [
+        {
+            **line(10, 125, "2026-12-11"),
+            "batch_id": 10,
+            "worker_category": "w2",
+            "status": "approved_for_payment",
+            "pay_period_end": "2026-11-22",
+        },
+        {
+            **line(20, 100, "2026-12-07", full_gross=True),
+            "batch_id": 12,
+            "worker_category": "w2",
+            "status": "approved_for_payment",
+            "pay_period_end": "2026-11-29",
+        },
+    ]
+    conn = MagicMock()
+    conn.cursor.return_value.fetchall.return_value = history
+    with patch.object(payout, "get_payout_batch_details", return_value=batch), patch.object(
+        payout, "_organization_print_branding", return_value={}
+    ), patch.object(
+        payout, "fetch_finalized_archive_batches", return_value=[batch]
+    ), patch.object(payout, "can_view_paystub", return_value=True):
+        docs = [
+            payout.preview_paystub_html(conn, 3, 13, 30, {}),
+            payout.generate_paystub_html(conn, 3, 13, 30),
+            payout.generate_batch_paystubs_html(conn, 3, 13),
+            payout.generate_employee_paystub_archive_html(conn, 3, 1, user_id=7),
+        ]
+    for html in docs:
+        assert "YTD through 2026-12-09 (payment date, not pay period end)." in html
+        assert "<td>Net pay</td><td class='col-current amount'>$100.00</td>" in html
+        assert "<td class='col-ytd amount'>$200.00</td>" in html
+        assert "<td class='col-ytd amount'>$180.00</td>" not in html
+        assert "<td class='col-ytd amount'>$325.00</td>" not in html
 
 
 def test_employee_paystub_payment_section_shows_date():

@@ -3799,21 +3799,28 @@ def _employee_taxes_ytd_html(details: dict, totals: dict, ytd: dict[str, float])
 
 
 def _employee_net_pay_ytd_html(
-    net_pay: float, net_paid: float, ytd: dict[str, float], *, gross: float = 0, withheld: float = 0
+    net_pay: float,
+    net_paid: float,
+    ytd: dict[str, float],
+    *,
+    correction_accounting: bool = False,
 ) -> str:
-    """Employee copy: one net line = cash actually paid (gross minus all withholding)."""
-    net_paid_f = float(net_paid)
-    net_pay_f = float(net_pay)
-    ytd_net = float(ytd.get("amount_paid") or 0)
-    if abs(net_paid_f - net_pay_f) > 0.01:
-        ytd_net = float(ytd.get("amount_paid") or 0)
+    """Keep both columns on the same basis, even if a prior payment differed."""
+    if correction_accounting:
+        # A corrected stub shows corrected net wages. The separate settlement
+        # section shows the payments already made and any difference still due.
+        label = "Net pay (after deductions)"
+        current = net_pay
+        ytd_key = "net_pay"
     else:
-        ytd_net = float(ytd.get("net_pay") or ytd.get("amount_paid") or 0)
+        label = "Net pay"
+        current = net_paid
+        ytd_key = "amount_paid"
     return f"""
 <h2>Net Pay</h2>
 <table class="compact ytd">
 {_paystub_ytd_table_head()}
-{_paystub_ytd_money_row("Net pay", net_paid_f, ytd_net, bold=True)}
+{_paystub_ytd_money_row(label, float(current), float(ytd[ytd_key]), bold=True)}
 </table>"""
 
 
@@ -4092,11 +4099,22 @@ def _render_paystub_html(
         employee_meta = f"""
 <p class="employee-meta"><strong>{worker}</strong><br>
 Pay period: {display_pay_period(batch.get('pay_period_start'), batch.get('pay_period_end'))}</p>"""
+        paid_on = paystub_actual_payment_date(batch, line, payment)
+        if paid_on:
+            from html import escape
+
+            date_basis = (
+                "official pay date"
+                if not any(_paystub_date_text(raw) for raw in (payment.get("date"), line.get("payment_date")))
+                else "payment date"
+            )
+            employee_meta += (
+                f'<p class="meta">YTD through {escape(paid_on)} ({date_basis}, not pay period end).</p>'
+            )
         earnings_html = _employee_earnings_ytd_html(hours, rate, gross, ytd, line=line)
         emp_tax_table = _employee_taxes_ytd_html(details, totals, ytd)
-        shown_net = net_pay if settlement.get("correction_accounting") else net_paid
         net_pay_html = _employee_net_pay_ytd_html(
-            net_pay, shown_net, ytd, gross=gross, withheld=withheld
+            net_pay, net_paid, ytd, correction_accounting=bool(settlement.get("correction_accounting"))
         )
         tax_balance_html = ""
         if bool(details.get("show_tax_payment_section", True)):
