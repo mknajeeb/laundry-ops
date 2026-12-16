@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import PinOpsDashboardFlow from "../opsMobile/PinOpsDashboardFlow";
 import PinPayrollFlow from "../opsMobile/PinPayrollFlow";
@@ -154,22 +155,25 @@ const PAYROLL = [
     pay_period_start: "2026-11-10",
     pay_period_end: "2026-11-16",
     worker_count: 2,
-    total_approved_hours: 40,
-    total_gross_amount: 800,
-    total_payout_amount: 800,
+    approved_hours: 40,
+    gross_amount: 800,
     payroll_display: {
       display_status: "ready_to_pay",
       display_status_label: "Ready To Pay",
-      payroll_summary: { employee_count: 2, gross_payroll: 800 },
     },
     lines: [
-      { id: 1, worker_name_snapshot: "Ana Rivera", payment_status: "paid", total_amount: 500, hourly_rate: 25 },
       {
-        id: 2,
-        worker_name_snapshot: "Luis Ortega",
-        payment_status: "approved_unpaid",
-        total_amount: 300,
-        hourly_rate: 20,
+        id: 1, worker_name: "Ana Rivera", approved_hours: 24, gross_amount: 500, total_deductions: 0,
+        obligation_amount: 500, paid_amount: 500, outstanding_amount: 0, payment_status: "paid",
+        payments: [{ amount: 500, payment_date: "2026-11-15", payment_method: "cash" }],
+      },
+      {
+        id: 2, worker_name: "Luis Ortega", approved_hours: 16, gross_amount: 300, total_deductions: 0,
+        obligation_amount: 300, paid_amount: 100, outstanding_amount: 200, payment_status: "partial",
+        payments: [{ amount: 100, payment_date: "2026-11-09", payment_method: "check" }],
+        can_record_payment: true,
+        payout_settlement: { net_payroll: 300, outstanding: 200 },
+        payout_details: { payment: { method: "check", date: "2026-11-16", check_number: "EXAMPLE-001" } },
       },
     ],
   },
@@ -180,36 +184,112 @@ const PAYROLL = [
     worker_category_label: "W-2",
     pay_period_start: "2026-11-10",
     pay_period_end: "2026-11-16",
-    worker_count: 4,
-    total_approved_hours: 80,
-    total_gross_amount: 1600,
-    total_payout_amount: 1400,
+    approved_hours: 80,
+    gross_amount: 1600,
     payroll_display: {
       display_status: "ready_for_payroll",
       display_status_label: "Ready For Payroll",
-      payroll_summary: { employee_count: 4, gross_payroll: 1600 },
     },
+    lines: [{
+      id: 3, worker_name: "Ana Rivera", approved_hours: 80, gross_amount: 1600, total_deductions: 200,
+      obligation_amount: 1400, paid_amount: 0, outstanding_amount: 1400, payment_status: "unpaid", payments: [],
+    }],
   },
   {
-    id: 3,
-    batch_name: "Draft week",
-    pay_period_start: "2026-11-17",
-    pay_period_end: "2026-11-23",
-    total_gross_amount: 9999,
-    payroll_display: { display_status: "draft", display_status_label: "Draft" },
+    id: 13,
+    batch_name: "Temp Nov 3",
+    worker_category: "temp",
+    worker_category_label: "Temp",
+    pay_period_start: "2026-11-03",
+    pay_period_end: "2026-11-09",
+    approved_hours: 4,
+    gross_amount: 100,
+    payroll_display: { display_status: "paid", display_status_label: "Paid" },
+    lines: [{
+      id: 4, worker_name: "Sam Cole", approved_hours: 4, gross_amount: 100, total_deductions: 0,
+      obligation_amount: 100, paid_amount: 100, outstanding_amount: 0, payment_status: "paid",
+      payments: [{ amount: 100, payment_date: "2026-11-11", payment_method: "zelle" }],
+    }],
   },
 ];
+
+function payrollPreview() {
+  const batches = structuredClone(PAYROLL);
+  const access = { details_allowed: true, payment_actions_allowed: true };
+  const periods = [...new Map(batches.map(({ pay_period_start: start, pay_period_end: end }) =>
+    [start, { start, end }])).values()];
+  const sum = (rows, key) => rows.reduce((total, row) => total + (row[key] || 0), 0);
+  const scopedEvents = (line, from, to) => line.payments.filter(({ payment_date: day }) => from <= day && day <= to);
+  const tally = (items, basis, from, to) => {
+    const lines = items.flatMap((item) => item.lines);
+    const payments = basis === "paid" ? lines.flatMap((line) => scopedEvents(line, from, to))
+      : lines.flatMap((line) => line.payments);
+    const workers = basis === "paid" ? lines.filter((line) => scopedEvents(line, from, to).length) : lines;
+    return {
+      batch_count: items.length,
+      worker_count: new Set(workers.map((line) => line.worker_name)).size,
+      payroll_entry_count: workers.length,
+      payment_count: payments.length,
+      paid_amount: sum(payments, "amount"),
+      ...(basis === "period" ? {
+        approved_hours: sum(items, "approved_hours"),
+        gross_amount: sum(items, "gross_amount"),
+        obligation_amount: sum(lines, "obligation_amount"),
+        outstanding_amount: sum(lines, "outstanding_amount"),
+      } : {}),
+    };
+  };
+  return {
+    today: "2026-11-16",
+    list: async ({ basis, from_date: from, to_date: to }) => {
+      const items = batches.filter((batch) => basis === "period"
+        ? batch.pay_period_start <= to && batch.pay_period_end >= from
+        : batch.lines.some((line) => scopedEvents(line, from, to).length));
+      return { data: {
+        ...access,
+        items: items.map(({ lines, ...batch }) => ({
+          ...batch, payment_summary: tally([{ ...batch, lines }], basis, from, to),
+        })),
+        summary: tally(items, basis, from, to),
+        periods: basis === "period" ? periods : [],
+      } };
+    },
+    detail: async (id) => {
+      const batch = batches.find((item) => item.id === id);
+      return { data: { ...structuredClone(batch), ...access, payment_summary: tally([batch], "period") } };
+    },
+    record: async (id, payments) => {
+      const batch = batches.find((item) => item.id === id);
+      payments.forEach((payment) => {
+        const line = batch.lines.find((item) => item.id === payment.line_id);
+        line.payments.push({
+          amount: line.outstanding_amount, payment_date: payment.payment_date, payment_method: payment.payment_method,
+        });
+        line.paid_amount += line.outstanding_amount;
+        line.outstanding_amount = 0;
+        line.payout_settlement.outstanding = 0;
+        line.payment_status = "paid";
+        line.can_record_payment = false;
+      });
+      if (batch.lines.every((line) => line.payment_status === "paid")) {
+        batch.payroll_display = { display_status: "paid", display_status_label: "Paid" };
+      }
+      return { data: { ok: true, batch_id: id, count: payments.length } };
+    },
+  };
+}
 
 export function DevPinScanPreviewPage() {
   return <PinScanChronologyFlow onBack={() => {}} onLock={() => {}} preview={SCAN} />;
 }
 
 export function DevPinPayrollPreviewPage() {
+  const preview = useMemo(() => payrollPreview(), []);
   return (
     <PinPayrollFlow
       onBack={() => {}}
       onLock={() => {}}
-      preview={{ items: PAYROLL, paymentActionsAllowed: true }}
+      preview={preview}
     />
   );
 }

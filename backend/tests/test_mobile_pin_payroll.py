@@ -1,0 +1,244 @@
+import json
+import sqlite3
+from itertools import product
+from types import SimpleNamespace
+
+import pytest
+from flask import Flask
+
+from backend import mobile_pin_payroll_routes as routes, payroll_workflow
+from backend.ta_routes import register_ta_routes
+
+
+URL = "/api/ta/payroll/mobile/batches"
+
+
+class Cursor:
+    def __init__(self, db):
+        self.raw = db.cursor()
+
+    def execute(self, query, params=()):
+        self.raw.execute(query.replace("%s", "?"), params)
+
+    def __iter__(self):
+        return (dict(row) for row in self.raw)
+
+    def close(self):
+        self.raw.close()
+
+
+@pytest.fixture
+def api(monkeypatch):
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.executescript("""
+        CREATE TABLE payout_batches (
+            id INT, organization_id INT, batch_name TEXT, worker_category TEXT,
+            pay_period_start DATE, pay_period_end DATE, status TEXT,
+            payout_details_finalized_at TEXT, official_pay_date DATE, paid_at TEXT,
+            sent_to_accountant_at TEXT, total_approved_hours NUMERIC, total_gross_amount NUMERIC,
+            total_payout_amount NUMERIC, total_adjustments NUMERIC
+        );
+        CREATE TABLE payout_batch_lines (
+            id INT, batch_id INT, organization_id INT, user_id INT, worker_name_snapshot TEXT,
+            gross_amount NUMERIC, total_amount NUMERIC, payment_status TEXT,
+            payment_date DATE, payment_method TEXT, payout_details_json TEXT, rate NUMERIC
+        );
+    """)
+    db.executescript("""
+        ALTER TABLE payout_batches ADD COLUMN send_to_accountant INT DEFAULT 0;
+        ALTER TABLE payout_batch_lines ADD COLUMN line_status TEXT DEFAULT 'approved';
+        ALTER TABLE payout_batch_lines ADD COLUMN approved_hours NUMERIC DEFAULT 5;
+        ALTER TABLE payout_batch_lines ADD COLUMN payment_reference TEXT;
+    """)
+    for oid in (1, 3):
+        for batch_no, status, start, end in (
+            (1, "approved_for_payment", "2026-10-25", "2026-11-07"),
+            (2, "paid", "2026-11-08", "2026-11-21"),
+            (3, "draft", "2026-11-22", "2026-12-05"),
+            (4, "sent_to_accountant", "2026-11-08", "2026-11-21"),
+        ):
+            bid = oid * 100 + batch_no
+            db.execute(
+                "INSERT INTO payout_batches VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)",
+                (bid, oid, f"Company {oid} Batch {batch_no}", "w2" if batch_no == 4 else "temp",
+                 start, end, status, None, "2026-11-30", "2026-11-09 00:01:00",
+                 "2026-11-09 00:02:00", 10, 200, 190, -10),
+            )
+            extra = {}
+            line_status = "unpaid"
+            actual_date = None
+            if batch_no == 1:
+                # Existing payment(s) from outside the period, a partial correction,
+                # and a fresh payment in an approved (not fully-paid) batch.
+                extra = {
+                    "settlement": {
+                        "correction_accounting": True,
+                        "cumulative_amount_paid": 55,
+                        "corrected_net": 100,
+                        "remaining_due": 45,
+                        "payment_history": [
+                            {"amount": 30, "payment_date": "2026-11-01", "method": "cash"},
+                            {"amount": 25, "payment_date": "2026-11-09", "method": "zelle",
+                             "reference": "PRIVATE"},
+                        ],
+                    }
+                }
+            elif batch_no == 2:
+                line_status, actual_date = "paid", "2026-11-09"
+                extra = {"settlement": {"amount_paid": 71.47}}
+            extra["payment"] = {"reference": "SECRET", "check_number": "123", "employee_signature": "PRIVATE"}
+            extra["employee_deductions"] = {"ss": 11}
+            bidents = 2 if batch_no == 1 else 1
+            for idx in range(bidents):
+                db.execute(
+                    "INSERT INTO payout_batch_lines VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'approved',5,NULL)",
+                    (bid * 10 + idx, bid, oid, oid * 1000 + idx, f"Worker {oid}-{idx}", 100, 95,
+                     line_status, actual_date, "check", json.dumps(extra if idx == 0 else {}), 18),
+                )
+        # A stray line with the selected batch ID but another organization.
+        db.execute(
+            "INSERT INTO payout_batch_lines VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'approved',5,NULL)",
+            (oid * 10000, oid * 100 + 1, 900, 999, "Foreign worker", 999, 999,
+             "paid", "2026-11-09", "cash", "{}", 99),
+        )
+    db.commit()
+    state = SimpleNamespace(
+        me={"organization_id": 1, "user_id": 11, "pin_hub_module": "payroll"},
+        grants={key: True for key in routes.GRANTS}, clocks={}, clocked=True,
+        enabled={1, 3}, calls=[],
+    )
+    monkeypatch.setattr(routes, "get_db", lambda: SimpleNamespace(cursor=lambda **_: Cursor(db), close=lambda: None))
+    monkeypatch.setattr(routes, "_session", lambda _cursor: state.me)
+    monkeypatch.setattr(routes, "organization_module_enabled",
+                        lambda _cursor, oid, module: module == "payroll" and oid in state.enabled)
+    monkeypatch.setattr(routes, "get_access_row", lambda _cursor, oid, uid: {
+        f"allow_{key}": val for key, val in state.grants.items()
+    } if (oid, uid) in {(1, 11), (3, 33)} else None)
+    monkeypatch.setattr(routes, "load_clock_requirements", lambda *_: state.clocks)
+    monkeypatch.setattr(routes, "employee_is_clocked_in", lambda *_: state.clocked)
+
+    def record(conn, batch_id, organization_id, *, actor_user_id, payments):
+        state.calls.append((batch_id, organization_id, actor_user_id, payments))
+        if batch_id // 100 != organization_id:
+            raise LookupError("Not found")
+        return {"count": len(payments), "private": "do not leak core payload"}
+
+    monkeypatch.setattr(payroll_workflow, "record_batch_payments", record, raising=False)
+    app = Flask(__name__)
+    register_ta_routes(app)
+    yield app.test_client(), state
+    db.close()
+
+
+def payment(line_id=1010):
+    return {"payments": [{"line_id": line_id, "payment_method": "check", "payment_date": "2026-11-09",
+                          "check_number": "123", "expected_outstanding": 45}]}
+
+
+@pytest.mark.parametrize("oid,uid", [(1, 11), (3, 33)])
+def test_period_overlap_detail_and_tenant_scope(api, oid, uid):
+    client, state = api
+    state.me.update(organization_id=oid, user_id=uid)
+    response = client.get(URL, query_string={"basis": "period", "from_date": "2026-11-07", "to_date": "2026-11-07"})
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    payload = response.json
+    assert [(item["id"], item["pay_period_end"]) for item in payload["items"]] == [(oid * 100 + 1, "2026-11-07")]
+    assert payload["periods"] == [{"start": "2026-11-08", "end": "2026-11-21"},
+                                  {"start": "2026-10-25", "end": "2026-11-07"}]
+    assert payload["summary"] == {
+        "batch_count": 1, "worker_count": 2, "payroll_entry_count": 2, "paid_worker_count": 0, "unpaid_worker_count": 2,
+        "payment_count": 2, "approved_hours": 10, "gross_amount": 200, "total_deductions": 0,
+        "adjustments": -10, "paid_amount": 55, "outstanding_amount": 140,
+        "obligation_amount": 195, "overpayment_amount": 0,
+    }
+    data = response.get_data(as_text=True)
+    assert not any(key in data for key in ("lines", "Worker ", "SECRET", "PRIVATE", "check_number", "rate"))
+    detail = client.get(f"{URL}/{oid * 100 + 1}")
+    assert detail.status_code == 200
+    assert [(line["worker_name"], line["payment_status"], line["outstanding_amount"])
+            for line in detail.json["lines"]] == [(f"Worker {oid}-0", "partial", 45), (f"Worker {oid}-1", "unpaid", 95)]
+    assert not any(key in detail.get_data(as_text=True) for key in ("user_id", "PRIVATE", "SECRET", "check_number", "rate", "payout_details"))
+    assert client.get(f"{URL}/{(4 - oid) * 100 + 1}").status_code == 404
+    assert client.get(f"{URL}/{oid * 100 + 3}").status_code == 404
+
+
+def test_paid_range_counts_actual_events_only_and_deduplicates_workers(api):
+    client, _ = api
+    result = client.get(URL, query_string={"basis": "paid", "from_date": "2026-11-09", "to_date": "2026-11-09"}).json
+    assert {item["id"]: item["payment_summary"]["paid_amount"] for item in result["items"]} == {101: 25, 102: 71.47}
+    assert result["summary"]["paid_amount"] == 96.47
+    assert result["summary"]["payment_count"] == 2
+    assert result["summary"]["paid_worker_count"] == 1
+    assert result["summary"]["worker_count"] == 1
+    assert result["summary"]["gross_amount"] is None
+    assert result["summary"]["outstanding_amount"] is None
+    assert not client.get(URL, query_string={"basis": "paid", "from_date": "2026-11-30"}).json["items"]
+
+
+@pytest.mark.parametrize("summary,details,record", list(product((False, True), repeat=3)))
+def test_three_independent_grants(api, summary, details, record):
+    client, state = api
+    state.grants.update(payroll=summary, payroll_details=details, payroll_payment=record)
+    assert client.get(URL).status_code == (200 if summary else 403)
+    assert client.get(f"{URL}/101").status_code == (200 if summary and details else 403)
+    assert client.post(f"{URL}/101/payments", json=payment()).status_code == (200 if summary and details and record else 403)
+    assert len(state.calls) == int(summary and details and record)
+
+
+@pytest.mark.parametrize("grant,expected", [("payroll", (403, 403, 403)), ("payroll_details", (200, 403, 403)),
+                                            ("payroll_payment", (200, 200, 403))])
+def test_clock_settings_are_enforced_at_each_level(api, grant, expected):
+    client, state = api
+    state.clocks[grant] = True
+    state.clocked = False
+    responses = (
+        client.get(URL), client.get(f"{URL}/101"),
+        client.post(f"{URL}/101/payments", json=payment()),
+    )
+    assert tuple(response.status_code for response in responses) == expected
+    assert all(response.json["code"] == "clock_in_required" for response in responses if response.status_code == 403)
+    assert not state.calls
+    state.clocked = True
+    assert client.post(f"{URL}/101/payments", json=payment()).status_code == 200
+
+
+def test_payment_only_delegates_scoped_input_to_core(api):
+    client, state = api
+    state.me.update(organization_id=3, user_id=33)
+    result = client.post(f"{URL}/301/payments", json=payment(3010))
+    assert result.json == {"ok": True, "batch_id": 301, "count": 1}
+    assert state.calls == [(301, 3, 33, payment(3010)["payments"])]
+    assert client.post(f"{URL}/101/payments", json=payment()).status_code == 404
+    assert client.post(f"{URL}/301/payments", json={**payment(), "organization_id": 1}).status_code == 400
+    assert client.post(f"{URL}/301/payments", json={"payments": [dict(payment()["payments"][0], amount=1)]}).status_code == 400
+    assert len(state.calls) == 2
+
+
+def test_auth_entitlement_and_filter_validation(api):
+    client, state = api
+    for params in ({"basis": "payment"}, {"from_date": "2026-02-31"}, {"from_date": "2026-12-01", "to_date": "2026-11-30"}):
+        assert client.get(URL, query_string=params).status_code == 400
+    state.enabled.remove(1)
+    assert client.get(URL).status_code == 403
+    state.enabled.add(1)
+    state.me["pin_hub_module"] = "inventory"
+    assert client.get(URL).status_code == 403
+    state.me["pin_hub_module"] = None
+    assert client.get(URL).status_code == 403
+    state.me = None
+    assert client.get(URL).status_code == 401
+
+
+def test_pin_session_cannot_fallback_to_desktop_payroll_or_admin_grants(api, monkeypatch):
+    client, state = api
+    monkeypatch.setattr("backend.ta_routes.resolve_user_from_token", lambda: {**state.me, "id": 11})
+    for method, url in (
+        ("GET", "/api/ta/payroll/payout-batches"),
+        ("GET", "/api/ta/payroll/payout-batches/101"),
+        ("PATCH", "/api/ta/payroll/payout-batches/101"),
+        ("GET", "/api/ta/payroll/payout-batches/101/details"),
+        ("PUT", "/api/ta/users/11/mobile-pin-access"),
+    ):
+        assert client.open(url, method=method).status_code == 403

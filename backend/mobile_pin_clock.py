@@ -32,6 +32,8 @@ CLOCK_FEATURE_KEYS = (
     "issues",
     "ops_dashboard",
     "payroll",
+    "payroll_details",
+    "payroll_payment",
     "recording_equipment",
 )
 

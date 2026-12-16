@@ -584,10 +584,15 @@ def _ta_users_table_exists(conn) -> bool:
 def _washpro_session_row(conn, token: str):
     """Validate main-app auth_sessions token (Washpro login)."""
     c = conn.cursor(dictionary=True)
+    pin_sql = (
+        ", s.pin_hub_module"
+        if table_has_column(c, "auth_sessions", "pin_hub_module")
+        else ""
+    )
     c.execute(
-        """
+        f"""
         SELECT s.user_id, s.revoked, s.expires_at,
-               u.username, u.display_name, u.active
+               u.username, u.display_name, u.active{pin_sql}
         FROM auth_sessions s
         JOIN users u ON u.id = s.user_id
         WHERE s.token = %s
@@ -761,6 +766,7 @@ def resolve_user_from_token():
         if not u or not as_bool(u.get("active"), default=False):
             return None
         u.pop("password_hash", None)
+        u["pin_hub_module"] = wp.get("pin_hub_module")
         return u
     except Exception:
         return None
@@ -1262,6 +1268,14 @@ def require_auth(f):
         u = resolve_user_from_token()
         if not u:
             return jsonify({"error": "Unauthorized"}), 401
+        if u.get("pin_hub_module") and (
+            request.path.startswith("/api/ta/payroll/")
+            or request.endpoint in {
+                "ta_api.employee_mobile_pin_access_get",
+                "ta_api.employee_mobile_pin_access_put",
+            }
+        ):
+            return jsonify({"error": "Forbidden"}), 403
         g.ta_user = u
         return f(*args, **kwargs)
 
@@ -6791,6 +6805,8 @@ def payroll_payout_batches():
         ):
             return jsonify({"error": "Forbidden"}), 403
         body = request.get_json(silent=True) or {}
+        if body.get("status", "draft") != "draft":
+            return jsonify({"error": "A new payroll batch must start in Draft."}), 400
         row = create_payout_batch(conn, oid, body, created_by=int(g.ta_user["id"]))
         conn.commit()
         return jsonify(row), 201
@@ -6809,6 +6825,7 @@ def payroll_payout_batch_detail(batch_id):
     conn = get_db()
     try:
         from backend.payroll_operations import (
+            _fetch_payout_batch_core,
             add_payout_batch_line,
             build_batch_from_time_records,
             delete_payout_batch,
@@ -6869,7 +6886,32 @@ def payroll_payout_batch_detail(batch_id):
             except ValueError as e:
                 return jsonify({"error": str(e)}), 400
         body = request.get_json(silent=True) or {}
+        if body.get("action") != "process_batch" and not any(
+            user_has_perm(conn, uid, key) for key in ("ta.settings", "users.edit")
+        ):
+            from backend.payroll_payout_details import can_record_payroll_payment
+            if body.get("action") not in ("mark_paid", "mark_line_paid") or not can_record_payroll_payment(conn, uid):
+                return jsonify({"error": "Forbidden"}), 403
+        if body.get("action") in {
+            "add_line", "delete_line", "update_line", "update_batch", "build_from_time_records",
+            "approve_hours", "hours_reviewed", "send_to_accountant", "refresh_rates", "recalculate_taxes",
+        }:
+            from backend.payroll_payment_facts import payment_facts
+
+            target = _fetch_payout_batch_core(conn, oid, batch_id)
+            if not target:
+                return jsonify({"error": "Not found"}), 404
+            if target.get("payout_details_finalized_at") or (
+                not target.get("correction_reopened_at")
+                and any(payment_facts(line, target)["paid"] for line in target.get("lines") or [])
+            ):
+                return jsonify({"error": "Finalized or paid payroll requires the audited correction workflow."}), 409
+            if body.get("action") in {"delete_line", "update_line"}:
+                if str(body.get("line_id")) not in {str(line["id"]) for line in target["lines"]}:
+                    return jsonify({"error": "Worker line not found."}), 404
         if body.get("action") == "add_line":
+            if body.get("payment_status") not in (None, "pending"):
+                return jsonify({"error": "Use Mark Paid to record externally completed payments."}), 400
             line = add_payout_batch_line(conn, oid, batch_id, body)
             conn.commit()
             return jsonify(line), 201
@@ -6912,12 +6954,11 @@ def payroll_payout_batch_detail(batch_id):
                     body["action"],
                     actor_id=int(g.ta_user["id"]),
                     line_id=body.get("line_id"),
-                    payment_date=body.get("payment_date"),
-                    payment_reference=body.get("payment_reference"),
+                    payments=body.get("payments"),
                 )
                 return jsonify(row)
             except ValueError as e:
-                return jsonify({"error": str(e)}), 400
+                return jsonify({"error": str(e)}), getattr(e, "status", 400)
         if body.get("action") == "update_batch":
             row = update_payout_batch(conn, oid, batch_id, body)
             conn.commit()
@@ -7230,7 +7271,7 @@ def payroll_payout_finalize_details(batch_id: int):
                 batch_id,
                 actor_id=uid,
                 official_pay_date=body.get("official_pay_date") or body.get("pay_date"),
-                confirm_pay_date=bool(confirm),
+                confirm_pay_date=confirm is True,
             )
             return jsonify(row)
         except ValueError as e:
@@ -8873,6 +8914,7 @@ def payroll_roster_share_link(link_id: int):
 
 
 def register_ta_routes(app):
+    import backend.mobile_pin_payroll_routes  # noqa: F401 — registers PIN payroll routes
     import backend.shift_job_tracking_routes  # noqa: F401 — registers job-tracking routes on ta_bp
 
     app.register_blueprint(ta_bp, url_prefix="/api/ta")

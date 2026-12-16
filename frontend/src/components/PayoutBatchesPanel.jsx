@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
   Box,
@@ -61,6 +61,7 @@ import { canonicalInclusiveYmd, inclusivePeriodText } from "../utils/businessTim
 import {
   displayStatusColor,
   displayStatusLabel,
+  formatPayrollMoney,
 } from "../payroll/payrollBatchStatus";
 import {
   formatTaxWithheldDisplay,
@@ -69,6 +70,11 @@ import {
   isPaymentRecordedUnpaid,
   isPayoutDetailsFinalized,
 } from "../payroll/payoutSettlementDisplay";
+import {
+  canReviewPayrollLine,
+  payrollLinePaymentLabel,
+  payrollLinePaymentStatus,
+} from "../payroll/payrollPaymentReview";
 import { isVendorReceiptCategory, paymentVendorDisplayName } from "../payroll/employmentCategory";
 import PayrollBatchSummaryCard from "./PayrollBatchSummaryCard";
 import TaxWithheldBreakdownDialog from "./TaxWithheldBreakdownDialog";
@@ -120,18 +126,15 @@ function PayoutBatchSummaryPrint({ batch }) {
 const BatchWorkerTable = memo(function BatchWorkerTable({
   lines,
   isEditable,
-  batchStatus,
+  batch,
   showSettlementColumns,
   onEditLine,
   onRemoveLine,
   onMarkPaid,
-  onMarkUnpaid,
+  paymentLoading,
   onTaxWithheldClick,
 }) {
   const [expanded, setExpanded] = useState({});
-  const canMarkPaid = ["sent_to_accountant", "accountant_reviewed", "approved_for_payment", "paid"].includes(
-    batchStatus,
-  );
 
   const toggle = (id) => setExpanded((p) => ({ ...p, [id]: !p[id] }));
 
@@ -203,7 +206,7 @@ const BatchWorkerTable = memo(function BatchWorkerTable({
     return "Payment not yet recorded.";
   };
 
-  const formatAmt = (n) => (n == null || !Number.isFinite(n) ? "—" : `$${n.toFixed(2)}`);
+  const formatAmt = formatPayrollMoney;
 
   return (
     <TableContainer>
@@ -213,10 +216,11 @@ const BatchWorkerTable = memo(function BatchWorkerTable({
             <TableCell width={36} />
             <TableCell>Worker</TableCell>
             <TableCell align="right">Gross</TableCell>
-            <TableCell align="right">Est. withholding</TableCell>
+            <TableCell align="right">Withholding</TableCell>
             <TableCell align="right">Net</TableCell>
             <TableCell align="right">Paid</TableCell>
             <TableCell align="right">Outstanding</TableCell>
+            <TableCell align="right">Payment</TableCell>
           </TableRow>
         </TableHead>
         <TableBody>
@@ -224,9 +228,12 @@ const BatchWorkerTable = memo(function BatchWorkerTable({
             const isOpen = expanded[ln.id];
             const gross = lineGross(ln);
             const tax = lineTaxAmount(ln);
-            const net = lineNetAmount(ln);
-            const paid = linePaidAmount(ln);
-            const outstanding = lineOutstandingAmount(ln);
+            const settlement = ln.payout_settlement;
+            const net = settlement ? (settlement.net_payroll ?? settlement.net) : lineNetAmount(ln);
+            const paid = settlement ? settlement.actual_paid : linePaidAmount(ln);
+            const outstanding = settlement ? settlement.outstanding : lineOutstandingAmount(ln);
+            const paymentStatus = payrollLinePaymentStatus(ln);
+            const paymentLabel = settlement ? payrollLinePaymentLabel(ln) : linePaymentHint(ln);
             const taxDisplay = showSettlementColumns
               ? (() => {
                   const label = formatTaxWithheldDisplay(ln);
@@ -259,11 +266,11 @@ const BatchWorkerTable = memo(function BatchWorkerTable({
                     </IconButton>
                   </TableCell>
                   <TableCell>
-                    <Tooltip title={linePaymentHint(ln)}>
+                    <Tooltip title={paymentLabel}>
                       <Stack direction="row" spacing={0.75} alignItems="center">
                         <span>{ln.worker_name_snapshot}</span>
-                        {isPaymentRecordedUnpaid(ln) ? (
-                          <Chip size="small" color="warning" label="UNPAID" sx={{ fontWeight: 700 }} />
+                        {settlement && paymentStatus !== "unpaid" ? (
+                          <Chip size="small" color={paymentStatus === "paid" ? "success" : "warning"} label={paymentLabel} />
                         ) : null}
                       </Stack>
                     </Tooltip>
@@ -271,17 +278,19 @@ const BatchWorkerTable = memo(function BatchWorkerTable({
                   <TableCell align="right">${gross.toFixed(2)}</TableCell>
                   <TableCell align="right">{taxDisplay}</TableCell>
                   <TableCell align="right">{formatAmt(net)}</TableCell>
-                  <TableCell align="right">
-                    {isPaymentRecordedUnpaid(ln) ? (
-                      <Chip size="small" color="warning" label="UNPAID" sx={{ fontWeight: 700 }} />
-                    ) : (
-                      formatAmt(paid)
-                    )}
-                  </TableCell>
+                  <TableCell align="right">{formatAmt(paid)}</TableCell>
                   <TableCell align="right">{formatAmt(outstanding)}</TableCell>
+                  <TableCell align="right">
+                    {onMarkPaid && canReviewPayrollLine(batch, ln) ? (
+                      <Button size="small" disabled={paymentLoading} onClick={() => onMarkPaid(ln.id)}
+                        aria-label={`Mark ${ln.worker_name_snapshot || "worker"} paid`}>
+                        Mark Paid
+                      </Button>
+                    ) : null}
+                  </TableCell>
                 </TableRow>
                 <TableRow key={`${ln.id}-exp`}>
-                  <TableCell colSpan={7} sx={{ py: 0, borderBottom: isOpen ? undefined : "none" }}>
+                  <TableCell colSpan={8} sx={{ py: 0, borderBottom: isOpen ? undefined : "none" }}>
                     <Collapse in={isOpen}>
                       <Stack
                         direction="row"
@@ -310,14 +319,8 @@ const BatchWorkerTable = memo(function BatchWorkerTable({
                           />
                         ) : null}
                         <Typography variant="caption" color="text.secondary">
-                          {linePaymentHint(ln)}
+                          {paymentLabel}
                         </Typography>
-                        {canMarkPaid && !isPaymentRecordedPaid(ln) ? (
-                          <Button size="small" onClick={() => onMarkPaid(ln.id)}>Mark paid</Button>
-                        ) : null}
-                        {isPaymentRecordedPaid(ln) ? (
-                          <Button size="small" onClick={() => onMarkUnpaid(ln.id)}>Mark unpaid</Button>
-                        ) : null}
                         {paymentVendorDisplayName(ln.vendor?.name || ln.payout_details?.vendor?.name) ? (
                           <Typography variant="caption" color="text.secondary">
                             Vendor: {paymentVendorDisplayName(ln.vendor?.name || ln.payout_details?.vendor?.name)}
@@ -343,7 +346,7 @@ const BatchWorkerTable = memo(function BatchWorkerTable({
           })}
           {!lines.length ? (
             <TableRow>
-              <TableCell colSpan={7}>
+              <TableCell colSpan={8}>
                 <Typography variant="body2" color="text.secondary">
                   No workers yet. Approve time on Time Records, then refresh from time records.
                 </Typography>
@@ -362,9 +365,13 @@ export default function PayoutBatchesPanel({
   onPayPeriodChange,
   onNavigateTab,
   onBatchesChange,
+  onReviewPayment,
+  paymentLoading = false,
+  recordedPaymentBatch,
 }) {
   const printRef = useRef(null);
   const autoPickRef = useRef(false);
+  const lastRecordedBatchRef = useRef(recordedPaymentBatch);
   const [filterCat, setFilterCat] = useState("all");
   const [batches, setBatches] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
@@ -528,6 +535,13 @@ export default function PayoutBatchesPanel({
   }, [loadList]);
 
   useEffect(() => {
+    if (!recordedPaymentBatch || lastRecordedBatchRef.current === recordedPaymentBatch) return;
+    lastRecordedBatchRef.current = recordedPaymentBatch;
+    setDetail((current) => current?.id === recordedPaymentBatch.id ? recordedPaymentBatch : current);
+    loadList();
+  }, [recordedPaymentBatch, loadList]);
+
+  useEffect(() => {
     if (!payPeriodStart || !payPeriodEnd || !batches.length || autoPickRef.current) return;
     const match = batches.find((b) =>
       samePayrollWeek(b.pay_period_start, b.pay_period_end, payPeriodStart, payPeriodEnd),
@@ -652,12 +666,6 @@ export default function PayoutBatchesPanel({
 
   const runWorkflowAction = async (action, extra = {}) => {
     if (!selectedId) return;
-    const paymentConfirm = {
-      mark_paid: "Update payment status only? This does not send a bank or payroll payment.",
-      mark_line_paid: "Mark this worker paid? This updates payment status only and does not send a payment.",
-      mark_line_unpaid: "Mark this worker unpaid? This updates payment status only.",
-    };
-    if (paymentConfirm[action] && !window.confirm(paymentConfirm[action])) return;
     setError("");
     setInfo("");
     try {
@@ -668,9 +676,6 @@ export default function PayoutBatchesPanel({
         approve_hours: "Hours approved — ready for payroll.",
         hours_reviewed: "Hours approved.",
         send_to_accountant: "Released for accountant review.",
-        mark_paid: "Payroll marked paid.",
-        mark_line_paid: "Worker marked paid.",
-        mark_line_unpaid: "Worker marked unpaid.",
         refresh_rates: "Scheduling rates applied.",
       };
       setInfo(labels[action] || "Updated.");
@@ -679,17 +684,6 @@ export default function PayoutBatchesPanel({
       setError(e.response?.data?.error || e.message || "Action failed");
     }
   };
-
-  const markLinePaid = useCallback(
-    (lineId) => runWorkflowAction("mark_line_paid", { line_id: lineId }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [selectedId],
-  );
-  const markLineUnpaid = useCallback(
-    (lineId) => runWorkflowAction("mark_line_unpaid", { line_id: lineId }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [selectedId],
-  );
 
   const handlePrimaryAction = async (actionKey) => {
     if (!selectedId && actionKey !== "enter_details" && actionKey !== "view_documents") return;
@@ -942,7 +936,8 @@ export default function PayoutBatchesPanel({
           </ToggleButton>
         </ToggleButtonGroup>
         <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.75 }}>
-          Applies only to this payout batch — not the whole pay period or worker category.
+          Applies only to this payout batch. If selected, the accountant must mark payroll
+          processed before Finance can finalize the details.
         </Typography>
       </Box>
       <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
@@ -1137,7 +1132,9 @@ export default function PayoutBatchesPanel({
                 <PayrollBatchSummaryCard
                   batch={detail}
                   onPrimaryAction={(actionKey) => handlePrimaryAction(actionKey)}
+                  onMarkAllPaid={onReviewPayment}
                   primaryLoading={actionLoading}
+                  paymentLoading={paymentLoading}
                 />
                 <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.75 }}>
                   Accountant:{" "}
@@ -1377,12 +1374,12 @@ export default function PayoutBatchesPanel({
               <BatchWorkerTable
                 lines={workerLines}
                 isEditable={isEditable}
-                batchStatus={detail.status}
+                batch={detail}
                 showSettlementColumns={showSettlementColumns}
                 onEditLine={(ln) => setLineEdit({ ...ln })}
                 onRemoveLine={removeLine}
-                onMarkPaid={markLinePaid}
-                onMarkUnpaid={markLineUnpaid}
+                onMarkPaid={onReviewPayment ? (lineId) => onReviewPayment(detail, lineId) : undefined}
+                paymentLoading={paymentLoading}
                 onTaxWithheldClick={(ln) =>
                   setTaxDialog({
                     open: true,

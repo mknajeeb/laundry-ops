@@ -56,6 +56,8 @@ MODULE_KEYS = (
     "report_issue",
     "ops_dashboard",
     "payroll",
+    "payroll_details",
+    "payroll_payment",
     "recording_equipment",
 )
 
@@ -76,8 +78,12 @@ PEOPLE_MOBILE_PIN_ACCESS_KEYS = (
     "report_issue",
     "ops_dashboard",
     "payroll",
+    "payroll_details",
+    "payroll_payment",
     "recording_equipment",
 )
+
+PAYROLL_SUB_GRANTS = ("payroll_details", "payroll_payment")
 
 # Hub / PIN enforcement AND-gates. Clock is never employee-enforced.
 # take_break is enforced on pin-break/start + hub Take a Break tile (not Resume).
@@ -127,6 +133,7 @@ DEFAULT_OFF_EVEN_WHEN_UNMARKED = frozenset(
         "report_issue",
         "ops_dashboard",
         "payroll",
+        *PAYROLL_SUB_GRANTS,
         "recording_equipment",
     }
 )
@@ -149,6 +156,8 @@ COLUMN_BY_KEY = {
     "report_issue": "allow_report_issue",
     "ops_dashboard": "allow_ops_dashboard",
     "payroll": "allow_payroll",
+    "payroll_details": "allow_payroll_details",
+    "payroll_payment": "allow_payroll_payment",
     "recording_equipment": "allow_recording_equipment",
 }
 
@@ -859,6 +868,11 @@ def get_access_row(cursor, organization_id: int, user_id: int) -> Optional[dict]
         if table_has_column(cursor, ACCESS_TABLE, "allow_recording_equipment")
         else ""
     )
+    payroll_sql = "".join(
+        f", {COLUMN_BY_KEY[key]}"
+        for key in PAYROLL_SUB_GRANTS
+        if table_has_column(cursor, ACCESS_TABLE, COLUMN_BY_KEY[key])
+    )
     cursor.execute(
         f"""
         SELECT organization_id, user_id,
@@ -866,7 +880,7 @@ def get_access_row(cursor, organization_id: int, user_id: int) -> Optional[dict]
                allow_inventory, allow_revenue_cost, allow_team_status,
                allow_cleaning_tasks, allow_cleaning_task_review
                {issues_sql}
-               {lane_sql}{equipment_sql},
+               {lane_sql}{equipment_sql}{payroll_sql},
                updated_at, updated_by_user_id, created_at
         FROM {ACCESS_TABLE}
         WHERE organization_id = %s AND user_id = %s
@@ -1220,8 +1234,11 @@ def _clock_json_param(raw: Any, *, previous: Optional[dict] = None):
 
     from backend.mobile_pin_clock import normalize_clock_requirements
 
-    if "recording_equipment" not in raw and previous is not None:
-        raw = {**raw, "recording_equipment": previous["recording_equipment"]}
+    if previous is not None:
+        raw = {
+            **{key: previous[key] for key in ("recording_equipment", *PAYROLL_SUB_GRANTS)},
+            **raw,
+        }
     return json.dumps(normalize_clock_requirements(raw))
 
 
@@ -1272,7 +1289,7 @@ def save_employee_mobile_pin_access(
     before = serialize_mobile_pin_access(cursor, oid, uid)
     after: dict[str, bool] = {}
     for key in PEOPLE_MOBILE_PIN_ACCESS_KEYS:
-        if key == "recording_equipment" and grants.get(key) is None:
+        if key in ("recording_equipment", *PAYROLL_SUB_GRANTS) and grants.get(key) is None:
             # An older People client must not reset the new permission.
             after[key] = before[key]
             continue
@@ -1314,12 +1331,25 @@ def save_employee_mobile_pin_access(
         "allow_recording_equipment = VALUES(allow_recording_equipment),"
         if equipment_ready else ""
     )
+    payroll_keys_ready = [
+        key for key in PAYROLL_SUB_GRANTS
+        if table_has_column(cursor, ACCESS_TABLE, COLUMN_BY_KEY[key])
+    ]
+    if any(after[key] and key not in payroll_keys_ready for key in PAYROLL_SUB_GRANTS):
+        raise ValueError("Payroll Details and Payment access require the mobile payroll migration.")
+    payroll_columns = "".join(f", {COLUMN_BY_KEY[key]}" for key in payroll_keys_ready)
+    payroll_placeholders = ", %s" * len(payroll_keys_ready)
+    payroll_updates = "".join(
+        f"{COLUMN_BY_KEY[key]} = VALUES({COLUMN_BY_KEY[key]}), "
+        for key in payroll_keys_ready if grants.get(key) is not None
+    )
     clock_values = grants.get("clock_in_required")
     from backend.mobile_pin_clock import load_clock_requirements
 
     previous_clock = (
         load_clock_requirements(cursor, oid, uid)
-        if equipment_ready and isinstance(clock_values, dict) and "recording_equipment" not in clock_values
+        if isinstance(clock_values, dict)
+        and any(key not in clock_values for key in ("recording_equipment", *PAYROLL_SUB_GRANTS))
         else None
     )
     cursor.execute(
@@ -1330,9 +1360,9 @@ def save_employee_mobile_pin_access(
            allow_inventory, allow_revenue_cost, allow_team_status,
            allow_cleaning_tasks, allow_cleaning_task_review, allow_issues,
            allow_checkout, allow_rush_checkout, allow_scan_chronology, allow_machines,
-           allow_report_issue, allow_ops_dashboard, allow_payroll, clock_in_required_json{equipment_column},
+           allow_report_issue, allow_ops_dashboard, allow_payroll, clock_in_required_json{equipment_column}{payroll_columns},
            updated_by_user_id, created_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s{equipment_placeholder}, %s, NOW())
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s{equipment_placeholder}{payroll_placeholders}, %s, NOW())
         ON DUPLICATE KEY UPDATE
           allow_clock = VALUES(allow_clock),
           allow_switch_role = VALUES(allow_switch_role),
@@ -1353,6 +1383,7 @@ def save_employee_mobile_pin_access(
           allow_payroll = VALUES(allow_payroll),
           clock_in_required_json = COALESCE(VALUES(clock_in_required_json), clock_in_required_json),
           {equipment_update}
+          {payroll_updates}
           updated_by_user_id = VALUES(updated_by_user_id),
           updated_at = NOW()
         """,
@@ -1378,6 +1409,7 @@ def save_employee_mobile_pin_access(
             1 if after["payroll"] else 0,
             _clock_json_param(clock_values, previous=previous_clock),
             *((int(after["recording_equipment"]),) if equipment_ready else ()),
+            *(int(after[key]) for key in payroll_keys_ready),
             int(actor_user_id) if actor_user_id is not None else None,
         ),
     )

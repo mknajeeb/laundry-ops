@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Box,
@@ -9,7 +9,7 @@ import {
 } from "@mui/material";
 import { useAuth } from "../context/AuthContext";
 import { useI18n } from "../i18n/I18nContext";
-import { getPayoutBatches, patchPayoutBatch } from "../api";
+import { getPayoutBatchDetails, getPayoutBatches, patchPayoutBatch } from "../api";
 import AccountantPayrollPanel from "../components/AccountantPayrollPanel";
 import AccountantW2DocumentsPanel from "../components/AccountantW2DocumentsPanel";
 import PayrollWorkerDocumentsPanel from "../components/PayrollWorkerDocumentsPanel";
@@ -19,6 +19,7 @@ import W2EmployeeFormsPanel from "../components/W2EmployeeFormsPanel";
 import PayoutBatchesPanel from "../components/PayoutBatchesPanel";
 import PayoutDetailsPanel from "../components/PayoutDetailsPanel";
 import PayrollDashboard from "../components/PayrollDashboard";
+import PayrollPaymentReview from "../components/PayrollPaymentReview";
 import PayrollWorkerPaymentsPanel from "../components/PayrollWorkerPaymentsPanel";
 import PayrollVendorsPanel from "../components/PayrollVendorsPanel";
 import PayrollTaxSettingsPanel from "../components/PayrollTaxSettingsPanel";
@@ -31,6 +32,7 @@ import PayrollPeriodSearchBar from "../components/PayrollPeriodSearchBar";
 import PayrollReportPanel from "../components/PayrollReportPanel";
 import LaborCostAnalysisPanel from "../components/LaborCostAnalysisPanel";
 import { defaultPayPeriodRange } from "../payroll/payPeriodDefaults";
+import { reviewPayrollLines } from "../payroll/payrollPaymentReview";
 
 export default function PayrollManagementPage() {
   const { hasPerm, loading: authLoading, user } = useAuth();
@@ -62,6 +64,8 @@ export default function PayrollManagementPage() {
     isSuperAdmin ||
     isPayrollAnalyticsRole;
   const canPayoutDetails = canPayout || (isAccountantRole && canAccountant);
+  const canRecordPayment =
+    hasPerm("ta.settings") || isAdmin || isSuperAdmin || rolesUpper.includes("PLATFORM_ADMIN");
 
   const readOnlyAccountant =
     isAccountantRole && !canPayout && !canTime && !isAdmin && !isPayrollAdmin && !isSuperAdmin;
@@ -145,6 +149,11 @@ export default function PayrollManagementPage() {
   const [detailsBatchId, setDetailsBatchId] = useState(null);
   const [primaryLoading, setPrimaryLoading] = useState(false);
   const [dashboardError, setDashboardError] = useState("");
+  const [paymentNotice, setPaymentNotice] = useState("");
+  const [paymentOpening, setPaymentOpening] = useState(false);
+  const [paymentReview, setPaymentReview] = useState(null);
+  const [recordedPaymentBatch, setRecordedPaymentBatch] = useState(null);
+  const paymentOpeningRef = useRef(false);
 
   const [payPeriod, setPayPeriod] = useState(() => {
     const r = defaultPayPeriodRange(0);
@@ -167,7 +176,41 @@ export default function PayrollManagementPage() {
 
   useEffect(() => {
     refreshBatches();
+    window.addEventListener("focus", refreshBatches);
+    return () => window.removeEventListener("focus", refreshBatches);
   }, [refreshBatches]);
+
+  const openPaymentReview = useCallback(async (batch, lineId = null) => {
+    if (!canRecordPayment || !batch?.id || paymentOpeningRef.current) return;
+    paymentOpeningRef.current = true;
+    setPaymentOpening(true);
+    setDashboardError("");
+    setPaymentNotice("");
+    try {
+      const { data } = await getPayoutBatchDetails(batch.id);
+      if (!reviewPayrollLines(data, lineId).length) {
+        setRecordedPaymentBatch(data);
+        setDashboardError("No outstanding payments are eligible to record for this selection.");
+        refreshBatches();
+        return;
+      }
+      setPaymentReview({ batch: data, lineId });
+    } catch (e) {
+      setDashboardError(e.response?.data?.error || e.message || "Could not load payment review.");
+    } finally {
+      paymentOpeningRef.current = false;
+      setPaymentOpening(false);
+    }
+  }, [canRecordPayment, refreshBatches]);
+
+  const confirmPaymentReview = async (payload) => {
+    const { batch } = paymentReview;
+    const { data } = await patchPayoutBatch(batch.id, payload);
+    setRecordedPaymentBatch(data);
+    setPaymentReview(null);
+    setPaymentNotice(payload.payments.length === 1 ? "Payment recorded." : "Payments recorded.");
+    refreshBatches();
+  };
 
   useEffect(() => {
     if (tab >= sections.length) setTab(Math.max(0, sections.length - 1));
@@ -203,7 +246,7 @@ export default function PayrollManagementPage() {
         return;
       }
       if (action === "await_accountant") return;
-      if (action === "approve_hours" || action === "mark_paid" || action === "send_to_accountant") {
+      if (action === "approve_hours" || action === "send_to_accountant") {
         if (!batch?.id) return;
         setPrimaryLoading(true);
         try {
@@ -255,22 +298,28 @@ export default function PayrollManagementPage() {
         {readOnlyAccountant ? "Payroll" : t("payroll.mgmtTitle")}
       </Typography>
 
+      {dashboardError ? (
+        <Alert severity="error" sx={{ mb: 1 }} onClose={() => setDashboardError("")}>
+          {dashboardError}
+        </Alert>
+      ) : null}
+      {paymentNotice ? (
+        <Alert severity="success" sx={{ mb: 1 }} onClose={() => setPaymentNotice("")}>
+          {paymentNotice}
+        </Alert>
+      ) : null}
+
       {!readOnlyAccountant && canPayout ? (
-        <>
-          {dashboardError ? (
-            <Alert severity="error" sx={{ mb: 1 }} onClose={() => setDashboardError("")}>
-              {dashboardError}
-            </Alert>
-          ) : null}
-          <PayrollDashboard
-            payPeriodStart={payPeriod.start}
-            payPeriodEnd={payPeriod.end}
-            batches={payoutBatchesForSearch}
-            onPrimaryAction={handleDashboardPrimaryAction}
-            onOpenBatches={() => goToTab("batches")}
-            primaryLoading={primaryLoading}
-          />
-        </>
+        <PayrollDashboard
+          payPeriodStart={payPeriod.start}
+          payPeriodEnd={payPeriod.end}
+          batches={payoutBatchesForSearch}
+          onPrimaryAction={handleDashboardPrimaryAction}
+          onMarkAllPaid={canRecordPayment ? openPaymentReview : undefined}
+          onOpenBatches={() => goToTab("batches")}
+          primaryLoading={primaryLoading}
+          paymentLoading={paymentOpening}
+        />
       ) : null}
 
       {sections.length > 1 ? (
@@ -331,13 +380,27 @@ export default function PayrollManagementPage() {
               onPayPeriodChange={setPayPeriod}
               onNavigateTab={goToTab}
               onBatchesChange={refreshBatches}
+              onReviewPayment={canRecordPayment ? openPaymentReview : undefined}
+              paymentLoading={paymentOpening}
+              recordedPaymentBatch={recordedPaymentBatch}
             />
           )
         ) : null}
         {active?.key === "payout_details" ? (
-          <PayoutDetailsPanel initialBatchId={detailsBatchId} />
+          <PayoutDetailsPanel
+            initialBatchId={detailsBatchId}
+            onReviewPayment={canRecordPayment ? openPaymentReview : undefined}
+            paymentLoading={paymentOpening}
+            recordedPaymentBatch={recordedPaymentBatch}
+            onBatchesChange={refreshBatches}
+          />
         ) : null}
-        {active?.key === "accountant_payroll" ? <AccountantPayrollPanel /> : null}
+        {active?.key === "accountant_payroll" ? (
+          <AccountantPayrollPanel
+            canProcess={isAccountantRole && hasPerm("users.view")}
+            onBatchesChange={refreshBatches}
+          />
+        ) : null}
         {active?.key === "reports" ? <PayrollReportPanel viewMode="dashboard" /> : null}
         {active?.key === "labor_cost" ? <LaborCostAnalysisPanel /> : null}
         {active?.key === "reports_detail" ? (
@@ -371,6 +434,14 @@ export default function PayrollManagementPage() {
         {active?.key === "payments" ? <PayrollWorkerPaymentsPanel /> : null}
         {active?.key === "taxsettings" ? <PayrollTaxSettingsPanel /> : null}
       </Box>
+      {paymentReview ? (
+        <PayrollPaymentReview
+          batch={paymentReview.batch}
+          lineId={paymentReview.lineId}
+          onClose={() => setPaymentReview(null)}
+          onConfirm={confirmPaymentReview}
+        />
+      ) : null}
     </Box>
   );
 }

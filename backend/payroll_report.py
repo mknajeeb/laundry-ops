@@ -291,30 +291,13 @@ def _payment_status_label(st: str) -> str:
     return labels.get(key, key.replace("_", " ").title() or "Pending")
 
 
-def _effective_payment_status(batch: dict, line: dict, *, outstanding: float = 0.0) -> str:
-    """Line payment status for reports.
-
-    Explicit Unpaid always wins so finalized-unpaid records are never treated as
-    paid, even when the batch workflow status is paid. Legacy rows without
-    payment_recorded keep the prior rule: a paid batch's lines are Paid unless
-    an outstanding OT/catch-up balance remains.
-    """
-    from backend.payroll_worker_categories import is_payment_recorded_unpaid, line_payment_recorded
-
-    details = line.get("payout_details") or _parse_details(line.get("payout_details_json"))
-    if is_payment_recorded_unpaid(line, details, batch):
-        return "unpaid"
-    recorded = line_payment_recorded(line, details, batch)
-    if recorded == "paid":
-        if float(outstanding or 0) > 0.005:
-            return "partial"
-        return "paid"
-    if float(outstanding or 0) > 0.005:
+def _report_payment_key(line: dict, payment: dict) -> str:
+    if payment["status"] == "partially_paid":
         return "partial"
-    batch_st = str(batch.get("status") or "").strip().lower()
-    if batch_st == "paid":
-        return "paid"
-    return str(line.get("payment_status") or "pending").strip().lower() or "pending"
+    if payment["status"] == "unpaid":
+        status = str(line.get("payment_status") or "pending")
+        return status if status in ("pending", "approved_unpaid") else "unpaid"
+    return payment["status"]
 
 
 def _finalized_date_str(batch: dict) -> str:
@@ -343,7 +326,10 @@ def _finalized_date_str(batch: dict) -> str:
 
 
 def build_report_row(batch: dict, line: dict, *, report_type: Optional[str] = None) -> dict[str, Any]:
+    from backend.payroll_payment_facts import payment_facts
+
     details = line.get("payout_details") or _parse_details(line.get("payout_details_json"))
+    payment = payment_facts(line, batch)
     breakdown = earnings_breakdown_from_line(line)
     cat = str(batch.get("worker_category") or line.get("worker_category") or "")
     display_status = compute_display_status(batch)
@@ -355,14 +341,6 @@ def build_report_row(batch: dict, line: dict, *, report_type: Optional[str] = No
     # Earned gross always includes OT premium (Base + OT prem [+ other] = Gross).
     gross_pay = round(float(breakdown["gross_pay"]), 2)
     settlement = details.get("settlement") or {}
-    amount_paid_raw = settlement.get("amount_paid")
-    outstanding = round(_money(settlement.get("outstanding_balance")), 2)
-    if amount_paid_raw is not None and str(amount_paid_raw).strip() != "":
-        amount_paid = round(_money(amount_paid_raw), 2)
-    elif bool(settlement.get("paid_full_gross_without_withholding")):
-        amount_paid = gross_pay
-    else:
-        amount_paid = None
     # Temp/1099 with zero withholding: EE taxes stay $0 for report when paid-full
     # or when amount_withheld is explicitly 0 / absent with no tax deductions taken.
     if cat in ("temp", "contractor_1099", "tryout"):
@@ -376,6 +354,8 @@ def build_report_row(batch: dict, line: dict, *, report_type: Optional[str] = No
         other_ded=other_ded,
         worker_category=cat,
     )
+    if payment["status"] in ("partially_paid", "excluded"):
+        net = float(payment["net"])
 
     ps = batch.get("pay_period_start")
     pe = batch.get("pay_period_end")
@@ -398,11 +378,7 @@ def build_report_row(batch: dict, line: dict, *, report_type: Optional[str] = No
             str(k): round(_money(v), 2) for k, v in er_raw.items()
         }
 
-    payment_st = _effective_payment_status(batch, line, outstanding=outstanding)
-    paid_for_totals = amount_paid if amount_paid is not None else 0.0
-    if payment_st == "unpaid":
-        paid_for_totals = 0.0
-        outstanding = round(_money(amount_paid if amount_paid is not None else gross_pay), 2)
+    payment_st = _report_payment_key(line, payment)
     vendor = details.get("vendor") if isinstance(details.get("vendor"), dict) else {}
     from backend.payroll_worker_categories import payment_vendor_display_name
 
@@ -419,6 +395,9 @@ def build_report_row(batch: dict, line: dict, *, report_type: Optional[str] = No
         "pay_period_end": str(pe)[:10] if pe else "",
         "pay_date": pay_date or "",
         "official_pay_date": pay_date or "",
+        "individual_payment_dates": sorted({
+            str(event["payment_date"]) for event in payment["events"] if event.get("payment_date")
+        }),
         "pay_date_missing": pay_date_missing,
         "pay_date_display": pay_date if pay_date else "Pay Date Missing",
         "finalized_date": _finalized_date_str(batch),
@@ -436,8 +415,8 @@ def build_report_row(batch: dict, line: dict, *, report_type: Optional[str] = No
         "employee_tax_deductions": emp_tax,
         "other_deductions": other_ded,
         "net_pay": net,
-        "amount_paid": paid_for_totals,
-        "outstanding_balance": outstanding,
+        "amount_paid": float(payment["paid"]),
+        "outstanding_balance": float(payment["outstanding"]),
         "employer_taxes": employer_taxes,
         "employer_tax_components": employer_tax_components,
         "employer_cost_recorded": isinstance(er_raw, dict),
@@ -593,6 +572,8 @@ def query_payroll_report(
         pbl.reimbursement_amount,
         pbl.adjustments,
         pbl.payment_status,
+        pbl.line_status,
+        pbl.payment_date,
         pbl.net_pay
     """
     if has_official_pay_date:
@@ -802,6 +783,8 @@ def query_payroll_report(
             "reimbursement_amount": raw.get("reimbursement_amount"),
             "adjustments": raw.get("adjustments"),
             "payment_status": raw.get("payment_status"),
+            "line_status": raw.get("line_status"),
+            "payment_date": raw.get("payment_date"),
             "net_pay": raw.get("net_pay"),
             "payout_details_json": raw.get("payout_details_json"),
         }

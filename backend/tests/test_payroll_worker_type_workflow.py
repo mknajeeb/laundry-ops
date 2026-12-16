@@ -94,14 +94,14 @@ def test_batch_ready_temp_after_hours_reviewed():
     )
 
 
-def test_finalize_w2_requires_handoff_not_accountant_click():
+def test_finalize_requires_accountant_approval_only_for_routed_batches():
     assert not can_finalize_payout_details(
         {"status": "hours_reviewed", "worker_category": "w2", "send_to_accountant": 1}
     )
     assert can_finalize_payout_details(
         {"status": "approved_for_payment", "worker_category": "w2", "send_to_accountant": 1}
     )
-    assert can_finalize_payout_details(
+    assert not can_finalize_payout_details(
         {"status": "sent_to_accountant", "worker_category": "w2", "send_to_accountant": 1}
     )
     assert can_finalize_payout_details(

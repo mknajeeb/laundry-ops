@@ -1,4 +1,4 @@
-import { Box, Button, Chip, Paper, Stack, Typography } from "@mui/material";
+import { Box, Button, Chip, LinearProgress, Paper, Stack, Typography } from "@mui/material";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import Tooltip from "@mui/material/Tooltip";
 import {
@@ -8,24 +8,38 @@ import {
   primaryAction,
 } from "../payroll/payrollBatchStatus";
 import { formatPayrollWeekLabel } from "../payroll/payPeriodOptions";
+import { canReviewAllPayrollPayments } from "../payroll/payrollPaymentReview";
 import { canonicalInclusiveYmd } from "../utils/businessTime";
 
 export default function PayrollBatchSummaryCard({
   batch,
   onPrimaryAction,
+  onMarkAllPaid,
   primaryLoading = false,
+  paymentLoading = false,
   compact = false,
   moneyEmpty = "—",
 }) {
   if (!batch) return null;
   const summary = payrollSummary(batch);
+  const payment = batch.payment_summary;
+  const payableWorkers = payment ? payment.total_workers - (payment.nonpayable_workers || 0) : 0;
   const fmt = (val) => {
     if (val == null || val === "") return moneyEmpty;
     const n = Number(val);
     if (!Number.isFinite(n)) return moneyEmpty;
     return `$${n.toFixed(2)}`;
   };
-  const action = primaryAction(batch);
+  const primary = primaryAction(batch);
+  const action = primary?.action === "mark_paid"
+    ? (!batch.payout_details_finalized_at && !batch.payout_workflow?.payout_details_finalized
+        ? { action: "enter_details", label: "Enter Payroll Details" }
+        : null)
+    : primary;
+  const showMarkAllPaid = onMarkAllPaid && canReviewAllPayrollPayments(batch);
+  const paymentStatus = batch.payment_status;
+  const statusLabel = paymentStatus === "partially_paid" ? "Partially Paid" : displayStatusLabel(batch);
+  const statusColor = paymentStatus === "partially_paid" ? "warning" : displayStatusColor(batch);
   const period =
     batch.pay_period_start && batch.pay_period_end
       ? formatPayrollWeekLabel(batch.pay_period_start, batch.pay_period_end)
@@ -49,8 +63,8 @@ export default function PayrollBatchSummaryCard({
             </Typography>
             <Chip
               size="small"
-              label={displayStatusLabel(batch)}
-              color={displayStatusColor(batch)}
+              label={statusLabel}
+              color={statusColor}
             />
             {period ? (
               <Typography variant="caption" color="text.secondary">
@@ -68,36 +82,36 @@ export default function PayrollBatchSummaryCard({
           >
             <Box>
               <Typography variant="caption" color="text.secondary">Employees</Typography>
-              <Typography variant="body2" fontWeight={600}>{summary.employee_count ?? 0}</Typography>
+              <Typography variant="body2" fontWeight={600}>{payment?.total_workers ?? summary.employee_count ?? 0}</Typography>
             </Box>
             <Box>
               <Typography variant="caption" color="text.secondary">Gross</Typography>
               <Typography variant="body2" fontWeight={600}>
-                {fmt(summary.gross_payroll)}
+                {fmt(payment ? payment.gross_payroll : summary.gross_payroll)}
               </Typography>
             </Box>
             <Box>
-              <Typography variant="caption" color="text.secondary">Tax withheld</Typography>
+              <Typography variant="caption" color="text.secondary">{payment ? "Deductions" : "Tax withheld"}</Typography>
               <Typography variant="body2" fontWeight={600}>
-                {fmt(summary.tax_withheld)}
+                {fmt(payment ? payment.total_deductions : summary.tax_withheld)}
               </Typography>
             </Box>
             <Box>
               <Typography variant="caption" color="text.secondary">Net payroll</Typography>
               <Typography variant="body2" fontWeight={600}>
-                {fmt(summary.net_payroll)}
+                {fmt(payment ? payment.net_payroll : summary.net_payroll)}
               </Typography>
             </Box>
             <Box>
-              <Typography variant="caption" color="text.secondary">Paid</Typography>
+              <Typography variant="caption" color="text.secondary">Actual paid</Typography>
               <Typography variant="body2" fontWeight={600}>
-                {fmt(summary.paid_amount)}
+                {fmt(payment ? payment.actual_paid : summary.paid_amount)}
               </Typography>
             </Box>
             <Box>
               <Typography variant="caption" color="text.secondary">Outstanding</Typography>
               <Typography variant="body2" fontWeight={600}>
-                {fmt(summary.outstanding_amount)}
+                {fmt(payment ? payment.outstanding : summary.outstanding_amount)}
               </Typography>
             </Box>
             {Number(summary.overpayment_amount) > 0 ? (
@@ -109,6 +123,20 @@ export default function PayrollBatchSummaryCard({
               </Box>
             ) : null}
           </Stack>
+          {payment && payment.total_workers > 0 ? (
+            <Stack spacing={0.5} sx={{ mt: 1.25, maxWidth: 420 }}>
+              <Typography variant="caption" color="text.secondary">
+                {payment.fully_paid_workers} of {payment.total_workers} fully paid ·{" "}
+                {payment.partially_paid_workers} partially paid · {payment.unpaid_workers} unpaid
+                {payment.nonpayable_workers > 0 ? ` · ${payment.nonpayable_workers} no payment due` : ""}
+              </Typography>
+              <LinearProgress
+                variant="determinate"
+                value={payableWorkers > 0 ? (payment.fully_paid_workers / payableWorkers) * 100 : 100}
+                aria-label="Payment completion for workers with a payable amount"
+              />
+            </Stack>
+          ) : null}
           <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
             Stored payout-batch amounts. They are not recalculated when the week label is corrected.
             {legacyEnd
@@ -116,20 +144,34 @@ export default function PayrollBatchSummaryCard({
               : ""}
           </Typography>
         </Box>
-        {action && onPrimaryAction ? (
-          <Stack direction="row" alignItems="center" spacing={0.5}>
-            <Button
-              variant="contained"
-              size="small"
-              disabled={primaryLoading || Boolean(action.disabled)}
-              onClick={() => onPrimaryAction(action.action, batch)}
-            >
-              {action.label}
-            </Button>
-            {action.action === "approve_hours" ? (
-              <Tooltip title="Locks hours and advances payroll to the next step.">
-                <InfoOutlinedIcon fontSize="small" color="action" sx={{ opacity: 0.6 }} />
-              </Tooltip>
+        {(showMarkAllPaid || (action && onPrimaryAction)) ? (
+          <Stack direction="row" alignItems="center" spacing={0.5} flexWrap="wrap" useFlexGap>
+            {action && onPrimaryAction ? (
+              <>
+                <Button
+                  variant={showMarkAllPaid ? "outlined" : "contained"}
+                  size="small"
+                  disabled={primaryLoading || Boolean(action.disabled)}
+                  onClick={() => onPrimaryAction(action.action, batch)}
+                >
+                  {action.label}
+                </Button>
+                {action.action === "approve_hours" ? (
+                  <Tooltip title="Locks hours and advances payroll to the next step.">
+                    <InfoOutlinedIcon fontSize="small" color="action" sx={{ opacity: 0.6 }} />
+                  </Tooltip>
+                ) : null}
+              </>
+            ) : null}
+            {showMarkAllPaid ? (
+              <Button
+                variant="contained"
+                size="small"
+                disabled={paymentLoading || primaryLoading}
+                onClick={() => onMarkAllPaid(batch)}
+              >
+                Mark All Paid
+              </Button>
             ) : null}
           </Stack>
         ) : null}

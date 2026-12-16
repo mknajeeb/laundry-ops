@@ -148,6 +148,11 @@ class FakeCursor:
             return
         if "INFORMATION_SCHEMA.COLUMNS" in sql_n:
             # table_has_column(cursor, table, col)
+            if self._has_payroll_schema() and "SELECT COLUMN_NAME" in sql_n and params == ("employee_mobile_pin_access",):
+                self._results = [{"COLUMN_NAME": column} for column in (
+                    "allow_payroll_details", "allow_payroll_payment", "clock_in_required_json",
+                )]
+                return
             col = params[1] if len(params) > 1 else ""
             if col == "init_mode" and self._has_init_mode:
                 self._result = {"ok": 1}
@@ -338,6 +343,10 @@ class FakeCursor:
                     )
                 self._results = rows
             return
+        if "SELECT clock_in_required_json FROM employee_mobile_pin_access" in sql_n:
+            row = self.access.get(tuple(params), {})
+            self._result = {"clock_in_required_json": row.get("clock_in_required_json")}
+            return
         if (
             "FROM employee_mobile_pin_access" in sql_n
             and "SELECT organization_id, user_id" in sql_n
@@ -363,6 +372,9 @@ class FakeCursor:
                     "allow_scan_chronology": 1 if a.get("scan_chronology") else 0,
                     "allow_machines": 1 if a.get("machines") else 0,
                     "allow_report_issue": 1 if a.get("report_issue") else 0,
+                    "allow_payroll": int(bool(a.get("payroll"))),
+                    "allow_payroll_details": int(bool(a.get("payroll_details"))) if self._has_payroll_schema() else None,
+                    "allow_payroll_payment": int(bool(a.get("payroll_payment"))) if self._has_payroll_schema() else None,
                     "allow_issues": None if "issues" not in a else (1 if a.get("issues") else 0),
                     "updated_at": None,
                     "updated_by_user_id": None,
@@ -483,6 +495,14 @@ class FakeCursor:
                 "ops_dashboard": bool(params[17]) if len(params) >= 21 else False,
                 "payroll": bool(params[18]) if len(params) >= 21 else False,
             }
+            if self._has_payroll_schema():
+                row = self.access[(org, uid)]
+                row["clock_in_required_json"] = params[19] or prior_issues.get("clock_in_required_json")
+                for idx, key in enumerate(("payroll_details", "payroll_payment"), start=20):
+                    if not prior_issues or f"allow_{key} = VALUES(allow_{key})" in sql_n:
+                        row[key] = bool(params[idx])
+                    else:
+                        row[key] = prior_issues.get(key, False)
             if "allow_issues = NULL" in sql_n:
                 self.access[(org, uid)].pop("issues", None)
             elif len(params) >= 13 and params[11] is not None:
@@ -495,6 +515,9 @@ class FakeCursor:
             self._results = [{"module_key": "issues", "enabled": enabled}]
             return
         self._result = None
+
+    def _has_payroll_schema(self):
+        return bool(getattr(self, "_has_payroll_w8", False))
 
     def fetchone(self):
         r = self._result
@@ -541,6 +564,32 @@ def test_ensure_org_does_not_auto_grant():
     assert cur.backfill_orgs == {}
 
 
+@pytest.mark.parametrize("oid,other_oid", [(1, 3), (3, 1)])
+def test_payroll_allow_and_clock_round_trip_without_cross_org_changes(oid, other_oid):
+    cur = FakeCursor()
+    cur._has_payroll_w8 = True
+    cur.users.update({(oid, 80), (other_oid, 81)})
+    before = manager_mobile_pin_access_payload(cur, oid, 80)
+    assert not any(before[key] for key in ("payroll", "payroll_details", "payroll_payment"))
+    grants = {
+        **before, "payroll": True, "payroll_details": False, "payroll_payment": True,
+        "clock_in_required": {"payroll": False, "payroll_details": True, "payroll_payment": True},
+    }
+    save_employee_mobile_pin_access(cur, oid, 80, grants=grants)
+    after = manager_mobile_pin_access_payload(cur, oid, 80)
+    keys = ("payroll", "payroll_details", "payroll_payment")
+    assert [after[key] for key in keys] == [True, False, True]
+    assert [after["clock_in_required"][key] for key in keys] == [False, True, True]
+    assert not manager_mobile_pin_access_payload(cur, other_oid, 81)["payroll_payment"]
+
+    legacy = {key: value for key, value in grants.items() if key not in ("payroll_details", "payroll_payment")}
+    legacy["clock_in_required"] = {"payroll": True}
+    save_employee_mobile_pin_access(cur, oid, 80, grants=legacy)
+    reloaded = manager_mobile_pin_access_payload(cur, oid, 80)
+    assert [reloaded[key] for key in keys] == [True, False, True]
+    assert [reloaded["clock_in_required"][key] for key in keys] == [True, True, True]
+
+
 def test_migration_pin_employee_gets_all_true():
     cur = FakeCursor()
     cur.pin_users = [(3, 10), (3, 11)]
@@ -565,6 +614,8 @@ def test_migration_pin_employee_gets_all_true():
         "report_issue": False,
         "ops_dashboard": False,
         "payroll": False,
+        "payroll_details": False,
+        "payroll_payment": False,
         "recording_equipment": False,
     }
     # Idempotent
@@ -636,6 +687,8 @@ def test_new_org_marker_then_new_employee_role_default_on():
         "report_issue": False,
         "ops_dashboard": False,
         "payroll": False,
+        "payroll_details": False,
+        "payroll_payment": False,
         "recording_equipment": False,
     }
 
@@ -662,6 +715,8 @@ def test_new_employee_after_backfill_gets_role_default_on():
         "report_issue": False,
         "ops_dashboard": False,
         "payroll": False,
+        "payroll_details": False,
+        "payroll_payment": False,
         "recording_equipment": False,
     }
 
@@ -721,6 +776,8 @@ def test_enable_switch_role_for_org_active_users_preserves_other_modules():
         "report_issue": False,
         "ops_dashboard": False,
         "payroll": False,
+        "payroll_details": False,
+        "payroll_payment": False,
         "recording_equipment": False,
     }
     assert resolve_employee_mobile_pin_access(cur, 3, 11)["inventory"] is True
@@ -741,6 +798,8 @@ def test_enable_switch_role_for_org_active_users_preserves_other_modules():
         "report_issue": False,
         "ops_dashboard": False,
         "payroll": False,
+        "payroll_details": False,
+        "payroll_payment": False,
         "recording_equipment": False,
     }
 

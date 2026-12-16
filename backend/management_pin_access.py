@@ -135,40 +135,25 @@ def dashboard_pin_allowed(cursor, organization_id: int, user_id: int, roles) -> 
 
 
 def payroll_pin_allowed(cursor, organization_id: int, user_id: int, roles) -> bool:
-    """Payroll follows the company payroll module and a management role or the checkbox.
-
-    Task Review does not grant it. Desktop payroll permissions are checked by
-    the payroll routes themselves.
-    """
+    """Mobile payroll requires a company entitlement and explicit Summary access."""
     from backend.tenant_entitlements import entitlement_enabled
 
+    del roles
     try:
         oid = int(organization_id)
         uid = int(user_id)
     except (TypeError, ValueError):
         return False
-    if not entitlement_enabled(_entitlement_rows(cursor, oid), "payroll"):
-        return False
-    if holds_pin_management_role(roles):
-        return True
     if oid <= 0 or uid <= 0:
+        return False
+    if not entitlement_enabled(_entitlement_rows(cursor, oid), "payroll"):
         return False
     return employee_allows_module(cursor, oid, uid, "payroll")
 
 
 def payroll_reader_allowed(cursor, user_id: int) -> bool:
-    """Mobile payroll read: management role or the Payroll checkbox. Not Task Review."""
-    if user_holds_pin_management_role(cursor, user_id):
-        return True
-    cursor.execute(
-        "SELECT organization_id FROM users WHERE id=%s",
-        (int(user_id),),
-    )
-    row = cursor.fetchone()
-    organization_id = row.get("organization_id") if isinstance(row, dict) else (row[0] if row else None)
-    if not organization_id:
-        return False
-    return employee_allows_module(cursor, int(organization_id), int(user_id), "payroll")
+    """Desktop role-based reader fallback; PIN grants never unlock desktop data."""
+    return user_holds_pin_management_role(cursor, user_id)
 
 
 def may_use_pin_management(cursor, organization_id: int, user_id: int, roles) -> bool:

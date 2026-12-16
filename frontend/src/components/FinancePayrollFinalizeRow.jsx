@@ -16,14 +16,7 @@ import {
   PAYROLL_REGISTER_EMPLOYER_TAX_FIELDS,
   sumEmployeeRegisterTaxes,
 } from "../payroll/payrollRegisterTaxFields";
-
-const PAYMENT_METHODS = [
-  { value: "direct_deposit", label: "Direct Deposit" },
-  { value: "check", label: "Check" },
-  { value: "cash", label: "Cash" },
-  { value: "zelle", label: "Zelle" },
-  { value: "other", label: "Other" },
-];
+import { PAYROLL_PAYMENT_METHODS } from "../payroll/payrollPaymentReview";
 
 function num(v) {
   const n = Number(v);
@@ -40,6 +33,7 @@ export default function FinancePayrollFinalizeRow({
   totals,
   method,
   isReceiptMode,
+  paymentReadOnly,
   advancedOpen,
   onToggleAdvanced,
   onUpdateDraft,
@@ -115,40 +109,36 @@ export default function FinancePayrollFinalizeRow({
 
       <Paper variant="outlined" sx={{ p: 1.5 }}>
         <Typography variant="subtitle2" fontWeight={700} sx={{ mb: 1 }}>
-          Payment details
+          Payment details for review
+        </Typography>
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1 }}>
+          {paymentReadOnly
+            ? "Recorded payment details are read-only."
+            : "Saving these details does not record a payment. Use Mark Paid after the payment is made."}
         </Typography>
         <Stack direction="row" flexWrap="wrap" gap={1}>
           <TextField
             size="small"
             select
-            label="Payment status"
-            value={draft.settlement?.payment_recorded === "unpaid" ? "unpaid" : "paid"}
-            onChange={(e) => onUpdateDraft(ln.id, "settlement", "payment_recorded", e.target.value)}
-            SelectProps={{ native: true }}
-            sx={{ minWidth: 140 }}
-            helperText="Unpaid finalizes the record without counting as money paid"
-          >
-            <option value="paid">Paid</option>
-            <option value="unpaid">UNPAID</option>
-          </TextField>
-          <TextField
-            size="small"
-            select
             label="Method"
             value={method}
+            disabled={paymentReadOnly}
             onChange={(e) => onUpdateDraft(ln.id, "payment", "method", e.target.value)}
             SelectProps={{ native: true }}
+            InputLabelProps={{ shrink: true }}
             sx={{ minWidth: 140 }}
           >
-            {PAYMENT_METHODS.map((m) => (
+            <option value="">Select a method</option>
+            {PAYROLL_PAYMENT_METHODS.map((m) => (
               <option key={m.value} value={m.value}>{m.label}</option>
             ))}
           </TextField>
           <TextField
             size="small"
             type="date"
-            label="Payment date"
+            label="Payment date (ET)"
             value={draft.payment?.date || ""}
+            disabled={paymentReadOnly}
             onChange={(e) => onUpdateDraft(ln.id, "payment", "date", e.target.value)}
             InputLabelProps={{ shrink: true }}
             sx={{ minWidth: 150 }}
@@ -157,12 +147,14 @@ export default function FinancePayrollFinalizeRow({
             size="small"
             label="Check #"
             value={draft.payment?.check_number || ""}
+            disabled={paymentReadOnly}
             onChange={(e) => onUpdateDraft(ln.id, "payment", "check_number", e.target.value)}
           />
           <TextField
             size="small"
             label="Reference"
             value={draft.payment?.reference || ""}
+            disabled={paymentReadOnly}
             onChange={(e) => onUpdateDraft(ln.id, "payment", "reference", e.target.value)}
           />
           <TextField
@@ -178,26 +170,30 @@ export default function FinancePayrollFinalizeRow({
             <TextField
               size="small"
               type="number"
-              label="Cash amount"
+              label="Cash amount for receipt"
               value={draft.payment?.cash_amount ?? ""}
+              disabled={paymentReadOnly}
               onChange={(e) => onUpdateDraft(ln.id, "payment", "cash_amount", e.target.value)}
             />
             <TextField
               size="small"
               label="Paid by"
               value={draft.payment?.paid_by || ""}
+              disabled={paymentReadOnly}
               onChange={(e) => onUpdateDraft(ln.id, "payment", "paid_by", e.target.value)}
             />
             <TextField
               size="small"
               label="Receipt number"
               value={draft.payment?.receipt_number || ""}
+              disabled={paymentReadOnly}
               onChange={(e) => onUpdateDraft(ln.id, "payment", "receipt_number", e.target.value)}
             />
             <TextField
               size="small"
               label="Employee signature"
               value={draft.payment?.employee_signature || ""}
+              disabled={paymentReadOnly}
               onChange={(e) => onUpdateDraft(ln.id, "payment", "employee_signature", e.target.value)}
             />
           </Stack>
@@ -293,7 +289,7 @@ export default function FinancePayrollFinalizeRow({
                     }
                   />
                 }
-                label="Paid full gross (no withholding)"
+                label="Full gross pay (no withholding)"
               />
               <FormControlLabel
                 control={

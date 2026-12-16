@@ -310,7 +310,8 @@ def _parse_json_blob(val: Any) -> dict[str, Any]:
     if isinstance(val, dict):
         return dict(val)
     try:
-        return json.loads(val) if val else {}
+        decoded = json.loads(val) if val else None
+        return decoded if isinstance(decoded, dict) else {}
     except (TypeError, ValueError, json.JSONDecodeError):
         return {}
 
@@ -1032,7 +1033,7 @@ def enrich_line_settlement_fields(line: dict, batch: dict) -> dict:
         row["catch_up_withholding"] = float(_money(settlement.get("catch_up_withholding")))
         row["tax_withheld_breakdown"] = json_safe(breakdown)
         row["tax_summary"] = json_safe(details.get("tax_summary") or {})
-        row["payment_date"] = payment.get("date")
+        row["payment_date"] = payment.get("date") or row.get("payment_date")
         row["payment_method_settlement"] = payment_method_key(details)
         row["payment_method_label"] = _payment_method_label(payment.get("method"))
         from backend.payroll_worker_categories import line_payment_recorded
@@ -1322,21 +1323,14 @@ def finalize_blockers(batch: dict, lines: list[dict]) -> list[str]:
         if not batch_ready_for_payout_details(batch):
             return ["Batch is not ready to finalize payout details"]
         return ["Batch is not ready to finalize payout details"]
-    mode = batch_document_mode(batch)
     blockers: list[str] = []
-    from backend.payroll_worker_categories import (
-        is_payment_recorded_unpaid,
-        is_payment_vendor_name,
-        is_vendor_receipt_category,
-    )
+    from backend.payroll_worker_categories import is_payment_vendor_name, is_vendor_receipt_category
 
     for ln in lines:
         details = ln.get("payout_details") or parse_line_payout_details(ln)
-        details = apply_payment_defaults(batch, details)
-        payment = details.get("payment") or {}
-        settlement = details.get("settlement") or {}
         name = ln.get("worker_name_snapshot") or ln.get("id")
-        unpaid = is_payment_recorded_unpaid(ln, details, batch)
+        if str(ln.get("line_status") or "").lower() in PAYSTUB_YTD_EXCLUDED_BATCH_STATUSES:
+            continue
         if is_vendor_receipt_category(batch.get("worker_category")):
             vendor = details.get("vendor") if isinstance(details.get("vendor"), dict) else None
             vendor_name = (vendor or {}).get("name") or (ln.get("vendor") or {}).get("name")
@@ -1345,20 +1339,6 @@ def finalize_blockers(batch: dict, lines: list[dict]) -> list[str]:
                 blockers.append(f"Vendor is required for {name}")
             elif vendor_name and not is_payment_vendor_name(vendor_name):
                 blockers.append(f"Vendor must be VeeWash or Washmate for {name}")
-        if unpaid:
-            continue
-        if mode == "payment_receipt":
-            if not payment.get("date"):
-                blockers.append(f"Payment date required for {name}")
-            if not payment.get("method"):
-                blockers.append(f"Payment method required for {name}")
-            if float(_money(settlement.get("amount_paid"))) <= 0:
-                blockers.append(f"Amount paid required for {name}")
-        if receipt_required_for_line(details):
-            if not payment.get("date"):
-                blockers.append(f"Payment date required for cash payment — {name}")
-            if float(_money(settlement.get("amount_paid"))) <= 0:
-                blockers.append(f"Amount paid required for cash payment — {name}")
     return blockers
 
 
@@ -1839,11 +1819,6 @@ def enrich_batch_payout_details(
     batch["pay_date_status"] = "set" if batch["official_pay_date"] else "missing"
     batch["suggested_pay_date"] = suggested_pay_date_for_ui(batch)
     batch["finalize_cost_summary"] = compute_batch_finalize_cost_summary(batch, lines)
-    from backend.payroll_tax_messages import MANUAL_TAX_DEDUCTIONS_ONLY
-    from backend.payroll_workflow import apply_manual_tax_batch_summary_totals
-
-    if MANUAL_TAX_DEDUCTIONS_ONLY:
-        apply_manual_tax_batch_summary_totals(batch)
     from backend.payroll_status_display import enrich_batch_payroll_display
 
     batch = enrich_batch_payroll_display(batch)
@@ -2274,14 +2249,6 @@ def _merge_line_details(existing: dict, patch: dict, *, gross: float = 0) -> dic
         base["settlement"]["paid_full_gross_without_withholding"] = bool(
             patch["settlement"]["paid_full_gross_without_withholding"]
         )
-    if "payment_recorded" in (patch.get("settlement") or {}):
-        from backend.payroll_worker_categories import normalize_payment_recorded
-
-        rec = normalize_payment_recorded(patch["settlement"].get("payment_recorded"))
-        if rec:
-            base["settlement"]["payment_recorded"] = rec
-        else:
-            base["settlement"].pop("payment_recorded", None)
     if "estimated" in (patch.get("tax_summary") or {}):
         base["tax_summary"]["estimated"] = bool(patch["tax_summary"]["estimated"])
     if "use_payment_receipt" in patch:
@@ -2421,7 +2388,7 @@ def update_payout_batch_details(
             continue
         c.execute(
             """
-            SELECT payout_details_json, gross_amount, total_amount, user_id, worker_name_snapshot
+            SELECT payout_details_json, gross_amount, total_amount, user_id, worker_name_snapshot, payment_status
             FROM payout_batch_lines
             WHERE id=%s AND batch_id=%s AND organization_id=%s
             """,
@@ -2439,15 +2406,25 @@ def update_payout_batch_details(
                 "total_amount": row[2],
                 "user_id": row[3],
                 "worker_name_snapshot": row[4],
+                "payment_status": row[5],
             }
         )
         line_gross = float(_money(row_dict.get("gross_amount") or row_dict.get("total_amount") or 0))
+        from backend.payroll_payment_facts import payment_facts
+
+        patch = dict(item.get("payout_details") or item)
+        inputs = patch.get("settlement") or {}
+        patch["settlement"] = {key: inputs[key] for key in (
+            "withheld_from_payment", "catch_up_withholding", "prior_unpaid_taxes",
+            "prior_period_adjustment", "paid_full_gross_without_withholding",
+        ) if key in inputs}
+        if payment_facts(row_dict, batch)["paid"]:
+            patch.pop("payment", None)
         merged = _merge_line_details(
             _parse_json_blob(row_dict.get("payout_details_json")),
-            item.get("payout_details") or item,
+            patch,
             gross=line_gross,
         )
-        merged = apply_payment_defaults(batch, merged)
         c.execute(
             """
             UPDATE payout_batch_lines SET payout_details_json=%s, updated_at=CURRENT_TIMESTAMP
@@ -2580,7 +2557,7 @@ def _validate_finalize_batch(
     if not _parse_official_pay_date(official_pay_date or batch.get("official_pay_date")):
         blockers = [
             "Official Pay Date is required to finalize. "
-            "Confirm the date employees are actually paid."
+            "Confirm the batch date used in monthly payroll reports."
         ] + blockers
     if blockers:
         raise ValueError(blockers[0])
@@ -2610,7 +2587,7 @@ def finalize_payout_details(
     if not pay_date:
         raise ValueError(
             "Official Pay Date is required to finalize. "
-            "Confirm the date employees are actually paid."
+            "Confirm the batch date used in monthly payroll reports."
         )
     if not confirm_pay_date:
         raise ValueError(
@@ -2618,14 +2595,7 @@ def finalize_payout_details(
             "A suggested date is not applied automatically."
         )
     enriched = get_payout_batch_details(conn, organization_id, batch_id) or {}
-    changed = _persist_line_payment_defaults(
-        conn,
-        organization_id,
-        batch_id,
-        enriched,
-        enriched.get("lines") or [],
-    )
-    changed += _persist_line_vendor_snapshots(
+    changed = _persist_line_vendor_snapshots(
         conn,
         organization_id,
         batch_id,
@@ -2675,8 +2645,6 @@ def finalize_payout_details(
             int(organization_id),
         ),
     )
-    conn.commit()
-    _sync_line_payment_recorded_status(conn, organization_id, batch_id)
     conn.commit()
     return get_payout_batch_details(conn, organization_id, batch_id) or {}
 

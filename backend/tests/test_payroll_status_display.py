@@ -21,24 +21,24 @@ def test_display_status_ready_to_pay_when_finalized():
     assert compute_display_status(batch) == "ready_to_pay"
 
 
-def test_w2_stays_ready_for_payroll_until_explicitly_paid():
+def test_finalized_w2_ready_to_pay_after_approval():
     approved = {
         "status": "approved_for_payment",
         "worker_category": "w2",
         "payout_details_finalized_at": "2026-01-01",
     }
-    assert compute_display_status(approved) == "ready_for_payroll"
+    assert compute_display_status(approved) == "ready_to_pay"
     sent = {"status": "sent_to_accountant", "worker_category": "w2"}
     assert compute_display_status(sent) == "ready_for_payroll"
     assert compute_display_status({"status": "paid", "worker_category": "w2"}) == "paid"
 
 
-def test_contractor_and_temp_are_ready_to_pay_when_approved():
+def test_contractor_and_temp_require_finalization():
     assert (
         compute_display_status({"status": "hours_reviewed", "worker_category": "contractor_1099"})
-        == "ready_to_pay"
+        == "ready_for_payroll"
     )
-    assert compute_display_status({"status": "hours_reviewed", "worker_category": "temp"}) == "ready_to_pay"
+    assert compute_display_status({"status": "hours_reviewed", "worker_category": "temp"}) == "ready_for_payroll"
     assert compute_display_status({"status": "paid", "worker_category": "temp"}) == "paid"
 
 

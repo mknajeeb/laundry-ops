@@ -15,8 +15,10 @@ export default function PayrollDashboard({
   payPeriodEnd,
   batches = [],
   onPrimaryAction,
+  onMarkAllPaid,
   onOpenBatches,
   primaryLoading = false,
+  paymentLoading = false,
 }) {
   const periodBatches = useMemo(
     () => periodBatchesForDashboard(batches, payPeriodStart, payPeriodEnd),
@@ -68,7 +70,9 @@ export default function PayrollDashboard({
         <PayrollBatchSummaryCard
           batch={selectedBatch}
           onPrimaryAction={onPrimaryAction}
+          onMarkAllPaid={onMarkAllPaid}
           primaryLoading={primaryLoading}
+          paymentLoading={paymentLoading}
           compact
         />
       ) : (

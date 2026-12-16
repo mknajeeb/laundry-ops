@@ -619,14 +619,13 @@ def _user_may_use_feature(
         if isinstance(tenant_modules, dict) and tenant_modules.get("issues") is False:
             return False
         return holds_pin_management_role(held_roles)
-    if feature_id in ("ops_dashboard", "scan_chronology", "payroll"):
+    if feature_id in ("ops_dashboard", "scan_chronology"):
         from backend.management_pin_access import holds_pin_management_role
 
         if not holds_pin_management_role(held_roles):
             return False
         if isinstance(tenant_modules, dict):
-            module_key = "payroll" if feature_id == "payroll" else "scoreboard"
-            if tenant_modules.get(module_key) is False:
+            if tenant_modules.get("scoreboard") is False:
                 return False
         return True
     if feature_id == "switch_role":
@@ -774,17 +773,17 @@ def resolve_hub_features(
                 and tenant_modules.get("scoreboard") is True
                 and (grant or holds_pin_management_role(roles))
             )
-        if fid in ("ops_dashboard", "payroll"):
+        if fid == "ops_dashboard":
             grant = bool(emp_access.get(fid)) if isinstance(emp_access, dict) else False
             from backend.management_pin_access import holds_pin_management_role
 
-            module_key = "payroll" if fid == "payroll" else "scoreboard"
-            module_on = (
-                tenant_modules.get("scoreboard") is True
-                if fid == "ops_dashboard"
-                else tenant_modules.get(module_key) is not False
+            user_ok = bool(
+                org_on and tenant_modules.get("scoreboard") is True
+                and (grant or holds_pin_management_role(roles))
             )
-            user_ok = bool(org_on and module_on and (grant or holds_pin_management_role(roles)))
+        if fid == "payroll":
+            emp_on = bool(emp_access and emp_access.get(fid))
+            user_ok = bool(org_on and tenant_modules.get("payroll") is True and emp_on)
         if fid == "machines":
             grant = bool(emp_access.get("machines")) if isinstance(emp_access, dict) else False
             user_ok = bool(org_on and tenant_modules.get("maintenance") is not False and grant)

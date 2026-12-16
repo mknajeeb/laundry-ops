@@ -11,226 +11,257 @@ import {
 } from "@mui/material";
 import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
-import { getPayoutBatch, getPayoutBatches, patchPayoutBatch } from "../api";
+import { getPinPayrollBatch, getPinPayrollBatches, postPinPayrollPayments } from "../api";
+import PayrollPaymentReview from "../components/PayrollPaymentReview";
 import { useI18n } from "../i18n/I18nContext";
+import { canReviewAllPayrollPayments, reviewPayrollLines } from "../payroll/payrollPaymentReview";
 import { businessTodayYmd } from "../utils/businessTime";
-import { formatFriendlyEtWall } from "../utils/rinseTimeFormat";
-import OpsMobileShell from "./OpsMobileShell";
 import MobilePinHeader from "./MobilePinHeader";
-import { OPS_MOBILE } from "./tokens";
+import OpsMobileShell from "./OpsMobileShell";
 import {
-  approvedPublicBatches,
-  batchesByStoredPaidDate,
-  batchesForPeriod,
   formatMoney,
-  isPayableCategory,
-  loadPayrollView,
-  paymentTotals,
-  payrollPeriods,
-  periodContaining,
-  periodsOverlapping,
-  publicBatch,
-  savePayrollView,
-  summarizeBatches,
+  mobilePayrollBatch,
+  mobilePayrollReviewBatch,
+  payrollAccess,
+  payrollListParams,
+  payrollPeriodControls,
+  payrollSummary,
+  samePayrollRange,
+  validPayrollRange,
   workerPaymentRows,
 } from "./pinPayrollModel";
+import { OPS_MOBILE } from "./tokens";
 
-function applyPreviewPayment(batch, confirming) {
-  if (!batch) return batch;
-  const next = {
-    ...batch,
-    lines: (batch.lines || []).map((line) => ({ ...line })),
-    payroll_display: { ...(batch.payroll_display || {}) },
-  };
-  const payLine = (line) => ({ ...line, payment_status: "paid" });
-  if (confirming.lineId) {
-    next.lines = next.lines.map((line) => (String(line.id) === String(confirming.lineId) ? payLine(line) : line));
-  } else if (!confirming.w2) {
-    next.lines = next.lines.map(payLine);
-  }
-  const everyPaid = next.lines.length > 0 && next.lines.every((line) => String(line.payment_status).toLowerCase() === "paid");
-  if (confirming.w2 || everyPaid) {
-    next.status = "paid";
-    next.payroll_display.display_status = "paid";
-    next.payroll_display.display_status_label = "Paid";
-  }
-  next.payout_details_audit = [
-    ...(batch.payout_details_audit || []),
-    {
-      event: confirming.lineId ? "payment_recorded_set" : confirming.w2 ? "batch_marked_paid" : "pay_all",
-      actor_id: null,
-      at: new Date().toISOString(),
-      detail: confirming.lineId ? `line_id=${confirming.lineId}` : confirming.w2 ? "W-2 batch explicitly marked paid" : "Remaining workers",
-    },
-  ];
-  return next;
-}
+const EMPTY_REQUEST = {};
+const CARD = { p: 1.25, borderRadius: 2, border: `1px solid ${OPS_MOBILE.border}`, bgcolor: OPS_MOBILE.surface };
+const FIGURES = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 1 };
 
-const PAYMENT_EVENTS = new Set(["payment_recorded_set", "pay_all", "batch_marked_paid"]);
-
-function paymentHistory(batch) {
-  const events = Array.isArray(batch?.payout_details_audit) ? batch.payout_details_audit : [];
-  return events.filter((event) => PAYMENT_EVENTS.has(event.event)).slice(-8).reverse();
-}
-
-function auditWhen(value) {
-  const raw = String(value || "").trim();
-  if (!raw) return "";
-  const utc = /Z$|[+-]\d{2}:\d{2}$/.test(raw) ? raw : `${raw}Z`;
-  return formatFriendlyEtWall(utc);
-}
-
-function previewSource(preview) {
-  if (!preview) return { items: [], canPay: false };
-  if (Array.isArray(preview)) return { items: preview, canPay: false };
-  return { items: preview.items || [], canPay: Boolean(preview.paymentActionsAllowed) };
+function usePayrollRequest(key, load) {
+  const [result, setResult] = useState(EMPTY_REQUEST);
+  useEffect(() => {
+    if (key == null) return undefined;
+    const controller = new AbortController();
+    load({ signal: controller.signal }).then(
+      ({ data }) => {
+        if (!controller.signal.aborted) setResult({ key, data });
+      },
+      (error) => {
+        if (!controller.signal.aborted) setResult({ key, error });
+      },
+    );
+    return () => controller.abort();
+  }, [key, load]);
+  return key != null && result.key === key ? result : EMPTY_REQUEST;
 }
 
 function Figure({ label, value }) {
   return (
-    <Box sx={{ minWidth: 0 }}>
-      <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
-        {label}
-      </Typography>
-      <Typography fontWeight={800}>{value}</Typography>
+    <Box>
+      <Typography variant="caption" color="text.secondary" display="block">{label}</Typography>
+      <Typography fontWeight={800}>{value ?? "—"}</Typography>
     </Box>
   );
 }
 
+function PayrollFigures({ summary, basis, t, showBatchCount = false }) {
+  return (
+    <Box sx={FIGURES}>
+      {showBatchCount && <Figure label={t("pinMgmt.approvedBatches")} value={summary.batches} />}
+      <Figure label={t("pinMgmt.uniqueWorkers")} value={summary.uniqueWorkers} />
+      {summary.entries != null && <Figure label={t("pinMgmt.payrollEntries")} value={summary.entries} />}
+      {basis === "paid" ? (
+        <Figure label={t("pinMgmt.paymentEvents")} value={summary.paymentEvents} />
+      ) : (
+        <>
+          <Figure label={t("pinMgmt.approvedHours")} value={summary.hours} />
+          <Figure label={t("pinMgmt.grossWages")} value={formatMoney(summary.gross)} />
+          <Figure label={t("pinMgmt.netPayroll")} value={formatMoney(summary.net)} />
+          <Figure label={t("pinMgmt.remaining")} value={formatMoney(summary.outstanding)} />
+          {Boolean(summary.adjustments) && <Figure label={t("pinMgmt.adjustments")} value={formatMoney(summary.adjustments)} />}
+          {Boolean(summary.overpayment) && <Figure label={t("pinMgmt.overpayment")} value={formatMoney(summary.overpayment)} />}
+        </>
+      )}
+      <Figure label={t("pinMgmt.actualPaid")} value={formatMoney(summary.paid)} />
+    </Box>
+  );
+}
+
+function BatchCard({ row, basis, t, onOpen, expanded = false }) {
+  return (
+    <Stack
+      component={onOpen ? "button" : "section"}
+      type={onOpen ? "button" : undefined}
+      onClick={onOpen}
+      spacing={expanded ? 1 : 0.4}
+      sx={{ ...CARD, textAlign: "left", width: "100%", color: "text.primary", cursor: onOpen ? "pointer" : undefined }}
+    >
+      <Typography fontWeight={800}>{row.name}</Typography>
+      <Typography variant="body2" color="text.secondary">
+        {[row.category, row.statusLabel].filter(Boolean).join(" · ")}
+      </Typography>
+      <Typography variant="caption" color="text.secondary">
+        {t("pinMgmt.payPeriod")}: {row.payPeriodStart} – {row.payPeriodEnd} ET
+      </Typography>
+      {expanded ? (
+        <PayrollFigures summary={row.summary} basis={basis} t={t} />
+      ) : (
+        <Typography variant="body2">
+          {t("pinMgmt.actualPaid")}: {formatMoney(row.summary.paid)}
+          {basis === "period" && ` · ${t("pinMgmt.remaining")}: ${formatMoney(row.summary.outstanding)}`}
+        </Typography>
+      )}
+    </Stack>
+  );
+}
+
+function WorkerCard({ worker, basis, t, onReview }) {
+  return (
+    <Stack spacing={0.75} sx={CARD}>
+      <Typography fontWeight={800}>{worker.name || `#${worker.id}`}</Typography>
+      {basis === "period" && (
+        <>
+          <Typography variant="body2">{t(`pinMgmt.paymentStatus.${worker.status}`)}</Typography>
+          <Box sx={FIGURES}>
+            {worker.approvedHours != null && <Figure label={t("pinMgmt.approvedHours")} value={worker.approvedHours} />}
+            {worker.gross != null && <Figure label={t("pinMgmt.grossWages")} value={formatMoney(worker.gross)} />}
+            {worker.deductions != null && <Figure label={t("pinMgmt.deductions")} value={formatMoney(worker.deductions)} />}
+            <Figure label={t("pinMgmt.netPayroll")} value={formatMoney(worker.net)} />
+            <Figure label={t("pinMgmt.actualPaid")} value={formatMoney(worker.paid)} />
+            <Figure label={t("pinMgmt.remaining")} value={formatMoney(worker.outstanding)} />
+            {Boolean(worker.overpayment) && <Figure label={t("pinMgmt.overpayment")} value={formatMoney(worker.overpayment)} />}
+          </Box>
+        </>
+      )}
+      {worker.events.map((event, index) => (
+        <Typography variant="body2" key={`${event.date}-${index}`}>
+          {[event.date ? `${event.date} ET` : t("pinMgmt.undatedPayment"), event.method, formatMoney(event.amount)]
+            .filter(Boolean).join(" · ")}
+        </Typography>
+      ))}
+      {onReview && (
+        <Button size="small" sx={{ alignSelf: "start", minHeight: 44 }} onClick={onReview}>
+          {t("pinMgmt.recordPayment")}
+        </Button>
+      )}
+    </Stack>
+  );
+}
+
+function RequestStatus({ request, retry, t }) {
+  if (request.error) {
+    const { response } = request.error;
+    const forbidden = response?.status === 403;
+    const message = (response?.data?.code === "clock_in_required" && response.data.error)
+      || (forbidden ? t("pinMgmt.payrollForbidden") : response?.data?.error || t("pinMgmt.loadFailed"));
+    return <Alert severity={forbidden ? "info" : "error"} action={<Button onClick={retry}>{t("pinMgmt.retry")}</Button>}>{message}</Alert>;
+  }
+  if (!request.data) {
+    return (
+      <Stack alignItems="center" sx={{ py: 3 }} role="status">
+        <CircularProgress size={28} />
+        <Typography variant="body2" sx={{ mt: 1 }}>{t("pinMgmt.loading")}</Typography>
+      </Stack>
+    );
+  }
+  return null;
+}
+
 export default function PinPayrollFlow({ onBack, onLock, preview = null }) {
   const { t } = useI18n();
-  const today = businessTodayYmd();
-  const saved = useMemo(() => (preview ? null : loadPayrollView()), [preview]);
-  const [basis, setBasis] = useState(saved?.basis === "paid" ? "paid" : "period");
-  const [periodIndex, setPeriodIndex] = useState(Number.isInteger(saved?.periodIndex) ? saved.periodIndex : 0);
-  const [rangeFrom, setRangeFrom] = useState(saved?.rangeFrom || "");
-  const [rangeTo, setRangeTo] = useState(saved?.rangeTo || "");
-  const [useRange, setUseRange] = useState(Boolean(saved?.useRange));
-  const initialPreview = previewSource(preview);
-  const [rows, setRows] = useState(() => approvedPublicBatches(initialPreview.items));
-  const [rawItems, setRawItems] = useState(initialPreview.items);
-  const [canPay, setCanPay] = useState(initialPreview.canPay);
-  const [fullBatch, setFullBatch] = useState(null);
-  const [loading, setLoading] = useState(!preview);
-  const [error, setError] = useState("");
-  const [forbidden, setForbidden] = useState(false);
-  const [selectedId, setSelectedId] = useState(null);
-  const [confirming, setConfirming] = useState(null);
-  const [acting, setActing] = useState(false);
+  const today = preview?.today || businessTodayYmd();
+  const [basis, setBasis] = useState("period");
+  const [period, setPeriod] = useState(null);
+  const [knownPeriods, setKnownPeriods] = useState([]);
+  const [customRange, setCustomRange] = useState(null);
+  const [draft, setDraft] = useState(null);
+  const [selected, setSelected] = useState(null);
+  const [review, setReview] = useState(null);
+  const [notice, setNotice] = useState(null);
+  const [listRevision, setListRevision] = useState(0);
+  const [detailRevision, setDetailRevision] = useState(0);
+
+  const controls = payrollPeriodControls(knownPeriods, today, period);
+  const { start, end } = customRange || controls.range;
+  const range = { start, end };
+  const readList = useMemo(() => (options) => (preview?.list || getPinPayrollBatches)(
+    payrollListParams(basis, { start, end }), options,
+  ), [basis, end, preview, start]);
+  const list = usePayrollRequest(`${basis}/${start}/${end}/${listRevision}`, readList);
+  const listAccess = payrollAccess(list.data);
+  const selectedId = selected?.id;
+  const readDetail = useMemo(() => (options) => (preview?.detail || getPinPayrollBatch)(selectedId, options), [preview, selectedId]);
+  const detail = usePayrollRequest(
+    selectedId != null && (!list.data || listAccess.details) && !list.error ? `${selectedId}/${detailRevision}` : null,
+    readDetail,
+  );
 
   useEffect(() => {
-    if (preview) return;
-    savePayrollView({ basis, periodIndex, rangeFrom, rangeTo, useRange });
-  }, [preview, basis, periodIndex, rangeFrom, rangeTo, useRange]);
+    if (basis === "period" && Array.isArray(list.data?.periods)) setKnownPeriods(list.data.periods);
+  }, [basis, list.data]);
 
   useEffect(() => {
-    if (preview) return undefined;
-    const controller = new AbortController();
-    setLoading(true);
-    setError("");
-    setForbidden(false);
-    getPayoutBatches(undefined, { signal: controller.signal })
-      .then((res) => {
-        setRawItems(res?.data?.items || []);
-        setRows(approvedPublicBatches(res?.data?.items || []));
-        setCanPay(Boolean(res?.data?.payment_actions_allowed));
-        setLoading(false);
-      })
-      .catch((err) => {
-        if (controller.signal.aborted) return;
-        if (err?.response?.status === 403) {
-          setForbidden(true);
-          setRows([]);
-          setLoading(false);
-          return;
-        }
-        setError(err?.response?.data?.error || err?.message || t("pinMgmt.loadFailed"));
-        setLoading(false);
-      });
-    return () => controller.abort();
-  }, [preview, t]);
-
-  const periods = useMemo(() => payrollPeriods(rows), [rows]);
-  const currentPeriod = useMemo(() => periodContaining(periods, today), [periods, today]);
-  const safeIndex = periods.length ? Math.min(periodIndex, periods.length - 1) : 0;
-  const selectedPeriod = periods[safeIndex] || null;
-  const visible = useMemo(() => {
-    if (basis === "paid") {
-      return batchesByStoredPaidDate(rows, useRange ? rangeFrom : "", useRange ? rangeTo : "");
-    }
-    if (useRange && (rangeFrom || rangeTo)) {
-      const overlapping = new Set(periodsOverlapping(periods, rangeFrom, rangeTo).map((period) => period.key));
-      return rows.filter((row) => overlapping.has(`${row.payPeriodStart}|${row.payPeriodEnd}`));
-    }
-    return batchesForPeriod(rows, selectedPeriod);
-  }, [basis, rows, useRange, rangeFrom, rangeTo, periods, selectedPeriod]);
-  const summary = useMemo(() => summarizeBatches(visible), [visible]);
-  const selected = visible.find((row) => String(row.id) === String(selectedId)) || null;
-  const workers = useMemo(() => (canPay ? workerPaymentRows(fullBatch) : []), [canPay, fullBatch]);
-  const workerTotals = useMemo(() => paymentTotals(workers), [workers]);
-  const payable = isPayableCategory(selected);
-
-  useEffect(() => {
-    if (!selectedId || !canPay) {
-      setFullBatch(null);
-      return undefined;
-    }
-    if (preview) {
-      setFullBatch(rawItems.find((item) => String(item.id) === String(selectedId)) || null);
-      return undefined;
-    }
-    let cancel = false;
-    getPayoutBatch(selectedId)
-      .then((res) => {
-        if (!cancel) setFullBatch(res?.data || null);
-      })
-      .catch((err) => {
-        if (!cancel) setError(err?.response?.data?.error || err?.message || t("pinMgmt.loadFailed"));
-      });
-    return () => {
-      cancel = true;
+    if (preview || review) return;
+    const refreshVisiblePayroll = () => {
+      if (document.visibilityState !== "visible") return;
+      setListRevision((revision) => revision + 1);
+      if (selectedId != null) setDetailRevision((revision) => revision + 1);
     };
-  }, [selectedId, canPay, preview, rawItems, t]);
+    window.addEventListener("focus", refreshVisiblePayroll);
+    return () => window.removeEventListener("focus", refreshVisiblePayroll);
+  }, [preview, review, selectedId]);
 
-  const leaveDetail = () => {
-    setSelectedId(null);
-    setConfirming(null);
+  const detailAccess = payrollAccess(detail.data);
+  const showWorkers = listAccess.details && detailAccess.details;
+  const workers = showWorkers ? workerPaymentRows(detail.data, basis, range) : [];
+  const reviewBatch = basis === "period" ? mobilePayrollReviewBatch(detail.data, listAccess.payments) : null;
+  const listedBatch = selected && list.data?.items?.find((item) => item.id === selectedId);
+  const selectedRow = basis === "period" && showWorkers ? mobilePayrollBatch(detail.data)
+    : listedBatch ? mobilePayrollBatch(listedBatch) : selected;
+  const refreshList = () => setListRevision((revision) => revision + 1);
+  const refreshDetail = () => setDetailRevision((revision) => revision + 1);
+
+  const changeBasis = (value) => {
+    if (basis === value) return;
+    setBasis(value);
+    setNotice(null);
+    refreshList();
   };
-
-  const applyPayment = async () => {
-    if (!confirming || acting || !selectedId) return;
-    setActing(true);
-    setError("");
-    if (preview) {
-      const source = fullBatch || rawItems.find((item) => String(item.id) === String(selectedId));
-      const next = applyPreviewPayment(source, confirming);
-      setFullBatch(next);
-      setRawItems((current) => current.map((item) => (String(item.id) === String(selectedId) ? next : item)));
-      const shown = publicBatch(next);
-      if (shown) {
-        setRows((current) => current.map((row) => (String(row.id) === String(selectedId) ? shown : row)));
-      }
-      setConfirming(null);
-      setActing(false);
-      return;
-    }
+  const choosePeriod = (value) => {
+    if (!samePayrollRange(range, value || controls.current)) refreshList();
+    setPeriod(value);
+    setCustomRange(null);
+    setDraft(null);
+    setNotice(null);
+  };
+  const openBatch = (row) => {
+    setNotice(null);
+    setSelected(row);
+    refreshDetail();
+  };
+  const closeBatch = () => {
+    setSelected(null);
+    setReview(null);
+  };
+  const confirmPayment = async ({ payments }) => {
     try {
-      const body = { action: confirming.action };
-      if (confirming.lineId) body.line_id = confirming.lineId;
-      const res = await patchPayoutBatch(selectedId, body);
-      const next = res?.data;
-      if (next) {
-        setFullBatch(next);
-        setRows((current) =>
-          current.map((row) => (String(row.id) === String(next.id) ? publicBatch(next) : row)).filter(Boolean),
-        );
+      const { data } = await (preview?.record || postPinPayrollPayments)(selectedId, payments);
+      if (data?.ok !== true) throw new Error(t("pinMgmt.paymentFailed"));
+    } catch (error) {
+      const { response } = error;
+      if (response?.status === 409) refreshDetail();
+      if (response?.status === 403) {
+        setReview(null);
+        setNotice({ severity: "error", message: response.data?.error || t("pinMgmt.paymentFailed") });
+        refreshDetail();
+        refreshList();
+        return;
       }
-      setConfirming(null);
-    } catch (err) {
-      setError(err?.response?.data?.error || err?.message || t("pinMgmt.loadFailed"));
-    } finally {
-      setActing(false);
+      throw error;
     }
+    setReview(null);
+    setNotice({ severity: "success", message: t("pinMgmt.paymentRecorded") });
+    refreshDetail();
+    refreshList();
   };
 
   return (
@@ -238,264 +269,145 @@ export default function PinPayrollFlow({ onBack, onLock, preview = null }) {
       <MobilePinHeader
         title={selected ? t("pinMgmt.batchDetail") : t("pinMgmt.payroll")}
         backLabel={selected ? t("pinMgmt.payroll") : "PIN"}
-        onBack={selected ? leaveDetail : onBack}
+        onBack={selected ? closeBatch : onBack}
         onLock={onLock}
       />
       <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", pb: 2 }}>
         <Stack spacing={1.25} sx={{ pt: 1 }}>
-          {loading ? (
-            <Stack alignItems="center" sx={{ py: 4 }}>
-              <CircularProgress size={28} />
-              <Typography variant="body2" sx={{ mt: 1 }}>
-                {t("pinMgmt.loading")}
+          {notice && <Alert severity={notice.severity}>{notice.message}</Alert>}
+          {selected ? (
+            <>
+              {(list.data && (basis === "period" || listedBatch)) &&
+                <BatchCard row={selectedRow} basis={basis} t={t} expanded />}
+              <RequestStatus request={list} retry={refreshList} t={t} />
+              {listAccess.details && <RequestStatus request={detail} retry={refreshDetail} t={t} />}
+              {list.data && !listAccess.details && <Alert severity="info">{t("pinMgmt.summaryOnly")}</Alert>}
+              {showWorkers && (
+                <>
+                  <Typography fontWeight={800}>{basis === "paid" ? t("pinMgmt.eventsInRange") : t("pinMgmt.workerPayments")}</Typography>
+                  {basis === "paid" && <Typography variant="body2">{start} – {end} ET</Typography>}
+                  {canReviewAllPayrollPayments(reviewBatch) && (
+                    <Button variant="contained" sx={{ minHeight: 44 }} onClick={() => setReview({ batch: reviewBatch })}>
+                      {t("pinMgmt.recordAllPayments")}
+                    </Button>
+                  )}
+                  {workers.length ? workers.map((worker) => (
+                    <WorkerCard
+                      key={worker.id}
+                      worker={worker}
+                      basis={basis}
+                      t={t}
+                      onReview={reviewPayrollLines(reviewBatch, worker.id).length
+                        ? () => setReview({ batch: reviewBatch, lineId: worker.id }) : undefined}
+                    />
+                  )) : <Alert severity="info">{t(basis === "paid" ? "pinMgmt.noPaymentsInRange" : "pinMgmt.noPayrollEntries")}</Alert>}
+                </>
+              )}
+              {review && <PayrollPaymentReview {...review} onClose={() => setReview(null)} onConfirm={confirmPayment} />}
+            </>
+          ) : (
+            <>
+              <Stack direction="row" spacing={1}>
+                {["period", "paid"].map((value) => (
+                  <Button
+                    key={value}
+                    aria-pressed={basis === value}
+                    variant={basis === value ? "contained" : "outlined"}
+                    onClick={() => changeBasis(value)}
+                    sx={{ minHeight: 44 }}
+                  >
+                    {t(value === "period" ? "pinMgmt.payPeriod" : "pinMgmt.actualPaidDate")}
+                  </Button>
+                ))}
+              </Stack>
+              <Typography variant="body2" color="text.secondary">
+                {t(basis === "period" ? "pinMgmt.periodBasisHelp" : "pinMgmt.paidBasisHelp")}
               </Typography>
-            </Stack>
-          ) : null}
-          {forbidden ? <Alert severity="info">{t("pinMgmt.payrollForbidden")}</Alert> : null}
-          {error ? <Alert severity="error">{error}</Alert> : null}
-          {!loading && !forbidden && !error ? (
-            selected ? (
-              <>
-                <BatchCard row={selected} t={t} detail={!canPay} />
-                {canPay && payable && workers.length ? (
-                  <Stack spacing={1}>
-                    <Typography fontWeight={800}>{t("pinMgmt.workerPayments")}</Typography>
-                    <Typography variant="body2">
-                      {t("pinMgmt.paidAmount")}: {formatMoney(workerTotals.paidAmount)} · {t("pinMgmt.remaining")}:{" "}
-                      {formatMoney(workerTotals.remainingAmount)}
-                    </Typography>
-                    {workers.map((worker) => (
-                      <Box
-                        key={worker.id}
-                        sx={{ p: 1.25, borderRadius: 2, border: `1px solid ${OPS_MOBILE.border}`, bgcolor: "#fff" }}
-                      >
-                        <Typography fontWeight={800}>{worker.name}</Typography>
-                        <Typography variant="body2">
-                          {worker.statusLabel} · {formatMoney(worker.paid ? worker.paidAmount : worker.remaining)}
-                        </Typography>
-                        {worker.paid ? null : (
-                          <Button
-                            size="small"
-                            sx={{ mt: 0.5, minHeight: 40 }}
-                            onClick={() =>
-                              setConfirming({ action: "mark_line_paid", lineId: worker.id, name: worker.name })
-                            }
-                          >
-                            {t("pinMgmt.markPaid")}
-                          </Button>
-                        )}
-                      </Box>
-                    ))}
-                    {paymentHistory(fullBatch).map((event, index) => (
-                      <Typography key={`${event.event}-${event.at}-${index}`} variant="caption" color="text.secondary" display="block">
-                        {event.detail || event.event}
-                        {event.actor_id ? ` · ${t("pinMgmt.markedBy", { id: event.actor_id })}` : ""}
-                        {event.at ? ` · ${auditWhen(event.at)}` : ""}
-                      </Typography>
-                    ))}
-                    {selected.status !== "paid" && workerTotals.unpaidWorkers > 0 ? (
-                      <Button variant="contained" sx={{ minHeight: 44 }} onClick={() => setConfirming({ action: "mark_paid" })}>
-                        {t("pinMgmt.payAll")}
-                      </Button>
-                    ) : null}
-                  </Stack>
-                ) : null}
-                {canPay && selected.categoryKey === "w2" && selected.status === "ready_for_payroll" ? (
-                  <Button variant="contained" sx={{ minHeight: 44 }} onClick={() => setConfirming({ action: "mark_paid", w2: true })}>
-                    {t("pinMgmt.markPaid")}
-                  </Button>
-                ) : null}
-                {confirming ? (
-                  <Box sx={{ p: 1.25, borderRadius: 2, bgcolor: "#fff8e1", border: "1px solid #ffe082" }}>
-                    <Typography variant="body2">
-                      {confirming.w2
-                        ? t("pinMgmt.confirmW2Paid")
-                        : confirming.lineId
-                          ? t("pinMgmt.confirmMarkPaid", { name: confirming.name })
-                          : t("pinMgmt.confirmPayAll")}
-                    </Typography>
-                    <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
-                      <Button variant="outlined" disabled={acting} sx={{ minHeight: 44 }} onClick={() => setConfirming(null)}>
-                        {t("pinMgmt.cancel")}
-                      </Button>
-                      <Button variant="contained" disabled={acting} sx={{ minHeight: 44 }} onClick={applyPayment}>
-                        {t("pinMgmt.confirm")}
-                      </Button>
-                    </Stack>
-                  </Box>
-                ) : null}
-              </>
-            ) : (
-              <>
-                <Alert severity="info">{t("pinMgmt.readOnly")}</Alert>
-                <Stack direction="row" spacing={1}>
-                  <Button
-                    variant={basis === "period" ? "contained" : "outlined"}
-                    onClick={() => setBasis("period")}
-                    sx={{ minHeight: 40 }}
-                  >
-                    {t("pinMgmt.payPeriod")}
-                  </Button>
-                  <Button
-                    variant={basis === "paid" ? "contained" : "outlined"}
-                    onClick={() => setBasis("paid")}
-                    sx={{ minHeight: 40 }}
-                  >
-                    {t("pinMgmt.paidDate")}
-                  </Button>
-                </Stack>
-                <Typography variant="body2" color="text.secondary">
-                  {basis === "period" ? t("pinMgmt.dateBasisPeriod") : t("pinMgmt.dateBasisPaid")}
-                </Typography>
-                {basis === "period" && !useRange && selectedPeriod ? (
-                  <Stack direction="row" alignItems="center" justifyContent="space-between">
-                    <IconButton
-                      aria-label={t("pinMgmt.previousPeriod")}
-                      disabled={safeIndex >= periods.length - 1}
-                      onClick={() => setPeriodIndex(safeIndex + 1)}
-                    >
-                      <ChevronLeftIcon />
-                    </IconButton>
-                    <Box sx={{ textAlign: "center" }}>
-                      <Typography fontWeight={800}>
-                        {selectedPeriod.start} – {selectedPeriod.end}
-                      </Typography>
-                      <Typography variant="caption" color="text.secondary">
-                        ET
-                      </Typography>
-                    </Box>
-                    <IconButton
-                      aria-label={t("pinMgmt.nextPeriod")}
-                      disabled={safeIndex <= 0}
-                      onClick={() => setPeriodIndex(safeIndex - 1)}
-                    >
-                      <ChevronRightIcon />
-                    </IconButton>
-                  </Stack>
-                ) : null}
-                <Stack direction="row" spacing={1}>
-                  <Button
-                    variant="outlined"
-                    sx={{ minHeight: 40 }}
-                    onClick={() => {
-                      const index = periods.findIndex((period) => period.key === currentPeriod?.key);
-                      setUseRange(false);
-                      setBasis("period");
-                      setPeriodIndex(index >= 0 ? index : 0);
-                    }}
-                  >
-                    {t("pinMgmt.currentPeriod")}
-                  </Button>
-                  <Button
-                    variant={useRange ? "contained" : "outlined"}
-                    sx={{ minHeight: 40 }}
-                    onClick={() => setUseRange((value) => !value)}
-                  >
-                    {t("pinMgmt.customRange")}
-                  </Button>
-                </Stack>
-                {useRange ? (
-                  <Stack direction="row" spacing={1}>
-                    <TextField
-                      type="date"
-                      size="small"
-                      label={t("pinMgmt.from")}
-                      value={rangeFrom}
-                      onChange={(event) => setRangeFrom(event.target.value)}
-                      InputLabelProps={{ shrink: true }}
-                    />
-                    <TextField
-                      type="date"
-                      size="small"
-                      label={t("pinMgmt.to")}
-                      value={rangeTo}
-                      onChange={(event) => setRangeTo(event.target.value)}
-                      InputLabelProps={{ shrink: true }}
-                    />
-                  </Stack>
-                ) : null}
-                <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1 }}>
-                  <Figure label={t("pinMgmt.approvedBatches")} value={summary.batches} />
-                  <Figure label={t("pinMgmt.employees")} value={summary.employees} />
-                  <Figure
-                    label={t("pinMgmt.approvedHours")}
-                    value={summary.approvedHours == null ? "—" : summary.approvedHours}
-                  />
-                  <Figure label={t("pinMgmt.grossWages")} value={formatMoney(summary.grossWages)} />
-                  <Figure label={t("pinMgmt.payoutAmount")} value={formatMoney(summary.payoutAmount)} />
+              <Stack direction="row" alignItems="center" justifyContent="space-between">
+                <IconButton
+                  aria-label={t("pinMgmt.previousPeriod")}
+                  disabled={Boolean(customRange) || !controls.previous}
+                  onClick={() => choosePeriod(controls.previous)}
+                >
+                  <ChevronLeftIcon />
+                </IconButton>
+                <Box sx={{ textAlign: "center" }}>
+                  <Typography fontWeight={800}>{start} – {end}</Typography>
+                  <Typography variant="caption" color="text.secondary">ET</Typography>
                 </Box>
-                <Typography variant="caption" color="text.secondary">
-                  {t("pinMgmt.noEmployeePay")}
-                </Typography>
-                {visible.length ? (
-                  visible.map((row) => (
-                    <Box
-                      key={row.id}
-                      component="button"
-                      onClick={() => setSelectedId(row.id)}
-                      sx={{
-                        textAlign: "left",
-                        width: "100%",
-                        p: 1.25,
-                        borderRadius: 2,
-                        border: `1px solid ${OPS_MOBILE.border}`,
-                        bgcolor: OPS_MOBILE.surface,
-                        cursor: "pointer",
-                      }}
-                    >
-                      <Typography fontWeight={800}>{row.name}</Typography>
-                      <Typography variant="body2" color="text.secondary">
-                        {row.payPeriodStart} – {row.payPeriodEnd} · {row.statusLabel}
-                      </Typography>
-                      <Typography variant="body2" sx={{ mt: 0.5 }}>
-                        {t("pinMgmt.grossWages")}: {formatMoney(row.grossWages)} · {t("pinMgmt.payoutAmount")}:{" "}
-                        {formatMoney(row.payoutAmount)}
-                      </Typography>
-                    </Box>
-                  ))
-                ) : (
-                  <Alert severity="info">{t("pinMgmt.noPayroll")}</Alert>
-                )}
-              </>
-            )
-          ) : null}
+                <IconButton
+                  aria-label={t("pinMgmt.nextPeriod")}
+                  disabled={Boolean(customRange) || !controls.next}
+                  onClick={() => choosePeriod(controls.next)}
+                >
+                  <ChevronRightIcon />
+                </IconButton>
+              </Stack>
+              <Stack direction="row" spacing={1}>
+                <Button
+                  variant={!customRange && samePayrollRange(controls.current, controls.range) ? "contained" : "outlined"}
+                  onClick={() => choosePeriod(null)}
+                  sx={{ minHeight: 44 }}
+                >
+                  {t("pinMgmt.currentPeriod")}
+                </Button>
+                <Button
+                  variant={draft || customRange ? "contained" : "outlined"}
+                  aria-expanded={Boolean(draft)}
+                  onClick={() => setDraft((value) => value ? null : range)}
+                  sx={{ minHeight: 44 }}
+                >
+                  {t("pinMgmt.customRange")}
+                </Button>
+              </Stack>
+              {draft && (
+                <Stack component="form" spacing={1} onSubmit={(event) => {
+                  event.preventDefault();
+                  if (validPayrollRange(draft)) {
+                    if (!samePayrollRange(range, draft)) refreshList();
+                    setCustomRange(draft);
+                    setDraft(null);
+                    setNotice(null);
+                  }
+                }}>
+                  <Stack direction="row" spacing={1}>
+                    {["start", "end"].map((field) => (
+                      <TextField
+                        key={field}
+                        fullWidth
+                        required
+                        size="small"
+                        type="date"
+                        label={`${t(field === "start" ? "pinMgmt.from" : "pinMgmt.to")} (ET)`}
+                        value={draft[field]}
+                        onChange={(event) => setDraft({ ...draft, [field]: event.target.value })}
+                        slotProps={{ inputLabel: { shrink: true } }}
+                        sx={{ minWidth: 0 }}
+                      />
+                    ))}
+                  </Stack>
+                  {!validPayrollRange(draft) && <Typography color="error" variant="caption">{t("pinMgmt.invalidDateRange")}</Typography>}
+                  <Button type="submit" sx={{ alignSelf: "start", minHeight: 44 }} variant="contained" disabled={!validPayrollRange(draft)}>
+                    {t("pinMgmt.applyRange")}
+                  </Button>
+                </Stack>
+              )}
+              <RequestStatus request={list} retry={refreshList} t={t} />
+              {list.data && (
+                <>
+                  {!listAccess.details && <Alert severity="info">{t("pinMgmt.summaryOnly")}</Alert>}
+                  {listAccess.details && !listAccess.payments && <Alert severity="info">{t("pinMgmt.readOnly")}</Alert>}
+                  <PayrollFigures summary={payrollSummary(list.data.summary)} basis={basis} t={t} showBatchCount />
+                  {list.data.items?.length ? list.data.items.map((item) => {
+                    const row = mobilePayrollBatch(item);
+                    return <BatchCard key={row.id} row={row} basis={basis} t={t} onOpen={listAccess.details ? () => openBatch(row) : undefined} />;
+                  }) : <Alert severity="info">{t(basis === "paid" ? "pinMgmt.noPaymentsInRange" : "pinMgmt.noPayroll")}</Alert>}
+                </>
+              )}
+            </>
+          )}
         </Stack>
       </Box>
     </OpsMobileShell>
-  );
-}
-
-function BatchCard({ row, t, detail = false }) {
-  return (
-    <Stack
-      spacing={1}
-      sx={{
-        p: 1.25,
-        borderRadius: 2,
-        border: `1px solid ${OPS_MOBILE.border}`,
-        bgcolor: OPS_MOBILE.surface,
-      }}
-    >
-      <Typography fontWeight={800}>{row.name}</Typography>
-      <Typography variant="body2" color="text.secondary">
-        {row.statusLabel}
-        {row.category ? ` · ${row.category}` : ""}
-      </Typography>
-      <Typography variant="body2">
-        {t("pinMgmt.payPeriod")}: {row.payPeriodStart} – {row.payPeriodEnd} ET
-      </Typography>
-      <Figure label={t("pinMgmt.employees")} value={row.employees} />
-      <Figure label={t("pinMgmt.approvedHours")} value={row.approvedHours == null ? "—" : row.approvedHours} />
-      <Figure label={t("pinMgmt.grossWages")} value={formatMoney(row.grossWages)} />
-      <Figure label={t("pinMgmt.payoutAmount")} value={formatMoney(row.payoutAmount)} />
-      {row.adjustments != null ? (
-        <Figure label={t("pinMgmt.adjustments")} value={formatMoney(row.adjustments)} />
-      ) : null}
-      {detail ? (
-        <Typography variant="caption" color="text.secondary">
-          {t("pinMgmt.noEmployeePay")}
-        </Typography>
-      ) : null}
-    </Stack>
   );
 }

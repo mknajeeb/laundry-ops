@@ -100,7 +100,8 @@ def test_frontend_route_allows_payroll_analytics_role():
 def test_management_page_blocks_employee_tabs_for_dashboard_only():
     page = _read("frontend/src/pages/PayrollManagementPage.jsx")
     assert "dashboardOnly" in page
-    assert "You do not have permission to view employee payroll details." in page
+    assert 't("payroll.employeeDetailsDenied")' in page
+    assert "You do not have permission to view employee payroll details." in _read("frontend/src/i18n/translations.js")
     assert 'isPayrollAnalyticsRole = rolesUpper.includes("PAYROLL_ANALYTICS")' in page
 
 

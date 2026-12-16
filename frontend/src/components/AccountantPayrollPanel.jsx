@@ -2,7 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Box,
+  Button,
   Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   Link,
   Paper,
   Stack,
@@ -21,12 +26,8 @@ import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import PayPeriodSelect from "./PayPeriodSelect";
 import PayrollBatchSummaryCard from "./PayrollBatchSummaryCard";
 import TaxWithheldBreakdownDialog from "./TaxWithheldBreakdownDialog";
-import { getPayoutBatchDetails, getPayoutBatches } from "../api";
-import {
-  accountantPeriodStatusColor,
-  accountantPeriodStatusLabel,
-  pickDefaultAccountantBatch,
-} from "../payroll/accountantBatchPick";
+import { getPayoutBatchDetails, getPayoutBatches, patchPayoutBatch } from "../api";
+import { pickDefaultAccountantBatch } from "../payroll/accountantBatchPick";
 import { resolveAccountantBatchById } from "../payroll/payPeriodOptions";
 import {
   PAYROLL_REGISTER_DEDUCTION_COLUMNS,
@@ -38,6 +39,7 @@ import {
   hasTaxWithheldBreakdown,
   isPayoutDetailsFinalized,
 } from "../payroll/payoutSettlementDisplay";
+import { payrollLinePaymentStatus } from "../payroll/payrollPaymentReview";
 import {
   OT_PREMIUM_TOOLTIP,
   computeEarningsBreakdown,
@@ -82,8 +84,18 @@ function formatMoneyOrBlank(finalized, v) {
 
 function paymentStatusColor(status) {
   if (status === "paid") return "success";
-  if (status === "approved_unpaid") return "warning";
+  if (status === "approved_unpaid" || status === "partially_paid") return "warning";
   return "default";
+}
+
+function accountantReviewLabel(batch) {
+  if (batch?.payment_status === "paid") return "Paid";
+  if (batch?.payment_status === "partially_paid") return "Partially Paid";
+  if (batch?.status === "sent_to_accountant") return "Awaiting accountant processing";
+  if (["accountant_reviewed", "approved_for_payment", "paid", "closed"].includes(batch?.status)) {
+    return "Accountant processing complete";
+  }
+  return null;
 }
 
 function OtPremiumHeader() {
@@ -150,13 +162,16 @@ function TaxCell({ line, workerName, onOpen }) {
   );
 }
 
-export default function AccountantPayrollPanel() {
+export default function AccountantPayrollPanel({ canProcess = false, onBatchesChange } = {}) {
   const [selectedBatchId, setSelectedBatchId] = useState(null);
   const [batches, setBatches] = useState([]);
   const [detail, setDetail] = useState(null);
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [loading, setLoading] = useState(false);
+  const [processOpen, setProcessOpen] = useState(false);
+  const [processing, setProcessing] = useState(false);
+  const processingRef = useRef(false);
   const [taxDialog, setTaxDialog] = useState({ open: false, line: null, workerName: "" });
   const autoPickedRef = useRef(false);
 
@@ -203,7 +218,8 @@ export default function AccountantPayrollPanel() {
 
   useEffect(() => {
     if (!batches.length || autoPickedRef.current) return;
-    const pick = pickDefaultAccountantBatch(batches);
+    const pick = batches.find((batch) => batch.can_process_as_accountant === true) ||
+      pickDefaultAccountantBatch(batches);
     if (pick?.id != null) setSelectedBatchId(pick.id);
     autoPickedRef.current = true;
   }, [batches]);
@@ -241,16 +257,45 @@ export default function AccountantPayrollPanel() {
         totals.deductions[col.key] += deductionAmount(ln, col);
       }
       totals.totalTax += lineTotalTax(ln);
-      totals.net += num(ln.net_paid);
+      totals.net += num(ln.payout_settlement?.net_payroll ?? ln.net_paid);
     }
     return totals;
   }, [detail]);
 
-  const periodStatus = accountantPeriodStatusLabel(selectedBatch || detail);
+  const periodStatus = accountantReviewLabel(detail || selectedBatch);
   const status = String(detail?.status || "");
   const workflow = detail?.payout_workflow || {};
   const finalized = workflow.payout_details_finalized;
-  const financePending = ["sent_to_accountant", "accountant_reviewed", "approved_for_payment"].includes(status) && !finalized;
+  const awaitingProcessing = detail?.can_process_as_accountant === true && status === "sent_to_accountant";
+  const accountantProcessed = ["accountant_reviewed", "approved_for_payment", "paid", "closed"].includes(status);
+  const canProcessSelected = canProcess && awaitingProcessing &&
+    String(detail?.id) === String(selectedBatchId) && !loading;
+  const payment = detail?.payment_summary;
+  const paymentProgress = payment
+    ? `${payment.fully_paid_workers} paid · ${payment.partially_paid_workers} partially paid · ${payment.unpaid_workers} unpaid`
+    : `${tableTotals.paidCount} paid · ${tableTotals.pendingCount} pending`;
+
+  const processBatch = async () => {
+    if (!canProcessSelected || processingRef.current) return;
+    const batchId = detail.id;
+    processingRef.current = true;
+    setProcessing(true);
+    setError("");
+    setInfo("");
+    try {
+      await patchPayoutBatch(batchId, { action: "process_batch" });
+      setProcessOpen(false);
+      setInfo("Accountant processing complete. Finance can now finalize payroll details.");
+      onBatchesChange?.();
+      await Promise.all([loadBatches(), loadDetail(batchId)]);
+    } catch (e) {
+      setProcessOpen(false);
+      setError(e.response?.data?.error || e.message || "Could not process payroll.");
+    } finally {
+      processingRef.current = false;
+      setProcessing(false);
+    }
+  };
 
   const colSpan = 7 + DEDUCTION_COLUMNS.length + 3;
 
@@ -286,14 +331,13 @@ export default function AccountantPayrollPanel() {
             <Chip
               size="small"
               label={periodStatus}
-              color={accountantPeriodStatusColor(selectedBatch || detail)}
+              color={periodStatus === "Paid" ? "success" : awaitingProcessing ? "warning" : "info"}
             />
           ) : null}
         </Stack>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          Batches routed to accountant (Send to Accountant = Yes). Finance enters deductions,
-          updates net pay, and prints or emails paystubs on the Finalize Payroll tab — no
-          accountant acknowledgement is required to unblock Finance.
+          For batches routed to the accountant, complete payroll processing here before Finance
+          finalizes the details. This approval does not record or send any payments.
         </Typography>
         {batches.length ? (
           <PayPeriodSelect
@@ -301,7 +345,7 @@ export default function AccountantPayrollPanel() {
             batchId={selectedBatchId}
             start={selectedBatch?.pay_period_start}
             end={selectedBatch?.pay_period_end}
-            batchStatusLabel={accountantPeriodStatusLabel}
+            batchStatusLabel={accountantReviewLabel}
             batchOnly
             minWidth={420}
             onChange={({ batchId }) => {
@@ -329,14 +373,26 @@ export default function AccountantPayrollPanel() {
                 active={false}
                 done={Boolean(detail?.sent_to_accountant_at) || status !== "hours_reviewed"}
                 label="Batch released to accountant"
-                description="Manager sent this batch. Review documents as needed — no action required here to unblock Finance."
+                description="The manager sent this batch for accountant processing."
               />
               <WorkflowStep
-                active={financePending}
+                active={awaitingProcessing}
+                done={accountantProcessed}
+                label="Accountant processes payroll"
+                description="This step is required before Finance can finalize a routed batch."
+              />
+              <WorkflowStep
+                active={accountantProcessed && !finalized}
                 done={finalized}
                 label="Finance admin enters taxes & finalizes"
                 description="Deductions, net pay, and paystubs on Finalize Payroll tab."
               />
+              {canProcessSelected ? (
+                <Button variant="contained" sx={{ alignSelf: "flex-start" }} disabled={processing}
+                  onClick={() => setProcessOpen(true)}>
+                  Mark Payroll Processed
+                </Button>
+              ) : null}
             </Stack>
           </Paper>
 
@@ -349,9 +405,7 @@ export default function AccountantPayrollPanel() {
                 {tableTotals.count} employee{tableTotals.count === 1 ? "" : "s"} · Reg{" "}
                 {tableTotals.regHours.toFixed(2)}h · OT {tableTotals.otHours.toFixed(2)}h · Gross{" "}
                 {formatMoney(tableTotals.gross)}
-                {tableTotals.paidCount || tableTotals.pendingCount
-                  ? ` · ${tableTotals.paidCount} paid · ${tableTotals.pendingCount} pending`
-                  : null}
+                {tableTotals.count ? ` · ${paymentProgress}` : null}
                 {!finalized ? " · Tax and net pending finance finalize" : null}
               </Typography>
               <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
@@ -418,14 +472,16 @@ export default function AccountantPayrollPanel() {
                             />
                           </TableCell>
                           <TableCell align="right">
-                            {lineFinalized ? formatNetPaidDisplay(ln, { pendingLabel: "" }) : ""}
+                            {lineFinalized
+                              ? (ln.payout_settlement ? formatMoney(ln.payout_settlement.net_payroll) : formatNetPaidDisplay(ln, { pendingLabel: "" }))
+                              : ""}
                           </TableCell>
                           <TableCell>
                             {ln.payment_status_label || ln.payment_status ? (
                               <Chip
                                 size="small"
                                 label={ln.payment_status_label || ln.payment_status}
-                                color={paymentStatusColor(ln.payment_status)}
+                                color={paymentStatusColor(ln.payout_settlement ? payrollLinePaymentStatus(ln) : ln.payment_status)}
                                 variant="outlined"
                               />
                             ) : null}
@@ -468,7 +524,7 @@ export default function AccountantPayrollPanel() {
                           {tableTotals.hasFinalizedLines ? formatMoney(tableTotals.net) : ""}
                         </TableCell>
                         <TableCell sx={{ fontWeight: 700 }}>
-                          {tableTotals.paidCount} paid · {tableTotals.pendingCount} pending
+                          {paymentProgress}
                         </TableCell>
                       </TableRow>
                     ) : null}
@@ -486,7 +542,7 @@ export default function AccountantPayrollPanel() {
           </Paper>
 
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-            {financePending ? (
+            {accountantProcessed && !finalized ? (
               <Chip
                 icon={<HourglassEmptyIcon />}
                 label="Awaiting finance admin — enter taxes on Finalize Payroll"
@@ -506,6 +562,19 @@ export default function AccountantPayrollPanel() {
         </>
       ) : null}
 
+      <Dialog open={processOpen} onClose={() => { if (!processing) setProcessOpen(false); }}>
+        <DialogTitle>Mark payroll processed?</DialogTitle>
+        <DialogContent>
+          Confirm processing is complete for {detail?.batch_name || "this batch"}. This allows
+          Finance to finalize payroll details. It does not record or send payments.
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setProcessOpen(false)} disabled={processing}>Cancel</Button>
+          <Button onClick={processBatch} variant="contained" disabled={!canProcessSelected || processing}>
+            {processing ? "Processing…" : "Confirm Payroll Processed"}
+          </Button>
+        </DialogActions>
+      </Dialog>
       <TaxWithheldBreakdownDialog
         open={taxDialog.open}
         onClose={() => setTaxDialog({ open: false, line: null, workerName: "" })}

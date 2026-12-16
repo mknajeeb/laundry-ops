@@ -89,22 +89,20 @@ def test_w2_with_routing_off_skips_send_button():
     assert batch_ready_for_payout_details(batch)
 
 
-def test_finance_not_blocked_on_legacy_sent_to_accountant():
-    """Stranded sent_to_accountant rows must be Finance-ready without process_batch."""
+def test_finance_can_prepare_but_not_finalize_when_accountant_approval_is_pending():
     batch = {
         "status": "sent_to_accountant",
         "worker_category": "w2",
         "send_to_accountant": 1,
     }
     assert batch_ready_for_payout_details(batch)
-    assert can_finalize_payout_details(batch)
+    assert not can_finalize_payout_details(batch)
     action = compute_primary_action(batch)
     assert action["action"] == "enter_details"
     assert action.get("disabled") is not True
 
 
-def test_send_to_accountant_action_unlocks_finance_status():
-    """Manager handoff writes approved_for_payment (no accountant click)."""
+def test_send_to_accountant_action_does_not_grant_approval():
     from backend.payroll_workflow import apply_batch_workflow_action
 
     conn = MagicMock()
@@ -120,7 +118,7 @@ def test_send_to_accountant_action_unlocks_finance_status():
         "missing_w4": [],
     }
     enriched = {**batch, "available_actions": ["send_to_accountant"]}
-    after = {**batch, "status": "approved_for_payment"}
+    after = {**batch, "status": "sent_to_accountant"}
     with patch(
         "backend.payroll_workflow.get_payout_batch",
         side_effect=[batch, after],
@@ -134,6 +132,7 @@ def test_send_to_accountant_action_unlocks_finance_status():
             conn, 1, 55, "send_to_accountant", actor_id=3
         )
     sql = " ".join(str(c.args[0]) for c in cursor.execute.call_args_list)
-    assert "approved_for_payment" in sql
+    assert "status='sent_to_accountant'" in sql
+    assert "status='approved_for_payment'" not in sql
     assert "sent_to_accountant_at" in sql
-    assert out["status"] == "approved_for_payment"
+    assert out["status"] == "sent_to_accountant"

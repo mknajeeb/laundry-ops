@@ -168,12 +168,14 @@ def test_finalized_date_prefers_official_pay_date_over_system_stamp():
     assert row["pay_date"] == "2026-06-06"
     assert row["finalized_date"] == "2026-06-06"
     assert row["payroll_status"] == "Paid"
-    # Batch is paid → report Payment status is Paid even if line is still pending.
-    assert row["payment_status"] == "Paid"
-    assert row["payment_status_key"] == "paid"
+    # Header and saved payment date are not evidence of payment.
+    assert row["payment_status_key"] == "pending"
+    assert row["amount_paid"] == 0
+    assert row["outstanding_balance"] == 200
+    assert row["individual_payment_dates"] == []
 
 
-def test_payment_status_paid_when_batch_paid_but_line_approved_unpaid():
+def test_payment_status_stays_unpaid_when_only_the_header_says_paid():
     batch = {
         "id": 18,
         "batch_name": "W2-2026-005",
@@ -197,7 +199,8 @@ def test_payment_status_paid_when_batch_paid_but_line_approved_unpaid():
         "payout_details_json": None,
     }
     row = build_report_row(batch, line)
-    assert row["payment_status"] == "Paid"
+    assert row["payment_status_key"] == "approved_unpaid"
+    assert row["amount_paid"] == 0
     assert row["finalized_date"] == "2026-06-13"
 
 

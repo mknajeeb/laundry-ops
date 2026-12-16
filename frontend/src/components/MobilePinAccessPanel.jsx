@@ -36,7 +36,9 @@ export const MOBILE_PIN_ACCESS_MODULES = [
   { key: "report_issue", label: "Report Issue" },
   { key: "recording_equipment", label: "Recording Equipment" },
   { key: "ops_dashboard", label: "Dashboard" },
-  { key: "payroll", label: "Payroll" },
+  { key: "payroll", label: "Payroll Summary" },
+  { key: "payroll_details", label: "Payroll Details" },
+  { key: "payroll_payment", label: "Payroll Payment" },
   { key: "issues", label: "Issues", access: "choice" },
 ];
 
@@ -98,6 +100,8 @@ export function normalizeMobilePinAccess(data = {}) {
     recording_equipment: !!data.recording_equipment,
     ops_dashboard: !!data.ops_dashboard,
     payroll: !!data.payroll,
+    payroll_details: !!data.payroll_details,
+    payroll_payment: !!data.payroll_payment,
     issues_access: issuesAccessFromPayload(data),
     clock_in_required: clockInRequiredFromPayload(data),
     issues_effective:
@@ -125,6 +129,8 @@ export function mobilePinAccessSaveBody(values = {}) {
     recording_equipment: !!values.recording_equipment,
     ops_dashboard: !!values.ops_dashboard,
     payroll: !!values.payroll,
+    payroll_details: !!values.payroll_details,
+    payroll_payment: !!values.payroll_payment,
     clock_in_required: clockInRequiredFromPayload(values),
   };
   if (values.issues_access === "allow") body.issues = true;
@@ -294,6 +300,10 @@ export default function MobilePinAccessPanel({ userId, canEdit = false }) {
             {issuesAccessHelp(values.issues_access, values.issues_effective)} Role appears only
             when this company has category-role tracking turned on. Take a Break always requires
             an open shift. An open break still counts as clocked in.
+          </FormHelperText>
+          <FormHelperText>
+            Payroll Details also requires Payroll Summary. Recording payments requires all three
+            payroll permissions. Each checked Clock-In Required setting applies to its permission.
           </FormHelperText>
         </Stack>
       )}

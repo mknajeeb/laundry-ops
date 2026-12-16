@@ -2590,6 +2590,17 @@ export const getWorkerPayments = (params) =>
 export const getPayoutBatches = (params, config = {}) =>
   axios.get(`${API_BASE}/api/ta/payroll/payout-batches`, { params, ...config });
 
+const PIN_PAYROLL_BATCHES = `${API_BASE}/api/ta/payroll/mobile/batches`;
+
+export const getPinPayrollBatches = (params, { signal } = {}) =>
+  axios.get(PIN_PAYROLL_BATCHES, { params, signal });
+
+export const getPinPayrollBatch = (batchId, { signal } = {}) =>
+  axios.get(`${PIN_PAYROLL_BATCHES}/${batchId}`, { signal });
+
+export const postPinPayrollPayments = (batchId, payments) =>
+  axios.post(`${PIN_PAYROLL_BATCHES}/${batchId}/payments`, { payments });
+
 export const getPayrollAnalysisWeekAvailability = (params) =>
   axios.get(`${API_BASE}/api/ta/payroll/analysis-week-availability`, { params });
 

@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Box,
@@ -59,7 +59,6 @@ import {
   getVendorReceiptHtml,
   getBatchVendorReceiptsHtml,
   listPayrollVendors,
-  patchPayoutBatch,
   postPaystubPreviewHtml,
   postRefreshPriorBalances,
   putPayoutBatchDetails,
@@ -76,13 +75,17 @@ import {
   formatPayrollMoney,
 } from "../payroll/payrollBatchStatus";
 import {
-  formatNetPaidDisplay,
   formatTaxWithheldDisplay,
   hasTaxWithheldBreakdown,
-  isPaymentRecordedPaid,
-  isPaymentRecordedUnpaid,
-  isPayoutDetailsFinalized,
 } from "../payroll/payoutSettlementDisplay";
+import {
+  buildPayrollDetailsSave,
+  canReviewPayrollLine,
+  PAYROLL_PAYMENT_METHODS,
+  payrollLinePaymentLabel,
+  payrollLinePaymentStatus,
+  payrollPaymentDate,
+} from "../payroll/payrollPaymentReview";
 import {
   isVendorReceiptCategory,
   paymentVendorDisplayName,
@@ -105,14 +108,6 @@ import {
 const DEDUCTION_FIELDS = PAYROLL_REGISTER_EMPLOYEE_TAX_FIELDS;
 const ER_TAX_FIELDS = PAYROLL_REGISTER_EMPLOYER_TAX_FIELDS;
 
-const PAYMENT_METHODS = [
-  { value: "direct_deposit", label: "Direct Deposit" },
-  { value: "check", label: "Check" },
-  { value: "cash", label: "Cash" },
-  { value: "zelle", label: "Zelle" },
-  { value: "other", label: "Other" },
-];
-
 function num(v) {
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;
@@ -120,24 +115,14 @@ function num(v) {
 
 function emptyLineState(line, batch = null) {
   const pd = line?.payout_details || {};
-  const defaultPayDate = batch?.pay_period_end || batch?.pay_period_start || "";
   const payment = { ...(pd.payment || {}) };
-  if (!payment.date && defaultPayDate) {
-    payment.date = defaultPayDate;
-  }
+  if (payment.date) payment.date = payrollPaymentDate(payment.date);
   const category = batch?.worker_category || line?.worker_category || "";
   const isVendorReceipt = isVendorReceiptCategory(category);
   const settlement = { ...(pd.settlement || {}) };
   // Temp / 1099 / Try Out: Paid full gross ON by default; show tax balance OFF.
   if (isVendorReceipt && settlement.paid_full_gross_without_withholding === undefined) {
     settlement.paid_full_gross_without_withholding = true;
-  }
-  if (!settlement.payment_recorded) {
-    if (String(line?.payment_status || "").toLowerCase() === "unpaid") {
-      settlement.payment_recorded = "unpaid";
-    } else if (!batch?.payout_details_finalized_at && String(line?.payment_status || "").toLowerCase() !== "paid") {
-      settlement.payment_recorded = "paid";
-    }
   }
   let showTax =
     pd.show_tax_payment_section === undefined
@@ -272,12 +257,9 @@ function applyLocalSettlementMath(draft, line) {
     settlement.catch_up_withholding = 0;
     settlement.withheld_from_payment = null;
     settlement.amount_withheld = 0;
-    settlement.amount_paid = totals.gross;
   } else {
     settlement.amount_withheld = totals.withheld;
-    settlement.amount_paid = totals.net;
   }
-  settlement.outstanding_balance = 0;
   const withSettlement = { ...draft, settlement };
   return reconcileLocalTaxSummary(withSettlement, totals);
 }
@@ -301,19 +283,6 @@ async function printHtmlDocument(fetchFn) {
   win.onload = () => win.print();
 }
 
-function payoutDetailsPayload(draft) {
-  return {
-    employee_deductions: draft.employee_deductions,
-    employer_taxes: draft.employer_taxes,
-    payment: draft.payment,
-    settlement: draft.settlement,
-    tax_summary: draft.tax_summary,
-    use_payment_receipt: draft.use_payment_receipt,
-    show_tax_payment_section: draft.show_tax_payment_section,
-    employee_note: draft.employee_note || "",
-  };
-}
-
 function lineTaxTotal(draft) {
   return sumEmployeeRegisterTaxes(draft.employee_deductions);
 }
@@ -324,7 +293,7 @@ function formatDraftMoney(v) {
 
 function LineDetailsReadonly({ draft, ln, totals, isReceiptMode }) {
   const method =
-    PAYMENT_METHODS.find((m) => m.value === draft.payment?.method)?.label ||
+    PAYROLL_PAYMENT_METHODS.find((m) => m.value === draft.payment?.method)?.label ||
     draft.payment?.method ||
     "—";
 
@@ -353,7 +322,7 @@ function LineDetailsReadonly({ draft, ln, totals, isReceiptMode }) {
             Method: <strong>{method}</strong>
           </Typography>
           <Typography variant="body2">
-            Date: <strong>{draft.payment?.date || "—"}</strong>
+            Date (ET): <strong>{draft.payment?.date || "—"}</strong>
           </Typography>
           {draft.payment?.check_number ? (
             <Typography variant="body2">
@@ -372,21 +341,7 @@ function LineDetailsReadonly({ draft, ln, totals, isReceiptMode }) {
           ) : null}
           <Typography variant="body2">
             Status:{" "}
-            <strong>
-              {isPaymentRecordedUnpaid({
-                ...ln,
-                settlement: draft.settlement,
-                payment_recorded: draft.settlement?.payment_recorded,
-              })
-                ? "UNPAID"
-                : isPaymentRecordedPaid({
-                    ...ln,
-                    settlement: draft.settlement,
-                    payment_recorded: draft.settlement?.payment_recorded,
-                  })
-                  ? "Paid"
-                  : "—"}
-            </strong>
+            <strong>{payrollLinePaymentLabel(ln)}</strong>
           </Typography>
         </Stack>
       </Box>
@@ -397,7 +352,10 @@ function LineDetailsReadonly({ draft, ln, totals, isReceiptMode }) {
           </Typography>
           <Stack direction="row" flexWrap="wrap" gap={2}>
             <Typography variant="body2">
-              Amount paid: <strong>{formatDraftMoney(draft.settlement?.amount_paid ?? totals.net)}</strong>
+              Amount paid: <strong>{formatPayrollMoney(ln.payout_settlement?.actual_paid)}</strong>
+            </Typography>
+            <Typography variant="body2">
+              Outstanding: <strong>{formatPayrollMoney(ln.payout_settlement?.outstanding)}</strong>
             </Typography>
             <Typography variant="body2">
               Withheld: <strong>{formatDraftMoney(draft.settlement?.amount_withheld)}</strong>
@@ -419,16 +377,7 @@ function LineDetailsReadonly({ draft, ln, totals, isReceiptMode }) {
             </Typography>
             {totals.paidFullGross ? (
               <Typography variant="body2" color="warning.main">
-                Paid full gross (no withholding)
-              </Typography>
-            ) : null}
-            {isPaymentRecordedUnpaid({
-              ...ln,
-              settlement: draft.settlement,
-              payment_recorded: draft.settlement?.payment_recorded,
-            }) ? (
-              <Typography variant="body2" color="warning.main" fontWeight={700}>
-                UNPAID — not included in paid totals
+                Full gross pay (no withholding)
               </Typography>
             ) : null}
           </Stack>
@@ -453,16 +402,17 @@ function LineDetailsReadonly({ draft, ln, totals, isReceiptMode }) {
           Employee note: <strong>{draft.employee_note}</strong>
         </Typography>
       ) : null}
-      {isPaymentRecordedUnpaid(ln) ? (
-        <Typography variant="caption" color="warning.main" fontWeight={700}>UNPAID — not treated as money paid</Typography>
-      ) : ln.payment_status === "paid" || isPaymentRecordedPaid(ln) ? (
-        <Typography variant="caption" color="success.main">Line marked paid</Typography>
-      ) : null}
     </Stack>
   );
 }
 
-export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
+export default function PayoutDetailsPanel({
+  initialBatchId = null,
+  onReviewPayment,
+  paymentLoading = false,
+  recordedPaymentBatch,
+  onBatchesChange,
+} = {}) {
   const { hasPerm, user } = useAuth();
   const rolesUpper = useMemo(() => {
     const roles = user?.roles;
@@ -472,7 +422,6 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
     if (user?.role_code) return [String(user.role_code).toUpperCase()];
     return [];
   }, [user?.roles, user?.role_code]);
-  const isAccountantRole = rolesUpper.includes("ACCOUNTANT");
   const canEditDetails =
     hasPerm("ta.settings") || hasPerm("users.edit") || rolesUpper.includes("ADMIN");
 
@@ -485,6 +434,8 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [finalizeOpen, setFinalizeOpen] = useState(false);
+  const [finalizeBusy, setFinalizeBusy] = useState(false);
+  const finalizing = useRef(false);
   const [unfinalizeOpen, setUnfinalizeOpen] = useState(false);
   const [reopenOpen, setReopenOpen] = useState(false);
   const [reopenReason, setReopenReason] = useState("");
@@ -502,39 +453,61 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
   const [archiveInitialWorkerName, setArchiveInitialWorkerName] = useState("");
   const [advancedOpen, setAdvancedOpen] = useState({});
   const [vendors, setVendors] = useState([]);
+  const lastRecordedBatchRef = useRef(recordedPaymentBatch);
 
-  const loadBatches = useCallback(async () => {
-    try {
-      const res = await getPayoutBatches();
-      const all = (res.data?.items || []).filter(batchVisibleForDetails);
-      setBatches(all);
-    } catch {
-      setBatches([]);
-    }
-  }, []);
+  const loadBatches = useCallback(() => getPayoutBatches()
+    .then(({ data }) => setBatches((data?.items || []).filter(batchVisibleForDetails)))
+    .catch(() => setBatches([])), []);
 
-  const loadDetail = useCallback(async (id) => {
+  const loadDetail = useCallback((id) => {
     if (!id) return;
-    setError("");
-    try {
-      const res = await getPayoutBatchDetails(id);
-      const batch = res.data;
-      setDetail(batch);
-      setSelectedId(id);
-      setBatchNote(batch.batch_note || "");
-      const drafts = {};
-      (batch.lines || []).forEach((ln) => {
-        drafts[ln.id] = emptyLineState(ln, batch);
-      });
-      setLineDrafts(drafts);
-    } catch (e) {
-      setError(e.response?.data?.error || "Load failed");
-    }
+    return getPayoutBatchDetails(id)
+      .then(({ data: batch }) => {
+        setError("");
+        setDetail(batch);
+        setSelectedId(id);
+        setBatchNote(batch.batch_note || "");
+        setLineDrafts(Object.fromEntries((batch.lines || []).map((line) => [line.id, emptyLineState(line, batch)])));
+      })
+      .catch((e) => setError(e.response?.data?.error || "Load failed"));
   }, []);
 
   useEffect(() => {
     loadBatches();
   }, [loadBatches]);
+
+  useEffect(() => {
+    if (!recordedPaymentBatch || lastRecordedBatchRef.current === recordedPaymentBatch) return;
+    lastRecordedBatchRef.current = recordedPaymentBatch;
+    loadBatches();
+    if (Number(selectedId) !== Number(recordedPaymentBatch.id)) return;
+    let active = true;
+    getPayoutBatchDetails(selectedId)
+      .then(({ data }) => data)
+      .catch(() => recordedPaymentBatch)
+      .then((batch) => {
+        if (!active) return;
+        const updatedLines = new Map((batch.lines || []).map((line) => [line.id, line]));
+        setDetail((current) => Number(current?.id) === Number(batch.id)
+          ? {
+              ...current,
+              ...batch,
+              lines: (current.lines || []).map((line) => ({ ...line, ...updatedLines.get(line.id) })),
+            }
+          : current);
+        setLineDrafts((current) => {
+          const next = { ...current };
+          for (const line of updatedLines.values()) {
+            if (next[line.id] && payrollLinePaymentStatus(line) !== "unpaid") {
+              // Preserve unsaved accounting inputs while using the recorded payment metadata.
+              next[line.id] = { ...next[line.id], payment: emptyLineState(line, batch).payment };
+            }
+          }
+          return next;
+        });
+      });
+    return () => { active = false; };
+  }, [loadBatches, recordedPaymentBatch, selectedId]);
 
   useEffect(() => {
     if (initialBatchId) loadDetail(initialBatchId);
@@ -573,7 +546,9 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
   const documentMode =
     detail?.payout_workflow?.document_mode || detail?.document_mode || "official_paystub";
   const isReceiptMode = documentMode === "payment_receipt";
-  const canFinalize = detail?.payout_workflow?.can_finalize;
+  const canFinalize = Boolean(canEdit) && detail?.payout_workflow?.can_finalize === true;
+  const awaitingAccountant = detail?.status === "sent_to_accountant" &&
+    (detail?.payroll_display?.send_to_accountant ?? detail?.send_to_accountant);
   const canUnfinalize = detail?.payout_workflow?.can_unfinalize && canEditDetails;
   const canReopenPaid =
     Boolean(detail?.payout_workflow?.can_reopen_paid_for_correction) && canEditDetails;
@@ -609,9 +584,10 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
       setError("");
       setInfo("");
     }
+    const savedLines = new Map((detail?.lines || []).map((line) => [line.id, line]));
     const lines = Object.values(lineDrafts).map((d) => ({
       line_id: d.line_id,
-      payout_details: payoutDetailsPayload(d),
+      payout_details: buildPayrollDetailsSave(d, savedLines.get(d.line_id)),
     }));
     try {
       const res = await putPayoutBatchDetails(selectedId, { lines, batch_note: batchNote });
@@ -624,7 +600,8 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
       setLineDrafts(drafts);
       if (!silent) setInfo("Saved.");
       await loadBatches();
-      return true;
+      if (!silent) onBatchesChange?.();
+      return res.data;
     } catch (e) {
       setError(e.response?.data?.error || e.message || "Save failed");
       return false;
@@ -688,6 +665,7 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
   };
 
   const doFinalize = async () => {
+    if (!selectedId || !canFinalize || finalizing.current) return;
     setError("");
     if (!finalizePayDate) {
       setError("Official Pay Date is required to finalize.");
@@ -697,9 +675,16 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
       setError("Confirm the Official Pay Date explicitly before finalizing.");
       return;
     }
+    finalizing.current = true;
+    setFinalizeBusy(true);
     try {
       const saved = await saveDetails({ silent: true });
       if (!saved) return;
+      if (saved.payout_workflow?.can_finalize !== true) {
+        setFinalizeOpen(false);
+        setError("Details saved. Payroll is not currently eligible for finalization.");
+        return;
+      }
       const res = await finalizePayoutDetails(selectedId, {
         official_pay_date: finalizePayDate,
         confirm_pay_date: true,
@@ -707,14 +692,19 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
       setDetail(res.data);
       setFinalizeOpen(false);
       setConfirmPayDate(false);
-      setInfo("Finalized — batch closed and ready to pay.");
+      setInfo("Payroll details finalized. No payments were recorded.");
       await loadBatches();
+      onBatchesChange?.();
     } catch (e) {
       setError(e.response?.data?.error || e.message || "Finalize failed");
+    } finally {
+      finalizing.current = false;
+      setFinalizeBusy(false);
     }
   };
 
   const openFinalizeDialog = () => {
+    if (!canFinalize) return;
     const suggested =
       detail?.suggested_pay_date ||
       detail?.payout_workflow?.suggested_pay_date ||
@@ -805,25 +795,6 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
     }
   };
 
-  const setLinePaymentRecorded = async (lineId, recorded) => {
-    if (!selectedId) return;
-    setError("");
-    try {
-      const action = recorded === "unpaid" ? "mark_line_unpaid" : "mark_line_paid";
-      const res = await patchPayoutBatch(selectedId, { action, line_id: lineId });
-      setDetail(res.data);
-      const drafts = {};
-      (res.data.lines || []).forEach((ln) => {
-        drafts[ln.id] = emptyLineState(ln, res.data);
-      });
-      setLineDrafts(drafts);
-      setInfo(recorded === "unpaid" ? "Marked UNPAID." : "Marked paid.");
-      await loadBatches();
-    } catch (e) {
-      setError(e.response?.data?.error || e.message || "Payment status update failed");
-    }
-  };
-
   const usesVendorReceipt = Boolean(
     detail?.payout_workflow?.uses_vendor_receipt ||
       isVendorReceiptCategory(detail?.worker_category),
@@ -853,7 +824,7 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
     }
     return () =>
       postPaystubPreviewHtml(selectedId, lineId, {
-        payout_details: payoutDetailsPayload(draft),
+        payout_details: buildPayrollDetailsSave(draft),
         batch_note: batchNote,
         copy,
       });
@@ -1154,7 +1125,12 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
 
       {panelTab === "batch" && detail ? (
         <>
-          <PayrollBatchSummaryCard batch={detail} compact />
+          <PayrollBatchSummaryCard
+            batch={detail}
+            onMarkAllPaid={onReviewPayment}
+            paymentLoading={paymentLoading}
+            compact
+          />
 
           {detail.worker_category === "w2" ? (
             <Paper
@@ -1174,15 +1150,13 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
                 <Box>
                   <Typography variant="subtitle2" fontWeight={700}>
                     {finalized
-                      ? "Batch finalized — ready to pay or mark paid"
-                      : detail.status === "sent_to_accountant"
-                        ? "Enter taxes from accountant payroll run, then finalize"
-                        : "Enter taxes from accountant payroll run, then finalize"}
+                      ? "Payroll details finalized"
+                      : "Enter taxes from accountant payroll run, then finalize"}
                   </Typography>
                   <Typography variant="caption" color="text.secondary">
                     {finalized
-                      ? "Paystubs are available — print or email from this tab as needed."
-                      : "Record Federal (FIT) and State taxes for each employee, payment method and date, then click Finalize & close batch."}
+                      ? "Paystubs are available. Record completed payments separately with Mark Paid."
+                      : "Enter payroll taxes and deductions, then finalize. Finalizing does not record a payment."}
                   </Typography>
                   {finalized && (detail.pay_date_missing || detail.payout_workflow?.pay_date_missing) ? (
                     <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }}>
@@ -1279,7 +1253,7 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
             ) : null}
             {canEdit ? (
               <Button size="small" startIcon={<SaveIcon />} onClick={() => saveDetails()}>
-                Save
+                Save Details
               </Button>
             ) : null}
             {canEdit ? (
@@ -1290,7 +1264,7 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
                 onClick={openFinalizeDialog}
                 disabled={!canFinalize}
               >
-                Finalize & close batch
+                Finalize Details
               </Button>
             ) : null}
             {canUnfinalize ? (
@@ -1316,11 +1290,17 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
             <IconButton size="small" onClick={(e) => setMoreAnchor(e.currentTarget)}>
               <MoreVertIcon fontSize="small" />
             </IconButton>
-            <Tooltip title="Finance admin: enter taxes withheld by accountant, payment details, then finalize.">
+            <Tooltip title="Finance admin: enter taxes withheld by the accountant, then finalize payroll details.">
               <InfoOutlinedIcon fontSize="small" color="action" sx={{ opacity: 0.5 }} />
             </Tooltip>
           </Stack>
 
+          {awaitingAccountant && !finalized ? (
+            <Alert severity="info">
+              Awaiting accountant processing. You can save payroll details now, but this batch
+              cannot be finalized until the accountant marks payroll processed.
+            </Alert>
+          ) : null}
           {finalizeBlockers.length && !finalized ? (
             <Alert severity="warning" sx={{ mt: 1 }}>
               Before finalize: {finalizeBlockers.join("; ")}
@@ -1389,9 +1369,10 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
                   <TableCell align="right">FWT</TableCell>
                   <TableCell align="right">NY State</TableCell>
                   <TableCell align="right">Total tax</TableCell>
-                  <TableCell align="right">Net paid</TableCell>
+                  <TableCell align="right">Net pay</TableCell>
                   <TableCell>Method</TableCell>
                   <TableCell align="right">Paid</TableCell>
+                  <TableCell align="right">Outstanding</TableCell>
                   <TableCell align="right" width={72} />
                 </TableRow>
               </TableHead>
@@ -1399,14 +1380,12 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
                 {(detail.lines || []).map((ln) => {
                   const draft = lineDrafts[ln.id] || emptyLineState(ln, detail);
                   const totals = computeLocalTotals(ln, draft);
-                  const method = draft.payment?.method || "direct_deposit";
+                  const method = draft.payment?.method || "";
                   const doc = ln.document || {};
                   const isOpen = expanded[ln.id];
-                  const lineUnpaid = isPaymentRecordedUnpaid(ln);
-                  const linePaid = isPaymentRecordedPaid(ln);
-                  const outstanding = lineUnpaid
-                    ? totals.net
-                    : totals.net - (linePaid ? totals.net : 0);
+                  const paymentStatus = payrollLinePaymentStatus(ln);
+                  const settlement = ln.payout_settlement;
+                  const canMarkPaid = onReviewPayment && canReviewPayrollLine(detail, ln);
                   const vendorLabel = paymentVendorDisplayName(
                     ln.vendor?.name || ln.vendor?.display_name || doc.vendor?.name || "",
                   );
@@ -1415,9 +1394,9 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
                     : totals.paidFullGross
                       ? "$0.00"
                       : `$${totals.withheld.toFixed(2)}`;
-                  const netDisplay = finalized
-                    ? formatNetPaidDisplay(ln)
-                    : `$${totals.net.toFixed(2)}`;
+                  const netDisplay = canEdit || !settlement
+                    ? formatPayrollMoney(totals.net)
+                    : formatPayrollMoney(settlement.net_payroll ?? settlement.net);
 
                   return (
                     <Fragment key={ln.id}>
@@ -1433,8 +1412,12 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
                         <TableCell>
                           <Stack direction="row" spacing={0.75} alignItems="center">
                             <span>{ln.worker_name_snapshot}</span>
-                            {finalized && lineUnpaid ? (
-                              <Chip size="small" color="warning" label="UNPAID" sx={{ fontWeight: 700 }} />
+                            {settlement && paymentStatus !== "unpaid" ? (
+                              <Chip
+                                size="small"
+                                color={paymentStatus === "paid" ? "success" : "warning"}
+                                label={payrollLinePaymentLabel(ln)}
+                              />
                             ) : null}
                           </Stack>
                         </TableCell>
@@ -1468,32 +1451,20 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
                         </TableCell>
                         <TableCell align="right">{netDisplay}</TableCell>
                         <TableCell>
-                          {PAYMENT_METHODS.find((m) => m.value === method)?.label || method}
+                          {PAYROLL_PAYMENT_METHODS.find((m) => m.value === method)?.label || method || "—"}
                         </TableCell>
                         <TableCell align="right">
-                          <Tooltip
-                            title={
-                              lineUnpaid
-                                ? "UNPAID — not included in paid totals"
-                                : linePaid
-                                ? "Paid"
-                                : outstanding > 0
-                                  ? `Outstanding $${outstanding.toFixed(2)}`
-                                  : "Not yet paid"
-                            }
-                          >
-                            <span>
-                              {lineUnpaid ? (
-                                <Chip size="small" color="warning" label="UNPAID" sx={{ fontWeight: 700 }} />
-                              ) : linePaid ? (
-                                formatPayrollMoney(totals.net)
-                              ) : (
-                                "—"
-                              )}
-                            </span>
-                          </Tooltip>
+                          {formatPayrollMoney(settlement?.actual_paid)}
                         </TableCell>
+                        <TableCell align="right">{formatPayrollMoney(settlement?.outstanding)}</TableCell>
                         <TableCell align="right">
+                          {canMarkPaid ? (
+                            <Button size="small" disabled={paymentLoading}
+                              aria-label={`Mark ${ln.worker_name_snapshot || "worker"} paid`}
+                              onClick={() => onReviewPayment(detail, ln.id)}>
+                              Mark Paid
+                            </Button>
+                          ) : null}
                           {showPaystubActions ? (
                             <Stack direction="row" justifyContent="flex-end" spacing={0.25}>
                               <Tooltip title="Preview paystub">
@@ -1549,7 +1520,7 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
                         </TableCell>
                       </TableRow>
                       <TableRow key={`${ln.id}-exp`}>
-                        <TableCell colSpan={10} sx={{ py: 0, borderBottom: isOpen ? undefined : "none" }}>
+                        <TableCell colSpan={11} sx={{ py: 0, borderBottom: isOpen ? undefined : "none" }}>
                           <Collapse in={isOpen}>
                             <Box sx={{ py: 1.5, pl: 1 }}>
                               {canEdit ? (
@@ -1559,6 +1530,7 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
                                   totals={totals}
                                   method={method}
                                   isReceiptMode={isReceiptMode}
+                                  paymentReadOnly={paymentStatus !== "unpaid"}
                                   advancedOpen={Boolean(advancedOpen[ln.id])}
                                   onToggleAdvanced={() =>
                                     setAdvancedOpen((prev) => ({ ...prev, [ln.id]: !prev[ln.id] }))
@@ -1574,28 +1546,6 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
                                   isReceiptMode={isReceiptMode}
                                 />
                               )}
-                              {finalized && !usesVendorReceipt ? (
-                                <Stack direction="row" spacing={1} sx={{ mt: 1.5 }}>
-                                  {lineUnpaid ? (
-                                    <Button
-                                      size="small"
-                                      variant="contained"
-                                      color="success"
-                                      onClick={() => setLinePaymentRecorded(ln.id, "paid")}
-                                    >
-                                      Mark as Paid
-                                    </Button>
-                                  ) : linePaid ? (
-                                    <Button
-                                      size="small"
-                                      color="warning"
-                                      onClick={() => setLinePaymentRecorded(ln.id, "unpaid")}
-                                    >
-                                      Mark UNPAID
-                                    </Button>
-                                  ) : null}
-                                </Stack>
-                              ) : null}
                               {showPaystubActions ? (
                                 <Stack direction="row" spacing={1} sx={{ mt: 1.5 }}>
                                   <Button
@@ -1674,25 +1624,6 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
                                       ))}
                                     </Select>
                                   ) : null}
-                                  {finalized && lineUnpaid ? (
-                                    <Button
-                                      size="small"
-                                      variant="contained"
-                                      color="success"
-                                      onClick={() => setLinePaymentRecorded(ln.id, "paid")}
-                                    >
-                                      Mark as Paid
-                                    </Button>
-                                  ) : null}
-                                  {finalized && linePaid && !lineUnpaid ? (
-                                    <Button
-                                      size="small"
-                                      color="warning"
-                                      onClick={() => setLinePaymentRecorded(ln.id, "unpaid")}
-                                    >
-                                      Mark UNPAID
-                                    </Button>
-                                  ) : null}
                                   {doc.vendor_receipt_available ||
                                   doc.vendor_receipt_preview_available ? (
                                     <>
@@ -1738,7 +1669,7 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
         <DialogTitle>Unfinalize payroll details?</DialogTitle>
         <DialogContent>
           <Typography variant="body2">
-            Unlocks tax and payment fields for editing. This does not reverse recorded
+            Unlocks payroll details for editing. This does not reverse recorded
             payment. Official paystubs and receipts are hidden until you finalize again.
           </Typography>
         </DialogContent>
@@ -1813,12 +1744,12 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
         </DialogActions>
       </Dialog>
 
-      <Dialog open={finalizeOpen} onClose={() => setFinalizeOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>Finalize & close this payroll batch?</DialogTitle>
+      <Dialog open={finalizeOpen} onClose={() => { if (!finalizeBusy) setFinalizeOpen(false); }} maxWidth="sm" fullWidth>
+        <DialogTitle>Finalize payroll details?</DialogTitle>
         <DialogContent>
           <Typography variant="body2" sx={{ mb: 1.5 }}>
-            Locks tax and payment fields, generates official paystubs, and marks the batch ready to pay.
-            Print or email paystubs from this tab when employees are paid.
+            Locks payroll details and generates official documents. This does not record or send
+            a payment. Use Mark Paid after money is paid outside this app.
           </Typography>
           {(() => {
             const s = detail?.finalize_cost_summary || {};
@@ -1850,7 +1781,7 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
             );
           })()}
           <PayrollDateField
-            label="Official Pay Date"
+            label="Official Pay Date (ET)"
             value={finalizePayDate}
             onChange={(v) => {
               setFinalizePayDate(v);
@@ -1875,17 +1806,17 @@ export default function PayoutDetailsPanel({ initialBatchId = null } = {}) {
                 onChange={(e) => setConfirmPayDate(e.target.checked)}
               />
             }
-            label="I confirm this Official Pay Date is the date employees are actually paid"
+            label="I confirm the Official Pay Date for this payroll batch"
           />
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setFinalizeOpen(false)}>Cancel</Button>
+          <Button onClick={() => setFinalizeOpen(false)} disabled={finalizeBusy}>Cancel</Button>
           <Button
             onClick={doFinalize}
             variant="contained"
-            disabled={!finalizePayDate || !confirmPayDate}
+            disabled={!canFinalize || !finalizePayDate || !confirmPayDate || finalizeBusy}
           >
-            Finalize & close batch
+            {finalizeBusy ? "Finalizing…" : "Finalize Details"}
           </Button>
         </DialogActions>
       </Dialog>

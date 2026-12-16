@@ -105,7 +105,7 @@ def open_correction_ledger(
     """Record money already paid. A second reopen must not copy it again."""
     settlement = dict(settlement or {})
     history = [dict(item) for item in (settlement.get("payment_history") or []) if isinstance(item, dict)]
-    if settlement.get("correction_accounting") and history:
+    if history:
         summed = sum_history(history)
         cumulative = settlement.get("cumulative_amount_paid")
         if cumulative is None:

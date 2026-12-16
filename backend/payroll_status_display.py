@@ -6,19 +6,23 @@ from typing import Any, Optional
 
 from backend.ta_helpers import json_safe
 
-DISPLAY_STATUSES = ("draft", "ready_for_payroll", "ready_to_pay", "paid")
+DISPLAY_STATUSES = ("draft", "ready_for_payroll", "ready_to_pay", "partially_paid", "paid", "no_payment_due", "cancelled", "voided")
 
 DISPLAY_STATUS_LABELS = {
     "draft": "Draft",
     "ready_for_payroll": "Ready For Payroll",
     "ready_to_pay": "Ready To Pay",
+    "partially_paid": "Partially Paid",
     "paid": "Paid",
+    "no_payment_due": "No Payment Due",
+    "cancelled": "Cancelled",
+    "voided": "Voided",
 }
 
 PRIMARY_ACTIONS = {
     "draft": {"action": "approve_hours", "label": "Approve Hours"},
     "ready_for_payroll": {"action": "enter_details", "label": "Enter Payroll Details"},
-    "ready_to_pay": {"action": "mark_paid", "label": "Pay All"},
+    "ready_to_pay": {"action": "mark_paid", "label": "Mark All Paid"},
     "paid": {"action": "view_documents", "label": "View Documents"},
 }
 
@@ -26,6 +30,7 @@ DISPLAY_STATUS_COLORS = {
     "draft": "default",
     "ready_for_payroll": "info",
     "ready_to_pay": "warning",
+    "partially_paid": "warning",
     "paid": "success",
 }
 
@@ -48,26 +53,22 @@ def worker_category_key(batch: dict) -> str:
 
 
 def compute_display_status(batch: dict) -> str:
-    """W-2 stays Ready For Payroll until status is explicitly paid.
+    """Keep the persisted workflow separate from the line-derived payment status."""
+    from backend.payroll_payment_facts import VOID_STATUSES, payment_workflow_ready
 
-    1099, Temp, and Try Out stay Ready To Pay until every worker is paid and
-    the batch status is then set to paid. Finalizing details, approving hours,
-    or sending a batch for processing does not mark it paid.
-    """
     st = str(batch.get("status") or "draft")
-    if st in PAID_INTERNAL_STATUSES:
-        return "paid"
+    if st in VOID_STATUSES:
+        return "cancelled" if st in ("cancelled", "canceled") else "voided"
+    state = batch.get("payment_status")
+    if state in ("paid", "partially_paid"):
+        return state
+    if state is None and st in PAID_INTERNAL_STATUSES:
+        return "paid"  # Legacy lightweight document projections without settlement facts.
     if st == "draft":
         return "draft"
-    cat = worker_category_key(batch)
-    approved = st in READY_FOR_PAYROLL_INTERNAL or bool(batch.get("payout_details_finalized_at"))
-    if cat == "w2":
-        return "ready_for_payroll" if approved else "draft"
-    if cat in PAYABLE_WORKER_CATEGORIES:
-        return "ready_to_pay" if approved else "draft"
-    if bool(batch.get("payout_details_finalized_at")):
-        return "ready_to_pay"
-    if st in READY_FOR_PAYROLL_INTERNAL:
+    if payment_workflow_ready(batch):
+        return "no_payment_due" if state == "not_payable" else "ready_to_pay"
+    if st in READY_FOR_PAYROLL_INTERNAL or st in PAID_INTERNAL_STATUSES:
         return "ready_for_payroll"
     return "draft"
 
@@ -91,7 +92,6 @@ def compute_primary_action(batch: dict) -> dict[str, str]:
         if not skips_accountant:
             if st == "hours_reviewed":
                 return {"action": "send_to_accountant", "label": "Send to Accountant"}
-            # After handoff, Finance enters details — accountant UI click is not required.
             return {"action": "enter_details", "label": "Enter Payroll Details"}
         cat = str(batch.get("worker_category") or "")
         if cat == "contractor_1099":
@@ -99,12 +99,12 @@ def compute_primary_action(batch: dict) -> dict[str, str]:
         if cat in ("temp", "tryout"):
             return {"action": "enter_details", "label": "Enter Deductions & Payment"}
         return {"action": "enter_details", "label": "Enter Payroll Details"}
-    if ds == "ready_to_pay":
-        if worker_category_key(batch) in PAYABLE_WORKER_CATEGORIES:
-            return {"action": "mark_paid", "label": "Pay All"}
-        return {"action": "mark_paid", "label": "Mark Paid"}
-    if ds == "paid":
+    if ds in ("ready_to_pay", "partially_paid") and (batch.get("payment_summary") or {}).get("eligible_workers"):
+        return dict(PRIMARY_ACTIONS["ready_to_pay"])
+    if ds in ("paid", "no_payment_due", "ready_to_pay", "partially_paid"):
         return {"action": "view_documents", "label": "View Documents"}
+    if ds in ("cancelled", "voided"):
+        return {"action": "", "label": ""}
     return dict(PRIMARY_ACTIONS["draft"])
 
 
@@ -130,12 +130,11 @@ def batch_ready_for_payout_details(batch: dict) -> bool:
 
 
 def can_finalize_payout_details(batch: dict) -> bool:
-    """Finalize when batch is ready for details; W-2 no longer waits on accountant click."""
+    """Finance may prepare details after handoff; required approval gates finalization."""
     if not batch_ready_for_payout_details(batch):
         return False
     if not _skips_accountant_review(batch):
         return str(batch.get("status") or "") in (
-            "sent_to_accountant",
             "accountant_reviewed",
             "approved_for_payment",
             "paid",
@@ -145,6 +144,10 @@ def can_finalize_payout_details(batch: dict) -> bool:
 
 
 def _money_summary(batch: dict) -> dict[str, Any]:
+    if (payment := batch.get("payment_summary")) is not None:
+        return {**payment, "employee_count": payment["total_workers"], "tax_withheld": payment["total_deductions"],
+                "paid_amount": payment["actual_paid"], "outstanding_amount": payment["outstanding"],
+                "overpayment_amount": payment["overpayment"]}
     summary = batch.get("summary") or {}
     gross = summary.get("gross_total") or batch.get("total_payout_amount") or 0
     paid = summary.get("paid_amount") or 0
@@ -241,6 +244,8 @@ def enrich_batch_payroll_display(batch: dict) -> dict:
 
 def enrich_list_item_payroll_display(batch: dict) -> dict:
     """Light enrichment for batch list rows (no line-level summary)."""
+    if "payment_summary" in batch:
+        return enrich_batch_payroll_display(batch)
     from backend.payroll_worker_categories import batch_send_to_accountant_enabled
 
     display_status = compute_display_status(batch)

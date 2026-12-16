@@ -2159,6 +2159,18 @@ def list_payout_batches(
     c.execute(q, params)
     rows = [json_safe(r) for r in c.fetchall() or []]
     from backend.payroll_status_display import enrich_list_item_payroll_display
+    from backend.payroll_payment_facts import attach_payment_summary
+    from backend.payroll_workflow import _available_batch_actions
+
+    grouped = {row["id"]: [] for row in rows}
+    if grouped:
+        c.execute(
+            "SELECT batch_id, line_status, payment_status, gross_amount, total_amount, payout_details_json "
+            f"FROM payout_batch_lines WHERE organization_id=%s AND batch_id IN ({','.join(['%s'] * len(grouped))})",
+            (int(organization_id), *grouped),
+        )
+        for line in c.fetchall() or []:
+            grouped[line["batch_id"]].append(line)
 
     if accountant_visible_only:
         from backend.payroll_workflow import accountant_batch_processing_status
@@ -2166,6 +2178,8 @@ def list_payout_batches(
         for row in rows:
             row["accountant_processing_status"] = accountant_batch_processing_status(row)
     for row in rows:
+        attach_payment_summary(row, grouped[row["id"]])
+        row["available_actions"] = _available_batch_actions(row)
         enrich_list_item_payroll_display(row)
     return rows
 
@@ -2182,8 +2196,8 @@ def _fetch_payout_batch_core(conn, organization_id: int, batch_id: int) -> Optio
     if not batch:
         return None
     c.execute(
-        "SELECT * FROM payout_batch_lines WHERE batch_id=%s ORDER BY worker_name_snapshot",
-        (int(batch_id),),
+        "SELECT * FROM payout_batch_lines WHERE batch_id=%s AND organization_id=%s ORDER BY worker_name_snapshot",
+        (int(batch_id), int(organization_id)),
     )
     lines = [json_safe(r) for r in c.fetchall() or []]
     batch = json_safe(batch)
@@ -2203,8 +2217,8 @@ def get_payout_batch(conn, organization_id: int, batch_id: int) -> Optional[dict
     if backfill_batch_line_rates(conn, organization_id, batch):
         c = conn.cursor(dictionary=True)
         c.execute(
-            "SELECT * FROM payout_batch_lines WHERE batch_id=%s ORDER BY worker_name_snapshot",
-            (int(batch_id),),
+            "SELECT * FROM payout_batch_lines WHERE batch_id=%s AND organization_id=%s ORDER BY worker_name_snapshot",
+            (int(batch_id), int(organization_id)),
         )
         batch["lines"] = [json_safe(r) for r in c.fetchall() or []]
     return enrich_payout_batch(conn, organization_id, batch)

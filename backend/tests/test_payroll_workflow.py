@@ -149,6 +149,7 @@ def test_available_actions_use_display_status():
             "status": "approved_for_payment",
             "worker_category": "w2",
             "payout_details_finalized_at": "2026-01-01",
+            "payment_summary": {"eligible_workers": 1},
         }
     )
 

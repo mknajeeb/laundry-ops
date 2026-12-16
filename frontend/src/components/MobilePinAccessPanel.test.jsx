@@ -26,6 +26,8 @@ describe("MobilePinAccessPanel contracts", () => {
       "recording_equipment",
       "ops_dashboard",
       "payroll",
+      "payroll_details",
+      "payroll_payment",
       "issues",
     ]);
     expect(MOBILE_PIN_ACCESS_MODULES.map((m) => m.label)).toEqual([
@@ -44,7 +46,9 @@ describe("MobilePinAccessPanel contracts", () => {
       "Report Issue",
       "Recording Equipment",
       "Dashboard",
-      "Payroll",
+      "Payroll Summary",
+      "Payroll Details",
+      "Payroll Payment",
       "Issues",
     ]);
     expect(ISSUES_ACCESS_CHOICES.map((choice) => choice.value)).toEqual([
@@ -88,6 +92,8 @@ describe("MobilePinAccessPanel contracts", () => {
       recording_equipment: false,
       ops_dashboard: false,
       payroll: false,
+      payroll_details: false,
+      payroll_payment: false,
       issues_access: "inherited",
       issues_effective: true,
       clock_in_required: {
@@ -107,6 +113,8 @@ describe("MobilePinAccessPanel contracts", () => {
         recording_equipment: false,
         ops_dashboard: false,
         payroll: false,
+        payroll_details: false,
+        payroll_payment: false,
         issues: false,
       },
     });
@@ -136,6 +144,8 @@ describe("MobilePinAccessPanel contracts", () => {
       recording_equipment: false,
       ops_dashboard: false,
       payroll: false,
+      payroll_details: false,
+      payroll_payment: false,
       clock_in_required: {
         switch_role: true,
         take_break: true,
@@ -153,6 +163,8 @@ describe("MobilePinAccessPanel contracts", () => {
         recording_equipment: false,
         ops_dashboard: false,
         payroll: false,
+        payroll_details: false,
+        payroll_payment: false,
         issues: false,
       },
     });
@@ -180,5 +192,20 @@ describe("MobilePinAccessPanel contracts", () => {
     expect(body.clock_in_required.recording_equipment).toBe(true);
     expect(body.report_issue).toBe(false);
     expect(body.clock_in_required.report_issue).toBe(false);
+  });
+
+  it("round-trips all payroll access and clock choices independently", () => {
+    const body = mobilePinAccessSaveBody(normalizeMobilePinAccess({
+      payroll: true,
+      payroll_details: false,
+      payroll_payment: true,
+      clock_in_required: { payroll: false, payroll_details: true, payroll_payment: false },
+    }));
+    expect([body.payroll, body.payroll_details, body.payroll_payment]).toEqual([true, false, true]);
+    expect([
+      body.clock_in_required.payroll,
+      body.clock_in_required.payroll_details,
+      body.clock_in_required.payroll_payment,
+    ]).toEqual([false, true, false]);
   });
 });

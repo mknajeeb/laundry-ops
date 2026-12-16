@@ -1,10 +1,14 @@
-/**
- * Read-only payroll presentation from payout-batch list rows.
- * Employee lines and wage rates are never copied into the mobile view.
- */
+import { defaultPayPeriodRange } from "../payroll/payPeriodDefaults";
+import {
+  PAYROLL_PAYMENT_METHODS,
+  payrollLinePaymentStatus,
+  payrollPaymentDate,
+  payrollPaymentMethod,
+} from "../payroll/payrollPaymentReview";
 
 const APPROVED = new Set(["ready_for_payroll", "ready_to_pay", "paid"]);
-const PAYABLE = new Set(["contractor_1099", "temp", "tryout"]);
+const REVIEW_ACTIONS = ["mark_line_paid", "mark_paid"];
+const USD = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
 export function displayStatus(batch) {
   return batch?.payroll_display?.display_status || "draft";
@@ -27,10 +31,10 @@ function money(value) {
 export function formatMoney(value) {
   const n = money(value);
   if (n == null) return "—";
-  return `$${n.toFixed(2)}`;
+  return USD.format(n);
 }
 
-/** Batch-level figures only. Line-level compensation is dropped. */
+/** Batch-level figures only. Used by the PIN dashboard as well as payroll. */
 export function publicBatch(batch) {
   if (!batch || typeof batch !== "object") return null;
   const summary = batch.payroll_display?.payroll_summary || {};
@@ -39,8 +43,8 @@ export function publicBatch(batch) {
     name: batch.batch_name || "Payroll batch",
     status: displayStatus(batch),
     statusLabel: displayStatusLabel(batch),
-    payPeriodStart: String(batch.pay_period_start || "").slice(0, 10),
-    payPeriodEnd: String(batch.pay_period_end || "").slice(0, 10),
+    payPeriodStart: payrollPaymentDate(batch.pay_period_start),
+    payPeriodEnd: payrollPaymentDate(batch.pay_period_end),
     category: batch.worker_category_label || batch.worker_category || "",
     categoryKey: String(batch.worker_category || "").toLowerCase(),
     employees: Number(batch.worker_count ?? summary.employee_count ?? 0),
@@ -48,54 +52,6 @@ export function publicBatch(batch) {
     grossWages: money(batch.total_gross_amount),
     payoutAmount: money(batch.total_payout_amount),
     adjustments: money(batch.total_adjustments),
-    paidOn: storedDay(batch.paid_at),
-    sentOn: storedDay(batch.sent_to_accountant_at),
-  };
-}
-
-export function isPayableCategory(row) {
-  return PAYABLE.has(String(row?.categoryKey || row?.worker_category || "").toLowerCase());
-}
-
-export function workerPaymentRows(batch) {
-  return (batch?.lines || []).map((line) => {
-    const recorded = String(line?.payout_details?.settlement?.payment_recorded || "").toLowerCase();
-    const status = String(line?.payment_status || "").toLowerCase();
-    const paid = recorded === "paid" || status === "paid";
-    const amount = money(line?.total_amount ?? line?.gross_amount);
-    return {
-      id: line.id,
-      name: line.worker_name_snapshot || line.worker_name || "Worker",
-      paid,
-      statusLabel: paid ? "Paid" : "Ready to Pay",
-      amount,
-      paidAmount: paid ? amount : 0,
-      remaining: paid ? 0 : amount,
-    };
-  });
-}
-
-export function paymentTotals(workers) {
-  let paid = 0;
-  let remaining = 0;
-  let paidKnown = false;
-  let remainingKnown = false;
-  for (const worker of workers || []) {
-    if (worker.paidAmount != null) {
-      paid += worker.paidAmount;
-      paidKnown = true;
-    }
-    if (worker.remaining != null) {
-      remaining += worker.remaining;
-      remainingKnown = true;
-    }
-  }
-  const round = (n) => Math.round(n * 100) / 100;
-  return {
-    paidAmount: paidKnown ? round(paid) : null,
-    remainingAmount: remainingKnown ? round(remaining) : null,
-    paidWorkers: (workers || []).filter((worker) => worker.paid).length,
-    unpaidWorkers: (workers || []).filter((worker) => !worker.paid).length,
   };
 }
 
@@ -103,111 +59,122 @@ export function approvedPublicBatches(items) {
   return (items || []).map(publicBatch).filter((row) => row && APPROVED.has(row.status));
 }
 
-export function periodKey(row) {
-  if (!row?.payPeriodStart || !row?.payPeriodEnd) return "";
-  return `${row.payPeriodStart}|${row.payPeriodEnd}`;
-}
-
-export function payrollPeriods(rows) {
-  const seen = new Map();
-  for (const row of rows || []) {
-    const key = periodKey(row);
-    if (!key || seen.has(key)) continue;
-    seen.set(key, {
-      key,
-      start: row.payPeriodStart,
-      end: row.payPeriodEnd,
-    });
-  }
-  return [...seen.values()].sort((a, b) => b.start.localeCompare(a.start));
-}
-
-export function periodContaining(periods, ymd) {
-  const day = String(ymd || "");
-  return (periods || []).find((period) => period.start <= day && day <= period.end) || periods?.[0] || null;
-}
-
-export function batchesForPeriod(rows, period) {
-  if (!period) return [];
-  return (rows || []).filter((row) => periodKey(row) === period.key);
-}
-
-export function storedDay(value) {
-  const match = String(value || "").match(/^(\d{4}-\d{2}-\d{2})/);
-  return match ? match[1] : "";
-}
-
-/** Paid or sent date, using the calendar day stored on the batch timestamp. */
-export function batchesByStoredPaidDate(rows, from, to) {
-  const start = String(from || "");
-  const end = String(to || "");
-  return (rows || []).filter((row) => {
-    const day = row.paidOn || row.sentOn;
-    if (!day) return false;
-    if (start && day < start) return false;
-    if (end && day > end) return false;
-    return true;
-  });
-}
-
-export function periodsOverlapping(periods, from, to) {
-  const start = String(from || "");
-  const end = String(to || "");
-  return (periods || []).filter((period) => {
-    if (start && period.end < start) return false;
-    if (end && period.start > end) return false;
-    return true;
-  });
-}
-
-export function summarizeBatches(rows) {
-  let hours = 0;
-  let gross = 0;
-  let payout = 0;
-  let hoursKnown = false;
-  let grossKnown = false;
-  let payoutKnown = false;
-  for (const row of rows || []) {
-    if (row.approvedHours != null) {
-      hours += row.approvedHours;
-      hoursKnown = true;
-    }
-    if (row.grossWages != null) {
-      gross += row.grossWages;
-      grossKnown = true;
-    }
-    if (row.payoutAmount != null) {
-      payout += row.payoutAmount;
-      payoutKnown = true;
-    }
-  }
-  const round = (n) => Math.round(n * 100) / 100;
+export function payrollSummary(summary = {}) {
   return {
-    batches: (rows || []).length,
-    employees: (rows || []).reduce((sum, row) => sum + Number(row.employees || 0), 0),
-    approvedHours: hoursKnown ? round(hours) : null,
-    grossWages: grossKnown ? round(gross) : null,
-    payoutAmount: payoutKnown ? round(payout) : null,
+    batches: money(summary.batch_count),
+    uniqueWorkers: money(summary.worker_count),
+    entries: money(summary.payroll_entry_count),
+    paymentEvents: money(summary.payment_count),
+    hours: money(summary.approved_hours),
+    gross: money(summary.gross_amount),
+    net: money(summary.obligation_amount ?? summary.payout_amount),
+    paid: money(summary.paid_amount),
+    outstanding: money(summary.outstanding_amount),
+    adjustments: money(summary.adjustments),
+    overpayment: money(summary.overpayment_amount),
   };
 }
 
-const PAYROLL_VIEW_KEY = "pinPayrollView.v1";
-
-export function loadPayrollView() {
-  try {
-    const raw = sessionStorage.getItem(PAYROLL_VIEW_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" ? parsed : null;
-  } catch {
-    return null;
-  }
+export function mobilePayrollBatch(batch) {
+  const summary = payrollSummary(batch?.payment_summary);
+  return {
+    ...publicBatch(batch),
+    summary: {
+      ...summary,
+      entries: summary.entries ?? (Array.isArray(batch?.lines) ? batch.lines.length : null),
+    },
+  };
 }
 
-export function savePayrollView(view) {
-  try {
-    sessionStorage.setItem(PAYROLL_VIEW_KEY, JSON.stringify(view));
-  } catch {
-    /* ignore */
-  }
+export function payrollAccess(data) {
+  const details = data?.details_allowed === true;
+  return { details, payments: details && data?.payment_actions_allowed === true };
+}
+
+export function payrollListParams(basis, range) {
+  return { basis, from_date: range.start, to_date: range.end };
+}
+
+export function validPayrollRange(range) {
+  return Boolean(
+    range?.start && range?.end &&
+      payrollPaymentDate(range.start) === range.start &&
+      payrollPaymentDate(range.end) === range.end &&
+      range.start <= range.end,
+  );
+}
+
+export function samePayrollRange(a, b) {
+  return Boolean(a && b && a.start === b.start && a.end === b.end);
+}
+
+function comparePeriods(a, b) {
+  return a.start.localeCompare(b.start) || a.end.localeCompare(b.end);
+}
+
+export function payrollPeriodControls(periods, today, selected) {
+  const stored = [...(periods || [])].filter(validPayrollRange).sort(comparePeriods);
+  const current = stored.filter((period) => period.start <= today && today <= period.end).at(-1)
+    || defaultPayPeriodRange(0, today);
+  const range = selected || current;
+  const options = [...stored.filter((period) => !samePayrollRange(period, current)), current];
+  options.sort(comparePeriods);
+  return {
+    current,
+    range,
+    previous: options.filter((period) => comparePeriods(period, range) < 0).at(-1),
+    next: options.find((period) => comparePeriods(period, range) > 0),
+  };
+}
+
+function paymentMethodLabel(value) {
+  const key = payrollPaymentMethod(value);
+  return PAYROLL_PAYMENT_METHODS.find(({ value: method }) => method === key)?.label || value || "";
+}
+
+export function workerPaymentRows(batch, basis, range) {
+  return (batch?.lines || []).flatMap((line) => {
+    const events = (line.payments || []).flatMap((event) => {
+      const date = payrollPaymentDate(event.payment_date);
+      if (basis === "paid" && (!date || date < range.start || date > range.end)) return [];
+      return [{ date, amount: money(event.amount), method: paymentMethodLabel(event.payment_method) }];
+    });
+    if (basis === "paid" && !events.length) return [];
+    const worker = {
+      id: line.id,
+      name: line.worker_name || line.worker_name_snapshot,
+      events,
+    };
+    if (basis === "paid") return [worker];
+    return [{
+      ...worker,
+      status: payrollLinePaymentStatus(line),
+      approvedHours: money(line.approved_hours),
+      gross: money(line.gross_amount),
+      deductions: money(line.total_deductions),
+      net: money(line.obligation_amount),
+      paid: money(line.paid_amount),
+      outstanding: money(line.outstanding_amount),
+      overpayment: money(line.overpayment_amount),
+    }];
+  });
+}
+
+/** Only the mobile detail's explicit line capability can enable a review. */
+export function mobilePayrollReviewBatch(batch, listPaymentsAllowed) {
+  if (!listPaymentsAllowed || !payrollAccess(batch).payments) return null;
+  return {
+    batch_name: batch.batch_name,
+    available_actions: Array.isArray(batch.available_actions)
+      ? REVIEW_ACTIONS.filter((action) => batch.available_actions.includes(action))
+      : REVIEW_ACTIONS,
+    lines: (batch.lines || []).map((line) => ({
+      id: line.id,
+      worker_name: line.worker_name || line.worker_name_snapshot,
+      can_record_payment: line.can_record_payment === true,
+      payment_status: line.payment_status,
+      payout_settlement: line.payout_settlement,
+      payout_details: line.payout_details,
+    })),
+  };
 }

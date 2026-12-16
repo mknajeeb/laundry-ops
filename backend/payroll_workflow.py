@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from datetime import date
 from decimal import Decimal
 from typing import Any, Optional
@@ -888,7 +887,7 @@ def enrich_payout_batch(
         enriched_lines.append(json_safe(row))
     batch = dict(batch)
     batch["lines"] = enriched_lines
-    batch["payment_status"] = _batch_payment_status(enriched_lines)
+    apply_payment_workflow_summary(batch)
     net_total = (
         0
         if MANUAL_TAX_DEDUCTIONS_ONLY
@@ -948,6 +947,12 @@ def enrich_payout_batch(
         batch["summary"]["paid_amount"] = float(paid_total)
         batch["summary"]["unpaid_amount"] = float(unpaid_total)
         batch["summary"]["overpayment_amount"] = float(overpayment_total)
+    rollup = batch["payment_summary"]
+    batch["summary"].update(
+        gross_total=rollup["gross_payroll"], net_pay_total=rollup["net_payroll"],
+        paid_amount=rollup["actual_paid"], unpaid_amount=rollup["outstanding"],
+        overpayment_amount=rollup["overpayment"], payout_total=rollup["actual_paid"],
+    )
     warnings: list[str] = []
     if missing_rates:
         warnings.append(
@@ -1027,18 +1032,29 @@ def _available_batch_actions(batch: dict) -> list[str]:
     elif ds == "ready_for_payroll":
         if batch_send_to_accountant_enabled(batch) and st == "hours_reviewed":
             actions.append("send_to_accountant")
-        if str(batch.get("worker_category") or "").strip().lower() == "w2" and st in (
-            "hours_reviewed",
-            "sent_to_accountant",
-            "accountant_reviewed",
-            "approved_for_payment",
-        ):
-            actions.append("mark_paid")
-    elif ds == "ready_to_pay":
-        actions.append("mark_paid")
-        actions.append("mark_line_paid")
-        actions.append("mark_line_unpaid")
+    if (batch.get("payment_summary") or {}).get("eligible_workers"):
+        actions.extend(("mark_paid", "mark_line_paid"))
     return actions
+
+
+def apply_payment_workflow_summary(batch: dict) -> None:
+    from backend.payroll_payment_facts import attach_payment_summary, public_settlement
+
+    lines = batch.get("lines") or []
+    for line, fact in zip(lines, attach_payment_summary(batch, lines)):
+        line["payout_settlement"] = public_settlement(fact)
+        line["can_record_payment"] = fact["eligible"]
+        line["payment_status_label"] = {
+            "paid": "Paid", "partially_paid": "Partially Paid", "unpaid": "Unpaid",
+            "not_payable": "No Payment Due", "excluded": "Excluded",
+        }[fact["status"]]
+    batch["available_actions"] = _available_batch_actions(batch)
+
+
+def record_batch_payments(conn, batch_id, organization_id, *, actor_user_id, payments):
+    from backend.payroll_payment_recording import record_batch_payments as record
+
+    return record(conn, batch_id, organization_id, actor_user_id=actor_user_id, payments=payments)
 
 
 def validate_batch_for_workflow(batch: dict, action: str) -> None:
@@ -1080,10 +1096,13 @@ def validate_batch_for_workflow(batch: dict, action: str) -> None:
 
 def backfill_batch_line_rates(conn, organization_id: int, batch: dict) -> bool:
     """Persist scheduling/profile rates onto batch lines that still have rate=0."""
-    if str(batch.get("status") or "") not in ("draft", "hours_reviewed"):
+    if batch.get("payout_details_finalized_at") or str(batch.get("status") or "") not in ("draft", "hours_reviewed"):
         return False
+    from backend.payroll_payment_facts import payment_facts
     from backend.payroll_operations import update_payout_batch_line
 
+    if any(payment_facts(line, batch)["paid"] for line in batch.get("lines") or []):
+        return False
     batch_id = int(batch["id"])
     updated = False
     for ln in batch.get("lines") or []:
@@ -1117,6 +1136,8 @@ def refresh_batch_line_rates(conn, organization_id: int, batch_id: int) -> dict:
     batch = get_payout_batch(conn, organization_id, batch_id)
     if not batch:
         raise ValueError("Batch not found")
+    if batch.get("payout_details_finalized_at") or (batch.get("payment_summary") or {}).get("actual_paid"):
+        raise ValueError("Finalized or paid payroll cannot refresh wages. Use payroll correction.")
     if str(batch.get("status") or "") not in ("draft", "hours_reviewed"):
         raise ValueError("Only draft or hours-reviewed batches can refresh rates")
     from backend.payroll_operations import update_payout_batch_line
@@ -1146,164 +1167,6 @@ def refresh_batch_line_rates(conn, organization_id: int, batch_id: int) -> dict:
     return enrich_payout_batch(conn, organization_id, out)
 
 
-def _audit_batch_event(conn, organization_id: int, batch: dict, batch_id: int, event: str, actor_id, detail: str) -> None:
-    from backend.payroll_payout_details import _audit_append
-
-    c = conn.cursor()
-    c.execute(
-        """
-        SELECT payout_details_audit_json FROM payout_batches
-        WHERE id=%s AND organization_id=%s
-        """,
-        (int(batch_id), int(organization_id)),
-    )
-    row = c.fetchone()
-    blob = row.get("payout_details_audit_json") if isinstance(row, dict) else (row[0] if row else None)
-    source = dict(batch or {})
-    if blob is not None:
-        source["payout_details_audit_json"] = blob
-    events = _audit_append(source, event, int(actor_id or 0), detail=detail, reason="payment_status")
-    c = conn.cursor()
-    c.execute(
-        """
-        UPDATE payout_batches SET payout_details_audit_json=%s, updated_at=CURRENT_TIMESTAMP
-        WHERE id=%s AND organization_id=%s
-        """,
-        (json.dumps({"events": events}), int(batch_id), int(organization_id)),
-    )
-
-
-def _promote_batch_when_every_worker_paid(conn, organization_id: int, batch_id: int, *, actor_id) -> bool:
-    """Set the batch Paid only after every worker line is paid."""
-    fresh = get_payout_batch(conn, organization_id, batch_id)
-    if not fresh:
-        return False
-    if str(fresh.get("status") or "") in ("paid", "closed"):
-        return False
-    lines = fresh.get("lines") or []
-    if not lines or not all(line_is_explicitly_paid(ln) for ln in lines):
-        return False
-    c = conn.cursor()
-    c.execute(
-        """
-        UPDATE payout_batches SET status='paid', paid_at=COALESCE(paid_at, NOW()),
-        correction_reopened_at=NULL, updated_at=CURRENT_TIMESTAMP
-        WHERE id=%s AND organization_id=%s AND status NOT IN ('paid', 'closed')
-        """,
-        (int(batch_id), int(organization_id)),
-    )
-    _audit_batch_event(
-        conn,
-        organization_id,
-        fresh,
-        batch_id,
-        "batch_marked_paid",
-        actor_id,
-        "All workers marked paid",
-    )
-    return True
-
-
-def _explicit_w2_mark_paid(
-    conn,
-    cursor,
-    organization_id: int,
-    batch_id: int,
-    batch: dict,
-    *,
-    actor_id,
-    payment_date: str,
-    payment_reference: Optional[str],
-) -> None:
-    """Explicit W-2 payment completion. Does not run for approve, export, or send."""
-    from backend.payroll_payout_details import (
-        ensure_payout_details_columns,
-        sync_payment_recorded_for_paid_lines,
-    )
-
-    ensure_payout_details_columns(cursor)
-    pay_ref = str(payment_reference).strip() if payment_reference else None
-    if not pay_ref:
-        pay_ref = None
-    cursor.execute(
-        """
-        UPDATE payout_batches SET status='paid', paid_at=COALESCE(paid_at, NOW()),
-        correction_reopened_at=NULL,
-        updated_at=CURRENT_TIMESTAMP WHERE id=%s AND organization_id=%s
-        """,
-        (int(batch_id), int(organization_id)),
-    )
-    cursor.execute(
-        """
-        UPDATE payout_batch_lines SET payment_status='paid',
-        payment_date=COALESCE(payment_date, %s),
-        payment_reference=COALESCE(%s, payment_reference),
-        line_status='approved'
-        WHERE batch_id=%s AND organization_id=%s
-          AND payment_status NOT IN ('paid')
-        """,
-        (payment_date, pay_ref, int(batch_id), int(organization_id)),
-    )
-    sync_payment_recorded_for_paid_lines(
-        conn,
-        organization_id,
-        batch_id,
-        payment_date=payment_date,
-        payment_reference=pay_ref,
-    )
-    _audit_batch_event(
-        conn,
-        organization_id,
-        batch,
-        batch_id,
-        "batch_marked_paid",
-        actor_id,
-        "W-2 batch explicitly marked paid",
-    )
-
-
-def _pay_all_eligible_workers(
-    conn,
-    organization_id: int,
-    batch_id: int,
-    batch: dict,
-    *,
-    actor_id,
-    payment_date: str,
-    payment_reference: Optional[str],
-) -> None:
-    """Mark each unpaid 1099/Temp worker paid. The batch stays open until all are paid."""
-    from backend.payroll_payout_details import set_line_payment_recorded
-
-    lines = batch.get("lines") or []
-    if not lines:
-        raise ValueError("Batch has no workers to pay")
-    eligible = [ln for ln in lines if not line_is_explicitly_paid(ln)]
-    if not eligible:
-        raise ValueError("Every worker is already marked paid")
-    for ln in eligible:
-        set_line_payment_recorded(
-            conn,
-            organization_id,
-            batch_id,
-            int(ln["id"]),
-            recorded="paid",
-            actor_id=actor_id,
-            payment_date=payment_date,
-            payment_reference=payment_reference,
-        )
-    _audit_batch_event(
-        conn,
-        organization_id,
-        batch,
-        batch_id,
-        "pay_all",
-        actor_id,
-        f"{len(eligible)} worker(s)",
-    )
-    _promote_batch_when_every_worker_paid(conn, organization_id, batch_id, actor_id=actor_id)
-
-
 def apply_batch_workflow_action(
     conn,
     organization_id: int,
@@ -1312,18 +1175,24 @@ def apply_batch_workflow_action(
     *,
     actor_id: Optional[int] = None,
     line_id: Optional[int] = None,
-    payment_date: Optional[str] = None,
-    payment_reference: Optional[str] = None,
+    payments: Optional[list[dict]] = None,
 ) -> dict:
     if action not in BATCH_ACTIONS:
         raise ValueError(f"Unknown action: {action}")
+    if action in ("mark_paid", "mark_line_paid"):
+        if action == "mark_line_paid" and (
+            not isinstance(payments, list) or len(payments) != 1
+            or not isinstance(payments[0], dict) or payments[0].get("line_id") != line_id
+        ):
+            raise ValueError("Confirm one payment for the selected worker.")
+        record_batch_payments(conn, batch_id, organization_id, actor_user_id=actor_id, payments=payments)
+        return get_payout_batch(conn, organization_id, batch_id) or {}
     batch = get_payout_batch(conn, organization_id, batch_id)
     if not batch:
         raise ValueError("Batch not found")
     batch = enrich_payout_batch(conn, organization_id, batch)
     ensure_payout_batch_line_extensions(conn.cursor())
     c = conn.cursor()
-    pd = payment_date or str(date.today())
     if action == "approve_hours":
         validate_batch_for_workflow(batch, "hours_reviewed")
         c.execute(
@@ -1384,11 +1253,10 @@ def apply_batch_workflow_action(
         if str(batch.get("status") or "") != "hours_reviewed":
             raise ValueError("Approve hours before sending to accountant")
         validate_batch_for_workflow(batch, action)
-        # Smallest safe handoff: stamp accountant release and unlock Finance immediately.
-        # Do not leave batches blocked on an accountant "Payroll Processed" click.
+        # Sending opens the accountant queue; it is not accounting approval.
         c.execute(
             """
-            UPDATE payout_batches SET status='approved_for_payment',
+            UPDATE payout_batches SET status='sent_to_accountant',
             sent_to_accountant_at=COALESCE(sent_to_accountant_at, NOW()),
             approved_by=COALESCE(approved_by, %s), updated_at=CURRENT_TIMESTAMP
             WHERE id=%s AND organization_id=%s
@@ -1443,77 +1311,8 @@ def apply_batch_workflow_action(
             """,
             (int(batch_id), int(organization_id)),
         )
-    elif action == "mark_paid":
-        if str(batch.get("status") or "") in ("paid", "closed"):
-            raise ValueError("This batch is already marked paid")
-        cat = str(batch.get("worker_category") or "").strip().lower()
-        if cat == "w2":
-            _explicit_w2_mark_paid(
-                conn,
-                c,
-                organization_id,
-                batch_id,
-                batch,
-                actor_id=actor_id,
-                payment_date=pd,
-                payment_reference=payment_reference,
-            )
-        else:
-            _pay_all_eligible_workers(
-                conn,
-                organization_id,
-                batch_id,
-                batch,
-                actor_id=actor_id,
-                payment_date=pd,
-                payment_reference=payment_reference,
-            )
-        conn.commit()
-        out = get_payout_batch(conn, organization_id, batch_id) or {}
-        return enrich_payout_batch(conn, organization_id, out)
-    elif action == "mark_line_paid":
-        if not line_id:
-            raise ValueError("line_id required")
-        target = next(
-            (ln for ln in (batch.get("lines") or []) if int(ln.get("id") or 0) == int(line_id)),
-            None,
-        )
-        if target and line_is_explicitly_paid(target):
-            raise ValueError("This worker is already marked paid")
-        from backend.payroll_payout_details import set_line_payment_recorded
-
-        set_line_payment_recorded(
-            conn,
-            organization_id,
-            batch_id,
-            int(line_id),
-            recorded="paid",
-            actor_id=actor_id,
-            payment_date=pd,
-            payment_reference=payment_reference,
-        )
-        _promote_batch_when_every_worker_paid(
-            conn, organization_id, batch_id, actor_id=actor_id
-        )
-        conn.commit()
-        out = get_payout_batch(conn, organization_id, batch_id) or {}
-        return enrich_payout_batch(conn, organization_id, out)
     elif action == "mark_line_unpaid":
-        if not line_id:
-            raise ValueError("line_id required")
-        from backend.payroll_payout_details import set_line_payment_recorded
-
-        set_line_payment_recorded(
-            conn,
-            organization_id,
-            batch_id,
-            int(line_id),
-            recorded="unpaid",
-            actor_id=actor_id,
-        )
-        conn.commit()
-        out = get_payout_batch(conn, organization_id, batch_id) or {}
-        return enrich_payout_batch(conn, organization_id, out)
+        raise ValueError("Use the audited payroll correction workflow to correct a recorded payment.")
     elif action == "refresh_rates":
         conn.commit()
         return refresh_batch_line_rates(conn, organization_id, batch_id)

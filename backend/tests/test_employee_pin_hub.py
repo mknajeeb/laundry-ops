@@ -212,7 +212,7 @@ def test_issues_tile_follows_supervisor_role_not_ordinary_staff():
             conn,
             org_id=3,
             matched=_matched(["FRONT_DESK"]),
-            employee_module_access={"switch_role": True, "issues": True},
+            employee_module_access={"switch_role": True, "issues": True, "payroll": True},
         )
         revoked = resolve_hub_features(
             conn,
@@ -230,23 +230,23 @@ def test_issues_tile_follows_supervisor_role_not_ordinary_staff():
     assert granted["ops_dashboard"]["allowed"] is False
     assert granted["cleaning_task_review"]["allowed"] is True
     assert named["issues"]["allowed"] is True
-    assert named["payroll"]["allowed"] is True
+    assert named["payroll"]["allowed"] is False
     assert supervisor["issues"]["allowed"] is True
     assert supervisor["scan_chronology"]["allowed"] is True
-    assert supervisor["payroll"]["allowed"] is True
+    assert supervisor["payroll"]["allowed"] is False
     for person in (floor_supervisor, operations):
         assert person["issues"]["allowed"] is True
         assert person["scan_chronology"]["allowed"] is True
-        assert person["payroll"]["allowed"] is True
+        assert person["payroll"]["allowed"] is False
         assert person["ops_dashboard"]["allowed"] is True
     assert floor_supervisor["cleaning_tasks"]["allowed"] is True
     assert floor_supervisor["team_status"]["allowed"] is True
     assert admin["issues"]["allowed"] is True
     assert explicit["issues"]["allowed"] is True
     assert explicit["scan_chronology"]["allowed"] is False
-    assert explicit["payroll"]["allowed"] is False
+    assert explicit["payroll"]["allowed"] is True
     assert revoked["issues"]["allowed"] is False
-    assert revoked["payroll"]["allowed"] is True
+    assert revoked["payroll"]["allowed"] is False
     clocked_out = apply_attendance_gates_to_features(
         {
             "issues": {"allowed": True},
