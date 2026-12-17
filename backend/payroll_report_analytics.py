@@ -1354,6 +1354,7 @@ def build_report_analytics(
     # The trend window must not be added to this set.
     reporting_rows = list(detail_rows)
     reporting_periods: list[tuple[str, str]] = []
+    unpublished_focus_periods = 0
 
     if comparison_mode == "month":
         try:
@@ -1459,8 +1460,9 @@ def build_report_analytics(
                     )
                 )
         display_anchors = [p for p in anchor_periods if p in terminal_set]
-        selected = select_comparison_periods(
-            all_periods, anchor_periods=display_anchors, comparison_range=n
+        selected = (
+            select_comparison_periods(all_periods, anchor_periods=display_anchors, comparison_range=n)
+            if display_anchors or not anchor_periods else []
         )
         # Coverage checks only for periods we will show / focus (not entire history).
         coverage_keys = list(dict.fromkeys([*selected, *display_anchors]))
@@ -1477,9 +1479,6 @@ def build_report_analytics(
             if (period_key_from_row(r) in terminal_set)
             or (not period_key_from_row(r)[0] and not period_key_from_row(r)[1])
         ]
-        if not analytics_rows and detail_rows and not display_anchors:
-            analytics_rows = []
-
         period_rows_map: dict[tuple[str, str], list[dict]] = defaultdict(list)
         detail_period_set = set(display_anchors)
         for row in analytics_rows:
@@ -1516,21 +1515,21 @@ def build_report_analytics(
         )
         employment_mix = employment_mix_by_period(period_rows_map, selected)
 
-        # Selected weeks own the headline totals. `selected` is only the trend chart.
-        reporting_periods = list(display_anchors)
-        reporting_set = set(reporting_periods)
-        reporting_rows = [
-            r
-            for r in analytics_rows
-            if period_key_from_row(r) in reporting_set
-        ]
+        # A week unavailable for trends is still part of an authorized report's
+        # detail. Publication cannot change recorded payments or headline totals.
+        reporting_periods = list(anchor_periods)
+        unpublished_focus_periods = len(reporting_periods) - len(display_anchors)
+        if report_type == "payroll_period" and filters.get("period_starts") and filters.get("period_ends"):
+            reporting_set = set(reporting_periods)
+            reporting_rows = [row for row in detail_rows if period_key_from_row(row) in reporting_set]
         focus_metrics = aggregate_period_metrics(reporting_rows)
         if reporting_periods:
             focus_label = format_selected_periods_label(reporting_periods)
-            focus_is_incomplete = any(p not in complete_set for p in reporting_periods)
+            focus_is_incomplete = any(p not in complete_set for p in display_anchors)
             if focus_is_incomplete and focus_label:
                 focus_label = f"{focus_label} (incomplete / payroll pending)"
 
+        if reporting_periods and not unpublished_focus_periods:
             if compare_key == "same_period_4_weeks_earlier":
                 prior_periods = periods_shifted_4_weeks_earlier(
                     all_periods, reporting_periods
@@ -1616,6 +1615,7 @@ def build_report_analytics(
         "focus_kind": comparison_mode,
         "focus_is_partial": focus_is_partial,
         "focus_is_incomplete": focus_is_incomplete,
+        "unpublished_focus_period_count": unpublished_focus_periods,
         "employer_cost_basis": _employer_cost_basis_label(summary_rows),
     }
 

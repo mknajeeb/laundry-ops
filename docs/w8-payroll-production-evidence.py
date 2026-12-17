@@ -452,7 +452,7 @@ def replay_reports(conn):
     from unittest.mock import patch
 
     from backend.payroll_report import (
-        build_payroll_report_csv, build_payroll_report_html, query_payroll_report,
+        build_payroll_report_csv, build_payroll_report_html, list_report_periods, query_payroll_report,
     )
     from backend.payroll_report_analytics import build_report_analytics
 
@@ -480,7 +480,13 @@ def replay_reports(conn):
         return query_payroll_report(conn, oid, include_analytics=False,
                                     estimate_open_burden=False, **kwargs)
 
-    with patch("backend.payroll_operations.ensure_payout_batches_tables", lambda cursor: None):
+    with (
+        patch("backend.payroll_operations.ensure_payout_batches_tables", lambda cursor: None),
+        patch("backend.payroll_analysis_week_availability.ensure_payroll_analysis_week_availability_schema",
+              lambda cursor: None),
+        patch("backend.payroll_tax_settings.fetch_payroll_tax_settings", return_value={}),
+        patch("backend.payroll_report_analytics.build_period_completeness_map", return_value={}),
+    ):
         history = make(report_type="all_history")
         expected = matching(history)
         for bid in affected:
@@ -502,6 +508,13 @@ def replay_reports(conn):
         period = make(report_type="payroll_period", period_starts=[a for a, _ in periods],
                       period_ends=[b for _, b in periods], payroll_status="paid", payment_status="paid")
         assert ids(matching(period)) == ids(expected)
+        picker_periods = {(p["pay_period_start"], p["pay_period_end"]) for p in list_report_periods(conn, 3)}
+        assert {(r["pay_period_start"], r["pay_period_end"]) for r in expected} <= picker_periods
+        period_analysis = build_report_analytics(conn, 3, detail_rows=matching(period),
+                                                report_type="payroll_period", filters=period["filters"])
+        assert money(period_analysis["summary"]["amount_paid"]) == sum(
+            money(line["amount_paid"]) for line in expected
+        )
         months = sorted({(p.year, p.month) for b in affected.values() if (p := b["official_pay_date"])})
         official_rows = []
         for year, month in months:
@@ -527,6 +540,8 @@ def replay_reports(conn):
         "official_date_entries": len(official_rows), "actual_date_entries": len(actual_rows),
         "actual_date_from_et": min(days), "actual_date_to_et": max(days),
         "actual_paid": analysis["summary"]["amount_paid"],
+        "pay_period_analysis_paid": period_analysis["summary"]["amount_paid"],
+        "pay_period_weeks_not_published_for_trends": period_analysis["summary"]["unpublished_focus_period_count"],
         "recorded_paid": sum(money(line["amount_paid"]) for line in expected),
         "outstanding": sum(money(line["outstanding_balance"]) for line in expected),
         "csv_entries": len(csv_rows), "pdf_detail_entries": len(expected), "washpro_report_entries": washpro["count"],

@@ -8,6 +8,7 @@ import pytest
 from backend.payroll_report import (
     build_payroll_report_csv,
     build_payroll_report_html,
+    list_report_periods,
     query_payroll_report,
 )
 
@@ -69,7 +70,7 @@ class ReportCursor:
     def fetchall(self):
         rows = [dict(row) for row in self.cursor.fetchall()]
         for row in rows:
-            if row["payment_date"]:
+            if row.get("payment_date"):
                 row["payment_date"] = date.fromisoformat(row["payment_date"])
         return rows
 
@@ -127,6 +128,17 @@ def test_111_stale_rows_reconcile_to_effective_paid_across_filters_and_exports(d
     cash_csv = build_payroll_report_csv(actual).decode("utf-8-sig")
     assert "Paid in range" in cash_csv and "Gross pay" not in cash_csv
     assert "Paid in range: $11,100.00" in build_payroll_report_html(actual)
+
+
+def test_report_period_picker_is_not_gated_by_trend_publication(db):
+    db.batch(1, oid=3)
+    db.batch(2, oid=1, status="draft")
+    db.db.execute(
+        "UPDATE payout_batches SET pay_period_start=?, pay_period_end=? WHERE id=2",
+        ("2026-11-09", "2026-11-15"),
+    )
+    assert [r["pay_period_start"] for r in list_report_periods(db, 3)] == ["2026-11-16"]
+    assert [r["pay_period_start"] for r in list_report_periods(db, 1)] == ["2026-11-09"]
 
 
 def test_filters_use_whole_batch_balances_and_actual_date_uses_only_matching_events(db):

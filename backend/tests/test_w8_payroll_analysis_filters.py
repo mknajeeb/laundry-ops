@@ -112,6 +112,38 @@ def test_actual_paid_range_analytics_never_refetch_unscoped_cash(monkeypatch):
     assert result["period_comparison"] == result["month_comparison"] == []
 
 
+@pytest.mark.parametrize("organization_id", [1, 3])
+def test_unpublished_pay_period_payments_remain_in_report_analysis(monkeypatch, organization_id):
+    unpublished = ("2026-11-16", "2026-11-22")
+    published = ("2026-11-09", "2026-11-15")
+    monkeypatch.setattr(analytics, "list_org_periods_asc", lambda *a, **k: [published])
+    monkeypatch.setattr(analytics, "build_period_completeness_map", lambda *a, **k: {})
+    monkeypatch.setattr(
+        "backend.payroll_report.query_payroll_report",
+        lambda *a, **k: pytest.fail("No unpublished-period trend should be fetched"),
+    )
+    result = analytics.build_report_analytics(
+        object(), organization_id, report_type="payroll_period",
+        filters={
+            "period_starts": [unpublished[0]], "period_ends": [unpublished[1]],
+            "payment_status": "paid",
+        },
+        detail_rows=[
+            {
+                "user_id": 7, "worker_category": "w2", "payment_status_key": "paid",
+                "pay_period_start": unpublished[0], "pay_period_end": unpublished[1],
+                "gross_pay": 50, "net_pay": 40, "amount_paid": 40, "outstanding_balance": 0,
+            },
+        ],
+    )
+    assert result["summary"]["amount_paid"] == 40
+    assert result["summary"]["outstanding_balance"] == 0
+    assert result["summary"]["selected_period_count"] == 1
+    assert result["summary"]["unpublished_focus_period_count"] == 1
+    assert result["summary"]["previous_period"] is None
+    assert result["period_comparison"] == []
+
+
 def test_void_payment_rows_do_not_cover_approved_work():
     conn = MagicMock()
     cursor = conn.cursor.return_value

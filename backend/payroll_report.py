@@ -934,18 +934,13 @@ def list_report_employees(conn, organization_id: int) -> list[dict]:
 
 
 def list_report_periods(conn, organization_id: int) -> list[dict]:
-    """Distinct pay periods whose live batches are all paid/closed/finalized.
-
-    Open/draft periods are omitted. Terminal periods with unbatched eligible
-    work remain listed — Period Comparison marks them Incomplete / payroll
-    pending (coverage is not a picker exclusion).
-    """
+    """All stored payroll periods, independent of publication for Analysis trends."""
     from backend.payroll_operations import ensure_payout_batches_tables
     from backend.payroll_report_analytics import list_org_periods_asc
 
     ensure_payout_batches_tables(conn.cursor())
     periods = list_org_periods_asc(
-        conn, organization_id, require_complete=True, require_work_coverage=False
+        conn, organization_id, require_complete=False, require_work_coverage=False
     )
     from backend.payroll_week_period import canonical_inclusive_period, inclusive_period_label
 

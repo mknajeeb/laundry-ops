@@ -348,6 +348,11 @@ export default function PayrollReportAnalyticsDashboard({
               Totals use the selected month. Show Trend changes the chart only.
             </Typography>
           )}
+          {summary?.unpublished_focus_period_count > 0 ? (
+            <Typography variant="caption" color="text.secondary" display="block">
+              Selected periods are included in totals even when unavailable for trends. Comparisons use published periods only.
+            </Typography>
+          ) : null}
           {summary?.amount_paid != null ? (
             <Typography variant="caption" color="text.secondary" display="block">
               Amount paid: {money(summary.amount_paid)}
