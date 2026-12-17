@@ -15,6 +15,7 @@ At inspection, Dec 21 had a consumption marker without a matching persisted Mond
 - Commit the reviewed source shift, recurring rule and source-week completion together. Lazy recurrence fills compatible empty weeks, treats identical rows as satisfied and never overwrites an unreviewed existing shift.
 - Show concrete future conflicts by week with existing/proposed shifts, role times and breaks. A manager can update or skip each eligible destination. Ambiguous changes and independent whole-schedule copies remain protected. A later independent pattern keeps its boundary; updating a materialized week can create a one-week exception without replacing that pattern. Published weeks explicitly updated become drafts requiring approval again; the previous published revision stays intact.
 - A stale preview or incomplete conflict choices saves nothing. Report the current week, rule, actual future updates, identical skips, conflict skips, and republishing separately. Keep the editor draft when nothing saves. Unopened weeks still use lazy recurrence; they are not reported as already updated.
+- Release review added whole-week Skip for multi-employee drafts. Compatible cells in a skipped week are not written, and cells governed by the new rule are marked so opening the same week does not apply the skipped changes later.
 
 ## Verification
 

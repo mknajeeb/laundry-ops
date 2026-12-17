@@ -145,6 +145,43 @@ def test_explicit_update_preserves_unedited_breaks_and_other_shifts(monkeypatch)
 
 
 @pytest.mark.parametrize(("org", "user"), [(1, 7), (3, 307)])
+@pytest.mark.parametrize("scope", ["selected_weeks", "this_and_future"])
+def test_skip_preserves_the_entire_conflicting_week(monkeypatch, org, user, scope):
+    other = user + 1
+    empty_destination = user + 2
+    ready = ANCHOR + timedelta(weeks=1)
+    rows = [
+        stored(user, ANCHOR), stored(other, ANCHOR, identifier=20), stored(empty_destination, ANCHOR, identifier=30),
+        stored(user, LATER, start="06:45:00", identifier=11),
+        stored(other, LATER, identifier=21),
+    ]
+    monkeypatch.setattr(guarded, "_read_rows", lambda *_args, **_kwargs: rows)
+    state = empty_state()
+    cmd = request(user, scope, [str(ready), str(LATER)])
+    cmd["cells"].extend(request(other, scope)["cells"])
+    cmd["cells"][1]["shifts"][0]["id"] = 20
+    cmd["cells"].extend(request(empty_destination, scope)["cells"])
+    cmd["cells"][2]["shifts"][0]["id"] = 30
+    preview, prepared = guarded.prepare_scoped_shift_save(None, org, state, cmd)
+    assert [(row["week"], row["user_id"]) for row in preview["conflicts"]] == [(str(LATER), user)]
+    skipped = guarded.plan_scoped_resolution(state, prepared, preview, {str(LATER): "skip"})
+    assert skipped["summary"]["skipped_weeks"] == [str(LATER)]
+    assert str(LATER) not in skipped["summary"]["write_weeks"]
+    assert not any(plan["week_monday"] == str(LATER) for plan in skipped["plans"])
+    assert str(LATER) not in preview["dates"]
+    if scope == "this_and_future":
+        assert skipped["summary"]["pattern_saved"]
+        assert (LATER, other, 1) in skipped["marks"]
+        assert (LATER, empty_destination, 1) in skipped["marks"]
+    else:
+        assert skipped["summary"]["write_weeks"] == [str(ready)]
+    updated = guarded.plan_scoped_resolution(state, prepared, preview, {str(LATER): "update"})
+    expected_update = {user, other, empty_destination} if scope == "selected_weeks" else {user, other}
+    assert {plan["user_id"] for plan in updated["plans"] if plan["week_monday"] == str(LATER)} == expected_update
+    assert not updated["summary"]["skipped_weeks"]
+
+
+@pytest.mark.parametrize(("org", "user"), [(1, 7), (3, 307)])
 def test_selected_delete_suppresses_an_unopened_recurring_occurrence(monkeypatch, org, user):
     source = stored(user, ANCHOR)
     monkeypatch.setattr(guarded, "_read_rows", lambda *_args, **_kwargs: [source])

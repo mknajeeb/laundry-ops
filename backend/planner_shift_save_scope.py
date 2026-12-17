@@ -310,8 +310,9 @@ def prepare_scoped_shift_save(cursor, org, state, command, *, lock=False):
         if future:
             patterns.append((cell, wanted, covering, later))
 
+    conflict_weeks = {row["week"] for row in conflicts}
     preview = {
-        "dates": sorted({str(week) for week, _, status, *_ in entries if status == "ready"}),
+        "dates": sorted({str(week) for week, _, status, *_ in entries if status == "ready"} - conflict_weeks),
         "identical_weeks": sorted({str(week) for week, _, status, *_ in entries if status == "identical"}),
         "future": future,
         "cells": len(desired),
@@ -343,17 +344,13 @@ def plan_scoped_resolution(state, command, preview, decisions):
     draft = deepcopy(state)
     plans, marks, wrote, identical, skipped, reopened = [], [], set(), set(), set(), set()
     pattern_cells = []
-    blocked_anchors = {cell for week, cell, status, *_ in command["entries"] if future and week == anchor
-                       and status == "conflict" and decisions[str(week)] == "skip"}
+    skip_weeks = {week for week, decision in decisions.items() if decision == "skip"}
+    anchor_skipped = future and str(anchor) in skip_weeks
     for week, cell, status, rows, proposed, had_exception, visible in sorted(command["entries"]):
         user, day = cell
         stamp = str(week)
-        if cell in blocked_anchors or (status == "conflict" and decisions[stamp] == "skip"):
+        if anchor_skipped or stamp in skip_weeks:
             skipped.add(stamp)
-            if future and cell not in blocked_anchors:
-                active = active_pattern(draft, user, day, week)
-                if active and active["effective_from"] == anchor and str(week) != str(anchor):
-                    marks.append((week, user, day))
             continue
         if status == "identical":
             identical.add(stamp)
@@ -394,6 +391,15 @@ def plan_scoped_resolution(state, command, preview, decisions):
             reopened.add(stamp)
         elif same and previous.get("status") in LOCKED_STATUSES and stamp not in reopened:
             draft["weeks"][stamp] = previous
+
+    # A week-level Skip also applies to cells with no stored destination row.
+    # Otherwise opening that week would lazily materialize the skipped change.
+    for stamp in sorted(skip_weeks):
+        week = _monday(stamp)
+        for user, day in pattern_cells:
+            active = active_pattern(draft, user, day, week)
+            if active and active["effective_from"] == anchor:
+                marks.append((week, user, day))
 
     summary = {"current_week_saved": str(anchor) in wrote,
                "pattern_saved": bool(pattern_cells), "write_weeks": sorted(wrote),
