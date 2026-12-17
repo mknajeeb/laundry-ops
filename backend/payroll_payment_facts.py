@@ -154,3 +154,13 @@ def projected_payment_events(fact):
 
 def latest_payment_day(events):
     return max((day for event in events if (day := event["payment_date"]) is not None), default=None)
+
+
+def count_actual_payment_days(rows):
+    """Count distinct ET dates on the supplied report rows (already date-filtered)."""
+    return len({
+        day
+        for row in rows
+        for value in row.get("individual_payment_dates") or []
+        if (day := payment_event_day(value)) is not None
+    })

@@ -356,7 +356,9 @@ export default function PayrollReportAnalyticsDashboard({
           {summary?.amount_paid != null ? (
             <Typography variant="caption" color="text.secondary" display="block">
               Amount paid: {money(summary.amount_paid)}
-              {!isActualPaidRange ? ` · Outstanding balance: ${money(summary.outstanding_balance)}` : ""}
+              {isActualPaidRange
+                ? ` · Actual payment dates (ET): ${summary.actual_payment_date_count ?? "—"}`
+                : ` · Outstanding balance: ${money(summary.outstanding_balance)}`}
             </Typography>
           ) : null}
             {summary?.employer_cost_basis === "estimated" ? (

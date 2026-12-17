@@ -12,7 +12,7 @@ from typing import Any, Optional
 
 from backend.business_time import business_today
 from backend.payroll_operations import CATEGORY_LABELS
-from backend.payroll_payment_facts import VOID_STATUSES
+from backend.payroll_payment_facts import VOID_STATUSES, count_actual_payment_days
 
 COMPARISON_RANGE_OPTIONS = (3, 4, 5, 6, 8, 12)  # union; mode-specific below
 DEFAULT_COMPARISON_RANGE = 4
@@ -1309,6 +1309,7 @@ def build_report_analytics(
                 "focus_period": focus_label,
                 "amount_paid": metrics["amount_paid"],
                 "unique_employees": metrics["worker_count"],
+                "actual_payment_date_count": count_actual_payment_days(detail_rows),
             },
             "comparison_mode": "range",
             "period_comparison": [],

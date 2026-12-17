@@ -107,6 +107,7 @@ def test_actual_paid_range_analytics_never_refetch_unscoped_cash(monkeypatch):
         }],
     )
     assert result["summary"]["amount_paid"] == 35
+    assert result["summary"]["actual_payment_date_count"] == 1
     assert result["comparison_mode"] == "range"
     assert result["summary"]["focus_period"] == "2026-08-01 – 2026-08-31"
     assert result["period_comparison"] == result["month_comparison"] == []

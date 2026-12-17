@@ -20,7 +20,8 @@ from typing import Any, Optional
 from backend.payroll_operations import BATCH_STATUSES, CATEGORY_LABELS, WORKER_CATEGORIES
 from backend.payroll_overtime import earnings_breakdown_from_line
 from backend.payroll_payment_facts import (
-    PAYMENT_STATUS_LABELS, attach_payment_summary, payment_facts, projected_payment_events,
+    PAYMENT_STATUS_LABELS, attach_payment_summary, count_actual_payment_days, payment_facts,
+    projected_payment_events,
 )
 from backend.payroll_status_display import (
     DISPLAY_STATUS_LABELS,
@@ -438,6 +439,7 @@ def _build_summary(rows: list[dict], totals: dict[str, float]) -> dict[str, Any]
         "unique_employees": len(user_ids),
         "payroll_period_count": len(periods),
         "official_pay_date_count": len(pay_dates),
+        "actual_payment_date_count": count_actual_payment_days(rows),
         "total_hours": round(
             float(totals.get("regular_hours") or 0) + float(totals.get("ot_hours") or 0),
             2,
@@ -1021,11 +1023,12 @@ def build_payroll_report_xlsx(report: dict) -> bytes:
     summary = report.get("summary") or {}
     if summary:
         ws.append(
-            [f"Workers: {summary.get('unique_employees', 0)}",
+            [f"Actual payment dates (ET): {summary.get('actual_payment_date_count', 0)}",
+             f"Workers: {summary.get('unique_employees', 0)}",
              f"Paid in range: {round(_money(summary.get('amount_paid')), 2)}"]
             if actual_paid else [
                 f"Periods: {summary.get('payroll_period_count', 0)}",
-                f"Pay dates: {summary.get('official_pay_date_count', 0)}",
+                f"Official pay dates: {summary.get('official_pay_date_count', 0)}",
                 f"Workers: {summary.get('unique_employees', 0)}",
                 f"Gross: {round(_money(summary.get('gross_pay')), 2)}",
                 f"EE taxes: {round(_money(summary.get('employee_tax_deductions')), 2)}",
@@ -1500,13 +1503,14 @@ def build_payroll_report_html(report: dict) -> str:
     def summary_block(title: str, data: dict) -> str:
         if actual_paid:
             return (f'<div class="group-summary"><strong>{title}</strong>'
+                    f'<span>Actual payment dates (ET): {data.get("actual_payment_date_count", 0)}</span>'
                     f'<span>Workers: {data.get("unique_employees", 0)}</span>'
                     f'<span>Paid in range: {fmt_money(data.get("amount_paid"))}</span></div>')
         return f"""
 <div class="group-summary">
   <strong>{title}</strong>
   <span>Periods: {data.get('payroll_period_count', data.get('batch_count', 0))}</span>
-  <span>Pay dates: {data.get('official_pay_date_count', 0)}</span>
+  <span>Official pay dates: {data.get('official_pay_date_count', 0)}</span>
   <span>Workers: {data.get('unique_employees', data.get('worker_count', 0))}</span>
   <span>Gross: {fmt_money(data.get('gross_pay'))}</span>
   <span>EE taxes: {fmt_money(data.get('employee_tax_deductions'))}</span>

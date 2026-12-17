@@ -771,10 +771,15 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
             {dynamicHeading}
             {report ? ` · ${report.count ?? rows.length} records` : ""}
           </Typography>
-          {report?.summary ? (
+          {report?.summary && isActualPaidRange ? (
+            <Typography variant="caption" color="text.secondary" display="block">
+              Actual payment dates (ET): {report.summary.actual_payment_date_count ?? "—"} ·
+              Workers: {report.summary.unique_employees ?? "—"} · Paid in range: {money(totals.amount_paid)}
+            </Typography>
+          ) : report?.summary ? (
             <Typography variant="caption" color="text.secondary" display="block">
               Periods: {report.summary.payroll_period_count ?? periodsInMonth.length ?? "—"} ·
-              Pay dates: {report.summary.official_pay_date_count ?? payDatesInMonth.length ?? "—"} ·
+              Official pay dates: {report.summary.official_pay_date_count ?? payDatesInMonth.length ?? "—"} ·
               Workers: {report.summary.unique_employees ?? "—"} · Gross: {money(totals.gross_pay)} ·
               EE taxes: {money(totals.employee_tax_deductions)} · Net: {money(totals.net_pay)} ·
               Employer taxes: {money(totals.employer_taxes)} · Total payroll cost:{" "}

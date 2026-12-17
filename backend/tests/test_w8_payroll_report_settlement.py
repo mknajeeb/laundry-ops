@@ -179,4 +179,9 @@ def test_filters_use_whole_batch_balances_and_actual_date_uses_only_matching_eve
     assert row["amount_paid"] == 20
     assert row["outstanding_balance"] is None
     assert row["payment_status_key"] == "partially_paid"
+    assert actual["summary"]["actual_payment_date_count"] == 1
+    two_days = report(db, date_basis="actual_paid_date", date_from="2026-11-26", date_to="2026-11-27")
+    assert two_days["summary"]["official_pay_date_count"] == 1
+    assert two_days["summary"]["actual_payment_date_count"] == 2  # 3 events across two ET days
+    assert "Actual payment dates (ET): 2" in build_payroll_report_html(two_days)
     assert report(db, payment_status="paid", limit=1)["rows"][0]["line_id"] == 2

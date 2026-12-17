@@ -529,6 +529,7 @@ def replay_reports(conn):
         analysis = build_report_analytics(conn, 3, detail_rows=actual_rows, report_type="custom_range",
                                           filters=actual["filters"])
         assert analysis["summary"]["amount_paid"] == round(sum(row["amount_paid"] for row in actual_rows), 2)
+        assert analysis["summary"]["actual_payment_date_count"] == len(days)
         # Use the same formatters as the authorized export routes. Do not retain output with wage PII.
         export = {**both_paid, "rows": expected, "groups": []}
         csv_rows = list(csv.DictReader(io.StringIO(build_payroll_report_csv(export).decode("utf-8-sig"))))
@@ -539,6 +540,7 @@ def replay_reports(conn):
         "batches": sorted(affected), "paid_entries": len(expected), "pay_period_paid_entries": len(matching(period)),
         "official_date_entries": len(official_rows), "actual_date_entries": len(actual_rows),
         "actual_date_from_et": min(days), "actual_date_to_et": max(days),
+        "distinct_actual_payment_dates": analysis["summary"]["actual_payment_date_count"],
         "actual_paid": analysis["summary"]["amount_paid"],
         "pay_period_analysis_paid": period_analysis["summary"]["amount_paid"],
         "pay_period_weeks_not_published_for_trends": period_analysis["summary"]["unpublished_focus_period_count"],
