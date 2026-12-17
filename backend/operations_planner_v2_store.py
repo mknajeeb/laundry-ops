@@ -656,6 +656,7 @@ def _replace_cell_shifts(
     existing: Sequence[Mapping[str, Any]] | None = None,
     context=None,
     preserve_matching=False,
+    match_persisted_ids=False,
 ) -> None:
     """Write every shift on one employee-day. Extra stored rows are removed. Missing rows are created."""
     from backend.planned_weekly_schedule import create_entry, delete_entry, update_entry
@@ -666,7 +667,8 @@ def _replace_cell_shifts(
         # shift was moved or deleted. Keep those rows and their IDs untouched.
         remaining_shifts = []
         for shift in shifts:
-            match = next((index for index, row in enumerate(rows) if shift_already_stored(row, shift)
+            match = next((index for index, row in enumerate(rows) if
+                          (not match_persisted_ids or str(shift.get("id")) == str(row["id"])) and shift_already_stored(row, shift)
                           and ("employer_affiliation" not in shift or row.get("employer_affiliation") == shift["employer_affiliation"])), None)
             if match is None:
                 remaining_shifts.append(shift)
@@ -677,8 +679,10 @@ def _replace_cell_shifts(
         body = dict(shift)
         body["user_id"] = user_id
         body["day_of_week"] = day
-        if index < len(rows):
-            stored = rows[index]
+        position = (next((i for i, row in enumerate(rows) if str(row["id"]) == str(shift.get("id"))), None)
+                    if match_persisted_ids else index if index < len(rows) else None)
+        if position is not None:
+            stored = rows.pop(position) if match_persisted_ids else rows[position]
             if shift_already_stored(stored, body):
                 continue
             updated, err = update_entry(
@@ -692,7 +696,7 @@ def _replace_cell_shifts(
         )
         if err or not created:
             raise ValueError(err or "could not create the shift")
-    for row in rows[len(list(shifts)) :]:
+    for row in (rows if match_persisted_ids else rows[len(list(shifts)):]):
         if not delete_entry(cursor, organization_id, int(row["id"])):
             raise ValueError("could not remove the extra shift")
 
@@ -720,6 +724,7 @@ def materialize_plans(conn, cursor, organization_id: int, plans: list[Mapping[st
             _replace_cell_shifts(
                 conn, cursor, organization_id, storage, user_id, day, plan.get("shifts") or [],
                 existing=existing, context=context, preserve_matching=bool(plan.get("_preserve_matching_shifts")),
+                match_persisted_ids=bool(plan.get("_match_persisted_ids")),
             )
             continue
         decision = plan_entry_write(existing, plan.get("shift"))

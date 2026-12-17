@@ -582,32 +582,19 @@ def register_operations_planner_v2_routes(
                                 }
                             ), 409
                 if action == "apply_scoped_shift_set":
+                    from backend.operations_planner_schedule_copy import remember_shift_cells
                     from backend.payroll_schedule import worker_exists_in_schedule_grid
-                    from backend.planner_shift_save_scope import mark_lazy_shift_patterns, prepare_scoped_shift_save
+                    from backend.planner_shift_save_scope import mark_lazy_shift_patterns, plan_scoped_resolution, prepare_scoped_shift_save
 
                     check_only = body.get("preview") is not False
                     state = load_state(cursor, org, allocate_ids=not check_only)
                     command = _command(body, org, cursor)
                     if not expected or body.get("week_start") != body.get("anchor"):
                         return jsonify({"ok": False, "error": "Reload the source week before previewing this edit."}), 409
-                    # The guarded path cannot authorize replacing conflicting records.
-                    command.update(include_published=None, replace_exceptions=None, replace_later_patterns=None)
                     try:
                         preview, command = prepare_scoped_shift_save(cursor, org, state, command, lock=not check_only)
                     except ValueError as exc:
                         return jsonify({"ok": False, "error": str(exc)}), 400
-                    if preview["conflict_count"]:
-                        return jsonify({
-                            "ok": False, "code": "scoped_shift_conflict", "preview": preview,
-                            "error": "Some destinations have conflicting schedules. Choose a narrower scope or edit those weeks individually.",
-                        }), 409
-                    if any(not worker_exists_in_schedule_grid(conn, org, uid) for uid in
-                           {cell["user_id"] for cell in command["cells"] if cell["shifts"]}):
-                        return jsonify({"ok": False, "error": "An employee is no longer available for scheduling."}), 409
-                    result = plan_cell_scopes(state, command)
-                    if not result.get("ok"):
-                        result.pop("state", None)
-                        return jsonify(result), 409
                     if check_only:
                         return jsonify({"ok": True, "preview": preview, "legacy_template": legacy_template_enabled(cursor, org)})
                     if body.get("preview_token") != preview["token"]:
@@ -615,6 +602,20 @@ def register_operations_planner_v2_routes(
                             "ok": False, "code": "scope_preview_changed", "preview": preview,
                             "error": "A schedule changed. Review the refreshed preview and confirm again.",
                         }), 409
+                    try:
+                        result = plan_scoped_resolution(state, command, preview, body.get("conflict_choices", {}))
+                    except ValueError as exc:
+                        return jsonify({"ok": False, "code": "scoped_shift_conflict", "preview": preview, "error": str(exc)}), 409
+                    if any(not worker_exists_in_schedule_grid(conn, org, uid) for uid in
+                           {plan["user_id"] for plan in result["plans"] if plan["shifts"]}
+                           | {user for user, _ in result["pattern_cells"]}):
+                        return jsonify({"ok": False, "error": "An employee is no longer available for scheduling."}), 409
+                    summary = result["summary"]
+                    if not (summary["write_weeks"] or summary["pattern_saved"]):
+                        if summary["identical_weeks"] and not summary["skipped_weeks"]:
+                            return jsonify({"ok": True, **summary})
+                        return jsonify({"ok": False, "code": "nothing_saved", "preview": preview, "summary": summary,
+                                        "error": "Nothing was saved. Your draft is still here."}), 409
                     stop_legacy = legacy_template_enabled(cursor, org)
                     if stop_legacy and not body.get("stop_legacy_template"):
                         return jsonify({"ok": False, "error": "Stop the old week-to-week template before saving this scope."}), 409
@@ -622,16 +623,18 @@ def register_operations_planner_v2_routes(
                     def _write_scoped_shifts():
                         if stop_legacy:
                             stop_legacy_template(cursor, org, actor)
-                        materialize_plans(conn, cursor, org, [
-                            {**plan, "_preserve_matching_shifts": True} for plan in result["cell_plans"]
-                        ])
+                        materialize_plans(conn, cursor, org, result["plans"])
                         mark_lazy_shift_patterns(cursor, org, result, command)
-                        save_state(cursor, org, result["state"], result["audit"], actor)
+                        remember_shift_cells(cursor, org, result["marks"])
+                        save_state(cursor, org, result["state"], {
+                            "action": "apply_scoped_shift_set", "scope": command["scope"], "source_week": command["anchor"],
+                            "cells": len(command["cells"]), **summary,
+                        }, actor)
 
                     outcome = commit_or_rollback(_write_scoped_shifts, conn.commit, conn.rollback)
                     if not outcome["ok"]:
                         return jsonify({"ok": False, "code": "rolled_back", "error": outcome["error"]}), 409
-                    return jsonify({"ok": True, "write_weeks": preview["dates"]})
+                    return jsonify({"ok": True, **summary})
                 if action == "apply_cell_scopes":
                     result = plan_cell_scopes(load_state(cursor, org, allocate_ids=True), _command(body, org, cursor))
                     if not result.get("ok"):

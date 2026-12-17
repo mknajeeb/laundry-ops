@@ -457,7 +457,7 @@ function appendSegment(entry, role, start, end) {
   };
 }
 
-function Drawer({ entry, employees, tasks, roleChoices, locale, dayLabel, dirty, saving, canUndo, canRedo, conflict, missingRole, badBreak, saveError, saveConflict, draftFieldsRef, onReload, onClose, onCommit, onTasks, onReview, onUndo, onRedo, onDiscard, onCopyBreaks, onCopyTask, onDelete }) {
+function Drawer({ entry, employees, tasks, roleChoices, locale, dayLabel, dirty, saving, canUndo, canRedo, conflict, missingRole, badBreak, saveError, saveNotice, saveConflict, draftFieldsRef, onReload, onClose, onCommit, onTasks, onReview, onUndo, onRedo, onDiscard, onCopyBreaks, onCopyTask, onDelete }) {
   const [breakStart, setBreakStart] = useState("");
   const [breakEnd, setBreakEnd] = useState("");
   const [breakMinutes, setBreakMinutes] = useState("30");
@@ -523,6 +523,7 @@ function Drawer({ entry, employees, tasks, roleChoices, locale, dayLabel, dirty,
           {saveConflict === "schedule_changed" ? <button type="button" className="btn" onClick={onReload}>Reload week</button> : null}
         </p>
       ) : null}
+      {saveNotice ? <p className="drawer-save-notice" role="status">{saveNotice}</p> : null}
       <div className="body">
         {!saveError && conflict ? <p className="ops-warn">This shift overlaps another shift for the same employee.</p> : null}
         {!saveError && missingRole ? <p className="ops-warn">Add a role. The shift hours stay until you save or discard.</p> : null}
@@ -738,6 +739,7 @@ export default function PlannerWorkspace({
   onSaveRecurrence,
   assignRequest = 0,
   saveError,
+  saveNotice,
   saveConflict,
   draftFieldsRef,
   onReload,
@@ -1426,6 +1428,7 @@ export default function PlannerWorkspace({
             missingRole={!selected.role && !storedSegments(selected).length}
             badBreak={breakOutside(selected)}
             saveError={saveError}
+            saveNotice={saveNotice}
             saveConflict={saveConflict}
             draftFieldsRef={draftFieldsRef}
             onReload={onReload}

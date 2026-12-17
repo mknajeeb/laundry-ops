@@ -368,13 +368,15 @@ def apply_copy(cursor, org, state, source, weeks, future, payload, actor):
     })
 
 
-def pending_copy_week(state, monday, consumed):
+def pending_copy_week(state, monday, consumed, *, scoped=None):
     payload = {"shifts": [], "tasks": []}
     visited = set()
     for pattern in state["patterns"]:
         content = pattern.get("shift") or {}
         cell = _cell(pattern)
         if not content.get(COPY_PATTERN) or cell in visited or cell in consumed:
+            continue
+        if scoped is not None and bool(content.get("scoped_shift_save")) != scoped:
             continue
         if active_pattern(state, *cell, monday) is not pattern or find_exception(state, *cell, monday):
             continue
@@ -401,25 +403,77 @@ def pending_copy_week(state, monday, consumed):
     return payload
 
 
-def load_pending_copy_week(cursor, org, state, monday):
+def load_pending_copy_week(cursor, org, state, monday, *, scoped=None):
     if not any((pattern.get("shift") or {}).get(COPY_PATTERN)
                and pattern["effective_from"] <= monday
                and (not pattern.get("effective_until") or monday < pattern["effective_until"])
                for pattern in state["patterns"]):
         return {"shifts": [], "tasks": []}
     cursor.execute(f"SELECT user_id, day_of_week FROM {LINKS} WHERE organization_id=%s AND week_monday=%s", (org, monday))
-    return pending_copy_week(state, monday, {_cell(row) for row in cursor.fetchall() or []})
+    return pending_copy_week(state, monday, {_cell(row) for row in cursor.fetchall() or []}, scoped=scoped)
+
+
+def remember_shift_cells(cursor, org, cells):
+    """Mark these specific weeks as handled without disturbing existing links."""
+    if cells:
+        cursor.executemany(
+            f"INSERT INTO {LINKS} (organization_id, week_monday, user_id, day_of_week, entry_id) "
+            "VALUES (%s,%s,%s,%s,NULL) ON DUPLICATE KEY UPDATE entry_id=entry_id",
+            [(org, week, user, day) for week, user, day in sorted(set(cells))],
+        )
+
+
+def _materialize_scoped_week(conn, cursor, org, state, monday, actor):
+    from backend.payroll_schedule import worker_exists_in_schedule_grid
+    from backend.planner_shift_save_scope import row_specs, same_shifts
+
+    pending = load_pending_copy_week(cursor, org, state, monday, scoped=True)
+    if not pending["shifts"]:
+        return []
+    proposed = defaultdict(list)
+    for row in pending["shifts"]:
+        proposed[_cell(row)].append(row)
+    existing = defaultdict(list)
+    users = sorted({user for user, _ in proposed})
+    for row in _read_rows(cursor, org, SHIFT_TABLE, f"id, week_start, user_id, day_of_week, {', '.join(SHIFT_FIELDS)}",
+                          "week_start IN (%s,%s)", display_week_storage(monday), user_ids=users, lock=True):
+        if _row_monday(row) == monday:
+            existing[_cell(row)].append(row)
+    to_insert, consumed, conflicts = [], [], []
+    status = (state["weeks"].get(monday.isoformat()) or {}).get("status")
+    for (user, day), shifts in proposed.items():
+        rows = existing[user, day]
+        if rows and same_shifts(row_specs(rows), shifts):
+            consumed.append((monday, user, day))
+        else:
+            reason = status if status in LOCKED_STATUSES else "shift" if rows else None
+            if not reason and not worker_exists_in_schedule_grid(conn, org, user):
+                reason = "unavailable_employee"
+            if reason:
+                conflicts.append({"week": monday.isoformat(), "kind": reason, "user_id": user, "day_of_week": day,
+                                  "scoped_shift_save": True})
+            else:
+                to_insert.extend(shifts)
+    remember_shift_cells(cursor, org, consumed)
+    if to_insert:
+        _insert_copy(cursor, org, monday, {"shifts": to_insert, "tasks": []}, remember=True)
+        write_planner_audit(cursor, org, actor, {
+            "action": "materialize_repeating_shift", "dates": [monday.isoformat()],
+            "employees": sorted({row["user_id"] for row in to_insert}), "new": {"shifts": len(to_insert)},
+        })
+    return conflicts
 
 
 def materialize_copy_week(conn, cursor, org, state, monday, actor):
     """Seed only a requested week. Existing rows/edits/publications win."""
     from backend.payroll_schedule import worker_exists_in_schedule_grid
 
-    payload = load_pending_copy_week(cursor, org, state, monday)
+    scoped_conflicts = _materialize_scoped_week(conn, cursor, org, state, monday, actor)
+    payload = load_pending_copy_week(cursor, org, state, monday, scoped=False)
     if payload["tasks"] and not copy_tasks_enabled(cursor, org):
         payload["tasks"] = []
     if not any(payload.values()):
-        return []
+        return scoped_conflicts
     require_schema(cursor)
     rows = load_destination_rows(cursor, org, payload, [monday], False, lock=True)
     conflicts = copy_conflicts({"weeks": state["weeks"]}, payload, [monday], False, *rows)
@@ -428,7 +482,7 @@ def materialize_copy_week(conn, cursor, org, state, monday, actor):
         if not worker_exists_in_schedule_grid(conn, org, user):
             conflicts.append({"week": monday.isoformat(), "kind": "unavailable_employee", "user_id": user})
     if conflicts:
-        return conflicts
+        return [*scoped_conflicts, *conflicts]
     _insert_copy(cursor, org, monday, payload, remember=True)
     write_planner_audit(cursor, org, actor, {
         "action": "materialize_schedule_copy",
@@ -437,4 +491,4 @@ def materialize_copy_week(conn, cursor, org, state, monday, actor):
         "new": {"shifts": len(payload["shifts"]), "task_assignments": len(payload["tasks"])},
         "scope": "automatic",
     })
-    return []
+    return scoped_conflicts

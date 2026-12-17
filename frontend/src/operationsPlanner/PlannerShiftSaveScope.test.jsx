@@ -9,13 +9,19 @@ describe("Planner shift save scope", () => {
     const markup = renderToStaticMarkup(<PlannerShiftSaveScope scope="selected_weeks"
       weeks={["2027-01-11", "2027-01-25"]} earliest="2027-01-04" employees={[{ user_id: 7, display_name: "Ana" }]}
       preview={{ token: "check", dates: ["2027-01-11", "2027-01-25"], conflict_count: 1,
-        conflicts: [{ week: "2027-01-11", kind: "different shifts", user_id: 7, day_of_week: 1 }] }} />);
-    expect(markup.match(/type="radio"/g)).toHaveLength(3);
+        conflicts: [{ week: "2027-01-11", kind: "different shifts, published", user_id: 7, day_of_week: 1, can_update: true,
+          existing: [{ role: "fold", start_time: "07:00", end_time: "13:00" }],
+          proposed: [{ role: "wash", start_time: "05:00", flexible_end: true }] }] }} />);
+    expect(markup.match(/name="scope"/g)).toHaveLength(3);
     expect(markup).toContain("This week only");
     expect(markup).toContain("This week and all future weeks");
     expect(markup).toContain("Specific selected weeks");
     expect(markup).toContain("Remove week 2027-01-25");
-    expect(markup).toContain("2027-01-11: different shifts · Ana · Monday");
+    expect(markup).toContain("different shifts, published · Ana · Monday");
+    expect(markup).toContain("Existing: Fold · 07:00–13:00");
+    expect(markup).toContain("Starts at 5:00 AM");
+    expect(markup).toContain("Skip 2027-01-11");
+    expect(markup).toContain("Update 2027-01-11 and require new approval");
     expect(markup).toContain("Nothing was saved");
   });
 

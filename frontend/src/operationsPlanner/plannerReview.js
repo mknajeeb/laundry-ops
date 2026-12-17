@@ -134,6 +134,17 @@ export function explainSaveError(error) {
   return `${text} Nothing was saved, and the draft is still here.`;
 }
 
+export function scopedSaveNotice(result) {
+  const text = [];
+  text.push(result.current_week_saved ? "Current week saved." : "Current week unchanged.");
+  if (result.pattern_saved) text.push("Recurring pattern saved.");
+  if (result.future_weeks_updated?.length) text.push(`Other weeks updated: ${result.future_weeks_updated.join(", ")}.`);
+  if (result.identical_weeks?.length) text.push(`Identical weeks skipped: ${result.identical_weeks.join(", ")}.`);
+  if (result.skipped_weeks?.length) text.push(`Conflicting changes not applied: ${result.skipped_weeks.join(", ")}.`);
+  if (result.republish_required?.length) text.push(`Needs new approval: ${result.republish_required.join(", ")}. Employees still see the last published schedule.`);
+  return text.join(" ");
+}
+
 /** A 2xx with ok is the only path that may say the save landed. Conflicts keep the draft. */
 export function interpretSaveResponse(status, body = {}) {
   const code = String(body?.code || "");

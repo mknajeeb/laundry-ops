@@ -165,6 +165,34 @@ def test_lazy_week_materialization_writes_once_and_leaves_late_conflicts_alone(m
 
 
 @pytest.mark.parametrize("organization_id", [1, 3])
+def test_scoped_recurrence_accepts_its_own_rows_and_seeds_other_cells_independently(monkeypatch, organization_id):
+    from backend import payroll_schedule
+
+    state = empty_state()
+    existing = [shift(day=1, role="wash", start_time="05:00", end_time="05:00", break_minutes=0,
+                      break_slots='[{"flexible_end":true}]', role_assignments=None, employer_affiliation="washpro",
+                      week_start=storage_week_for_dow(SOURCE, 1))]
+    conflicting = {**existing[0], "user_id": 8, "role": "fold"}
+    safe = {**existing[0], "user_id": 9}
+    payload = copy.source_payload([existing[0], {**existing[0], "user_id": 8}, safe], [])
+    copy.add_copy_patterns(state, SOURCE, payload)
+    for row in state["patterns"]:
+        row["shift"]["scoped_shift_save"] = True
+    remembered, inserted = [], []
+    monkeypatch.setattr(copy, "load_pending_copy_week",
+                        lambda _c, org, _s, _m, *, scoped: payload if scoped and org == organization_id else {"shifts": [], "tasks": []})
+    monkeypatch.setattr(copy, "_read_rows", lambda *_args, **_kwargs: [*existing, conflicting])
+    monkeypatch.setattr(copy, "remember_shift_cells", lambda _, org, cells: remembered.extend(cells))
+    monkeypatch.setattr(copy, "_insert_copy", lambda _, org, week, rows, **kw: inserted.extend(rows["shifts"]))
+    monkeypatch.setattr(copy, "write_planner_audit", lambda *_args: None)
+    monkeypatch.setattr(payroll_schedule, "worker_exists_in_schedule_grid", lambda *_args: True)
+    [issue] = copy.materialize_copy_week(None, None, organization_id, state, SOURCE, 100)
+    assert issue["user_id"] == 8 and issue["scoped_shift_save"]
+    assert remembered == [(SOURCE, 7, 1)]
+    assert [row["user_id"] for row in inserted] == [9]
+
+
+@pytest.mark.parametrize("organization_id", [1, 3])
 def test_route_preview_is_read_only_and_rechecks_conflicts_in_signed_in_company(monkeypatch, organization_id):
     from backend import payroll_schedule
 
