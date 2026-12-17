@@ -1,5 +1,6 @@
 """Line-level settlement facts shared by desktop and Mobile PIN payroll."""
 
+from datetime import date, datetime
 from decimal import Decimal
 
 from backend.payroll_operations import _money
@@ -8,6 +9,28 @@ from backend.payroll_worker_categories import batch_send_to_accountant_enabled, 
 VOID_STATUSES = frozenset({"cancelled", "canceled", "void", "voided", "replaced", "deleted", "abandoned"})
 REVIEWED = frozenset({"hours_reviewed", "sent_to_accountant", "accountant_reviewed", "approved_for_payment"})
 ZERO = Decimal("0.00")
+
+PAYMENT_STATUS_LABELS = {
+    "paid": "Paid",
+    "partially_paid": "Partially Paid",
+    "unpaid": "Unpaid",
+    "not_payable": "No Payment Due",
+    "excluded": "Excluded",
+}
+
+
+def payment_event_day(value):
+    """Payment DATE fields are ET business days, not recording timestamps."""
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value
+    if isinstance(value, str) and len(value) == 10:
+        try:
+            day = date.fromisoformat(value)
+        except ValueError:
+            return None
+        if day.isoformat() == value:
+            return day
+    return None
 
 
 def payment_workflow_ready(batch):
@@ -110,7 +133,24 @@ def payment_status_from_summary(summary):
 
 def public_settlement(fact):
     return {
-        "payment_status": fact["status"], "net_payroll": float(fact["net"]),
+        "payment_status": fact["status"], "total_deductions": float(fact["deductions"]),
+        "net_payroll": float(fact["net"]),
         "actual_paid": float(fact["paid"]), "outstanding": float(fact["outstanding"]),
         "overpayment": float(fact["overpayment"]),
     }
+
+
+def projected_payment_events(fact):
+    """Expose payment facts without preparation data, references, or audit clocks."""
+    if not fact["paid"]:
+        return []
+    events = [
+        {"payment_date": payment_event_day(event.get("payment_date")),
+         "amount": float(_money(event["amount"])), "payment_method": event.get("method")}
+        for event in fact["events"]
+    ]
+    return sorted(events, key=lambda event: event["payment_date"] or date.min)
+
+
+def latest_payment_day(events):
+    return max((day for event in events if (day := event["payment_date"]) is not None), default=None)

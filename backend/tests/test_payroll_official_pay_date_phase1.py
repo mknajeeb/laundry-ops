@@ -74,7 +74,8 @@ def test_monthly_paid_assigns_by_official_pay_date():
     assert report["rows"][0]["pay_period_start"] == "2026-05-29"
     main_sql = executed[0][0]
     assert "MONTH(pb.official_pay_date)" in main_sql
-    assert "official_pay_date IS NOT NULL" in main_sql
+    # Null dates are projected only to calculate the effective excluded count.
+    assert "official_pay_date IS NULL" in main_sql
     assert "month and year" in date_match_rule_text("monthly_paid").lower()
 
 
@@ -83,8 +84,9 @@ def test_cross_month_period_june_pay_date_belongs_to_june():
     conn = MagicMock()
     cursor = MagicMock()
     conn.cursor.return_value = cursor
-    cursor.fetchall.return_value = [_line_raw(official_pay_date="2026-06-10")]
-    cursor.fetchone.return_value = {"cnt": 2}
+    undated = [_line_raw(batch_id=2, line_id=11, official_pay_date=None),
+               _line_raw(batch_id=2, line_id=12, official_pay_date=None)]
+    cursor.fetchall.return_value = [_line_raw(official_pay_date="2026-06-10"), *undated]
 
     with patch("backend.payroll_operations.ensure_payout_batches_tables"), patch(
         "backend.payroll_report.table_has_column", return_value=True
@@ -102,8 +104,7 @@ def test_cross_month_period_june_pay_date_belongs_to_june():
     cursor.execute.side_effect = lambda sql, params=None: executed.append(
         (sql, list(params or []))
     )
-    cursor.fetchall.return_value = []
-    cursor.fetchone.return_value = {"cnt": 2}
+    cursor.fetchall.return_value = undated
     with patch("backend.payroll_operations.ensure_payout_batches_tables"), patch(
         "backend.payroll_report.table_has_column", return_value=True
     ):
@@ -165,9 +166,9 @@ def test_missing_official_pay_date_flagged_and_excluded_from_monthly():
     conn = MagicMock()
     cursor = MagicMock()
     conn.cursor.return_value = cursor
-    # Monthly SQL excludes NULL official_pay_date — mock returns empty
-    cursor.fetchall.return_value = []
-    cursor.fetchone.return_value = {"cnt": 3}
+    cursor.fetchall.return_value = [
+        _line_raw(line_id=i, official_pay_date=None) for i in range(3)
+    ]
     with patch("backend.payroll_operations.ensure_payout_batches_tables"), patch(
         "backend.payroll_report.table_has_column", return_value=True
     ):

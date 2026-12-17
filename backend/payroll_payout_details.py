@@ -1009,7 +1009,7 @@ def compute_tax_withheld_breakdown(details: dict) -> dict[str, float]:
     return components
 
 
-def enrich_line_settlement_fields(line: dict, batch: dict) -> dict:
+def enrich_line_settlement_fields(line: dict, batch: dict, *, legacy_payment_status=True) -> dict:
     """Attach net_paid, tax_withheld, and breakdown for API consumers."""
     row = dict(line)
     details = parse_line_payout_details(row)
@@ -1036,13 +1036,14 @@ def enrich_line_settlement_fields(line: dict, batch: dict) -> dict:
         row["payment_date"] = payment.get("date") or row.get("payment_date")
         row["payment_method_settlement"] = payment_method_key(details)
         row["payment_method_label"] = _payment_method_label(payment.get("method"))
-        from backend.payroll_worker_categories import line_payment_recorded
+        if legacy_payment_status:
+            from backend.payroll_worker_categories import line_payment_recorded
 
-        recorded = line_payment_recorded(row, details, batch)
-        row["payment_recorded"] = recorded
-        if recorded == "unpaid":
-            row["payment_status"] = "unpaid"
-            row["payment_status_label"] = "UNPAID"
+            recorded = line_payment_recorded(row, details, batch)
+            row["payment_recorded"] = recorded
+            if recorded == "unpaid":
+                row["payment_status"] = "unpaid"
+                row["payment_status_label"] = "UNPAID"
     else:
         row["net_paid"] = None
         row["tax_withheld"] = None
@@ -1560,7 +1561,8 @@ def enrich_line_with_payout_details(
     row["payout_details"] = json_safe(details)
     row["payout_totals"] = json_safe(totals)
     if batch:
-        row = enrich_line_settlement_fields(row, batch)
+        if "payout_settlement" not in row:
+            row = enrich_line_settlement_fields(row, batch)
         row["document"] = line_document_state(batch, row, details)
         if (
             batch_uses_vendor_receipt(batch)
@@ -1843,13 +1845,14 @@ def list_accountant_payment_queue(
         params.append(str(worker_category))
     q += " ORDER BY pay_period_start DESC, id DESC"
     c.execute(q, tuple(params))
-    rows = c.fetchall() or []
-    out = []
-    for row in rows:
-        item = dict(row)
-        item["payout_workflow"] = payout_workflow_state(item)
-        from backend.payroll_status_display import enrich_list_item_payroll_display
+    rows = [dict(row) for row in c.fetchall() or []]
+    from backend.payroll_operations import attach_list_payment_facts
+    from backend.payroll_status_display import enrich_list_item_payroll_display
 
+    attach_list_payment_facts(c, organization_id, rows)
+    out = []
+    for item in rows:
+        item["payout_workflow"] = payout_workflow_state(item)
         enrich_list_item_payroll_display(item)
         out.append(json_safe(item))
     return out

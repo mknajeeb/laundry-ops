@@ -424,6 +424,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True, help="Local W1 Azure MySQL dotenv file")
     parser.add_argument("--expected-revision", default=REVISION)
+    parser.add_argument("--report-replay", action="store_true", help="Replay candidate reports instead of the baseline audit")
     args = parser.parse_args()
     health(args.expected_revision)
     conn = connect(args.config)
@@ -431,7 +432,10 @@ def main():
         # Connector sends SET TRANSACTION ISOLATION LEVEL and START TRANSACTION
         # WITH CONSISTENT SNAPSHOT, READ ONLY. Never call app GETs that can write.
         conn.start_transaction(isolation_level="REPEATABLE READ", readonly=True, consistent_snapshot=True)
-        inspect(conn)
+        if args.report_replay:
+            replay_reports(conn)
+        else:
+            inspect(conn)
     finally:
         try:
             conn.rollback()
@@ -439,6 +443,94 @@ def main():
             conn.close()
     health(args.expected_revision)
     emit("complete", {"transaction": "rolled_back"})
+
+
+def replay_reports(conn):
+    """Run the candidate read model, and emit only counts and aggregate amounts."""
+    import csv
+    import io
+    from unittest.mock import patch
+
+    from backend.payroll_report import (
+        build_payroll_report_csv, build_payroll_report_html, query_payroll_report,
+    )
+    from backend.payroll_report_analytics import build_report_analytics
+
+    # No app request, lazy schema migration, open-period estimates or SQL writes.
+    # The outer transaction is server-enforced READ ONLY.
+    all_batches = rows(conn, BATCH_SQL)
+    original_lines = defaultdict(list)
+    for line in rows(conn, LINE_SQL):
+        original_lines[line["batch_id"]].append(line)
+    affected = {
+        batch["id"]: batch for batch in all_batches
+        if batch["organization_id"] == 3 and batch["status"] not in PAID
+        and original_lines[batch["id"]]
+        and all((line["recorded"] or line["payment_status"]) == "paid"
+                for line in original_lines[batch["id"]])
+    }
+
+    def matching(report):
+        return [row for row in report["rows"] if row["batch_id"] in affected]
+
+    def ids(lines):
+        return {line["line_id"] for line in lines}
+
+    def make(oid=3, **kwargs):
+        return query_payroll_report(conn, oid, include_analytics=False,
+                                    estimate_open_burden=False, **kwargs)
+
+    with patch("backend.payroll_operations.ensure_payout_batches_tables", lambda cursor: None):
+        history = make(report_type="all_history")
+        expected = matching(history)
+        for bid in affected:
+            actual_rows = [line for line in expected if line["batch_id"] == bid]
+            source = original_lines[bid]
+            assert len(actual_rows) == len(source), f"Line count mismatch in batch {bid}"
+            assert all(line["payroll_status_key"] == line["payment_status_key"] == "paid"
+                       and not line["outstanding_balance"] for line in actual_rows), f"Status mismatch in batch {bid}"
+            assert sum(money(line["amount_paid"]) for line in actual_rows) == sum(
+                money(line["amount_paid"]) for line in source
+            ), f"Recorded amount mismatch in batch {bid}"
+        batch_paid = make(report_type="all_history", payroll_status="paid")
+        worker_paid = make(report_type="all_history", payment_status="paid")
+        both_paid = make(report_type="all_history", payroll_status="paid", payment_status="paid")
+        assert ids(matching(batch_paid)) == ids(matching(worker_paid)) == ids(matching(both_paid)) == ids(expected)
+        for status in ("partially_paid", "unpaid"):
+            assert not matching(make(report_type="all_history", payment_status=status))
+        periods = sorted({(b["pay_period_start"], b["pay_period_end"]) for b in affected.values()})
+        period = make(report_type="payroll_period", period_starts=[a for a, _ in periods],
+                      period_ends=[b for _, b in periods], payroll_status="paid", payment_status="paid")
+        assert ids(matching(period)) == ids(expected)
+        months = sorted({(p.year, p.month) for b in affected.values() if (p := b["official_pay_date"])})
+        official_rows = []
+        for year, month in months:
+            official_rows.extend(matching(make(report_type="monthly_paid", year=year, month=month,
+                                               payroll_status="paid", payment_status="paid")))
+        assert ids(official_rows) == ids([row for row in expected if row["official_pay_date"]])
+        days = {day for row in expected for day in row["individual_payment_dates"]}
+        actual = make(report_type="custom_range", date_basis="actual_paid_date", date_from=min(days),
+                      date_to=max(days), payroll_status="paid", payment_status="paid")
+        actual_rows = matching(actual)
+        assert ids(actual_rows) == ids([row for row in expected if row["individual_payment_dates"]])
+        analysis = build_report_analytics(conn, 3, detail_rows=actual_rows, report_type="custom_range",
+                                          filters=actual["filters"])
+        assert analysis["summary"]["amount_paid"] == round(sum(row["amount_paid"] for row in actual_rows), 2)
+        # Use the same formatters as the authorized export routes. Do not retain output with wage PII.
+        export = {**both_paid, "rows": expected, "groups": []}
+        csv_rows = list(csv.DictReader(io.StringIO(build_payroll_report_csv(export).decode("utf-8-sig"))))
+        assert len(csv_rows) == len(expected) and all(row["Payment status"] == "Paid" for row in csv_rows)
+        assert build_payroll_report_html(export).count("class='data-row'") == len(expected)
+        washpro = make(1, report_type="all_history")
+    emit("candidate_report_replay", {
+        "batches": sorted(affected), "paid_entries": len(expected), "pay_period_paid_entries": len(matching(period)),
+        "official_date_entries": len(official_rows), "actual_date_entries": len(actual_rows),
+        "actual_date_from_et": min(days), "actual_date_to_et": max(days),
+        "actual_paid": analysis["summary"]["amount_paid"],
+        "recorded_paid": sum(money(line["amount_paid"]) for line in expected),
+        "outstanding": sum(money(line["outstanding_balance"]) for line in expected),
+        "csv_entries": len(csv_rows), "pdf_detail_entries": len(expected), "washpro_report_entries": washpro["count"],
+    })
 
 
 if __name__ == "__main__":

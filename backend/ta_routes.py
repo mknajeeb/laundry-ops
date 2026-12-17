@@ -7896,8 +7896,6 @@ def _payroll_report_query_kwargs():
     month = request.args.get("month")
     year = request.args.get("year")
     report_type = request.args.get("report_type")
-    if str(report_type or "").strip().lower() == "custom_range":
-        raise ValueError("Custom Date Range is temporarily disabled.")
     return dict(
         period_starts=period_starts or None,
         period_ends=period_ends or None,
@@ -8027,8 +8025,8 @@ def payroll_report_meta():
                 "periods": list_report_periods(conn, oid),
                 "can_view_employee_detail": can_detail,
                 "date_match_rule": (
-                    "Choose a report type. Monthly Payroll Paid uses official_pay_date only. "
-                    "Custom Date Range is temporarily disabled."
+                    "Monthly Payroll Paid uses the official batch Pay Date. "
+                    "To see payments by their individual Eastern Time dates, use Custom Date Range → Actual Paid Date."
                 ),
                 "report_types": [
                     {"value": "payroll_period", "label": "Payroll Period Report"},
@@ -8038,17 +8036,17 @@ def payroll_report_meta():
                     },
                     {
                         "value": "custom_range",
-                        "label": "Custom Date Range (coming soon)",
-                        "disabled": True,
+                        "label": "Custom Date Range",
                     },
                     {"value": "all_history", "label": "All payroll history"},
                 ],
                 "date_basis_options": [
-                    {"value": "pay_date", "label": "Pay Date"},
+                    {"value": "pay_date", "label": "Official Pay Date"},
                     {"value": "period_overlap", "label": "Payroll Period Overlap"},
+                    {"value": "actual_paid_date", "label": "Actual Paid Date (ET)"},
                 ],
                 "ytd_note": (
-                    "YTD tax calculations still use COALESCE(payment_date, period_end). "
+                    "Report date filters do not change paystub YTD calculations. "
                     "Period end is not shown as a confirmed Pay Date in monthly reports."
                 ),
             }

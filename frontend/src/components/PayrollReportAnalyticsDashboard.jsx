@@ -227,6 +227,7 @@ export default function PayrollReportAnalyticsDashboard({
   summary,
   compareWith,
   trendRange,
+  loading,
   onCompareWithChange,
   onTrendRangeChange,
   onSelectEmployee,
@@ -237,6 +238,7 @@ export default function PayrollReportAnalyticsDashboard({
 
   const mode = analytics?.comparison_mode || (analytics?.month_comparison?.length ? "month" : "period");
   const isMonth = mode === "month";
+  const isActualPaidRange = mode === "range";
   const kpis = analytics?.kpis || [];
   const ot = analytics?.ot_summary;
   const narrative = analytics?.executive_narrative;
@@ -325,9 +327,13 @@ export default function PayrollReportAnalyticsDashboard({
                 }`
               : isMonth
                 ? "Select a month with Official Pay Date payroll."
-                : "No terminal payroll period in selection (batches paid/finalized; eligible work must be batched for Complete)."}
+                : "No available payroll period in selection."}
           </Typography>
-          {!isMonth ? (
+          {isActualPaidRange ? (
+            <Typography variant="caption" color="text.secondary" display="block">
+              Amount paid uses recorded employee payment events in the selected range.
+            </Typography>
+          ) : !isMonth ? (
             <Typography variant="caption" color="text.secondary" display="block">
               {`Totals use the selected payroll period${
                 summary?.selected_period_count
@@ -342,6 +348,12 @@ export default function PayrollReportAnalyticsDashboard({
               Totals use the selected month. Show Trend changes the chart only.
             </Typography>
           )}
+          {summary?.amount_paid != null ? (
+            <Typography variant="caption" color="text.secondary" display="block">
+              Amount paid: {money(summary.amount_paid)}
+              {!isActualPaidRange ? ` · Outstanding balance: ${money(summary.outstanding_balance)}` : ""}
+            </Typography>
+          ) : null}
             {summary?.employer_cost_basis === "estimated" ? (
               <Typography variant="caption" color="text.secondary" display="block">
                 Open W-2 payroll shows an estimated employer burden from prior finalized payroll. Temp and 1099 stay at gross unless that classification has its own configured percent. Finalized payroll keeps its stored employer taxes.
@@ -359,15 +371,16 @@ export default function PayrollReportAnalyticsDashboard({
             ) : null}
             {summary?.employer_cost_basis && summary.employer_cost_basis !== "actual" ? (
               <Typography variant="caption" color="text.secondary" display="block">
-                Open-period classification follows the saved time record. Stored payout lines stay unchanged until the batch is synchronized or finalized.
+                Worker classifications and balances come from saved payroll lines. Only employer burden may be estimated.
               </Typography>
             ) : null}
         </Box>
-        <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
+        {!isActualPaidRange ? <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
           <FormControl size="small" sx={{ minWidth: 200 }}>
             <InputLabel>Compare</InputLabel>
             <Select
               label="Compare"
+              disabled={loading}
               value={compareValue}
               onChange={(e) => onCompareWithChange?.(e.target.value)}
             >
@@ -391,6 +404,7 @@ export default function PayrollReportAnalyticsDashboard({
             <InputLabel>Show Trend</InputLabel>
             <Select
               label="Show Trend"
+              disabled={loading}
               value={trendValue}
               onChange={(e) => onTrendRangeChange?.(Number(e.target.value))}
             >
@@ -401,7 +415,7 @@ export default function PayrollReportAnalyticsDashboard({
               ))}
             </Select>
           </FormControl>
-        </Stack>
+        </Stack> : null}
       </Stack>
 
       {narrative?.text ? (
@@ -672,7 +686,7 @@ export default function PayrollReportAnalyticsDashboard({
           </Accordion>
 
           {/* 5. Trends — four charts only */}
-          <Box>
+          {!isActualPaidRange ? <Box>
             <SectionTitle>Trends</SectionTitle>
             <Box
               sx={{
@@ -738,10 +752,10 @@ export default function PayrollReportAnalyticsDashboard({
                 </LineChart>
               </ChartCard>
             </Box>
-          </Box>
+          </Box> : null}
 
           {/* Comparison table with deltas */}
-          <Paper variant="outlined" sx={{ borderColor: VEEWASH_BRAND.borderSoft }}>
+          {!isActualPaidRange ? <Paper variant="outlined" sx={{ borderColor: VEEWASH_BRAND.borderSoft }}>
             <Box sx={{ px: 1.5, py: 1 }}>
               <Typography variant="subtitle2" fontWeight={700} sx={{ color: VEEWASH_BRAND.primaryDark }}>
                 {isMonth ? "Month comparison" : "Period comparison"}
@@ -861,7 +875,7 @@ export default function PayrollReportAnalyticsDashboard({
                 </TableBody>
               </Table>
             </TableContainer>
-          </Paper>
+          </Paper> : null}
         </>
       )}
     </Stack>

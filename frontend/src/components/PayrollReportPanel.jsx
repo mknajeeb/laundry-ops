@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Box,
@@ -16,6 +16,7 @@ import {
   TableContainer,
   TableHead,
   TableRow,
+  TextField,
   Tooltip,
   Typography,
 } from "@mui/material";
@@ -39,32 +40,16 @@ import {
   distinctPayrollPeriods,
   groupMonthlyPaidRows,
 } from "../payroll/payrollReportGroups";
+import {
+  changePayrollReportAnalysis,
+  PAYROLL_REPORT_DATE_BASES,
+  payrollReportPaymentStatuses,
+  payrollReportQueryParams,
+} from "../payroll/payrollReportFilters";
 import { VEEWASH_BRAND } from "../theme/veewashBrand";
-import { inclusivePeriodText } from "../utils/businessTime";
+import { businessTodayYmd, inclusivePeriodText } from "../utils/businessTime";
 import { payrollPeriodChoicesFromMeta } from "../payroll/payPeriodOptions";
 import PayrollReportAnalyticsDashboard from "./PayrollReportAnalyticsDashboard";
-
-const RANGE_MODES = [
-  { value: "period", label: "Payroll Period Report", reportType: "payroll_period" },
-  {
-    value: "monthly_paid",
-    label: "Monthly Payroll Paid",
-    reportType: "monthly_paid",
-  },
-  {
-    value: "date_range",
-    label: "Custom Date Range (coming soon)",
-    reportType: "custom_range",
-    disabled: true,
-  },
-  {
-    value: "labor_cost",
-    label: "Labor Cost Analysis — open the Labor Cost Analysis tab",
-    reportType: "labor_cost",
-    disabled: true,
-  },
-  { value: "all_history", label: "All payroll history", reportType: "all_history" },
-];
 
 const MONTH_OPTIONS = [
   { value: 1, label: "January" },
@@ -93,65 +78,15 @@ function hours(v) {
   return n.toFixed(2);
 }
 
-function buildQueryParams(filters) {
-  const mode = RANGE_MODES.find((m) => m.value === filters.rangeMode);
-  const params = {
-    report_type: mode?.reportType || "payroll_period",
-  };
-  if (filters.rangeMode === "all_history") {
-    params.all_history = "1";
-  } else if (filters.rangeMode === "monthly_paid") {
-    if (filters.month) params.month = filters.month;
-    if (filters.year) params.year = filters.year;
-  } else if (filters.rangeMode === "date_range") {
-    if (filters.dateFrom) params.date_from = filters.dateFrom;
-    if (filters.dateTo) params.date_to = filters.dateTo;
-    params.date_basis = filters.dateBasis || "pay_date";
-  } else if (filters.selectedPeriods?.length) {
-    const choices = payrollPeriodChoicesFromMeta(
-      filters.selectedPeriods.map((value) => {
-        const [start, end] = String(value).split("|");
-        return { pay_period_start: start, pay_period_end: end };
-      }),
-    );
-    const chosen = choices[0];
-    if (chosen) {
-      params.period_start = chosen.start;
-      params.period_end = chosen.end;
-    }
-  }
-  if (filters.userId) params.user_id = filters.userId;
-  if (filters.workerCategory && filters.workerCategory !== "all") {
-    params.worker_category = filters.workerCategory;
-  }
-  if (filters.payrollStatus && filters.payrollStatus !== "all") {
-    params.payroll_status = filters.payrollStatus;
-  }
-  if (filters.paymentStatus && filters.paymentStatus !== "all") {
-    params.payment_status = filters.paymentStatus;
-  }
-  if (filters.trendRange) {
-    params.trend_range = filters.trendRange;
-    params.comparison_range = filters.trendRange;
-  } else if (filters.comparisonRange) {
-    params.comparison_range = filters.comparisonRange;
-    params.trend_range = filters.comparisonRange;
-  }
-  if (filters.compareWith) {
-    params.compare_with = filters.compareWith;
-  }
-  return params;
-}
-
-const now = new Date();
+const [currentYear, currentMonth] = businessTodayYmd().split("-").map(Number);
 const EMPTY_FILTERS = {
   rangeMode: "period",
   selectedPeriods: [],
   dateFrom: "",
   dateTo: "",
   dateBasis: "pay_date",
-  month: now.getMonth() + 1,
-  year: now.getFullYear(),
+  month: currentMonth,
+  year: currentYear,
   userId: "",
   workerCategory: "all",
   payrollStatus: "all",
@@ -176,6 +111,8 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
     periods: [],
     date_match_rule: "",
     can_view_employee_detail: true,
+    customRangeEnabled: false,
+    dateBases: PAYROLL_REPORT_DATE_BASES,
   });
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [applied, setApplied] = useState(EMPTY_FILTERS);
@@ -184,6 +121,7 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
   const [exporting, setExporting] = useState("");
   const [error, setError] = useState("");
   const [showDashboard, setShowDashboard] = useState(dashboardPrimary);
+  const reportRequest = useRef(0);
 
   useEffect(() => {
     getPayrollReportMeta()
@@ -193,6 +131,12 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
           periods: res.data?.periods || [],
           date_match_rule: res.data?.date_match_rule || "",
           can_view_employee_detail: res.data?.can_view_employee_detail !== false,
+          customRangeEnabled: (res.data?.report_types || []).some(
+            (type) => type.value === "custom_range" && !type.disabled,
+          ),
+          dateBases: res.data?.date_basis_options?.length
+            ? res.data.date_basis_options
+            : PAYROLL_REPORT_DATE_BASES,
         });
         const periods = payrollPeriodChoicesFromMeta(res.data?.periods || []);
         if (periods.length) {
@@ -204,25 +148,22 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
   }, []);
 
   const loadReport = useCallback(async (nextFilters) => {
+    const request = ++reportRequest.current;
     setLoading(true);
     setError("");
     try {
-      const res = await getPayrollReport(buildQueryParams(nextFilters));
+      const res = await getPayrollReport(payrollReportQueryParams(nextFilters));
+      if (request !== reportRequest.current) return;
       setReport(res.data);
       setApplied(nextFilters);
     } catch (e) {
+      if (request !== reportRequest.current) return;
       setError(e.response?.data?.error || e.message || "Could not load payroll report");
       setReport(null);
     } finally {
-      setLoading(false);
+      if (request === reportRequest.current) setLoading(false);
     }
   }, []);
-
-  useEffect(() => {
-    if (meta.periods.length || filters.rangeMode === "all_history") {
-      // Initial load once meta arrives with a default period, or all-history
-    }
-  }, [meta.periods.length, filters.rangeMode]);
 
   useEffect(() => {
     if (!meta.periods.length && filters.rangeMode !== "all_history") return;
@@ -240,9 +181,7 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
   const payrollStatuses = report?.payroll_statuses || [
     { value: "all", label: "All payroll statuses" },
   ];
-  const paymentStatuses = report?.payment_statuses || [
-    { value: "all", label: "All payment statuses" },
-  ];
+  const paymentStatuses = payrollReportPaymentStatuses(report?.payment_statuses);
 
   const rows = useMemo(() => report?.rows || [], [report]);
   const mixedWeekNotes = useMemo(() => {
@@ -285,6 +224,7 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
   const dateRule = report?.date_match_rule || meta.date_match_rule;
   const canViewEmployeeDetail = meta.can_view_employee_detail !== false;
   const isMonthlyPaid = applied.rangeMode === "monthly_paid";
+  const isActualPaidRange = applied.rangeMode === "date_range" && applied.dateBasis === "actual_paid_date";
   const monthlyGroups = useMemo(
     () => (isMonthlyPaid ? groupMonthlyPaidRows(rows) : []),
     [isMonthlyPaid, rows],
@@ -324,7 +264,7 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
           <TableRow>
             <TableCell>Employee</TableCell>
             <TableCell>Category</TableCell>
-            <TableCell>Pay Date</TableCell>
+            <TableCell>Official Pay Date</TableCell>
             <TableCell align="right">Reg hrs</TableCell>
             <TableCell align="right">OT hrs</TableCell>
             <TableCell align="right">Base</TableCell>
@@ -332,6 +272,8 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
             <TableCell align="right">Gross</TableCell>
             <TableCell align="right">EE taxes</TableCell>
             <TableCell align="right">Net</TableCell>
+            <TableCell align="right">Amount paid</TableCell>
+            <TableCell align="right">Outstanding</TableCell>
             <TableCell align="right">ER taxes</TableCell>
             <TableCell align="right">Total cost</TableCell>
             <TableCell>Payment</TableCell>
@@ -350,7 +292,14 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
                 ) : null}
               </TableCell>
               <TableCell>{row.employee_category}</TableCell>
-              <TableCell>{row.pay_date_display || row.pay_date || ""}</TableCell>
+              <TableCell>
+                {row.pay_date_display || row.pay_date || "—"}
+                {row.individual_payment_dates_display && (
+                  <Typography variant="caption" display="block">
+                    Actual: {row.individual_payment_dates_display} ET
+                  </Typography>
+                )}
+              </TableCell>
               <TableCell align="right">{hours(row.regular_hours)}</TableCell>
               <TableCell align="right">{hours(row.ot_hours)}</TableCell>
               <TableCell align="right">{money(row.base_earnings)}</TableCell>
@@ -360,6 +309,8 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
               <TableCell align="right">{money(row.gross_pay)}</TableCell>
               <TableCell align="right">{money(row.employee_tax_deductions)}</TableCell>
               <TableCell align="right">{money(row.net_pay)}</TableCell>
+              <TableCell align="right">{money(row.amount_paid)}</TableCell>
+              <TableCell align="right">{money(row.outstanding_balance)}</TableCell>
               <TableCell align="right">{money(row.employer_taxes)}</TableCell>
               <TableCell align="right">{money(row.total_payroll_cost)}</TableCell>
               <TableCell>{row.payment_status}</TableCell>
@@ -375,6 +326,8 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
             <TableCell align="right" sx={{ fontWeight: 700 }}>{money(subTotals.gross_pay)}</TableCell>
             <TableCell align="right" sx={{ fontWeight: 700 }}>{money(subTotals.employee_tax_deductions)}</TableCell>
             <TableCell align="right" sx={{ fontWeight: 700 }}>{money(subTotals.net_pay)}</TableCell>
+            <TableCell align="right" sx={{ fontWeight: 700 }}>{money(subTotals.amount_paid)}</TableCell>
+            <TableCell align="right" sx={{ fontWeight: 700 }}>{money(subTotals.outstanding_balance)}</TableCell>
             <TableCell align="right" sx={{ fontWeight: 700 }}>{money(subTotals.employer_taxes)}</TableCell>
             <TableCell align="right" sx={{ fontWeight: 700 }}>{money(subTotals.total_payroll_cost)}</TableCell>
             <TableCell />
@@ -443,7 +396,7 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
     setExporting("xlsx");
     setError("");
     try {
-      const res = await getPayrollReportExcel(buildQueryParams(applied));
+      const res = await getPayrollReportExcel(payrollReportQueryParams(applied));
       const blob = new Blob([res.data], {
         type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       });
@@ -463,7 +416,7 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
     setExporting("csv");
     setError("");
     try {
-      const res = await getPayrollReportCsv(buildQueryParams(applied));
+      const res = await getPayrollReportCsv(payrollReportQueryParams(applied));
       const blob = new Blob([res.data], { type: "text/csv;charset=utf-8" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
@@ -481,7 +434,7 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
     setExporting("pdf");
     setError("");
     try {
-      const res = await getPayrollReportPdfHtml(buildQueryParams(applied));
+      const res = await getPayrollReportPdfHtml(payrollReportQueryParams(applied));
       const html = typeof res.data === "string" ? res.data : String(res.data ?? "");
       const ok = await downloadHtmlDocumentPdf(html, {
         pageSize: "letter landscape",
@@ -496,6 +449,11 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
   };
 
   const patch = (p) => setFilters((f) => ({ ...f, ...p }));
+  const changeAnalysisControls = (change) => {
+    const next = changePayrollReportAnalysis(applied, filters, change);
+    setFilters(next.draft);
+    loadReport(next.applied);
+  };
 
   const dynamicHeading = useMemo(() => {
     if (report?.report_heading) return report.report_heading;
@@ -505,8 +463,7 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
       return `Monthly Payroll Paid: ${monthLabel} ${applied.year}`;
     }
     if (applied.rangeMode === "date_range" && applied.dateFrom && applied.dateTo) {
-      const basis =
-        applied.dateBasis === "period_overlap" ? "Payroll Period Overlap" : "Pay Date";
+      const basis = meta.dateBases.find((option) => option.value === applied.dateBasis)?.label || "Official Pay Date";
       return `Payroll Report: ${applied.dateFrom} – ${applied.dateTo} (${basis} Basis)`;
     }
     if (applied.rangeMode === "period" && applied.selectedPeriods?.length) {
@@ -514,7 +471,7 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
       return `Payroll Period: ${inclusivePeriodText(ps, pe)}`;
     }
     return "Payroll Reports";
-  }, [report, applied]);
+  }, [report, applied, meta.dateBases]);
 
   return (
     <Stack spacing={2}>
@@ -552,7 +509,7 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
                 value={filters.rangeMode}
                 onChange={(e) => {
                   const v = e.target.value;
-                  if (v === "labor_cost" || v === "date_range") return;
+                  if (v === "date_range" && !meta.customRangeEnabled) return;
                   const next = { ...filters, rangeMode: v, ...defaultsForReportMode(v) };
                   setFilters(next);
                   if (v === "monthly_paid" || v === "all_history") {
@@ -560,11 +517,15 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
                   }
                 }}
               >
-                {RANGE_MODES.map((m) => (
-                  <MenuItem key={m.value} value={m.value} disabled={Boolean(m.disabled)}>
-                    {m.label}
-                  </MenuItem>
-                ))}
+                <MenuItem value="period">Payroll Period Report</MenuItem>
+                <MenuItem value="monthly_paid">Monthly Payroll Paid</MenuItem>
+                <MenuItem value="date_range" disabled={!meta.customRangeEnabled}>
+                  {meta.customRangeEnabled ? "Custom Date Range" : "Custom Date Range (coming soon)"}
+                </MenuItem>
+                <MenuItem value="labor_cost" disabled>
+                  Labor Cost Analysis — open the Labor Cost Analysis tab
+                </MenuItem>
+                <MenuItem value="all_history">All payroll history</MenuItem>
               </Select>
             </FormControl>
 
@@ -626,6 +587,39 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
               </>
             ) : null}
 
+            {filters.rangeMode === "date_range" ? (
+              <>
+                <TextField
+                  type="date"
+                  size="small"
+                  label="From"
+                  slotProps={{ inputLabel: { shrink: true } }}
+                  value={filters.dateFrom}
+                  onChange={(e) => patch({ dateFrom: e.target.value })}
+                />
+                <TextField
+                  type="date"
+                  size="small"
+                  label="To"
+                  slotProps={{ inputLabel: { shrink: true } }}
+                  value={filters.dateTo}
+                  onChange={(e) => patch({ dateTo: e.target.value })}
+                />
+                <FormControl size="small" sx={{ minWidth: 170 }}>
+                  <InputLabel>Date basis</InputLabel>
+                  <Select
+                    label="Date basis"
+                    value={filters.dateBasis}
+                    onChange={(e) => patch({ dateBasis: e.target.value })}
+                  >
+                    {meta.dateBases.map((basis) => (
+                      <MenuItem key={basis.value} value={basis.value}>{basis.label}</MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              </>
+            ) : null}
+
             {canViewEmployeeDetail ? (
               <FormControl size="small" sx={{ minWidth: 160, flex: { md: "1 1 160px" } }}>
                 <InputLabel>Employee</InputLabel>
@@ -657,9 +651,9 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
               </Select>
             </FormControl>
             <FormControl size="small" sx={{ minWidth: 150, flex: { md: "1 1 150px" } }}>
-              <InputLabel>Payroll status</InputLabel>
+              <InputLabel>Batch payroll status</InputLabel>
               <Select
-                label="Payroll status"
+                label="Batch payroll status"
                 value={filters.payrollStatus}
                 onChange={(e) => patch({ payrollStatus: e.target.value })}
               >
@@ -669,9 +663,9 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
               </Select>
             </FormControl>
             <FormControl size="small" sx={{ minWidth: 150, flex: { md: "1 1 150px" } }}>
-              <InputLabel>Payment status</InputLabel>
+              <InputLabel>Worker payment status</InputLabel>
               <Select
-                label="Payment status"
+                label="Worker payment status"
                 value={filters.paymentStatus}
                 onChange={(e) => patch({ paymentStatus: e.target.value })}
               >
@@ -691,13 +685,13 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
             </Button>
             {filters.rangeMode === "monthly_paid" ? (
               <Typography variant="caption" color="text.secondary">
-                Batches without Official Pay Date are excluded. Incomplete (open/draft) periods are hidden.
+                Uses the batch’s Official Pay Date, not individual payment dates.
               </Typography>
-            ) : (
+            ) : filters.rangeMode === "period" ? (
               <Typography variant="caption" color="text.secondary">
-                Periods appear only when all batches for that week are paid or finalized.
+                Weeks marked available appear here. Complete also requires finalized payroll and eligible work coverage.
               </Typography>
-            )}
+            ) : null}
           </Stack>
         </Stack>
       </Paper>
@@ -708,7 +702,7 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
           startIcon={<DownloadIcon />}
           onClick={downloadExcel}
           disabled={
-            Boolean(exporting) ||
+            loading || Boolean(exporting) ||
             (!rows.length && !report?.employee_detail_restricted && !report?.analytics)
           }
         >
@@ -719,7 +713,7 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
           startIcon={<DownloadIcon />}
           onClick={downloadCsv}
           disabled={
-            Boolean(exporting) ||
+            loading || Boolean(exporting) ||
             (!rows.length && !report?.employee_detail_restricted)
           }
         >
@@ -730,7 +724,7 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
           startIcon={<PictureAsPdfIcon />}
           onClick={downloadPdf}
           disabled={
-            Boolean(exporting) ||
+            loading || Boolean(exporting) ||
             (!rows.length && !report?.employee_detail_restricted && !report?.analytics)
           }
         >
@@ -759,16 +753,9 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
             summary={report.summary}
             compareWith={applied.compareWith}
             trendRange={applied.trendRange || applied.comparisonRange || 4}
-            onCompareWithChange={(v) => {
-              const next = { ...filters, compareWith: v };
-              setFilters(next);
-              loadReport(next);
-            }}
-            onTrendRangeChange={(n) => {
-              const next = { ...filters, trendRange: n, comparisonRange: n };
-              setFilters(next);
-              loadReport(next);
-            }}
+            loading={loading}
+            onCompareWithChange={(compareWith) => changeAnalysisControls({ compareWith })}
+            onTrendRangeChange={(n) => changeAnalysisControls({ trendRange: n, comparisonRange: n })}
           />
         </Paper>
       ) : null}
@@ -862,10 +849,45 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
             })}
             <Typography variant="subtitle2" fontWeight={700} sx={{ pt: 1 }}>
               Month totals · Gross: {money(totals.gross_pay)} · EE taxes:{" "}
-              {money(totals.employee_tax_deductions)} · Net: {money(totals.net_pay)} · Total
+              {money(totals.employee_tax_deductions)} · Net: {money(totals.net_pay)} ·
+              Paid: {money(totals.amount_paid)} · Outstanding: {money(totals.outstanding_balance)} · Total
               payroll cost: {money(totals.total_payroll_cost)}
             </Typography>
           </Stack>
+        ) : isActualPaidRange ? (
+          <TableContainer sx={{ overflowX: "auto" }}>
+            <Table size="small" sx={{ minWidth: 720 }}>
+              <TableHead>
+                <TableRow>
+                  <TableCell>Employee</TableCell>
+                  <TableCell>Category</TableCell>
+                  <TableCell>Payroll period</TableCell>
+                  <TableCell>Actual paid date(s) (ET)</TableCell>
+                  <TableCell align="right">Paid in range</TableCell>
+                  <TableCell>Payment status</TableCell>
+                  <TableCell>Batch status</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {rows.map((row) => (
+                  <TableRow key={`${row.batch_id}-${row.line_id}`} hover>
+                    <TableCell>{row.employee_name}</TableCell>
+                    <TableCell>{row.employee_category}</TableCell>
+                    <TableCell>{row.payroll_period}</TableCell>
+                    <TableCell>{row.individual_payment_dates_display}</TableCell>
+                    <TableCell align="right">{money(row.amount_paid)}</TableCell>
+                    <TableCell>{row.payment_status}</TableCell>
+                    <TableCell>{row.payroll_status}</TableCell>
+                  </TableRow>
+                ))}
+                <TableRow>
+                  <TableCell colSpan={4}>Total paid in range</TableCell>
+                  <TableCell align="right" sx={{ fontWeight: 700 }}>{money(totals.amount_paid)}</TableCell>
+                  <TableCell colSpan={2} />
+                </TableRow>
+              </TableBody>
+            </Table>
+          </TableContainer>
         ) : (
           <TableContainer sx={{ overflowX: "auto" }}>
             <Table size="small" sx={{ minWidth: 1700 }}>
@@ -874,7 +896,7 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
                   <TableCell>Employee</TableCell>
                   <TableCell>Category</TableCell>
                   <TableCell>Payroll period</TableCell>
-                  <TableCell>Pay date</TableCell>
+                  <TableCell>Official Pay Date</TableCell>
                   <TableCell align="right">Reg hrs</TableCell>
                   <TableCell align="right">OT Hours</TableCell>
                   <TableCell align="right">Regular/Base Earnings</TableCell>
@@ -891,6 +913,8 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
                   <TableCell align="right">Employee tax</TableCell>
                   <TableCell align="right">Other deductions</TableCell>
                   <TableCell align="right">Net pay</TableCell>
+                  <TableCell align="right">Amount paid</TableCell>
+                  <TableCell align="right">Outstanding</TableCell>
                   <TableCell align="right">Employer taxes</TableCell>
                   <TableCell align="right">Total payroll cost</TableCell>
                   <TableCell>Payment status</TableCell>
@@ -915,7 +939,12 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
                     <TableCell>{row.employee_category}</TableCell>
                     <TableCell>{row.payroll_period}</TableCell>
                     <TableCell>
-                      {row.pay_date_display || row.pay_date || (row.pay_date_missing ? "Pay Date Missing" : "")}
+                      {row.pay_date_display || row.pay_date || "—"}
+                      {row.individual_payment_dates_display && (
+                        <Typography variant="caption" display="block">
+                          Actual: {row.individual_payment_dates_display} ET
+                        </Typography>
+                      )}
                     </TableCell>
                     <TableCell align="right">{hours(row.regular_hours)}</TableCell>
                     <TableCell align="right">{hours(row.ot_hours)}</TableCell>
@@ -930,6 +959,8 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
                     <TableCell align="right">{money(row.employee_tax_deductions)}</TableCell>
                     <TableCell align="right">{money(row.other_deductions)}</TableCell>
                     <TableCell align="right">{money(row.net_pay)}</TableCell>
+                    <TableCell align="right">{money(row.amount_paid)}</TableCell>
+                    <TableCell align="right">{money(row.outstanding_balance)}</TableCell>
                     <TableCell align="right">{money(row.employer_taxes)}</TableCell>
                     <TableCell align="right">{money(row.total_payroll_cost)}</TableCell>
                     <TableCell>{row.payment_status}</TableCell>
@@ -968,6 +999,12 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
                       {money(totals.net_pay)}
                     </TableCell>
                     <TableCell align="right" sx={{ fontWeight: 700 }}>
+                      {money(totals.amount_paid)}
+                    </TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 700 }}>
+                      {money(totals.outstanding_balance)}
+                    </TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 700 }}>
                       {money(totals.employer_taxes)}
                     </TableCell>
                     <TableCell align="right" sx={{ fontWeight: 700 }}>
@@ -977,7 +1014,7 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
                   </TableRow>
                 ) : (
                   <TableRow>
-                    <TableCell colSpan={19}>
+                    <TableCell colSpan={isActualPaidRange ? 19 : 20}>
                       <Typography variant="body2" color="text.secondary">
                         No payroll records match the current filters.
                       </Typography>

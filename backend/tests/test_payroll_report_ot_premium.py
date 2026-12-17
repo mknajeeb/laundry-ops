@@ -167,9 +167,10 @@ def test_finalized_date_prefers_official_pay_date_over_system_stamp():
     row = build_report_row(batch, line)
     assert row["pay_date"] == "2026-06-06"
     assert row["finalized_date"] == "2026-06-06"
-    assert row["payroll_status"] == "Paid"
+    assert row["payroll_status"] == "Ready To Pay"
+    assert row["batch_status"] == "paid"
     # Header and saved payment date are not evidence of payment.
-    assert row["payment_status_key"] == "pending"
+    assert row["payment_status_key"] == "unpaid"
     assert row["amount_paid"] == 0
     assert row["outstanding_balance"] == 200
     assert row["individual_payment_dates"] == []
@@ -199,7 +200,7 @@ def test_payment_status_stays_unpaid_when_only_the_header_says_paid():
         "payout_details_json": None,
     }
     row = build_report_row(batch, line)
-    assert row["payment_status_key"] == "approved_unpaid"
+    assert row["payment_status_key"] == "unpaid"
     assert row["amount_paid"] == 0
     assert row["finalized_date"] == "2026-06-13"
 
@@ -282,7 +283,7 @@ def test_monthly_paid_uses_earned_gross_with_separate_amount_paid():
     assert row["total_payroll_cost"] == 859.01
     assert row["amount_paid"] == 799.34
     assert row["outstanding_balance"] == 59.67
-    assert row["payment_status_key"] == "partial"
+    assert row["payment_status_key"] == "partially_paid"
     assert "Partial" in row["payment_status"]
 
 
@@ -629,12 +630,12 @@ def test_excel_uses_numeric_and_date_cells():
     headers = None
     header_row_idx = None
     for i, row in enumerate(ws.iter_rows(min_row=1, max_row=10, values_only=True), start=1):
-        if row and "Pay Date" in row:
+        if row and "Official Pay Date" in row:
             headers = list(row)
             header_row_idx = i
             break
     assert headers is not None
-    pay_date_idx = headers.index("Pay Date") + 1
+    pay_date_idx = headers.index("Official Pay Date") + 1
     gross_idx = headers.index("Gross pay") + 1
     ot_idx = headers.index("OT premium") + 1
     data_row = header_row_idx + 1

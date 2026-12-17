@@ -1538,7 +1538,7 @@ def _row_keeps_stored_employer_cost(row: dict) -> bool:
     """Finalized payroll and any line that already has an employer-tax snapshot stay stored."""
     from backend.payroll_report_analytics import batch_is_complete
 
-    if row.get("employer_cost_recorded"):
+    if row.get("employer_cost_recorded") or row.get("payment_status_key") == "excluded":
         return True
     return batch_is_complete(
         {
@@ -1653,6 +1653,12 @@ def _record_day(record: dict) -> str:
     return str(record.get("work_date") or record.get("clock_in_at") or "")[:10]
 
 
+def _row_keeps_stored_classification(row: dict) -> bool:
+    # A correction can reopen workflow without erasing cash already posted
+    # against the stored line's classification.
+    return _row_keeps_stored_employer_cost(row) or _money(row.get("amount_paid")) > 0
+
+
 def _projected_slice_row(template: dict, category: str, breakdown: dict, session_ids: list) -> dict:
     from backend.payroll_operations import CATEGORY_LABELS
 
@@ -1760,8 +1766,8 @@ def project_open_classifications(
     for key in order:
         group = grouped[key]
         uid, start, end = key
-        authoritative = [row for row in group if _row_keeps_stored_employer_cost(row)]
-        open_rows = [row for row in group if not _row_keeps_stored_employer_cost(row)]
+        authoritative = [row for row in group if _row_keeps_stored_classification(row)]
+        open_rows = [row for row in group if not _row_keeps_stored_classification(row)]
         if not open_rows or uid <= 0 or not start or not end:
             out.extend(group)
             continue
@@ -1955,13 +1961,14 @@ def annotate_open_period_rows(
     rows: list[dict],
     *,
     category_filter: Optional[str] = None,
+    project_classifications: bool = True,
 ) -> list[dict]:
     """Apply the live classification, then the open-period burden. Does not write payroll."""
     if not rows:
         return []
     projected = rows
     try:
-        if any(not _row_keeps_stored_employer_cost(row) for row in rows):
+        if project_classifications and any(not _row_keeps_stored_classification(row) for row in rows):
             records = _load_projection_records(conn, organization_id, rows)
             if records:
                 policies = {}

@@ -2159,29 +2159,44 @@ def list_payout_batches(
     c.execute(q, params)
     rows = [json_safe(r) for r in c.fetchall() or []]
     from backend.payroll_status_display import enrich_list_item_payroll_display
-    from backend.payroll_payment_facts import attach_payment_summary
     from backend.payroll_workflow import _available_batch_actions
 
-    grouped = {row["id"]: [] for row in rows}
-    if grouped:
-        c.execute(
-            "SELECT batch_id, line_status, payment_status, gross_amount, total_amount, payout_details_json "
-            f"FROM payout_batch_lines WHERE organization_id=%s AND batch_id IN ({','.join(['%s'] * len(grouped))})",
-            (int(organization_id), *grouped),
-        )
-        for line in c.fetchall() or []:
-            grouped[line["batch_id"]].append(line)
-
+    attach_list_payment_facts(c, organization_id, rows)
     if accountant_visible_only:
         from backend.payroll_workflow import accountant_batch_processing_status
 
         for row in rows:
             row["accountant_processing_status"] = accountant_batch_processing_status(row)
     for row in rows:
-        attach_payment_summary(row, grouped[row["id"]])
         row["available_actions"] = _available_batch_actions(row)
         enrich_list_item_payroll_display(row)
     return rows
+
+
+def attach_list_payment_facts(cursor, organization_id: int, rows: list[dict]) -> None:
+    """Fetch line facts for only the selected tenant's batch list, without worker data."""
+    from backend.payroll_payment_facts import attach_payment_summary, latest_payment_day, projected_payment_events
+
+    grouped = {row["id"]: [] for row in rows}
+    if not grouped:
+        return
+    cursor.execute(
+        "SELECT batch_id, line_status, payment_status, gross_amount, total_amount, "
+        "payment_date, payout_details_json "
+        f"FROM payout_batch_lines WHERE organization_id=%s AND batch_id IN ({','.join(['%s'] * len(grouped))})",
+        (int(organization_id), *grouped),
+    )
+    for line in cursor.fetchall() or []:
+        grouped[line["batch_id"]].append(line)
+
+    for row in rows:
+        facts = attach_payment_summary(row, grouped[row["id"]])
+        settlement = row["payment_summary"]
+        row["worker_count"] = settlement["total_workers"]
+        row["total_gross_amount"] = settlement["gross_payroll"]
+        row["total_payout_amount"] = settlement["net_payroll"]
+        latest = latest_payment_day(event for fact in facts for event in projected_payment_events(fact))
+        row["last_payment_date"] = latest.isoformat() if latest else None
 
 
 def _fetch_payout_batch_core(conn, organization_id: int, batch_id: int) -> Optional[dict]:

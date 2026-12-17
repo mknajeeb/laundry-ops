@@ -145,9 +145,14 @@ def can_finalize_payout_details(batch: dict) -> bool:
 
 def _money_summary(batch: dict) -> dict[str, Any]:
     if (payment := batch.get("payment_summary")) is not None:
-        return {**payment, "employee_count": payment["total_workers"], "tax_withheld": payment["total_deductions"],
+        deductions = payment["total_deductions"]
+        show_withholding = batch.get("payout_details_finalized_at") and (
+            worker_category_key(batch) == "w2" or deductions
+        )
+        return {**payment, "employee_count": payment["total_workers"],
+                "tax_withheld": deductions if show_withholding else None,
                 "paid_amount": payment["actual_paid"], "outstanding_amount": payment["outstanding"],
-                "overpayment_amount": payment["overpayment"]}
+                "overpayment_amount": payment["overpayment"], "obligation_amount": payment["net_payroll"]}
     summary = batch.get("summary") or {}
     gross = summary.get("gross_total") or batch.get("total_payout_amount") or 0
     paid = summary.get("paid_amount") or 0

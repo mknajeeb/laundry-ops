@@ -808,8 +808,7 @@ def test_pdf_dashboard_before_detail_and_contains_charts():
     assert "Gross Payroll" in html or "Gross" in html
     assert "OT Premium" in html
     assert "OT Earnings" not in html
-    assert ">Paid:" not in html and "Paid: $" not in html
-    assert "Outstanding" not in html
+    assert "Paid: $" in html and "Outstanding: $" in html
     assert "Amount paid" not in html
 
     # PDF and Excel share identical Gross from analytics payload.
@@ -863,15 +862,15 @@ def test_pdf_dashboard_before_detail_and_contains_charts():
 
     detail = wb["Payroll Reports"]
     detail_headers = [cell.value for cell in detail[5]]
-    assert "Amount paid" not in detail_headers
-    assert "Outstanding" not in detail_headers
+    assert "Recorded paid" in detail_headers
+    assert "Outstanding balance" in detail_headers
 
     from backend.payroll_report import build_payroll_report_csv
 
     csv_bytes = build_payroll_report_csv(report)
     csv_text = csv_bytes.decode("utf-8-sig")
-    assert "Amount paid" not in csv_text.splitlines()[0]
-    assert "Outstanding" not in csv_text.splitlines()[0]
+    assert "Recorded paid" in csv_text.splitlines()[0]
+    assert "Outstanding balance" in csv_text.splitlines()[0]
     assert "Gross pay" in csv_text.splitlines()[0]
 
 

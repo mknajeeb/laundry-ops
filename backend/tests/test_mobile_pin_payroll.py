@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from flask import Flask
 
-from backend import mobile_pin_payroll_routes as routes, payroll_workflow
+from backend import mobile_pin_payroll_routes as routes, payroll_operations, payroll_payout_details, payroll_workflow
 from backend.ta_routes import register_ta_routes
 
 
@@ -22,6 +22,12 @@ class Cursor:
 
     def __iter__(self):
         return (dict(row) for row in self.raw)
+
+    def fetchall(self):
+        return list(self)
+
+    def fetchone(self):
+        return next(iter(self), None)
 
     def close(self):
         self.raw.close()
@@ -106,7 +112,7 @@ def api(monkeypatch):
     state = SimpleNamespace(
         me={"organization_id": 1, "user_id": 11, "pin_hub_module": "payroll"},
         grants={key: True for key in routes.GRANTS}, clocks={}, clocked=True,
-        enabled={1, 3}, calls=[],
+        enabled={1, 3}, calls=[], db=db,
     )
     monkeypatch.setattr(routes, "get_db", lambda: SimpleNamespace(cursor=lambda **_: Cursor(db), close=lambda: None))
     monkeypatch.setattr(routes, "_session", lambda _cursor: state.me)
@@ -175,6 +181,108 @@ def test_paid_range_counts_actual_events_only_and_deduplicates_workers(api):
     assert result["summary"]["gross_amount"] is None
     assert result["summary"]["outstanding_amount"] is None
     assert not client.get(URL, query_string={"basis": "paid", "from_date": "2026-11-30"}).json["items"]
+
+
+@pytest.mark.parametrize("oid,uid", [(1, 11), (3, 33)])
+def test_desktop_and_pin_read_the_same_settlement_and_actual_dates(api, monkeypatch, oid, uid):
+    client, state = api
+    state.me.update(organization_id=oid, user_id=uid)
+    bid = oid * 100 + 1
+    db = state.db
+    db.execute("ALTER TABLE payout_batches ADD COLUMN accountant_payment_confirmed_at TEXT")
+    db.execute("UPDATE payout_batches SET payout_details_finalized_at='2026-11-30 01:00:00' WHERE id IN (?,?,?)",
+               (bid, bid + 2, bid + 3))
+    db.execute("UPDATE payout_batches SET send_to_accountant=1 WHERE id=?", (bid + 3,))
+    db.execute("UPDATE payout_batches SET status='canceled' WHERE id=?", (bid + 2,))
+    db.execute("UPDATE payout_batches SET status='closed' WHERE id=?", (bid + 1,))
+    raw = json.loads(db.execute("SELECT payout_details_json FROM payout_batch_lines WHERE id=?", (bid * 10,)).fetchone()[0])
+    raw["settlement"]["payment_history"][1]["payment_date"] = "2026-11-10"
+    raw["payment"]["date"] = "2026-11-30"  # Preparation date, not the correction payment's date.
+    db.execute("UPDATE payout_batch_lines SET payout_details_json=? WHERE id=?", (json.dumps(raw), bid * 10))
+    db.execute("UPDATE payout_batch_lines SET payment_date='2026-11-30' WHERE batch_id=?", (bid + 3,))
+
+    conn = SimpleNamespace(cursor=lambda **_: Cursor(db))
+    monkeypatch.setattr(payroll_operations, "ensure_payout_batches_tables", lambda *_: None)
+    monkeypatch.setattr(payroll_workflow, "ensure_payout_batch_line_extensions", lambda *_: None)
+    monkeypatch.setattr(payroll_payout_details, "ensure_payout_details_columns", lambda *_: None)
+    monkeypatch.setattr(payroll_payout_details, "_user_display_meta", lambda *_: {"employee_id": ""})
+    monkeypatch.setattr(payroll_workflow, "resolve_worker_hourly_rate", lambda *_: {
+        "worker_category_label": "Temp", "rate_missing": False, "hourly_rate": 18,
+    })
+    monkeypatch.setattr("backend.payroll_vendors.resolve_line_vendor", lambda *_: None)
+
+    desktop = {row["id"]: row for row in payroll_operations.list_payout_batches(conn, oid)}
+    pin = {row["id"]: row for row in client.get(URL, query_string={
+        "basis": "period", "from_date": "2026-10-25", "to_date": "2026-12-05",
+    }).json["items"]}
+    assert set(desktop) == {bid, bid + 1, bid + 2, bid + 3}
+    assert set(pin) == {bid, bid + 1, bid + 3}
+    assert desktop[bid]["total_payout_amount"] == pin[bid]["total_payout_amount"] == 195
+    assert desktop[bid]["payment_summary"]["actual_paid"] == pin[bid]["payment_summary"]["paid_amount"] == 55
+    assert desktop[bid]["payment_summary"]["outstanding"] == pin[bid]["payment_summary"]["outstanding_amount"] == 140
+    assert desktop[bid]["payment_status"] == pin[bid]["payment_status"] == "partially_paid"
+    assert desktop[bid]["last_payment_date"] == pin[bid]["last_payment_date"] == "2026-11-10"
+    assert pin[bid]["official_pay_date"] == "2026-11-30"
+    assert desktop[bid + 3]["payment_status"] == pin[bid + 3]["payment_status"] == "unpaid"
+    assert desktop[bid + 3]["last_payment_date"] is None
+    assert "mark_paid" not in desktop[bid + 3]["available_actions"]
+    # A Closed header does not erase the remaining balance or prove full settlement.
+    assert desktop[bid + 1]["payment_status"] == pin[bid + 1]["payment_status"] == "partially_paid"
+    assert desktop[bid + 1]["last_payment_date"] == "2026-11-09"
+    queue = {row["id"]: row for row in payroll_payout_details.list_accountant_payment_queue(conn, oid)}
+    assert queue[bid + 1]["payroll_display"]["display_status"] == "partially_paid"
+
+    core = payroll_operations._fetch_payout_batch_core(conn, oid, bid)
+    details = payroll_payout_details.enrich_batch_payout_details(conn, oid, core, bulk=False)
+    desktop_line = details["lines"][0]
+    pin_line = client.get(f"{URL}/{bid}").json["lines"][0]
+    assert desktop_line["payment_recorded"] == "partially_paid"
+    assert desktop_line["payment_status_label"] == pin_line["payment_status_label"] == "Partially Paid"
+    assert desktop_line["payment_status"] == "unpaid"  # Compatibility field, not the projection.
+    assert desktop_line["net_paid"] == pin_line["paid_amount"] == 55
+    assert desktop_line["payout_settlement"] == pin_line["payout_settlement"]
+    assert desktop_line["payments"] == pin_line["payments"]
+    assert desktop_line["last_payment_date"] == pin_line["last_payment_date"] == pin_line["payment_date"] == "2026-11-10"
+    assert desktop_line["payment_date"] == "2026-11-30"  # Original/document input remains intact.
+    assert details["lines"][1]["net_paid"] == 0
+    early = client.get(URL, query_string={"basis": "paid", "to_date": "2026-11-01"}).json
+    assert [(row["id"], row["last_payment_date"], row["payment_summary"]["paid_amount"])
+            for row in early["items"]] == [(bid, "2026-11-01", 30)]
+    assert not client.get(URL, query_string={"basis": "paid", "from_date": "2026-11-30"}).json["items"]
+
+    def unchanged_ytd(_conn, org, *, year):
+        assert org == oid
+        return [{"user_id": oid * 1000, "worker_category": cat, "total_paid_ytd": 987,
+                 "last_payment_date": "2026-11-30"} for cat in ("temp", "w2")]
+
+    monkeypatch.setattr(payroll_operations, "accountant_ytd_summary", unchanged_ytd)
+    overview = payroll_workflow.worker_payment_overview(conn, oid, year=2026)
+    temp, w2 = overview
+    assert temp["open_unpaid_amount"] == 68.53
+    assert temp["last_payment_date"] == "2026-11-10"
+    assert w2["open_unpaid_amount"] == desktop[bid + 3]["payment_summary"]["outstanding"] == 84
+    assert w2["last_payment_date"] is None
+    assert temp["total_paid_ytd"] == w2["total_paid_ytd"] == 987
+
+
+@pytest.mark.parametrize("oid,uid", [(1, 11), (3, 33)])
+def test_stale_header_keeps_undated_legacy_money_in_period_only(api, oid, uid):
+    client, state = api
+    state.me.update(organization_id=oid, user_id=uid)
+    bid = oid * 100 + 2
+    state.db.execute("UPDATE payout_batches SET status='hours_reviewed' WHERE id=?", (bid,))
+    state.db.execute("""
+        UPDATE payout_batch_lines SET payment_date=NULL, payout_details_json=?
+        WHERE batch_id=?
+        """, (json.dumps({"settlement": {"payment_recorded": "paid", "amount_paid": 95}}), bid))
+
+    period = client.get(URL, query_string={"basis": "period", "from_date": "2026-11-08"}).json
+    batch = next(item for item in period["items"] if item["id"] == bid)
+    assert batch["payroll_display"]["display_status"] == "paid"
+    assert batch["payment_summary"]["paid_amount"] == 95
+    assert batch["last_payment_date"] is None
+    paid = client.get(URL, query_string={"basis": "paid", "from_date": "2026-11-01"}).json
+    assert bid not in {item["id"] for item in paid["items"]}
 
 
 @pytest.mark.parametrize("summary,details,record", list(product((False, True), repeat=3)))

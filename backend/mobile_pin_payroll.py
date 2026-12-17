@@ -2,13 +2,14 @@
 
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 from backend.payroll_operations import _money
 from backend.business_time import business_today
 from backend.payroll_payment_facts import (
-    payment_facts, payment_status_from_summary, public_settlement, summarize_payment_facts,
+    PAYMENT_STATUS_LABELS, latest_payment_day, payment_event_day as _day, payment_facts, payment_status_from_summary,
+    projected_payment_events, public_settlement, summarize_payment_facts,
 )
 from backend.payroll_status_display import DISPLAY_STATUS_LABELS, compute_display_status
 from backend.payroll_worker_categories import CATEGORY_LABELS
@@ -22,20 +23,6 @@ class Scope:
 
     def includes(self, day):
         return day is not None and (not self.start or self.start <= day) and (not self.end or day <= self.end)
-
-
-def _day(value):
-    """Payment/pay-period DATE fields are ET business dates, not system timestamps."""
-    if isinstance(value, date) and not isinstance(value, datetime):
-        return value
-    if isinstance(value, str) and len(value) == 10:
-        try:
-            day = date.fromisoformat(value)
-            if day.isoformat() == value:
-                return day
-        except ValueError:
-            pass
-    return None
 
 
 def parse_scope(args):
@@ -78,7 +65,7 @@ APPROVED_SQL = """(
     b.status IN ('hours_reviewed', 'sent_to_accountant', 'accountant_reviewed',
                  'approved_for_payment', 'paid', 'closed')
     OR (b.payout_details_finalized_at IS NOT NULL AND b.status <> 'draft')
-) AND b.status NOT IN ('cancelled', 'void', 'voided', 'replaced', 'deleted', 'abandoned')"""
+) AND b.status NOT IN ('cancelled', 'canceled', 'void', 'voided', 'replaced', 'deleted', 'abandoned')"""
 
 
 def _selected_batches(cursor, oid, scope=None, *, batch_id=None, detail=False):
@@ -123,8 +110,7 @@ def _line_facts(row, batch):
         "approved_hours": row.get("approved_hours"),
         "obligation": fact["net"],
         "fully_paid": fact["status"] == "paid",
-        "events": [(_day(event.get("payment_date")), _money(event["amount"]), event.get("method"))
-                   for event in fact["events"]],
+        "events": projected_payment_events(fact),
     }
 
 
@@ -145,13 +131,13 @@ def _tally(entries, scope):
             worker = line["worker_key"]
             matching = [
                 event for event in line["events"]
-                if scope.basis == "period" or scope.includes(event[0])
+                if scope.basis == "period" or scope.includes(event["payment_date"])
             ]
             tally["payment_count"] += len(matching)
             if scope.basis == "paid":
                 if matching:
                     tally["payroll_entry_count"] += 1
-                    tally["paid_amount"] += sum(event[1] for event in matching)
+                    tally["paid_amount"] += sum(_money(event["amount"]) for event in matching)
                     workers.add(worker)
                     paid_workers.add(worker)
                 continue
@@ -184,7 +170,7 @@ def _tally(entries, scope):
     }
 
 
-def _batch_projection(batch, summary, lines):
+def _batch_projection(batch, summary, lines, *, paid_scope=None):
     settlement = summarize_payment_facts(lines)
     batch = dict(batch, payment_summary=settlement, payment_status=payment_status_from_summary(settlement))
     status = compute_display_status(batch)
@@ -195,6 +181,12 @@ def _batch_projection(batch, summary, lines):
         "worker_category_label": CATEGORY_LABELS.get(batch.get("worker_category")),
         "pay_period_start": _day(batch.get("pay_period_start")),
         "pay_period_end": _day(batch.get("pay_period_end")),
+        "official_pay_date": _day(batch.get("official_pay_date")),
+        "last_payment_date": latest_payment_day(
+            event for line in lines for event in line["events"]
+            if paid_scope is None or paid_scope.includes(event["payment_date"])
+        ),
+        "payment_status": batch["payment_status"],
         "worker_count": summary["worker_count"],
         "total_approved_hours": summary["approved_hours"],
         "total_gross_amount": summary["gross_amount"],
@@ -240,7 +232,7 @@ def load_batch_list(cursor, oid, scope):
         if scope.basis == "paid" and not summary["payment_count"]:
             continue
         entries.append(entry)
-        items.append(_batch_projection(batch, summary, lines))
+        items.append(_batch_projection(batch, summary, lines, paid_scope=scope if scope.basis == "paid" else None))
     return _iso_dates({
         "items": items,
         "summary": _tally(entries, scope),
@@ -249,7 +241,8 @@ def load_batch_list(cursor, oid, scope):
 
 
 def _public_line(line, payment_allowed):
-    events = sorted(line["events"], key=lambda event: event[0] or date.min)
+    events = line["events"]
+    latest = events[-1] if events else {}
     return {
         "id": line["id"],
         "worker_name": line["worker_name"],
@@ -258,14 +251,15 @@ def _public_line(line, payment_allowed):
         "gross_amount": _cents(line["gross"]),
         "total_deductions": _cents(line["deductions"]),
         "payment_status": "partial" if line["status"] == "partially_paid" else line["status"],
+        "payment_status_label": PAYMENT_STATUS_LABELS[line["status"]],
         "paid_amount": _cents(line["paid"]),
         "outstanding_amount": _cents(line["outstanding"]),
         "obligation_amount": _cents(line["obligation"]),
         "overpayment_amount": _cents(line["overpayment"]),
-        "payment_date": events[-1][0] if events else None,
-        "payment_method": events[-1][2] if events else None,
-        "payments": [{"payment_date": day, "amount": _cents(amount), "payment_method": method}
-                     for day, amount, method in events],
+        "payment_date": latest.get("payment_date"),
+        "last_payment_date": latest.get("payment_date"),
+        "payment_method": latest.get("payment_method"),
+        "payments": events,
         "payout_settlement": public_settlement(line),
         "can_record_payment": payment_allowed and line["eligible"],
         **({"payout_details": {"payment": {key: line["payment"].get(key)

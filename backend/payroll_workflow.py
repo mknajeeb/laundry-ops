@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import date
 from decimal import Decimal
 from typing import Any, Optional
 
@@ -72,21 +71,13 @@ ACCOUNTANT_PROCESSED_STATUSES = frozenset(
     }
 )
 
-ACCOUNTANT_PAID_STATUSES = frozenset({"paid", "closed"})
-
-
 def accountant_batch_processing_status(batch: dict) -> Optional[str]:
-    """Accountant W-2 panel: Pending → Payment initiated → Paid."""
+    """Accounting-review state only; settlement is projected from the lines."""
     st = str(batch.get("status") or "")
-    confirmed = bool(batch.get("accountant_payment_confirmed_at"))
     if st == "sent_to_accountant":
         return "PENDING"
-    if st == "approved_for_payment":
-        return "PAYMENT_INITIATED" if confirmed else "PENDING"
-    if st == "accountant_reviewed":
-        return "PAYMENT_INITIATED"
-    if st in ACCOUNTANT_PAID_STATUSES:
-        return "PAID"
+    if st in ACCOUNTANT_PROCESSED_STATUSES:
+        return "PROCESSED"
     return None
 
 
@@ -745,6 +736,12 @@ def enrich_payout_batch(
     ensure_payout_batch_line_extensions(conn.cursor())
     cat = str(batch.get("worker_category") or "")
     lines = batch.get("lines") or []
+    from backend.payroll_payment_facts import attach_payment_summary
+    from backend.payroll_payout_details import enrich_line_settlement_fields
+
+    batch = dict(batch)
+    facts = attach_payment_summary(batch, lines)
+    rollup = batch["payment_summary"]
     uids = [int(ln["user_id"]) for ln in lines if ln.get("user_id")]
     if enrich_cache is None and bulk and uids:
         from backend.payroll_batch_enrich_cache import build_payroll_batch_enrich_cache
@@ -758,13 +755,7 @@ def enrich_payout_batch(
     missing_rates: list[dict] = []
     missing_w4: list[dict] = []
     enriched_lines = []
-    gross_total = Decimal("0")
-    paid_total = Decimal("0")
-    unpaid_total = Decimal("0")
-    overpayment_total = Decimal("0")
-    correction_obligation = Decimal("0")
-    correction_line_count = 0
-    for ln in lines:
+    for ln, fact in zip(lines, facts):
         row = dict(ln)
         uid = row.get("user_id")
         if uid:
@@ -827,40 +818,8 @@ def enrich_payout_batch(
                 row["sick_balance_hours"] = sb.get("balance_hours")
                 row["sick_hours_accrued_ytd"] = sb.get("ytd_accrued_hours")
                 row["sick_hours_used_ytd"] = sb.get("ytd_used_hours")
-        ps = str(row.get("payment_status") or "pending")
-        from backend.payroll_payout_details import parse_line_payout_details
-        from backend.payroll_worker_categories import (
-            is_payment_recorded_paid,
-            is_payment_recorded_unpaid,
-            line_payment_recorded,
-        )
-
-        details_for_status = row.get("payout_details") or parse_line_payout_details(row)
-        recorded = line_payment_recorded(row, details_for_status, batch)
-        row["payment_recorded"] = recorded
-        row["payment_status_label"] = _line_payment_status_label(
-            recorded if recorded in ("paid", "unpaid") else ps
-        )
-        amt = _money(row.get("total_amount") or 0)
-        gross_total += _money(row.get("gross_amount") or row.get("total_amount") or 0)
-        from backend.payroll_correction_settlement import dashboard_slice
-
-        correction = dashboard_slice(details_for_status)
-        if correction is not None:
-            paid_total += _money(correction["paid"])
-            unpaid_total += _money(correction["unpaid"])
-            overpayment_total += _money(correction["overpayment"])
-            correction_obligation += _money(correction["obligation"])
-            correction_line_count += 1
-        elif is_payment_recorded_paid(row, details_for_status, batch):
-            paid_total += amt
-        elif is_payment_recorded_unpaid(row, details_for_status, batch):
-            unpaid_total += amt
-        else:
-            unpaid_total += amt
-        from backend.payroll_payout_details import enrich_line_settlement_fields
-
-        row = enrich_line_settlement_fields(row, batch)
+        row = enrich_line_settlement_fields(row, batch, legacy_payment_status=False)
+        _apply_line_payment_projection(row, fact)
         if cat == "w2" and not MANUAL_TAX_DEDUCTIONS_ONLY:
             if str(row.get("tax_calc_status") or "") == "estimated":
                 emp_tax = _sum_estimated_tax_field([row], "total_employee_taxes")
@@ -885,73 +844,33 @@ def enrich_payout_batch(
                 row["net_pay_display"] = None
                 row["net_pay_note"] = row.get("tax_calc_notes") or "Tax calculation pending"
         enriched_lines.append(json_safe(row))
-    batch = dict(batch)
     batch["lines"] = enriched_lines
-    apply_payment_workflow_summary(batch)
-    net_total = (
-        0
-        if MANUAL_TAX_DEDUCTIONS_ONLY
-        else sum(
-            float(ln.get("net_pay"))
-            for ln in enriched_lines
-            if str(ln.get("tax_calc_status") or "") == "estimated" and ln.get("net_pay") is not None
-        )
+    batch["last_payment_date"] = max(
+        (day for line in enriched_lines if (day := line["last_payment_date"]) is not None), default=None
     )
-    taxes_withheld_total = None if MANUAL_TAX_DEDUCTIONS_ONLY else _sum_estimated_tax_field(enriched_lines, "total_employee_taxes")
-    if taxes_withheld_total is None and not MANUAL_TAX_DEDUCTIONS_ONLY:
-        component_sum = (
-            (_sum_estimated_tax_field(enriched_lines, "federal_withholding") or 0)
-            + (_sum_estimated_tax_field(enriched_lines, "state_withholding") or 0)
-            + (_sum_estimated_tax_field(enriched_lines, "city_withholding") or 0)
-            + (_sum_estimated_tax_field(enriched_lines, "social_security_withholding") or 0)
-            + (_sum_estimated_tax_field(enriched_lines, "medicare_withholding") or 0)
-            + (_sum_estimated_tax_field(enriched_lines, "additional_medicare_withholding") or 0)
-        )
-        taxes_withheld_total = component_sum if component_sum > 0 else None
     employer_tax_total = None if MANUAL_TAX_DEDUCTIONS_ONLY else _sum_estimated_tax_field(enriched_lines, "total_employer_taxes")
     employer_cost_total = None if MANUAL_TAX_DEDUCTIONS_ONLY else _sum_estimated_tax_field(enriched_lines, "total_employer_cost")
-    if MANUAL_TAX_DEDUCTIONS_ONLY:
-        # Default: Temp/1099 net = gross; W-2 tax/net filled from settled lines below.
-        net_pay_total = float(gross_total) if cat != "w2" else None
-        taxes_withheld_total = None
-    else:
-        net_pay_total = (
-            float(net_total)
-            if cat == "w2" and net_total > 0
-            else (float(gross_total) if cat != "w2" else None)
-        )
     batch["summary"] = json_safe(
         {
             "worker_category": cat,
             "worker_category_label": CATEGORY_LABELS.get(cat, cat),
-            "gross_total": float(gross_total),
-            "taxes_withheld_total": taxes_withheld_total,
-            "net_pay_total": net_pay_total,
+            "gross_total": rollup["gross_payroll"],
+            "taxes_withheld_total": (
+                rollup["total_deductions"] if batch.get("payout_details_finalized_at")
+                and (cat == "w2" or rollup["total_deductions"]) else None
+            ),
+            "net_pay_total": rollup["net_payroll"],
             "net_pay_note": None if MANUAL_TAX_DEDUCTIONS_ONLY else (ESTIMATE_DISCLAIMER if cat == "w2" else None),
             "employer_taxes_total": employer_tax_total,
             "employer_cost_total": employer_cost_total,
-            "payout_total": float(_money(batch.get("total_payout_amount") or 0)),
-            "paid_amount": float(paid_total),
-            "unpaid_amount": float(unpaid_total),
-            "overpayment_amount": float(overpayment_total),
+            "payout_total": rollup["actual_paid"],
+            "paid_amount": rollup["actual_paid"],
+            "unpaid_amount": rollup["outstanding"],
+            "overpayment_amount": rollup["overpayment"],
+            "obligation_amount": rollup["net_payroll"],
             "missing_rate_count": len(missing_rates),
             "missing_w4_count": 0 if MANUAL_TAX_DEDUCTIONS_ONLY else len(missing_w4),
         }
-    )
-    if MANUAL_TAX_DEDUCTIONS_ONLY:
-        apply_manual_tax_batch_summary_totals(batch, gross_total=float(gross_total))
-    if correction_line_count and correction_line_count == len(enriched_lines):
-        batch["summary"]["net_pay_total"] = float(correction_obligation)
-        batch["summary"]["obligation_amount"] = float(correction_obligation)
-    if correction_line_count:
-        batch["summary"]["paid_amount"] = float(paid_total)
-        batch["summary"]["unpaid_amount"] = float(unpaid_total)
-        batch["summary"]["overpayment_amount"] = float(overpayment_total)
-    rollup = batch["payment_summary"]
-    batch["summary"].update(
-        gross_total=rollup["gross_payroll"], net_pay_total=rollup["net_payroll"],
-        paid_amount=rollup["actual_paid"], unpaid_amount=rollup["outstanding"],
-        overpayment_amount=rollup["overpayment"], payout_total=rollup["actual_paid"],
     )
     warnings: list[str] = []
     if missing_rates:
@@ -1038,17 +957,31 @@ def _available_batch_actions(batch: dict) -> list[str]:
 
 
 def apply_payment_workflow_summary(batch: dict) -> None:
-    from backend.payroll_payment_facts import attach_payment_summary, public_settlement
+    from backend.payroll_payment_facts import attach_payment_summary
 
     lines = batch.get("lines") or []
     for line, fact in zip(lines, attach_payment_summary(batch, lines)):
-        line["payout_settlement"] = public_settlement(fact)
-        line["can_record_payment"] = fact["eligible"]
-        line["payment_status_label"] = {
-            "paid": "Paid", "partially_paid": "Partially Paid", "unpaid": "Unpaid",
-            "not_payable": "No Payment Due", "excluded": "Excluded",
-        }[fact["status"]]
+        _apply_line_payment_projection(line, fact)
     batch["available_actions"] = _available_batch_actions(batch)
+
+
+def _apply_line_payment_projection(line: dict, fact: dict) -> None:
+    from backend.payroll_payment_facts import (
+        PAYMENT_STATUS_LABELS, latest_payment_day, projected_payment_events, public_settlement,
+    )
+
+    events = projected_payment_events(fact)
+    line["payout_settlement"] = public_settlement(fact)
+    line["can_record_payment"] = fact["eligible"]
+    # Keep stored payment_status intact for legacy document/mutation callers.
+    line["payment_recorded"] = fact["status"]
+    line["payment_status_label"] = PAYMENT_STATUS_LABELS[fact["status"]]
+    line["payments"] = events
+    # Keep the original compatibility date for documents and prepared payment inputs.
+    line["last_payment_date"] = latest_payment_day(events)
+    if line.get("payout_details_finalized"):
+        line["net_paid"] = float(fact["paid"])
+        line["tax_withheld"] = float(fact["deductions"])
 
 
 def record_batch_payments(conn, batch_id, organization_id, *, actor_user_id, payments):
@@ -1410,34 +1343,45 @@ def worker_payment_overview(
     conn, organization_id: int, *, year: Optional[int] = None
 ) -> list[dict]:
     """Per-worker payout summary for payment history screen."""
+    from backend.business_time import business_today
+    from backend.payroll_payment_facts import latest_payment_day, payment_facts, projected_payment_events
     from backend.payroll_operations import accountant_ytd_summary
 
-    year = int(year or date.today().year)
+    year = int(year or business_today().year)
     ytd = accountant_ytd_summary(conn, organization_id, year=year)
+    if not ytd:
+        return []
     ensure_payout_batch_line_extensions(conn.cursor())
     c = conn.cursor(dictionary=True)
     c.execute(
         """
-        SELECT pbl.user_id, pb.worker_category,
-               SUM(CASE WHEN pbl.payment_status != 'paid' THEN pbl.total_amount ELSE 0 END) AS open_unpaid,
-               MAX(CASE WHEN pbl.payment_status = 'paid' THEN pbl.payment_date END) AS last_paid
+        SELECT pbl.user_id, pb.worker_category, pb.status,
+               pb.payout_details_finalized_at, pb.send_to_accountant,
+               pbl.gross_amount, pbl.total_amount, pbl.line_status,
+               pbl.payment_status, pbl.payment_date, pbl.payout_details_json
         FROM payout_batch_lines pbl
-        JOIN payout_batches pb ON pb.id = pbl.batch_id
+        JOIN payout_batches pb ON pb.id = pbl.batch_id AND pb.organization_id = pbl.organization_id
         WHERE pb.organization_id = %s AND pbl.user_id IS NOT NULL
-          AND pb.status NOT IN ('closed')
-        GROUP BY pbl.user_id, pb.worker_category
+          AND pb.status <> 'draft'
         """,
         (int(organization_id),),
     )
-    open_by_user = {
-        (int(r["user_id"]), str(r["worker_category"])): r for r in c.fetchall() or []
-    }
+    open_by_user = {}
+    for row in c.fetchall() or []:
+        key = (int(row["user_id"]), str(row["worker_category"]))
+        fact = payment_facts(row, row)
+        open_unpaid, last_paid = open_by_user.get(key, (Decimal("0.00"), None))
+        latest = latest_payment_day(projected_payment_events(fact))
+        open_by_user[key] = (
+            open_unpaid + fact["outstanding"],
+            latest if latest and (not last_paid or latest > last_paid) else last_paid,
+        )
     out = []
     for row in ytd:
         uid = int(row["user_id"])
         cat = str(row["worker_category"])
         rate_info = resolve_worker_hourly_rate(conn, uid, organization_id)
-        open_row = open_by_user.get((uid, cat)) or {}
+        open_unpaid, last_paid = open_by_user.get((uid, cat), (0, None))
         out.append(
             json_safe(
                 {
@@ -1446,13 +1390,8 @@ def worker_payment_overview(
                     "rate_missing": rate_info.get("rate_missing"),
                     "rate_source": rate_info.get("rate_source"),
                     "payment_method": rate_info.get("payment_method"),
-                    "open_unpaid_amount": float(open_row.get("open_unpaid") or 0),
-                    "last_payment_date": row.get("last_payment_date")
-                    or (
-                        str(open_row["last_paid"])[:10]
-                        if open_row.get("last_paid")
-                        else None
-                    ),
+                    "open_unpaid_amount": float(open_unpaid),
+                    "last_payment_date": last_paid,
                 }
             )
         )

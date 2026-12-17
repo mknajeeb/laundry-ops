@@ -15,6 +15,7 @@ import json
 from datetime import date
 from typing import Any, Optional
 
+from backend.payroll_payment_facts import VOID_STATUSES
 from backend.payroll_worker_categories import WORKER_CATEGORIES
 
 # Categories that belong on payroll batches (exclude system).
@@ -40,16 +41,6 @@ def _parse_session_ids(raw: Any) -> set[int]:
                 continue
         return out
     return set()
-
-
-def _batch_is_effective(batch: dict) -> bool:
-    """Paid/closed or payout-details finalized — same rule as analytics terminal."""
-    st = str(batch.get("status") or "").strip().lower()
-    if st in ("paid", "closed"):
-        return True
-    if batch.get("payout_details_finalized_at"):
-        return True
-    return False
 
 
 def _coverage_query_bounds(_conn, _organization_id: int, pay_period_start: str, pay_period_end: str):
@@ -227,7 +218,7 @@ def load_effective_batch_coverage(
         f"""
         SELECT pb.id, pb.worker_category, pb.status, pb.payout_details_finalized_at,
                {reopen_col}
-               pbl.user_id, pbl.source_shift_session_ids
+               pbl.user_id, pbl.source_shift_session_ids, pbl.line_status, pbl.payment_status
         FROM payout_batches pb
         LEFT JOIN payout_batch_lines pbl
           ON pbl.batch_id = pb.id AND pbl.organization_id = pb.organization_id
@@ -241,6 +232,9 @@ def load_effective_batch_coverage(
     from backend.payroll_correction_settlement import batch_reserves_coverage
 
     for row in c.fetchall() or []:
+        if any(str(row.get(key) or "").lower() in VOID_STATUSES for key in
+               ("status", "line_status", "payment_status")):
+            continue
         if not batch_reserves_coverage(row):
             continue
         cat = str(row.get("worker_category") or "")

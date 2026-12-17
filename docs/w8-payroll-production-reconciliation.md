@@ -4,6 +4,17 @@ Evidence: Dec 16, 2026, 6:10–6:13 PM ET on `c83d57e4d7fd8e5bee56002c213f6d393b
 
 The [W1 Planner API release](https://github.com/mknajeeb/laundry-ops/actions/runs/49932803418) fast-forwarded `origin/main` to `d31d464b` at 6:34 PM ET, per W1's successful push and remote ref check. The local `origin/main` tracking ref matches that SHA; a fresh GitHub ref check from W8 was unavailable because `gh` was not authenticated. The two Git trees differ only in Planner source, tests, migration, and handoff docs; no payroll API or mobile payroll source changed. W1's before/after fingerprints also match for all 101 payout batches, 553 payout lines, and 58 employment-category rows.
 
+## Payroll Report follow-up — Dec 17, 2026
+
+Live API revision and `origin/main` both matched `879e00e2a114fa14d2d6de49041ea90f7279df8a`; the delta from `d31d464b` is Planner-only. Replay of candidate code against the read-only production snapshot ran **3:38:02–3:38:55 PM ET**. The report verified the exact line membership, status, outstanding balance and recorded amount for each of the 15 affected VeeWash batches. Washpro had no report entries in these tables.
+
+- **111 entries** matched either Paid filter independently or both together, and matched Pay Period for the applicable periods. None matched Partially Paid or Unpaid. This includes the 26 entries in #178, #182 and #183 whose relational `approved_unpaid` value was stale relative to explicit JSON Paid.
+- **111 entries, $57,432.36 recorded paid and $0.00 outstanding** in the all-history verification. All 111 also matched Actual Paid Date for Nov 25–Dec 19, 2026 ET using the stored effective employee dates. The analytics cash total agreed, and CSV and the PDF detail formatter each retained all 111 entries.
+- **85 of the 111** matched official-date monthly reporting across the applicable months. The remaining 26 have no official batch Pay Date. The candidate does not invent an official date from individual dates or period end.
+- No historical header or financial data was changed. The read-only transaction was rolled back. The candidate needs no historical status backfill.
+
+To repeat the candidate replay from the worktree root, run the evidence script with `PYTHONPATH=.`, `--report-replay`, and `--expected-revision` set to the currently verified W1 revision. It prints aggregate totals and batch IDs only.
+
 ## Nov 16–22, 2026: 1099, VeeWash batch 175
 
 **$6,260.09 net and $6,260.09 paid are consistent with the production records. “Ready To Pay” comes from a different field: the batch header still says `hours_reviewed`.** Washpro (organization 1) has no payout batch for this period or any other period in the queried production tables.

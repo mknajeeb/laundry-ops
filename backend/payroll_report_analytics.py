@@ -7,9 +7,12 @@ from __future__ import annotations
 
 import calendar
 from collections import defaultdict
+from collections.abc import Iterable
 from typing import Any, Optional
 
+from backend.business_time import business_today
 from backend.payroll_operations import CATEGORY_LABELS
+from backend.payroll_payment_facts import VOID_STATUSES
 
 COMPARISON_RANGE_OPTIONS = (3, 4, 5, 6, 8, 12)  # union; mode-specific below
 DEFAULT_COMPARISON_RANGE = 4
@@ -395,7 +398,7 @@ def format_focus_period_label(ps: str, pe: str) -> str:
     return f"{s.strftime('%b')} {s.day}, {s.year}–{e.strftime('%b')} {e.day}, {e.year}"
 
 
-def _ordered_period_keys(periods: list[tuple[str, str]]) -> list[tuple[str, str]]:
+def _ordered_period_keys(periods: Iterable[tuple[str, str]]) -> list[tuple[str, str]]:
     from backend.payroll_week_period import collapse_period_pairs
 
     return sorted(collapse_period_pairs(periods))
@@ -1072,16 +1075,16 @@ def select_comparison_periods(
     return all_periods_asc[start : idx + 1]
 
 
+def _batch_workflow_status(batch: dict) -> str:
+    return str(batch.get("batch_status") or batch.get("status") or "").strip().lower()
+
+
 def batch_is_complete(batch: dict) -> bool:
-    """True when a payout batch is paid/closed or payroll details are finalized."""
-    st = str(
-        batch.get("status") or batch.get("batch_status") or ""
-    ).strip().lower()
-    if st in TERMINAL_BATCH_STATUSES:
-        return True
-    if batch.get("payout_details_finalized_at"):
-        return True
-    return False
+    """Work-period finalization only; a historical terminal header is not cash evidence."""
+    status = _batch_workflow_status(batch)
+    return status not in VOID_STATUSES and (
+        status in TERMINAL_BATCH_STATUSES or bool(batch.get("payout_details_finalized_at"))
+    )
 
 
 def period_batches_are_complete(batches: list[dict]) -> bool:
@@ -1092,9 +1095,8 @@ def period_batches_are_complete(batches: list[dict]) -> bool:
     via payroll_period_coverage — terminal W-2+1099 with unbatched Temp is
     not historically complete.
     """
-    if not batches:
-        return False
-    return all(batch_is_complete(b) for b in batches)
+    live_batches = [b for b in batches if _batch_workflow_status(b) not in VOID_STATUSES]
+    return bool(live_batches) and all(batch_is_complete(b) for b in live_batches)
 
 
 def complete_period_keys_from_batches(
@@ -1259,13 +1261,14 @@ def _fetch_monthly_paid_rows(
     payroll_status: Optional[str] = None,
     payment_status: Optional[str] = None,
 ) -> list[dict]:
-    """Load Monthly Payroll Paid rows for a calendar month (no nested analytics)."""
+    """Load the same official-date monthly rows as the focus report."""
     from backend.payroll_report import query_payroll_report
 
     report = query_payroll_report(
         conn,
         organization_id,
         report_type="monthly_paid",
+        date_basis="pay_date",
         month=int(month),
         year=int(year),
         user_id=user_id,
@@ -1295,7 +1298,24 @@ def build_report_analytics(
     compare_with: Optional[str] = None,
     trend_range: Optional[int] = None,
 ) -> dict[str, Any]:
-    """Build analytics payload — month mode for Monthly Paid, period mode otherwise."""
+    """Aggregate report projections, without reclassifying workflow or payment amounts."""
+    if report_type == "custom_range" and filters.get("date_basis") == "actual_paid_date":
+        # A payment event does not carry earned wages, hours, or an as-of balance.
+        # Keep this view cash-only, including in the dashboard and export payloads.
+        metrics = aggregate_period_metrics(detail_rows)
+        focus_label = f"{filters['date_from']} – {filters['date_to']}"
+        return {
+            "summary": {
+                "focus_period": focus_label,
+                "amount_paid": metrics["amount_paid"],
+                "unique_employees": metrics["worker_count"],
+            },
+            "comparison_mode": "range",
+            "period_comparison": [],
+            "month_comparison": [],
+            "groups": [],
+        }
+
     groups = group_rows_by_period_then_pay_date(detail_rows)
     detail_metrics = aggregate_period_metrics(detail_rows)
     comparison_mode = "month" if report_type == "monthly_paid" else "period"
@@ -1344,9 +1364,7 @@ def build_report_analytics(
         if not (month_i and year_i and 1 <= month_i <= 12):
             month_i = year_i = None
 
-        from datetime import date as _date
-
-        today = _date.today()
+        today = business_today()
         focus_is_partial = bool(
             month_i and year_i and (year_i, month_i) >= (today.year, today.month)
         )
@@ -1358,13 +1376,18 @@ def build_report_analytics(
             # Trend: one bucket per calendar month (Official Pay Date membership).
             trend_months = select_trend_months(year_i, month_i, n)
             month_buckets = []
-            for y, m in trend_months:
-                if (y, m) == (year_i, month_i):
-                    rows_m = list(detail_rows)
-                else:
-                    rows_m = _fetch_monthly_paid_rows(
+            rows_by_month = {(year_i, month_i): detail_rows}
+
+            def rows_for_month(y: int, m: int) -> list[dict]:
+                key = (y, m)
+                if key not in rows_by_month:
+                    rows_by_month[key] = _fetch_monthly_paid_rows(
                         conn, organization_id, month=m, year=y, **common_filters
                     )
+                return rows_by_month[key]
+
+            for y, m in trend_months:
+                rows_m = rows_for_month(y, m)
                 metrics = aggregate_period_metrics(rows_m)
                 partial = (y, m) >= (today.year, today.month)
                 month_buckets.append(
@@ -1390,12 +1413,7 @@ def build_report_analytics(
             for y, m in trend_months:
                 key = (f"{y:04d}-{m:02d}-01", f"{y:04d}-{m:02d}-28")
                 ordered_keys.append(key)
-                if (y, m) == (year_i, month_i):
-                    mix_map[key] = list(detail_rows)
-                else:
-                    mix_map[key] = _fetch_monthly_paid_rows(
-                        conn, organization_id, month=m, year=y, **common_filters
-                    )
+                mix_map[key] = rows_for_month(y, m)
             employment_mix = employment_mix_by_period(mix_map, ordered_keys)
             for i, e in enumerate(employment_mix):
                 y, m = trend_months[i]
@@ -1409,15 +1427,11 @@ def build_report_analytics(
             else:
                 cy, cm = shift_month(year_i, month_i, -1)
             previous_label = month_label(cy, cm)
-            prev_rows = _fetch_monthly_paid_rows(
-                conn, organization_id, month=cm, year=cy, **common_filters
-            )
+            prev_rows = rows_for_month(cy, cm)
             if prev_rows:
                 prev_metrics = aggregate_period_metrics(prev_rows)
             else:
                 previous_label = None
-            focus_metrics = aggregate_period_metrics(detail_rows)
-            analytics_rows = list(detail_rows)
     else:
         # Period mode — manually available weeks (batch calc eligibility unchanged)
         terminal_periods = list_org_periods_asc(
@@ -1438,7 +1452,7 @@ def build_report_analytics(
             starts = filters.get("period_starts") or []
             ends = filters.get("period_ends") or []
             if starts and ends and len(starts) == len(ends):
-                anchor_periods = list(
+                anchor_periods = _ordered_period_keys(
                     zip(
                         [str(s)[:10] for s in starts],
                         [str(e)[:10] for e in ends],
@@ -1527,9 +1541,8 @@ def build_report_analytics(
                 prior_rows: list[dict] = []
                 missing_prior = []
                 for period in prior_periods:
-                    chunk = period_rows_map.get(period)
-                    if chunk:
-                        prior_rows.extend(chunk)
+                    if period in period_rows_map:
+                        prior_rows.extend(period_rows_map[period])
                     else:
                         missing_prior.append(period)
                 if missing_prior:
@@ -1580,14 +1593,9 @@ def build_report_analytics(
         labor_cost_target=labor_target,
     )
 
-    compare_options = (
-        [{"value": k, "label": lab} for k, lab in COMPARE_WITH_MONTH]
-        if comparison_mode == "month"
-        else [{"value": k, "label": lab} for k, lab in COMPARE_WITH_PERIOD]
-    )
-    trend_options = list(
-        MONTH_TREND_OPTIONS if comparison_mode == "month" else PERIOD_TREND_OPTIONS
-    )
+    choices = COMPARE_WITH_MONTH if comparison_mode == "month" else COMPARE_WITH_PERIOD
+    compare_options = [{"value": key, "label": label} for key, label in choices]
+    trend_options = list(MONTH_TREND_OPTIONS if comparison_mode == "month" else PERIOD_TREND_OPTIONS)
 
     selected_count = (
         len(reporting_periods) if comparison_mode == "period" else len(groups)

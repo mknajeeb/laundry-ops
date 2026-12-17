@@ -1566,6 +1566,7 @@ def _read_week_starts_on(conn, organization_id: int, as_of: date) -> int:
 
 
 def _load_overlapping_rows(conn, organization_id: int, date_from: date, date_to: date) -> tuple[list[dict], bool]:
+    """Bound by work period for labor allocation; use report facts for each line."""
     from backend.payroll_operations import ensure_payout_batches_tables
     from backend.payroll_report import build_report_row
     from backend.ta_helpers import table_has_column
@@ -1574,6 +1575,7 @@ def _load_overlapping_rows(conn, organization_id: int, date_from: date, date_to:
     cursor = conn.cursor(dictionary=True)
     has_details = table_has_column(cursor, "payout_batch_lines", "payout_details_json")
     has_official = table_has_column(cursor, "payout_batches", "official_pay_date")
+    has_routing = table_has_column(cursor, "payout_batches", "send_to_accountant")
     select_cols = """
         pb.id AS batch_id,
         pb.batch_name,
@@ -1597,10 +1599,14 @@ def _load_overlapping_rows(conn, organization_id: int, date_from: date, date_to:
         pbl.reimbursement_amount,
         pbl.adjustments,
         pbl.payment_status,
+        pbl.line_status,
+        pbl.payment_date,
         pbl.net_pay
     """
     if has_official:
         select_cols += ", pb.official_pay_date"
+    if has_routing:
+        select_cols += ", pb.send_to_accountant"
     if has_details:
         select_cols += ", pbl.payout_details_json"
     query = f"""
@@ -1633,6 +1639,7 @@ def _load_overlapping_rows(conn, organization_id: int, date_from: date, date_to:
             "status": raw.get("batch_status"),
             "payout_details_finalized_at": raw.get("payout_details_finalized_at"),
             "official_pay_date": raw.get("official_pay_date") if has_official else None,
+            "send_to_accountant": raw.get("send_to_accountant") if has_routing else None,
         }
         line = {
             "id": line_id,
@@ -1650,10 +1657,14 @@ def _load_overlapping_rows(conn, organization_id: int, date_from: date, date_to:
             "reimbursement_amount": raw.get("reimbursement_amount"),
             "adjustments": raw.get("adjustments"),
             "payment_status": raw.get("payment_status"),
+            "line_status": raw.get("line_status"),
+            "payment_date": raw.get("payment_date"),
             "net_pay": raw.get("net_pay"),
             "payout_details_json": raw.get("payout_details_json"),
         }
-        rows.append(build_report_row(batch, line))
+        row = build_report_row(batch, line)
+        if row["payment_status_key"] != "excluded":
+            rows.append(row)
         if line_id is not None:
             seen.add(line_id)
     return rows, truncated
