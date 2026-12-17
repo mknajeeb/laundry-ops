@@ -75,6 +75,13 @@ describe("Planner schedule role pickers", () => {
     expect(existing).toContain('value="sort" selected="">Sort (saved)</option>');
   });
 
+  it.each([false, true])("offers a direct initial role selection without a second Add action (flexible shift: %s)", (flexibleEnd) => {
+    const markup = renderShift(washpro, flexibleEnd, "");
+    expect(options(markup, "Initial role")).toContain('value="wash">Wash-Dry</option>');
+    expect(markup).not.toContain('aria-label="New role"');
+    expect(markup).not.toContain(">Add role</button>");
+  });
+
   it.each([false, true])("preserves VeeWash operational codes and labels (flexible shift: %s)", (flexibleEnd) => {
     const html = renderShift(veewash, flexibleEnd);
     const add = options(html, "New role");

@@ -301,6 +301,7 @@
 .ops-v2 .drawer header p { margin: 1px 0 0; color: var(--muted); font-size: 12px; }
 .ops-v2 .close { margin-left: auto; width: 28px; height: 28px; border-radius: 7px; color: var(--muted); }
 .ops-v2 .close:hover { background: var(--bg); color: var(--ink); }
+.ops-v2 .drawer-save-error { margin: 8px 14px 0; padding: 8px 12px; max-height: 25%; overflow: auto; background: #fff6f5; color: #9f2d20; border-radius: 8px; }
 .ops-v2 .drawer .body { padding: 12px 14px 16px; overflow: auto; display: flex; flex-direction: column; gap: 10px; flex: 1 1 auto; min-height: 0; }
 .ops-v2 .sec { display: flex; flex-direction: column; gap: 6px; }
 .ops-v2 .sec { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px; }

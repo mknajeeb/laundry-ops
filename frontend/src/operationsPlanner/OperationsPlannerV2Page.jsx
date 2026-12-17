@@ -25,13 +25,14 @@ import { scheduleCsv } from "./scheduleExport";
 import { companyDisplayName, startsAtLabel } from "./plannerClipboard";
 import { employeeWeekHtml, employeeWeekModel, employeeWeekPdf, employeeWeekSvg, teamScheduleHtml } from "./plannerScheduleDocument";
 import PlannerWorkspace from "./PlannerWorkspace";
-import { asList, draftOperations, operationsWereSaved, relocateShift, shiftKey, splitHalves, untouchedAdd } from "./plannerGeometry";
+import { asList, draftOperations, operationsWereSaved, relocateShift, selectionAfterSave, shiftKey, splitHalves, untouchedAdd } from "./plannerGeometry";
 import { copyDay, copyEmployeeDay, copyEmployeeWeek, copiedShift, entryShift } from "./plannerCopy";
 import PlannerScheduleCopyDialog from "./PlannerScheduleCopyDialog";
 import PlannerShiftSaveScope from "./PlannerShiftSaveScope";
 import SchedulingRoleMaintenance from "./SchedulingRoleMaintenance";
 import { laborComparison } from "./plannerLabor";
-import { draftIsUnchanged, explainSaveError, incompleteShiftLines, interpretSaveResponse, patternCells, recurrenceSavedNotice, removedTaskIds, reviewLines, scheduleMonday, scopeDecision, staffingChanges, taskChanges } from "./plannerReview";
+import { draftIsUnchanged, explainSaveError, interpretSaveResponse, patternCells, recurrenceSavedNotice, removedTaskIds, reviewLines, scheduleMonday, scopeDecision, staffingChanges, taskChanges } from "./plannerReview";
+import { draftSaveIssues } from "./plannerSaveValidation";
 import { refreshPlannerTaskDraft } from "./plannerTaskSections";
 import { createPlannerWeekLoader } from "./plannerWeekLoader";
 import { recordDraft, redoDraftHistory, undoDraftHistory } from "./draftHistory";
@@ -132,6 +133,7 @@ export default function OperationsPlannerV2Page() {
   const [payload, setPayload] = useState(null);
   const [reviewTasks, setReviewTasks] = useState([]);
   const [error, setError] = useState("");
+  const draftFieldsRef = useRef(null);
   const [notice, setNotice] = useState("");
   const [full, setFull] = useState(false);
   const [pending, setPending] = useState(null);
@@ -495,17 +497,32 @@ export default function OperationsPlannerV2Page() {
 
   function reviewDraft(options = {}) {
     const closeAfter = Boolean(options.closeAfter);
-    const working = entries.filter((entry) => !untouchedAdd(entry));
+    const taskPayload = responsibilities.filter((task) => task.draft || task.remove || task.changed);
+    const issues = [
+      ...draftSaveIssues(loadedEntries, entries, taskPayload, employees),
+      ...(draftFieldsRef.current?.() || []),
+    ];
+    if (issues.length) {
+      setConflict("");
+      setNotice("");
+      setError(`${issues.join(" ")} Nothing was saved. Your draft is still here.`);
+      return;
+    }
+    const working = entries.filter((entry) => !untouchedAdd(entry)).map((entry) => {
+      const shift = { ...entry };
+      delete shift.initialRoleInheritsShift;
+      return shift;
+    });
     if (working.length !== entries.length) releaseUntouchedAdds();
     const operations = draftOperations(loadedEntries, working);
     const tasks = taskChanges(loadedTasks, responsibilities);
     const staffing = staffingChanges(loadedRequirements, requirements);
-    const incomplete = incompleteShiftLines(working, employees);
-    if (!operations.length && !tasks.length && !staffing.length && !incomplete.length) {
+    if (!operations.length && !tasks.length && !staffing.length) {
       setDraftBundle(null);
       setHistory([]);
       setFuture([]);
       setError("");
+      if (closeAfter) setEditorOpen(false);
       setNotice("Nothing in this draft is different from the saved week.");
       return;
     }
@@ -513,19 +530,18 @@ export default function OperationsPlannerV2Page() {
     const command = {
       action: "apply_shift_set",
       operations,
-      incomplete,
       scopeMode: operations.length ? "choice" : "this_week_only",
       recordException: decision.recurring,
       scopeReason: decision.reason,
       cells: patternCells(loadedEntries, working),
       lines: reviewLines(loadedEntries, working, employees),
       taskLines: tasks,
-      taskPayload: responsibilities.filter((task) => task.draft || task.remove || task.changed),
+      taskPayload,
       staffingLines: staffing,
       hoursBefore: laborComparison(loadedEntries, employees),
       hoursAfter: laborComparison(working, employees),
     };
-    if (command.scopeMode !== "choice" && !incomplete.length) {
+    if (command.scopeMode !== "choice") {
       send("/operations-planner/v2/apply", command, { closeAfter, baseline: loadedEntries });
       return;
     }
@@ -763,13 +779,6 @@ export default function OperationsPlannerV2Page() {
       setError("There is no save ready. Change the week, then save again.");
       return;
     }
-    if ((command.incomplete || []).length) {
-      const open = command.incomplete.some((entry) => entry.flexible_end);
-      setError(open
-        ? "A new shift still needs a start time. It stays in the draft and is not saved."
-        : "A new shift still needs a start and an end. It stays in the draft and is not saved.");
-      return;
-    }
     if (savingRef.current) return;
     savingRef.current = true;
     setSaving(true);
@@ -908,7 +917,14 @@ export default function OperationsPlannerV2Page() {
     setPending(null);
     setConflict("");
     setError("");
-    if (closeAfter) setEditorOpen(false);
+    if (closeAfter) {
+      setEditorOpen(false);
+    } else if (editorOpen) {
+      const selectedDraft = entries.find((entry) => shiftKey(entry) === selectedKey);
+      const nextKey = selectionAfterSave(selectedDraft, reloaded?.entries, wroteSource);
+      setSelectedKey(nextKey);
+      if (!nextKey) setEditorOpen(false);
+    }
     setNotice(scoped
       ? `Saved shift changes for ${(response.data?.write_weeks || []).join(", ")}.${requestedScope === "this_and_future" ? " The pattern also applies to future weeks." : ""}`
       : response.data?.republish_required?.length ? "Saved. Published weeks went back to draft and need approval." : "Saved.");
@@ -1221,8 +1237,8 @@ export default function OperationsPlannerV2Page() {
         </details>
       ) : null}
       {flags === null && !error ? <p className="ops-note">Loading the schedule…</p> : null}
-      {error && !editorOpen ? (
-        <p className="ops-note ops-warn">
+      {error && (!editorOpen || !selectedEntry || lens === "tasks" || weekPending || !payload) ? (
+        <p className="ops-note ops-warn" role="alert">
           {error}
           {conflict === "schedule_changed" ? <button type="button" className="btn" onClick={reloadWeek}>Reload week</button> : null}
         </p>
@@ -1297,6 +1313,7 @@ export default function OperationsPlannerV2Page() {
           roleChoices={payload?.planner?.role_choices}
           saveError={error}
           saveConflict={conflict}
+          draftFieldsRef={draftFieldsRef}
           onReload={reloadWeek}
         />
       ) : null}
@@ -1473,11 +1490,6 @@ export default function OperationsPlannerV2Page() {
                 ))}
               </ul>
             ) : null}
-            {(pending.command.incomplete || []).length ? (
-              <p className="ops-warn">
-                {(pending.command.incomplete || []).map((line) => `${line.employee} · ${line.day}`).join("; ")} still {(pending.command.incomplete || []).every((line) => line.flexible_end) ? ((pending.command.incomplete || []).length === 1 ? "needs a start time" : "need a start time") : ((pending.command.incomplete || []).length === 1 ? "needs a start and end" : "need a start and end")}. {((pending.command.incomplete || []).length === 1 ? "That shift stays" : "Those shifts stay")} in the draft and {(pending.command.incomplete || []).length === 1 ? "is" : "are"} not saved.
-              </p>
-            ) : null}
             {snapshot ? <p>Confirm is off for this snapshot. Cancel restores the loaded week, including fields this edit did not change.</p> : null}
             {pending.command.action === "apply_shift_set" && (pending.command.operations || []).length ? (
               <PlannerShiftSaveScope
@@ -1530,7 +1542,7 @@ export default function OperationsPlannerV2Page() {
             ) : null}
             <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
               <button type="submit" className="btn primary"
-                disabled={saving || snapshot || (pending.command.incomplete || []).length > 0 || Boolean(preview?.conflict_count)
+                disabled={saving || snapshot || Boolean(preview?.conflict_count)
                   || (scope === "selected_weeks" && !selectedWeeks.length)
                   || (Boolean(preview?.token) && planner.legacy_template && !stopTemplate)}>
                 {saving ? "Working…" : scope !== "this_week" && !preview?.token ? "Preview changes" : "Save"}

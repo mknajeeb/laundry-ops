@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   BREAK_OVERLAP_CAP,
   DAY_NAMES,
@@ -457,13 +457,21 @@ function appendSegment(entry, role, start, end) {
   };
 }
 
-function Drawer({ entry, employees, tasks, roleChoices, locale, dayLabel, dirty, saving, canUndo, canRedo, conflict, missingRole, badBreak, saveError, saveConflict, onReload, onClose, onCommit, onTasks, onReview, onUndo, onRedo, onDiscard, onCopyBreaks, onCopyTask, onDelete }) {
+function Drawer({ entry, employees, tasks, roleChoices, locale, dayLabel, dirty, saving, canUndo, canRedo, conflict, missingRole, badBreak, saveError, saveConflict, draftFieldsRef, onReload, onClose, onCommit, onTasks, onReview, onUndo, onRedo, onDiscard, onCopyBreaks, onCopyTask, onDelete }) {
   const [breakStart, setBreakStart] = useState("");
   const [breakEnd, setBreakEnd] = useState("");
   const [breakMinutes, setBreakMinutes] = useState("30");
   const [editorBreakMode, setEditorBreakMode] = useState("timed");
   const [taskCode, setTaskCode] = useState("");
   const [taskQuery, setTaskQuery] = useState("");
+  const pendingRoleRef = useRef(null);
+  useImperativeHandle(draftFieldsRef, () => () => [
+    pendingRoleRef.current?.(),
+    (breakStart || breakEnd) && (spanMinutes(breakStart, breakEnd)
+      ? "Select Add timed break to include the entered break, or clear its times."
+      : "Enter distinct start and end times for the new timed break, or clear its times."),
+    taskCode && "Select Add task to include the selected task, or clear the selection.",
+  ].filter(Boolean), [breakStart, breakEnd, taskCode]);
   useLayoutEffect(() => {
     if (!entry) return;
     const slots = visibleBreaks(entry).filter((slot) => slot.start_time);
@@ -489,7 +497,7 @@ function Drawer({ entry, employees, tasks, roleChoices, locale, dayLabel, dirty,
   function patchShift(next, label) {
     // Materialize the legacy implicit assignment before changing the shift envelope.
     const role = String(entry.role || "").trim();
-    const implicit = !storedRoleSegments(entry).length && role && !role.includes(",") && entry.start_time
+    const implicit = !entry.initialRoleInheritsShift && !storedRoleSegments(entry).length && role && !role.includes(",") && entry.start_time
       && (entry.flexible_end || entry.end_time);
     patch({
       ...(implicit ? { role_assignments: [{
@@ -509,13 +517,13 @@ function Drawer({ entry, employees, tasks, roleChoices, locale, dayLabel, dirty,
         </div>
         <button type="button" className="close" aria-label="Close" onClick={onClose}>×</button>
       </header>
-        <div className="body">
-        {saveError ? (
-          <p className="ops-warn" role="alert">
-            {saveError}
-            {saveConflict === "schedule_changed" ? <button type="button" className="btn" onClick={onReload}>Reload week</button> : null}
-          </p>
-        ) : null}
+      {saveError ? (
+        <p className="ops-warn drawer-save-error" role="alert">
+          {saveError}
+          {saveConflict === "schedule_changed" ? <button type="button" className="btn" onClick={onReload}>Reload week</button> : null}
+        </p>
+      ) : null}
+      <div className="body">
         {!saveError && conflict ? <p className="ops-warn">This shift overlaps another shift for the same employee.</p> : null}
         {!saveError && missingRole ? <p className="ops-warn">Add a role. The shift hours stay until you save or discard.</p> : null}
         {!saveError && badBreak ? <p className="ops-warn">A break sits outside the shift, or its start and end are the same.</p> : null}
@@ -541,7 +549,7 @@ function Drawer({ entry, employees, tasks, roleChoices, locale, dayLabel, dirty,
             <label>End <input aria-label="Shift end" type="time" step="900" value={hm(entry.end_time)} onChange={(event) => patchShift({ end_time: event.target.value }, "Changed the end. Not saved.")} /></label>
           )}
         </div>
-        <ShiftRoleEditor key={shiftKey(entry)} entry={entry} roles={roles} onChange={(next) => patch(next, "Proposed a role change. Not saved.")} />
+        <ShiftRoleEditor key={shiftKey(entry)} entry={entry} roles={roles} pendingRoleRef={pendingRoleRef} onChange={(next) => patch(next, "Proposed a role change. Not saved.")} />
         {!entry.flexible_end && booked.unallocated > 0.05 ? <p className="quiet">Time inside the shift that is not covered by a role stays unallocated.</p> : null}
         <div className="sec">
           <h3>Break</h3>
@@ -731,6 +739,7 @@ export default function PlannerWorkspace({
   assignRequest = 0,
   saveError,
   saveConflict,
+  draftFieldsRef,
   onReload,
 }) {
   const locale = currentLocale();
@@ -1418,6 +1427,7 @@ export default function PlannerWorkspace({
             badBreak={breakOutside(selected)}
             saveError={saveError}
             saveConflict={saveConflict}
+            draftFieldsRef={draftFieldsRef}
             onReload={onReload}
             onCopyBreaks={(entry) => {
               setBreakCopy(entry);

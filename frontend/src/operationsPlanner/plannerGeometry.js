@@ -119,6 +119,17 @@ function cellKey(entry) {
   return `${Number(entry?.user_id)}:${Number(entry?.day_of_week)}`;
 }
 
+/** A new shift or a replaced recurring cell may have a different id after reload. */
+export function selectionAfterSave(draftShift, savedEntries, wroteSource) {
+  if (!draftShift) return "";
+  const kept = (savedEntries || []).find((entry) => shiftKey(entry) === shiftKey(draftShift));
+  if (kept) return shiftKey(kept);
+  if (!wroteSource) return "";
+  const matches = (savedEntries || []).filter((entry) => cellKey(entry) === cellKey(draftShift)
+    && scheduleKey(entry) === scheduleKey(draftShift));
+  return matches.length === 1 ? shiftKey(matches[0]) : "";
+}
+
 function stampedShift(op) {
   const shift = op?.shift || {};
   return {
@@ -319,6 +330,15 @@ function stamp(entry) {
     break_minutes: Number(entry?.break_minutes || 0),
     break_slots: asList(entry?.break_slots),
     role_assignments: storedRoleSegments(entry),
+  });
+}
+
+/** Includes partial additions/edits that cannot yet become write operations. */
+export function changedDraftShifts(before, after) {
+  const prior = new Map((before || []).map((entry) => [shiftKey(entry), entry]));
+  return (after || []).filter((entry) => {
+    const saved = prior.get(shiftKey(entry));
+    return saved ? stamp(saved) !== stamp(entry) : !untouchedAdd(entry);
   });
 }
 

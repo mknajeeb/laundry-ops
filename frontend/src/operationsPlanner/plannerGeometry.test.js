@@ -1,6 +1,21 @@
 import { describe, expect, it } from "vitest";
 import week from "./fixtures/veewash-2027-01-04.json";
-import { applyRoleEdits, barBox, breakAssignment, canonicalSchedule, copyBreaksOnto, copyTaskAssignments, dayScheduleSummary, displaySegments, draftOperations, hourStaffing, incompleteNewShift, laneBreaks, moveBreakTo, moveTaskTo, operationsWereSaved, persistedRoleSignature, placeBreak, proposeBreak, relocateShift, removeBreak, resizeBreak, resizeEdge, resizeSegment, roleColor, scheduleCardRows, scheduledRoleHours, slideBreak, splitHalves, staffingFigures, storedRoleSegments, timelineAxis, untouchedAdd, visibleBreaks, visualPieces } from "./plannerGeometry";
+import { applyRoleEdits, barBox, breakAssignment, canonicalSchedule, copyBreaksOnto, copyTaskAssignments, dayScheduleSummary, displaySegments, draftOperations, hourStaffing, incompleteNewShift, laneBreaks, moveBreakTo, moveTaskTo, operationsWereSaved, persistedRoleSignature, placeBreak, proposeBreak, relocateShift, removeBreak, resizeBreak, resizeEdge, resizeSegment, roleColor, scheduleCardRows, scheduledRoleHours, selectionAfterSave, slideBreak, splitHalves, staffingFigures, storedRoleSegments, timelineAxis, untouchedAdd, visibleBreaks, visualPieces } from "./plannerGeometry";
+
+describe("retaining the edited shift after save", () => {
+  const draft = { id: "draft-1", user_id: 7, day_of_week: 1, start_time: "05:00", flexible_end: true, role: "wash" };
+  const saved = { ...draft, id: 8, start_time: "05:00:00", end_time: null };
+
+  it("uses the persisted id for a new shift without matching another employee or day", () => {
+    expect(selectionAfterSave(draft, [{ ...saved, id: 7, day_of_week: 2 }, saved], true)).toBe("8");
+    expect(selectionAfterSave(draft, [{ ...saved, user_id: 9 }], true)).toBe("");
+  });
+
+  it("keeps an existing selection but cannot open a shift written only to other weeks", () => {
+    expect(selectionAfterSave(draft, [saved], false)).toBe("");
+    expect(selectionAfterSave({ ...draft, id: 8 }, [saved], false)).toBe("8");
+  });
+});
 
 describe("planner geometry", () => {
   it("starts the axis at the earliest shift instead of clipping 02:00 to 06:00", () => {
