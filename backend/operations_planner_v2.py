@@ -1038,19 +1038,44 @@ def hour_coverage(
     *,
     hour: int,
 ) -> dict[str, Any]:
-    """Scheduled staff stay scheduled on break. Timed breaks leave the available count."""
+    """Scheduled staff stay scheduled on break. Timed breaks leave the available count.
+
+    Flexible-end shifts are tracked separately from confirmed fixed-end staffing so
+    scheduled headcounts are preserved without fabricating an end time.
+    """
     begin = int(hour) * 60
     end = begin + 60
     window = (begin, end)
     scheduled: list[int] = []
     on_break: list[int] = []
+    flexible: list[int] = []
+    flexible_starting: list[int] = []
+    flexible_on_break: list[int] = []
     for user_id, shift in shifts:
+        uid = int(user_id)
         if _open_end(shift.get("flexible_end")):
+            start = clock_minutes(shift.get("start_time"))
+            if start is None or start >= end:
+                continue
+            if uid not in flexible:
+                flexible.append(uid)
+            if begin <= start < end and uid not in flexible_starting:
+                flexible_starting.append(uid)
+            timed = False
+            for slot in shift.get("break_slots") or []:
+                if not slot.get("timed", True):
+                    continue
+                piece = _interval(slot.get("start_time"), slot.get("end_time"))
+                if piece is not None and _overlaps(place_interval(piece[0], piece[1] % DAY_MINUTES, start), window):
+                    timed = True
+                    break
+            if timed and uid not in flexible_on_break:
+                flexible_on_break.append(uid)
             continue
         interval = _interval(shift.get("start_time"), shift.get("end_time"))
         if interval is None or not _overlaps(interval, window):
             continue
-        scheduled.append(int(user_id))
+        scheduled.append(uid)
         timed = False
         for slot in shift.get("break_slots") or []:
             if not slot.get("timed", True):
@@ -1060,7 +1085,7 @@ def hour_coverage(
                 timed = True
                 break
         if timed:
-            on_break.append(int(user_id))
+            on_break.append(uid)
     available = [user_id for user_id in scheduled if user_id not in on_break]
     return {
         "hour": int(hour),
@@ -1069,6 +1094,11 @@ def hour_coverage(
         "available": available,
         "scheduled_count": len(scheduled),
         "available_count": len(available),
+        "flexible": flexible,
+        "flexible_starting": flexible_starting,
+        "flexible_on_break": flexible_on_break,
+        "flexible_count": len(flexible),
+        "total_scheduled_count": len(set(scheduled) | set(flexible)),
     }
 
 
