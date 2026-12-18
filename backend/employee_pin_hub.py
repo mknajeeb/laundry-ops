@@ -619,13 +619,14 @@ def _user_may_use_feature(
         if isinstance(tenant_modules, dict) and tenant_modules.get("issues") is False:
             return False
         return holds_pin_management_role(held_roles)
-    if feature_id in ("ops_dashboard", "scan_chronology"):
+    if feature_id in ("ops_dashboard", "scan_chronology", "payroll"):
         from backend.management_pin_access import holds_pin_management_role
 
         if not holds_pin_management_role(held_roles):
             return False
         if isinstance(tenant_modules, dict):
-            if tenant_modules.get("scoreboard") is False:
+            module_key = "payroll" if feature_id == "payroll" else "scoreboard"
+            if tenant_modules.get(module_key) is False:
                 return False
         return True
     if feature_id == "switch_role":
@@ -782,8 +783,13 @@ def resolve_hub_features(
                 and (grant or holds_pin_management_role(roles))
             )
         if fid == "payroll":
-            emp_on = bool(emp_access and emp_access.get(fid))
-            user_ok = bool(org_on and tenant_modules.get("payroll") is True and emp_on)
+            grant = bool(emp_access and emp_access.get(fid))
+            from backend.management_pin_access import holds_pin_management_role
+
+            user_ok = bool(
+                org_on and tenant_modules.get("payroll") is True
+                and (grant or holds_pin_management_role(roles))
+            )
         if fid == "machines":
             grant = bool(emp_access.get("machines")) if isinstance(emp_access, dict) else False
             user_ok = bool(org_on and tenant_modules.get("maintenance") is not False and grant)

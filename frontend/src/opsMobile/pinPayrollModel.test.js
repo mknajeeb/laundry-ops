@@ -149,4 +149,25 @@ describe("payroll mobile model", () => {
     const noPendingDetails = { ...batch, lines: [{ ...batch.lines[0], payout_details: undefined }] };
     expect(buildPayrollPaymentReview(mobilePayrollReviewBatch(noPendingDetails, true), org)[0].payment_date).toBe("");
   });
+
+  it("does not tag reversed future-dated payments or their reversals as active future records", () => {
+    const batch = {
+      payment_cutoff_et: "2026-12-17",
+      lines: [
+        {
+          id: 9, worker_name: "Ana", payment_status: "unpaid", paid_amount: 0, effective_paid: 0,
+          future_recorded: 0, remaining_to_record: 100, obligation_amount: 100,
+          payments: [
+            { event_id: "f1", kind: "original", amount: 100, payment_date: "2026-12-19", payment_method: "check" },
+            { event_id: "r1", kind: "reversal", reverses_event_id: "f1", amount: -100, payment_date: "2026-12-19", payment_method: "check" },
+          ],
+        },
+      ],
+    };
+    const rows = workerPaymentRows(batch, "period", { start: "2026-12-01", end: "2026-12-31" });
+    expect(rows[0].status).toBe("unpaid");
+    expect(rows[0].events.every((event) => !event.future)).toBe(true);
+    expect(rows[0].events[0].reversed).toBe(true);
+    expect(rows[0].events[1].reversal).toBe(true);
+  });
 });

@@ -15,6 +15,7 @@ from backend.payroll_payment_protection import (
     has_required_accountant_approval,
     line_has_payment_history,
     lock_payout_batch,
+    require_authenticated_actor,
     require_no_payment_history,
     rollback_on_failure,
 )
@@ -1601,7 +1602,7 @@ def _audit_append(
     events = list(audit["events"]) if isinstance(audit.get("events"), list) else []
     entry: dict[str, Any] = {
         "event": event,
-        "actor_id": int(actor_id),
+        "actor_id": require_authenticated_actor(actor_id),
         "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "detail": detail,
     }
@@ -2357,6 +2358,7 @@ def update_payout_batch_details(
     *,
     actor_id: int,
 ) -> dict:
+    actor = require_authenticated_actor(actor_id)
     ensure_payout_details_columns(conn.cursor())
     batch = lock_payout_batch(conn, organization_id, batch_id)
     if not batch:
@@ -2381,7 +2383,7 @@ def update_payout_batch_details(
             (str(batch_note or "").strip() or None, int(batch_id), int(organization_id)),
         )
     if not lines_patch:
-        events = _audit_append(batch, "details_updated", actor_id, "batch note")
+        events = _audit_append(batch, "details_updated", actor, "batch note")
         c.execute(
             """
             UPDATE payout_batches SET payout_details_audit_json=%s, updated_at=CURRENT_TIMESTAMP
@@ -2426,12 +2428,20 @@ def update_payout_batch_details(
         if protected_line:
             merged = {**raw, **merged, "payment": raw.get("payment")}
         if batch.get("correction_reopened_at"):
-            before = compute_line_totals(row_dict, parse_line_payout_details(row_dict))
+            before_details = parse_line_payout_details(row_dict)
+            before = compute_line_totals(row_dict, before_details)
             after = compute_line_totals({**row_dict, "payout_details_json": merged}, merged)
-            correction_changed_finances |= any(before[key] != after[key] for key in (
-                "net_pay", "amount_withheld", "total_employee_deductions", "total_employer_taxes",
-                "catch_up_withholding", "prior_period_adjustment",
-            ))
+            before_s = before_details.get("settlement") or {}
+            after_s = merged.get("settlement") or {}
+            correction_changed_finances |= (
+                any(before.get(key) != after.get(key) for key in (
+                    "net_pay", "amount_withheld", "total_employee_deductions", "total_employer_taxes",
+                    "catch_up_withholding", "prior_period_adjustment", "prior_unpaid_taxes",
+                    "balance_owed_or_overpaid",
+                ))
+                or bool(before_s.get("paid_full_gross_without_withholding")) != bool(after_s.get("paid_full_gross_without_withholding"))
+                or before_s.get("withheld_from_payment") != after_s.get("withheld_from_payment")
+            )
         c.execute(
             """
             UPDATE payout_batch_lines SET payout_details_json=%s, updated_at=CURRENT_TIMESTAMP
@@ -2461,13 +2471,13 @@ def update_payout_batch_details(
                 """,
                 (vendor_val, int(line_id), int(batch_id), int(organization_id)),
             )
-    events = _audit_append(batch, "details_updated", actor_id, f"{len(lines_patch)} line(s)")
+    events = _audit_append(batch, "details_updated", actor, f"{len(lines_patch)} line(s)")
     from backend.payroll_worker_categories import batch_send_to_accountant_enabled
 
     if correction_changed_finances and batch_send_to_accountant_enabled(batch) and has_required_accountant_approval(batch):
         events = _audit_append(
             {**batch, "payout_details_audit_json": {"events": events}},
-            "accountant_approval_invalidated", actor_id, "Financial details changed after correction approval.",
+            "accountant_approval_invalidated", actor, "Financial details changed after correction approval.",
         )
     c.execute(
         """
@@ -2599,6 +2609,7 @@ def finalize_payout_details(
     official_pay_date: Optional[str] = None,
     confirm_pay_date: bool = False,
 ) -> dict:
+    actor_id = require_authenticated_actor(actor_id)
     ensure_payout_details_columns(conn.cursor())
     batch = lock_payout_batch(conn, organization_id, batch_id)
     if not batch:
@@ -2930,6 +2941,7 @@ def reopen_paid_status_for_correction(
     reason: str,
 ) -> dict:
     """Reopen the calculation, carrying forward cash and original document facts."""
+    actor_id = require_authenticated_actor(actor_id)
     ensure_payout_details_columns(conn.cursor())
     reason_s = str(reason or "").strip()
     if len(reason_s) < 3:
@@ -3037,6 +3049,7 @@ def can_unfinalize_payout_details(batch: dict) -> bool:
 def unfinalize_payout_details(
     conn, organization_id: int, batch_id: int, *, actor_id: int
 ) -> dict:
+    actor_id = require_authenticated_actor(actor_id)
     ensure_payout_details_columns(conn.cursor())
     batch = lock_payout_batch(conn, organization_id, batch_id)
     if not batch:

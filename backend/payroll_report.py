@@ -22,7 +22,7 @@ from backend.payroll_operations import BATCH_STATUSES, CATEGORY_LABELS, WORKER_C
 from backend.payroll_overtime import earnings_breakdown_from_line
 from backend.payroll_payment_facts import (
     PAYMENT_STATUS_LABELS, attach_payment_summary, payment_event_day, payment_facts,
-    projected_payment_events,
+    projected_payment_events, uncancelled_events,
 )
 from backend.payroll_status_display import (
     DISPLAY_STATUS_LABELS,
@@ -339,8 +339,9 @@ def _partition_payment_events(events, cutoff):
 
 
 def _payment_day_fields(effective, future):
+    active_future = uncancelled_events(future)
     effective_days = sorted({event["payment_date"].isoformat() for event in effective})
-    future_days = sorted({event["payment_date"].isoformat() for event in future})
+    future_days = sorted({event["payment_date"].isoformat() for event in active_future})
     return {
         "individual_payment_dates": effective_days,
         "individual_payment_dates_display": ", ".join(effective_days),
@@ -348,7 +349,7 @@ def _payment_day_fields(effective, future):
         "future_payment_dates_display": ", ".join(future_days),
         "recorded_payment_dates": sorted(set(effective_days) | set(future_days)),
         "effective_payment_entry_count": int(bool(effective)),
-        "future_payment_entry_count": int(bool(future)),
+        "future_payment_entry_count": int(bool(active_future)),
     }
 
 

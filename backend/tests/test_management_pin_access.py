@@ -30,3 +30,20 @@ def test_employee_requires_revenue_cost_mpa():
         "backend.management_pin_access.employee_allows_module", return_value=False
     ):
         assert allows_management_revenue_pin(cur, me, org_id=3) is False
+
+
+def test_payroll_pin_preserves_management_role_summary_fallback_within_entitlement():
+    from backend.management_pin_access import payroll_pin_allowed
+
+    for oid in (1, 3):
+        with patch("backend.management_pin_access._entitlement_rows", return_value=[{"module_key": "payroll", "enabled": 1}]), patch(
+            "backend.management_pin_access.employee_allows_module", return_value=False
+        ):
+            assert payroll_pin_allowed(MagicMock(), oid, 50, ["SUPERVISOR"]) is True
+            assert payroll_pin_allowed(MagicMock(), oid, 50, ["ADMIN"]) is True
+            assert payroll_pin_allowed(MagicMock(), oid, 50, ["MANAGER"]) is True
+            assert payroll_pin_allowed(MagicMock(), oid, 50, ["FRONT_DESK"]) is False
+        with patch("backend.management_pin_access._entitlement_rows", return_value=[{"module_key": "payroll", "enabled": 0}]), patch(
+            "backend.management_pin_access.employee_allows_module", return_value=True
+        ):
+            assert payroll_pin_allowed(MagicMock(), oid, 50, ["ADMIN"]) is False

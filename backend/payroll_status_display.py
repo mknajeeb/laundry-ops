@@ -83,8 +83,11 @@ def display_status_label(batch: dict, *, status: str | None = None) -> str:
     settlement = batch.get("payment_summary") or {}
     return recorded_status_label(
         DISPLAY_STATUS_LABELS.get(status, status),
-        has_future=bool(settlement.get("future_recorded") or settlement.get("future_payment_entry_count")
-                        or settlement.get("effective_payment_status") == "recorded_future"),
+        has_future=bool(
+            (settlement.get("future_recorded") or 0) > 0
+            or (settlement.get("future_payment_entry_count") or 0) > 0
+            or settlement.get("effective_payment_status") == "recorded_future"
+        ),
     )
 
 

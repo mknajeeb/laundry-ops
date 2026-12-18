@@ -15,10 +15,9 @@ import { createPayrollPaymentSubmission, payrollPaymentDate } from "../payroll/p
 import { businessTodayYmd } from "../utils/businessTime";
 
 export default function PayrollPaymentReversal({ line, event, onClose, onConfirm }) {
-  const [effectiveDate, setEffectiveDate] = useState(() => {
-    const today = businessTodayYmd();
-    return event.date > today ? event.date : today;
-  });
+  const today = businessTodayYmd();
+  const maxDate = event.date && event.date > today ? event.date : today;
+  const [effectiveDate, setEffectiveDate] = useState(() => maxDate);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -88,7 +87,7 @@ export default function PayrollPaymentReversal({ line, event, onClose, onConfirm
             type="date"
             value={effectiveDate}
             onChange={update(setEffectiveDate)}
-            slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: event.date || undefined } }}
+            slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: event.date || undefined, max: maxDate } }}
           />
           <TextField
             required

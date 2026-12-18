@@ -5,6 +5,7 @@ from contextlib import closing
 from flask import current_app, jsonify, request
 
 from backend.employee_mobile_pin_access import COLUMN_BY_KEY, get_access_row
+from backend.management_pin_access import holds_pin_management_role, user_holds_pin_management_role
 from backend.mobile_pin_clock import employee_is_clocked_in, load_clock_requirements, pin_clock_error
 from backend.mobile_pin_payroll import load_batch_detail, load_batch_list, parse_scope
 from backend.payroll_payment_requests import parse_payment_confirmation
@@ -21,6 +22,16 @@ def _session(cursor):
     return current_user_from_token(cursor)
 
 
+def _has_summary_role_fallback(cursor, me, uid: int) -> bool:
+    """Management roles inherit Mobile Payroll Summary ONLY — never Details or Payment."""
+    if holds_pin_management_role(me.get("roles")):
+        return True
+    try:
+        return user_holds_pin_management_role(cursor, uid)
+    except Exception:
+        return False
+
+
 def _authorize(cursor, level):
     me = _session(cursor)
     if not me:
@@ -31,7 +42,13 @@ def _authorize(cursor, level):
     if not oid or not uid or not organization_module_enabled(cursor, oid, "payroll"):
         return None, (jsonify({"error": "Forbidden"}), 403)
     row = get_access_row(cursor, oid, uid) or {}
-    grants = {key: bool(row.get(COLUMN_BY_KEY[key])) for key in GRANTS}
+    # Payroll Details and Payroll Payment ALWAYS require explicit individual grants.
+    # Only Payroll Summary preserves the existing management-role fallback.
+    grants = {
+        "payroll": bool(row.get(COLUMN_BY_KEY["payroll"])) or _has_summary_role_fallback(cursor, me, uid),
+        "payroll_details": bool(row.get(COLUMN_BY_KEY["payroll_details"])),
+        "payroll_payment": bool(row.get(COLUMN_BY_KEY["payroll_payment"])),
+    }
     if not all(grants.get(key) for key in GRANTS[:level]):
         return None, (jsonify({"error": "Forbidden"}), 403)
     clock_requirements = load_clock_requirements(cursor, oid, uid)

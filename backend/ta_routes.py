@@ -6913,6 +6913,7 @@ def payroll_payout_batch_detail(batch_id):
                     from_date=str(row.get("pay_period_start") or ""),
                     to_date=str(row.get("pay_period_end") or ""),
                     allow_empty=True,
+                    actor_id=uid,
                 )
             return jsonify(_attach_desktop_payment_audit(conn, uid, row))
         if request.method == "DELETE":
@@ -6966,7 +6967,7 @@ def payroll_payout_batch_detail(batch_id):
         if body.get("action") == "add_line":
             if body.get("payment_status") not in (None, "pending"):
                 return jsonify({"error": "Use Mark Paid to record externally completed payments."}), 400
-            line = add_payout_batch_line(conn, oid, batch_id, body)
+            line = add_payout_batch_line(conn, oid, batch_id, body, actor_id=uid)
             conn.commit()
             return jsonify(line), 201
         if body.get("action") == "build_from_time_records":
@@ -6978,6 +6979,7 @@ def payroll_payout_batch_detail(batch_id):
                     from_date=body.get("from_date") or body.get("pay_period_start"),
                     to_date=body.get("to_date") or body.get("pay_period_end"),
                     allow_empty=bool(body.get("allow_empty")),
+                    actor_id=uid,
                 )
                 return jsonify(row)
             except ValueError as e:
@@ -7012,21 +7014,21 @@ def payroll_payout_batch_detail(batch_id):
             except ValueError as e:
                 return jsonify({"error": str(e)}), getattr(e, "status", 400)
         if body.get("action") == "update_batch":
-            row = update_payout_batch(conn, oid, batch_id, body)
+            row = update_payout_batch(conn, oid, batch_id, body, actor_id=uid)
             conn.commit()
             return jsonify(row)
         if body.get("action") == "delete_line":
             lid = body.get("line_id")
             if not lid:
                 return jsonify({"error": "line_id required"}), 400
-            delete_payout_batch_line(conn, oid, int(lid))
+            delete_payout_batch_line(conn, oid, int(lid), batch_id=batch_id, actor_id=uid)
             row = get_payout_batch(conn, oid, batch_id)
             return jsonify(row)
         if body.get("action") == "update_line":
             lid = body.get("line_id")
             if not lid:
                 return jsonify({"error": "line_id required"}), 400
-            line = update_payout_batch_line(conn, oid, batch_id, int(lid), body)
+            line = update_payout_batch_line(conn, oid, batch_id, int(lid), body, actor_id=uid)
             return jsonify(line)
         if body.get("status"):
             return jsonify(

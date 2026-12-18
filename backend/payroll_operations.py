@@ -19,11 +19,14 @@ from backend.payroll_identity import (
     payroll_profiles_active,
 )
 from backend.payroll_payment_protection import (
+    ACCOUNTANT_APPROVAL_INVALIDATED,
     PayrollLifecycleConflict,
     audit_json_with_events,
     batch_has_payment_history,
+    has_required_accountant_approval,
     line_has_payment_history,
     lock_payout_batch,
+    require_authenticated_actor,
     require_no_payment_history,
     rollback_on_failure,
     stored_dict,
@@ -2317,9 +2320,43 @@ def create_payout_batch(
     return get_payout_batch(conn, organization_id, batch_id) or {}
 
 
+def _record_financial_correction_audit(
+    cursor,
+    organization_id: int,
+    batch: dict,
+    *,
+    event_name: str,
+    actor_id: Optional[int],
+    detail: str,
+    invalidation_detail: str,
+) -> None:
+    """Atomically record a financial correction audit event and invalidate approval if routed."""
+    needs_invalidation = (
+        batch_send_to_accountant_enabled(batch) and has_required_accountant_approval(batch)
+    )
+    if not batch.get("correction_reopened_at") and not needs_invalidation:
+        return
+    actor = require_authenticated_actor(actor_id)
+    from backend.payroll_payout_details import _audit_append
+
+    events = _audit_append(batch, event_name, actor, detail)
+    if needs_invalidation:
+        events = _audit_append(
+            {**batch, "payout_details_audit_json": {"events": events}},
+            ACCOUNTANT_APPROVAL_INVALIDATED,
+            actor,
+            invalidation_detail,
+        )
+    cursor.execute(
+        """UPDATE payout_batches SET payout_details_audit_json=%s, updated_at=CURRENT_TIMESTAMP
+           WHERE id=%s AND organization_id=%s""",
+        (audit_json_with_events(batch, events), int(batch["id"]), int(organization_id)),
+    )
+
+
 @rollback_on_failure
 def update_payout_batch(
-    conn, organization_id: int, batch_id: int, body: dict
+    conn, organization_id: int, batch_id: int, body: dict, *, actor_id: Optional[int] = None
 ) -> Optional[dict]:
     period_changed = any(
         k in body and body[k] is not None for k in ("pay_period_start", "pay_period_end")
@@ -2367,6 +2404,15 @@ def update_payout_batch(
         f"WHERE id=%s AND organization_id=%s",
         tuple(vals),
     )
+    _record_financial_correction_audit(
+        c,
+        organization_id,
+        batch,
+        event_name="correction_wages_updated",
+        actor_id=actor_id,
+        detail="batch updated",
+        invalidation_detail="Batch settings changed after accountant approval.",
+    )
     if period_changed:
         start = body.get("pay_period_start") or batch.get("pay_period_start")
         end = body.get("pay_period_end") or batch.get("pay_period_end")
@@ -2378,6 +2424,7 @@ def update_payout_batch(
                 from_date=str(start),
                 to_date=str(end),
                 allow_empty=True,
+                actor_id=actor_id,
                 _schema_ready=True,
             )
     conn.commit()
@@ -2429,7 +2476,12 @@ def delete_payout_batch(
 
 @rollback_on_failure
 def delete_payout_batch_line(
-    conn, organization_id: int, line_id: int, *, batch_id: Optional[int] = None
+    conn,
+    organization_id: int,
+    line_id: int,
+    *,
+    batch_id: Optional[int] = None,
+    actor_id: Optional[int] = None,
 ) -> bool:
     c = conn.cursor(dictionary=True)
     c.execute(
@@ -2449,6 +2501,8 @@ def delete_payout_batch_line(
     require_no_payment_history(batch, "Worker lines cannot be deleted from payroll with recorded payments.")
     if batch.get("payout_details_finalized_at") or batch.get("status") not in _EARLY_DELETABLE_STATUSES:
         raise PayrollLifecycleConflict("Only editable draft or hours-reviewed worker lines may be deleted.")
+    if batch_send_to_accountant_enabled(batch) and has_required_accountant_approval(batch):
+        require_authenticated_actor(actor_id)
     reverse_ledger_entries_for_line(conn, organization_id, int(line_id))
     c2 = conn.cursor()
     c2.execute(
@@ -2456,6 +2510,15 @@ def delete_payout_batch_line(
         (int(line_id), int(batch_id), int(organization_id)),
     )
     _recompute_batch_totals(conn, batch_id)
+    _record_financial_correction_audit(
+        c2,
+        organization_id,
+        batch,
+        event_name="correction_line_deleted",
+        actor_id=actor_id,
+        detail=f"line_id={line_id}",
+        invalidation_detail="Worker line removed after accountant approval.",
+    )
     conn.commit()
     return True
 
@@ -2655,6 +2718,10 @@ def update_payout_batch_line(
     previous_settlement = stored_dict(previous_raw.get("settlement"))
     if line_has_payment_history(previous) and not previous_settlement.get("correction_accounting"):
         raise PayrollLifecycleConflict("Payment history on this worker line cannot be safely edited.")
+    if batch.get("correction_reopened_at") or (
+        batch_send_to_accountant_enabled(batch) and has_required_accountant_approval(batch)
+    ):
+        require_authenticated_actor(actor_id)
     uid = previous.get("user_id")
     amounts = _compute_payout_line_amounts(
         conn,
@@ -2716,25 +2783,25 @@ def update_payout_batch_line(
             gross,
             pay_period_start=str(batch.get("pay_period_start") or "") or None,
         )
-    if batch.get("correction_reopened_at"):
-        from backend.payroll_payout_details import (
-            _audit_append, apply_settlement_math, parse_line_payout_details,
-        )
+    if batch.get("correction_reopened_at") and previous_settlement.get("correction_accounting"):
+        from backend.payroll_payout_details import apply_settlement_math, parse_line_payout_details
 
-        if previous_settlement.get("correction_accounting"):
-            details = parse_line_payout_details(previous, worker_category=batch.get("worker_category"))
-            settlement = apply_settlement_math(details, total)["settlement"]
-            c.execute(
-                """UPDATE payout_batch_lines SET payout_details_json=%s
-                   WHERE id=%s AND batch_id=%s AND organization_id=%s""",
-                (json.dumps({**previous_raw, "settlement": settlement}), int(line_id), int(batch_id), int(organization_id)),
-            )
-        events = _audit_append(batch, "correction_wages_updated", actor_id or 0, f"line_id={line_id}")
+        details = parse_line_payout_details(previous, worker_category=batch.get("worker_category"))
+        settlement = apply_settlement_math(details, total)["settlement"]
         c.execute(
-            """UPDATE payout_batches SET payout_details_audit_json=%s
-               WHERE id=%s AND organization_id=%s""",
-            (audit_json_with_events(batch, events), int(batch_id), int(organization_id)),
+            """UPDATE payout_batch_lines SET payout_details_json=%s
+               WHERE id=%s AND batch_id=%s AND organization_id=%s""",
+            (json.dumps({**previous_raw, "settlement": settlement}), int(line_id), int(batch_id), int(organization_id)),
         )
+    _record_financial_correction_audit(
+        c,
+        organization_id,
+        batch,
+        event_name="correction_wages_updated",
+        actor_id=actor_id,
+        detail=f"line_id={line_id}",
+        invalidation_detail="Worker wages changed after accountant approval.",
+    )
     if _commit:
         conn.commit()
     c2 = conn.cursor(dictionary=True)
@@ -2753,7 +2820,13 @@ def update_payout_batch_status(
 
 @rollback_on_failure
 def add_payout_batch_line(
-    conn, organization_id: int, batch_id: int, body: dict, *, _commit: bool = True
+    conn,
+    organization_id: int,
+    batch_id: int,
+    body: dict,
+    *,
+    actor_id: Optional[int] = None,
+    _commit: bool = True,
 ) -> dict:
     if _commit:
         _prepare_wage_schema(conn)
@@ -2761,6 +2834,10 @@ def add_payout_batch_line(
     if not batch:
         raise ValueError("Batch not found")
     _require_editable_batch_wages(batch, allow_correction=True)
+    if batch.get("correction_reopened_at") or (
+        batch_send_to_accountant_enabled(batch) and has_required_accountant_approval(batch)
+    ):
+        require_authenticated_actor(actor_id)
     if str(body.get("payment_status") or "pending") != "pending":
         raise ValueError("Use the payment recording workflow to record payment.")
     line_cat = str(body.get("worker_category") or batch["worker_category"])
@@ -2847,6 +2924,7 @@ def add_payout_batch_line(
         user_id=int(uid) if uid else None,
         batch_id=int(batch_id),
         line_id=line_id,
+        created_by=actor_id,
     )
     gross = amounts["gross_amount"]
     total = amounts["total_amount"]
@@ -2890,6 +2968,15 @@ def add_payout_batch_line(
             gross,
             pay_period_start=str(batch.get("pay_period_start") or "") or None,
         )
+    _record_financial_correction_audit(
+        c,
+        organization_id,
+        batch,
+        event_name="correction_line_added",
+        actor_id=actor_id,
+        detail=f"line_id={line_id}",
+        invalidation_detail="Worker line added after accountant approval.",
+    )
     if _commit:
         conn.commit()
     c2 = conn.cursor(dictionary=True)
@@ -2995,6 +3082,7 @@ def build_batch_from_time_records(
     from_date: str,
     to_date: str,
     allow_empty: bool = False,
+    actor_id: Optional[int] = None,
     _schema_ready: bool = False,
 ) -> dict:
     if not _schema_ready:
@@ -3069,6 +3157,7 @@ def build_batch_from_time_records(
                 "source_type": "clock_records",
                 "source_shift_session_ids": agg["session_ids"],
             },
+            actor_id=actor_id,
             _commit=False,
         )
         if created.get("id") is not None:

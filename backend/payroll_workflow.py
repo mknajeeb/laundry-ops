@@ -31,6 +31,7 @@ from backend.payroll_payment_protection import (
     batch_has_payment_history,
     has_required_accountant_approval,
     lock_payout_batch,
+    require_authenticated_actor,
     require_no_payment_history,
     rollback_on_failure,
 )
@@ -1073,7 +1074,9 @@ def backfill_batch_line_rates(conn, organization_id: int, batch: dict) -> bool:
 
 
 @rollback_on_failure
-def refresh_batch_line_rates(conn, organization_id: int, batch_id: int) -> dict:
+def refresh_batch_line_rates(
+    conn, organization_id: int, batch_id: int, *, actor_id: Optional[int] = None
+) -> dict:
     """Re-apply hourly rates from worker profiles onto batch lines."""
     from backend.payroll_operations import _prepare_wage_schema, update_payout_batch_line
 
@@ -1105,6 +1108,7 @@ def refresh_batch_line_rates(conn, organization_id: int, batch_id: int) -> dict:
                     "adjustments": ln.get("adjustments") or 0,
                     "line_status": ln.get("line_status") or "approved",
                 },
+                actor_id=actor_id,
                 _commit=False,
             )
     recalculate_w2_batch_taxes(conn, organization_id, batch_id, _commit=False)
@@ -1137,7 +1141,7 @@ def apply_batch_workflow_action(
     if action == "mark_line_unpaid":
         raise ValueError("Use the audited payroll correction workflow to correct a recorded payment.")
     if action == "refresh_rates":
-        return refresh_batch_line_rates(conn, organization_id, batch_id)
+        return refresh_batch_line_rates(conn, organization_id, batch_id, actor_id=actor_id)
     from backend.payroll_payout_details import _audit_append, ensure_payout_details_columns
 
     ensure_payout_details_columns(conn.cursor())
@@ -1218,7 +1222,8 @@ def apply_batch_workflow_action(
             raise ValueError(
                 "Only draft-eligible batches can be reverted (hours reviewed or awaiting accountant)"
             )
-        events = _audit_append(batch, ACCOUNTANT_APPROVAL_INVALIDATED, actor_id or 0, "Reverted to draft")
+        actor = require_authenticated_actor(actor_id)
+        events = _audit_append(batch, ACCOUNTANT_APPROVAL_INVALIDATED, actor, "Reverted to draft")
         c.execute(
             """
             UPDATE payout_batches

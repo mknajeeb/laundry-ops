@@ -8,8 +8,9 @@ from decimal import Decimal
 from backend.payroll_operations import _money
 from backend.business_time import business_today
 from backend.payroll_payment_facts import (
-    PAYMENT_STATUS_LABELS, latest_payment_day, payment_event_day as _day, payment_facts, payment_status_from_summary,
-    projected_payment_events, public_settlement, summarize_payment_facts,
+    PAYMENT_STATUS_LABELS, active_projected_events, latest_payment_day, payment_event_day as _day,
+    payment_facts, payment_status_from_summary, projected_payment_events, public_settlement,
+    summarize_payment_facts,
 )
 from backend.payroll_status_display import (
     compute_display_status, display_status_label, effective_payment_status_fields, recorded_status_label,
@@ -147,9 +148,10 @@ def _tally(entries, scope, *, cutoff):
                 continue
             worker = line["worker_key"]
             effective, future = _scoped_events([line], cutoff=cutoff, scope=scope if payments_only else None)
+            active_future = active_projected_events(future)
             tally["effective_payment_count"] += len(effective)
-            tally["future_payment_count"] += len(future)
-            if future:
+            tally["future_payment_count"] += len(active_future)
+            if active_future:
                 future_workers.add(worker)
                 tally["future_payroll_entry_count"] += 1
             if payments_only:
@@ -221,7 +223,7 @@ def _batch_projection(batch, summary, lines, *, cutoff, paid_scope=None):
         "payment_cutoff_et": cutoff,
         "last_payment_date": latest_payment_day(effective),
         "last_recorded_payment_date": latest_payment_day([*effective, *future]),
-        "last_future_recorded_date": max((event["payment_date"] for event in future), default=None),
+        "last_future_recorded_date": latest_payment_day(future),
         "payment_status": batch["payment_status"],
         "worker_count": summary["worker_count"],
         "total_approved_hours": summary["approved_hours"],
@@ -284,6 +286,7 @@ def _public_line(line, payment_allowed, cutoff):
     events = line["events"]
     latest = events[-1] if events else {}
     effective, future = _scoped_events([line], cutoff=cutoff)
+    active_future = active_projected_events(future)
     return {
         "id": line["id"],
         "worker_name": line["worker_name"],
@@ -292,7 +295,10 @@ def _public_line(line, payment_allowed, cutoff):
         "gross_amount": _cents(line["gross"]),
         "total_deductions": _cents(line["deductions"]),
         "payment_status": "partial" if line["status"] == "partially_paid" else line["status"],
-        "payment_status_label": recorded_status_label(PAYMENT_STATUS_LABELS[line["status"]], has_future=bool(future)),
+        "payment_status_label": recorded_status_label(
+            PAYMENT_STATUS_LABELS[line["status"]],
+            has_future=bool(active_future) and line["future_recorded"] > 0,
+        ),
         **effective_payment_status_fields(line["effective_payment_status"]),
         "paid_amount": _cents(line["paid"]),
         "recorded_paid": _cents(line["paid"]),
@@ -306,7 +312,7 @@ def _public_line(line, payment_allowed, cutoff):
         "payment_date": latest.get("payment_date"),
         "last_payment_date": latest_payment_day(effective),
         "last_recorded_payment_date": latest_payment_day(events),
-        "last_future_recorded_date": max((event["payment_date"] for event in future), default=None),
+        "last_future_recorded_date": latest_payment_day(future),
         "payment_method": latest.get("payment_method"),
         "payments": events,
         "payout_settlement": public_settlement(line),

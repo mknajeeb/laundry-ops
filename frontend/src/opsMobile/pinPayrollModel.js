@@ -142,7 +142,7 @@ export function workerPaymentRows(batch, basis, range) {
         date, amount: money(amount), method,
         ...(reference ? { reference } : {}),
         ...(checkNumber ? { checkNumber } : {}),
-        ...(cutoff && date > cutoff ? { future: true } : {}),
+        ...(cutoff && date > cutoff && !reversal && !reversed ? { future: true } : {}),
         ...(reversal ? { reversal } : {}),
         ...(reversed ? { reversed } : {}),
       }];

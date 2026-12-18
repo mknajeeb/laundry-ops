@@ -299,6 +299,14 @@ def reverse_batch_payment(conn, batch_id, organization_id, *, actor_user_id, lin
         original_day = payment_event_day(target.get("payment_date"))
         if original_day is not None and day < original_day:
             raise ValueError("The reversal effective date cannot be before the payment date (ET).")
+        today = business_today()
+        max_day = max(today, original_day) if original_day is not None else today
+        if day > max_day:
+            raise ValueError(
+                "The reversal effective date cannot be after the future-dated payment date (ET)."
+                if original_day is not None and original_day > today
+                else "The reversal effective date cannot be after today (ET)."
+            )
         amount = _amount(target.get("amount"), "Recorded payment amount")
         if amount > fact["paid"]:
             raise PaymentConflict("Historical payment balances must be reconciled before reversing this event.")

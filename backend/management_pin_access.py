@@ -135,10 +135,13 @@ def dashboard_pin_allowed(cursor, organization_id: int, user_id: int, roles) -> 
 
 
 def payroll_pin_allowed(cursor, organization_id: int, user_id: int, roles) -> bool:
-    """Mobile payroll requires a company entitlement and explicit Summary access."""
+    """Mobile Payroll Summary follows company entitlement and a management role or allow_payroll.
+
+    Payroll Details and Payroll Payment never inherit from roles or Summary access;
+    they require explicit per-employee grants checked in mobile_pin_payroll_routes.
+    """
     from backend.tenant_entitlements import entitlement_enabled
 
-    del roles
     try:
         oid = int(organization_id)
         uid = int(user_id)
@@ -148,6 +151,8 @@ def payroll_pin_allowed(cursor, organization_id: int, user_id: int, roles) -> bo
         return False
     if not entitlement_enabled(_entitlement_rows(cursor, oid), "payroll"):
         return False
+    if holds_pin_management_role(roles):
+        return True
     return employee_allows_module(cursor, oid, uid, "payroll")
 
 

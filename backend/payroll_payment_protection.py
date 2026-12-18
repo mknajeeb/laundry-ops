@@ -11,6 +11,9 @@ ACCOUNTANT_APPROVED = "accountant_approved"
 ACCOUNTANT_APPROVAL_INVALIDATED = "accountant_approval_invalidated"
 _APPROVAL_RESET_EVENTS = {
     ACCOUNTANT_APPROVAL_INVALIDATED,
+    "correction_wages_updated",
+    "correction_line_added",
+    "correction_line_deleted",
     "payment_reversed_for_correction",
     "payroll_reopened_for_correction",
     "payout_details_unfinalized",
@@ -43,6 +46,13 @@ def _actor(value):
     return (
         isinstance(value, int) and not isinstance(value, bool) and value > 0
     ) or (isinstance(value, str) and value.isdecimal() and int(value) > 0)
+
+
+def require_authenticated_actor(actor_id) -> int:
+    """Reject missing or zero actor IDs on audited payroll mutations."""
+    if not _actor(actor_id):
+        raise ValueError("An authenticated user is required.")
+    return int(actor_id)
 
 
 def _timestamp(value):

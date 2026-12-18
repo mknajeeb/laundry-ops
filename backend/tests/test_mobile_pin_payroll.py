@@ -437,3 +437,67 @@ def test_pin_session_cannot_fallback_to_desktop_payroll_or_admin_grants(api, mon
         ("PUT", "/api/ta/users/11/mobile-pin-access"),
     ):
         assert client.open(url, method=method).status_code == 403
+
+
+@pytest.mark.parametrize("oid,uid,bid", [(1, 11, 101), (3, 33, 301)])
+@pytest.mark.parametrize("role", ["ADMIN", "MANAGER", "SUPERVISOR", "OPERATIONS"])
+def test_management_roles_inherit_summary_only_never_details_or_payment(api, oid, uid, bid, role):
+    client, state = api
+    state.me.update(organization_id=oid, user_id=uid, roles=[role])
+    state.grants.update(payroll=False, payroll_details=False, payroll_payment=False)
+
+    summary = client.get(URL)
+    assert summary.status_code == 200
+    assert summary.json["details_allowed"] is False
+    assert summary.json["payment_actions_allowed"] is False
+    assert client.get(f"{URL}/{bid}").status_code == 403
+    assert client.post(f"{URL}/{bid}/payments", json=payment(bid * 10)).status_code == 403
+
+    # Explicit Details grant unlocks Details only; Payment still requires explicit grant.
+    state.grants.update(payroll_details=True, payroll_payment=False)
+    summary2 = client.get(URL)
+    assert summary2.status_code == 200
+    assert summary2.json["details_allowed"] is True
+    assert summary2.json["payment_actions_allowed"] is False
+    detail = client.get(f"{URL}/{bid}")
+    assert detail.status_code == 200
+    assert detail.json["details_allowed"] is True
+    assert detail.json["payment_actions_allowed"] is False
+    assert client.post(f"{URL}/{bid}/payments", json=payment(bid * 10)).status_code == 403
+
+    # Explicit Payment grant without Details still cannot bypass Details.
+    state.grants.update(payroll_details=False, payroll_payment=True)
+    assert client.get(f"{URL}/{bid}").status_code == 403
+    assert client.post(f"{URL}/{bid}/payments", json=payment(bid * 10)).status_code == 403
+
+    # Both explicit grants unlock payment recording.
+    state.grants.update(payroll_details=True, payroll_payment=True)
+    assert client.post(f"{URL}/{bid}/payments", json=payment(bid * 10)).status_code == 200
+
+
+@pytest.mark.parametrize("oid,uid,bid", [(1, 11, 101), (3, 33, 301)])
+def test_reversed_future_dated_payment_clears_future_badges_and_dates(api, oid, uid, bid):
+    client, state = api
+    state.me.update(organization_id=oid, user_id=uid)
+    history = [
+        {"event_id": "fut-1", "kind": "original", "amount": 95, "payment_date": "2026-12-19", "method": "check"},
+        {"event_id": "rev-1", "kind": "reversal", "amount": -95, "payment_date": "2026-12-19",
+         "reverses_event_id": "fut-1", "method": "check"},
+    ]
+    state.db.execute(
+        "UPDATE payout_batch_lines SET payment_status='unpaid', payment_date=NULL, payout_details_json=? WHERE batch_id=?",
+        (json.dumps({"settlement": {"payment_ledger_version": 1, "payment_history": history}}), bid),
+    )
+    listing = client.get(URL, query_string={"basis": "period", "from_date": "2026-11-01"}).json
+    batch = next(item for item in listing["items"] if item["id"] == bid)
+    assert batch["last_future_recorded_date"] is None
+    assert batch["payment_summary"]["future_recorded"] == 0
+    assert batch["payment_summary"]["future_payroll_entry_count"] == 0
+    assert "future-dated record" not in batch["payroll_display"]["display_status_label"]
+
+    detail = client.get(f"{URL}/{bid}").json
+    line = detail["lines"][0]
+    assert line["future_recorded"] == 0
+    assert line["last_future_recorded_date"] is None
+    assert "future-dated record" not in line["payment_status_label"]
+    assert len(line["payments"]) == 2  # Original + reversal history preserved.

@@ -276,12 +276,46 @@ def projected_payment_events(fact):
     return sorted(events, key=lambda event: event["payment_date"] or date.min)
 
 
-def latest_payment_day(events):
+def active_projected_events(events):
+    """Return unreversed positive payment events from projected/ledger events."""
     events = tuple(events)
-    reversed_ids = {event.get("reverses_event_id") for event in events if event.get("kind") == "reversal"}
-    return max((event["payment_date"] for event in events
-                if event["payment_date"] is not None and event.get("amount", 0) > 0
-                and event.get("event_id") not in reversed_ids), default=None)
+    reversed_ids = {
+        event.get("reverses_event_id")
+        for event in events
+        if event.get("kind") == "reversal" and event.get("reverses_event_id")
+    }
+    return [
+        event for event in events
+        if event.get("kind") != "reversal"
+        and event.get("amount", 0) > 0
+        and event.get("event_id") not in reversed_ids
+    ]
+
+
+def uncancelled_events(events):
+    """Drop original+reversal pairs that both occur inside the same event bucket."""
+    events = tuple(events)
+    present_ids = {event.get("event_id") for event in events if event.get("event_id")}
+    cancelled_orig = {
+        event.get("reverses_event_id")
+        for event in events
+        if event.get("kind") == "reversal" and event.get("reverses_event_id") in present_ids
+    }
+    return [
+        event for event in events
+        if not (
+            event.get("event_id") in cancelled_orig
+            or (event.get("kind") == "reversal" and event.get("reverses_event_id") in cancelled_orig)
+        )
+    ]
+
+
+def latest_payment_day(events):
+    return max(
+        (event["payment_date"] for event in active_projected_events(events)
+         if event["payment_date"] is not None),
+        default=None,
+    )
 
 
 def payment_event_dates(events, cutoff=None):
@@ -289,11 +323,15 @@ def payment_event_dates(events, cutoff=None):
     events = tuple(events)
     cutoff = _cutoff_day(cutoff)
     effective = [event for event in events if event["payment_date"] and event["payment_date"] <= cutoff]
+    active_future = [
+        event for event in active_projected_events(events)
+        if event["payment_date"] and event["payment_date"] > cutoff
+    ]
     return {
         "last_payment_date": latest_payment_day(effective),
         "last_recorded_payment_date": latest_payment_day(events),
         "last_future_recorded_date": max(
-            (event["payment_date"] for event in events if event["payment_date"] and event["payment_date"] > cutoff),
+            (event["payment_date"] for event in active_future),
             default=None,
         ),
     }

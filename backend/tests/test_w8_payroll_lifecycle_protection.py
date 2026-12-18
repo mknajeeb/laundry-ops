@@ -225,3 +225,26 @@ def test_approval_follows_persisted_routing_and_requires_attributed_evidence(cat
     assert not has_required_accountant_approval({
         **stamped, "payout_details_audit_json": {"events": [{"event": "payout_details_unfinalized"}]},
     })
+    for reset_event in ("correction_wages_updated", "correction_line_added", "correction_line_deleted"):
+        assert not has_required_accountant_approval({
+            **stamped, "payout_details_audit_json": {"events": [
+                {"event": "accountant_approved", "actor_id": 71, "at": "2026-12-09T15:00:00Z"},
+                {"event": reset_event, "actor_id": 70, "at": "2026-12-09T16:00:00Z"},
+            ]},
+        })
+
+
+@pytest.mark.parametrize("oid", [1, 3])
+def test_authenticated_actor_required_on_correction_mutations(db, oid):
+    details.reopen_paid_status_for_correction(db, oid, oid, actor_id=70, reason="Check actor validation")
+    for bad_actor in (None, 0, -1, "0"):
+        with pytest.raises(ValueError, match="authenticated user"):
+            details.update_payout_batch_details(
+                db, oid, oid, {"lines": [{"line_id": oid, "employee_deductions": {"fit": 15}}]}, actor_id=bad_actor
+            )
+        with pytest.raises(ValueError, match="authenticated user"):
+            details.finalize_payout_details(
+                db, oid, oid, actor_id=bad_actor, official_pay_date="2026-12-10", confirm_pay_date=True
+            )
+        with pytest.raises(ValueError, match="authenticated user"):
+            details.reopen_paid_status_for_correction(db, oid, oid, actor_id=bad_actor, reason="Bad actor")
