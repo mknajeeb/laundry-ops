@@ -6819,6 +6819,46 @@ def payroll_payout_batches():
         conn.close()
 
 
+def _can_reverse_payroll_payment(conn, uid):
+    from backend.payroll_payout_details import (
+        accountant_w2_only_scope,
+        can_edit_payout_details,
+        can_record_payroll_payment,
+    )
+
+    return (
+        can_record_payroll_payment(conn, uid)
+        and can_edit_payout_details(conn, uid)
+        and not accountant_w2_only_scope(conn, uid)
+    )
+
+
+def _attach_desktop_payment_audit(conn, uid, batch):
+    """Keep ledger references and audit metadata out of the PIN projection."""
+    from backend.payroll_payment_facts import active_payment_events, payment_facts
+
+    batch["payment_reversal_allowed"] = _can_reverse_payroll_payment(conn, uid)
+    if not batch["payment_reversal_allowed"]:
+        return batch
+    for line in batch.get("lines") or []:
+        fact = payment_facts(line, batch)
+        reversible = {event["event_id"] for event in active_payment_events(fact["events"])}
+        metadata = {event["event_id"]: event for event in fact["events"]}
+        line["payment_audit"] = [
+            {
+                **event,
+                "can_reverse": event["event_id"] in reversible,
+                **{
+                    key: metadata[event["event_id"]][key]
+                    for key in ("reference", "check_number", "reason", "actor_user_id", "recorded_at_utc")
+                    if key in metadata.get(event["event_id"], {})
+                },
+            }
+            for event in line.get("payments") or []
+        ]
+    return batch
+
+
 @ta_bp.route("/payroll/payout-batches/<int:batch_id>", methods=["GET", "PATCH", "DELETE"])
 @require_auth
 def payroll_payout_batch_detail(batch_id):
@@ -6874,7 +6914,7 @@ def payroll_payout_batch_detail(batch_id):
                     to_date=str(row.get("pay_period_end") or ""),
                     allow_empty=True,
                 )
-            return jsonify(row)
+            return jsonify(_attach_desktop_payment_audit(conn, uid, row))
         if request.method == "DELETE":
             if not user_has_perm(conn, g.ta_user["id"], "ta.settings") and not user_has_perm(
                 conn, g.ta_user["id"], "users.edit"
@@ -6884,14 +6924,28 @@ def payroll_payout_batch_detail(batch_id):
                 delete_payout_batch(conn, oid, batch_id)
                 return jsonify({"ok": True})
             except ValueError as e:
-                return jsonify({"error": str(e)}), 400
+                return jsonify({"error": str(e)}), getattr(e, "status", 400)
         body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            return jsonify({"error": "Provide a payroll action."}), 400
+        if body.get("action") in ("mark_paid", "mark_line_paid"):
+            from backend.payroll_payment_recording import record_batch_payments
+            from backend.payroll_payment_requests import parse_payment_confirmation
+            from backend.payroll_payout_details import accountant_w2_only_scope, can_record_payroll_payment
+
+            if not can_record_payroll_payment(conn, uid) or accountant_w2_only_scope(conn, uid):
+                return jsonify({"error": "Forbidden"}), 403
+            payments, request_id, bulk = parse_payment_confirmation(body, bulk=body["action"] == "mark_paid")
+            if not bulk and payments[0].get("line_id") != body.get("line_id"):
+                return jsonify({"error": "Confirm one payment for the selected worker."}), 400
+            record_batch_payments(conn, batch_id, oid, actor_user_id=uid, payments=payments,
+                                  request_id=request_id, bulk=bulk)
+            row = get_payout_batch(conn, oid, batch_id) or {}
+            return jsonify(_attach_desktop_payment_audit(conn, uid, row))
         if body.get("action") != "process_batch" and not any(
             user_has_perm(conn, uid, key) for key in ("ta.settings", "users.edit")
         ):
-            from backend.payroll_payout_details import can_record_payroll_payment
-            if body.get("action") not in ("mark_paid", "mark_line_paid") or not can_record_payroll_payment(conn, uid):
-                return jsonify({"error": "Forbidden"}), 403
+            return jsonify({"error": "Forbidden"}), 403
         if body.get("action") in {
             "add_line", "delete_line", "update_line", "update_batch", "build_from_time_records",
             "approve_hours", "hours_reviewed", "send_to_accountant", "refresh_rates", "recalculate_taxes",
@@ -6934,8 +6988,6 @@ def payroll_payout_batch_detail(batch_id):
             "send_to_accountant",
             "revert_to_draft",
             "process_batch",
-            "mark_paid",
-            "mark_line_paid",
             "mark_line_unpaid",
             "refresh_rates",
             "recalculate_taxes",
@@ -6943,7 +6995,7 @@ def payroll_payout_batch_detail(batch_id):
             from backend.payroll_payout_details import can_record_payroll_payment
             from backend.payroll_workflow import apply_batch_workflow_action
 
-            if body.get("action") in ("mark_paid", "mark_line_paid", "mark_line_unpaid"):
+            if body.get("action") == "mark_line_unpaid":
                 if not can_record_payroll_payment(conn, int(g.ta_user["id"])):
                     return jsonify({"error": "Forbidden"}), 403
             try:
@@ -6982,7 +7034,30 @@ def payroll_payout_batch_detail(batch_id):
             ), 400
         return jsonify({"error": "Unsupported patch"}), 400
     except ValueError as e:
-        return jsonify({"error": str(e)}), 400
+        return jsonify({"error": str(e)}), getattr(e, "status", 400)
+    finally:
+        conn.close()
+
+
+@ta_bp.post("/payroll/payout-batches/<int:batch_id>/payment-reversals")
+@require_auth
+def payroll_payout_batch_reverse_payment(batch_id):
+    """Append an audited correction of a recorded payment; no money moves."""
+    from backend.payroll_payment_recording import reverse_batch_payment
+
+    conn = get_db()
+    try:
+        uid = int(g.ta_user["id"])
+        if not _can_reverse_payroll_payment(conn, uid):
+            return jsonify({"error": "Forbidden"}), 403
+        body = request.get_json(silent=True)
+        fields = {"line_id", "event_id", "reason", "request_id", "effective_date"}
+        if not isinstance(body, dict) or body.keys() != fields:
+            return jsonify({"error": "Provide the recorded payment, correction date, and reason."}), 400
+        result = reverse_batch_payment(conn, batch_id, _tenant_id(), actor_user_id=uid, **body)
+        return jsonify(result)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), getattr(e, "status", 400)
     finally:
         conn.close()
 
@@ -7089,7 +7164,7 @@ def payroll_payout_batch_details(batch_id: int):
                 return jsonify({"error": "Not found"}), 404
             if not accountant_may_access_batch(conn, uid, row):
                 return jsonify({"error": "Not found"}), 404
-            return jsonify(row)
+            return jsonify(_attach_desktop_payment_audit(conn, uid, row))
         if not can_edit_payout_details(conn, uid):
             return jsonify({"error": "Forbidden"}), 403
         body = request.get_json(silent=True) or {}
@@ -7325,7 +7400,7 @@ def payroll_set_official_pay_date(batch_id: int):
 @require_auth
 @require_any_perm("ta.settings", "users.edit")
 def payroll_payout_reopen_paid_for_correction(batch_id: int):
-    """Reverse recorded payment on a paid batch. Does not only unfinalize."""
+    """Reopen payroll details for correction without changing recorded payments."""
     conn = get_db()
     try:
         from backend.payroll_payout_details import (

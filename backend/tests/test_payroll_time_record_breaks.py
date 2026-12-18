@@ -618,7 +618,7 @@ def test_segment_edit_with_resolution_then_recompute():
 def test_reopen_paid_for_correction_still_passes():
     """Existing paid-batch correction workflow regression remains green."""
     from backend.tests.test_reopen_paid_for_correction import (
-        test_reopen_fully_paid_reverses_every_paid_line_and_keeps_deductions,
+        test_reopen_fully_paid_keeps_payments_and_deductions,
     )
 
-    test_reopen_fully_paid_reverses_every_paid_line_and_keeps_deductions()
+    test_reopen_fully_paid_keeps_payments_and_deductions()

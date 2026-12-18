@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import {
   Alert,
   Box,
@@ -15,6 +15,7 @@ import {
 import {
   buildPayrollPaymentAction,
   buildPayrollPaymentReview,
+  createPayrollPaymentSubmission,
   PAYROLL_PAYMENT_METHODS,
   payrollPaymentReviewTotal,
 } from "../payroll/payrollPaymentReview";
@@ -27,14 +28,16 @@ export default function PayrollPaymentReview({ batch, lineId = null, onClose, on
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [stale, setStale] = useState(false);
-  const submitting = useRef(false);
+  const [submission] = useState(createPayrollPaymentSubmission);
   const titleId = useId();
   const today = businessTodayYmd();
   const all = lineId == null;
-  const total = payrollPaymentReviewTotal(rows);
+  const total = payrollPaymentReviewTotal(rows, lineId);
   const review = buildPayrollPaymentAction(rows, lineId, today);
 
   const update = (id, field, value) => {
+    if (submission.busy) return;
+    submission.edited();
     setError("");
     setRows((current) => current.map((row) =>
       row.line_id === id
@@ -45,23 +48,21 @@ export default function PayrollPaymentReview({ batch, lineId = null, onClose, on
 
   const confirm = async (e) => {
     e.preventDefault();
-    if (submitting.current || stale) return;
+    if (submission.busy || stale) return;
     if (review.error) {
       setError(review.error);
       return;
     }
-    submitting.current = true;
     setBusy(true);
     setError("");
     try {
-      await onConfirm(review.payload);
+      await submission.submit(review.payload, onConfirm);
     } catch (e) {
       const staleReview = e.response?.status === 409;
       const message = e.response?.data?.error || e.message || "Could not record payments.";
       setStale(staleReview);
       setError(staleReview ? `${message} Close and reopen the review to load the latest balance.` : message);
     } finally {
-      submitting.current = false;
       setBusy(false);
     }
   };
@@ -69,7 +70,7 @@ export default function PayrollPaymentReview({ batch, lineId = null, onClose, on
   return (
     <Dialog
       open
-      onClose={() => { if (!submitting.current) onClose(); }}
+      onClose={() => { if (!submission.busy) onClose(); }}
       disableEscapeKeyDown={busy}
       fullWidth
       maxWidth="md"
@@ -80,8 +81,9 @@ export default function PayrollPaymentReview({ batch, lineId = null, onClose, on
       <DialogContent dividers>
         <Stack spacing={1.5}>
           <Typography variant="body2">
-            Confirm only payments already completed outside this app. This records the
-            outstanding amounts below; it does not send money or overwrite completed payments.
+            Confirm only payments already completed outside this app.{" "}
+            {all ? "This records the full remaining amount for each worker." : "Enter the amount actually paid."}{" "}
+            This does not send money or overwrite completed payments.
           </Typography>
           <Typography variant="subtitle2">
             {batch.batch_name ? `${batch.batch_name} · ` : ""}
@@ -97,16 +99,26 @@ export default function PayrollPaymentReview({ batch, lineId = null, onClose, on
                   {row.name}
                 </Typography>
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                  Net: {formatPayrollMoney(row.net)} · Outstanding: {formatPayrollMoney(row.outstanding)}
+                  Net: {formatPayrollMoney(row.net)} · Remaining to record: {formatPayrollMoney(row.outstanding)}
                 </Typography>
                 <Box sx={{
                   display: "grid",
                   gap: 1,
                   gridTemplateColumns: {
                     xs: "minmax(0, 1fr)",
-                    sm: `repeat(${row.payment_method === "check" ? 4 : 3}, minmax(0, 1fr))`,
+                    sm: `repeat(${(row.payment_method === "check" ? 4 : 3) + (all ? 0 : 1)}, minmax(0, 1fr))`,
                   },
                 }}>
+                  {!all ? (
+                    <TextField
+                      required
+                      size="small"
+                      label="Payment amount (USD)"
+                      value={row.amount}
+                      onChange={(e) => update(row.line_id, "amount", e.target.value)}
+                      slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "decimal" } }}
+                    />
+                  ) : null}
                   <TextField
                     required
                     select
@@ -137,7 +149,7 @@ export default function PayrollPaymentReview({ batch, lineId = null, onClose, on
                       label="Check #"
                       value={row.check_number}
                       onChange={(e) => update(row.line_id, "check_number", e.target.value)}
-                      slotProps={{ htmlInput: { maxLength: 64 } }}
+                      slotProps={{ inputLabel: { shrink: true }, htmlInput: { maxLength: 64 } }}
                     />
                   ) : null}
                   <TextField
@@ -145,7 +157,7 @@ export default function PayrollPaymentReview({ batch, lineId = null, onClose, on
                     label="Reference (optional)"
                     value={row.reference}
                     onChange={(e) => update(row.line_id, "reference", e.target.value)}
-                    slotProps={{ htmlInput: { maxLength: 255 } }}
+                    slotProps={{ inputLabel: { shrink: true }, htmlInput: { maxLength: 255 } }}
                   />
                 </Box>
               </Box>
@@ -154,7 +166,7 @@ export default function PayrollPaymentReview({ batch, lineId = null, onClose, on
         </Stack>
       </DialogContent>
       <DialogActions sx={{ flexWrap: "wrap" }}>
-        <Button onClick={onClose} disabled={busy}>Cancel</Button>
+        <Button onClick={() => { if (!submission.busy) onClose(); }} disabled={busy}>Cancel</Button>
         <Button type="submit" variant="contained" disabled={busy || stale || !rows.length}>
           {busy ? "Recording…" : all ? "Confirm Mark All Paid" : "Confirm Mark Paid"}
         </Button>

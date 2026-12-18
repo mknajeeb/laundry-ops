@@ -3,6 +3,8 @@
 import json
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from backend.payroll_correction_settlement import (
     correction_balances,
     dashboard_slice,
@@ -10,10 +12,7 @@ from backend.payroll_correction_settlement import (
     record_additional_payment,
     stamp_settlement,
 )
-from backend.payroll_operations import (
-    _restore_correction_ledgers,
-    build_batch_from_time_records,
-)
+from backend.payroll_operations import build_batch_from_time_records
 from backend.payroll_payout_details import (
     _render_paystub_html,
     compute_line_totals,
@@ -75,7 +74,7 @@ def _reopen_blob(amount=600.0):
     conn = MagicMock()
     conn.cursor.return_value.rowcount = 1
     with patch("backend.payroll_payout_details.ensure_payout_details_columns"), patch(
-        "backend.payroll_payout_details.get_payout_batch", return_value=batch
+        "backend.payroll_payout_details.lock_payout_batch", return_value=batch
     ), patch(
         "backend.payroll_payout_details.get_payout_batch_details",
         return_value={"id": 9001},
@@ -93,7 +92,7 @@ def _reopen_blob(amount=600.0):
         if "UPDATE payout_batch_lines" in sql:
             line_blob = json.loads(call.args[1][0])
             line_sql = sql
-    assert batch_sql and "correction_reopened_at=NOW()" in batch_sql
+    assert batch_sql and "correction_reopened_at=UTC_TIMESTAMP()" in batch_sql
     if line_blob is None:
         raise AssertionError("line update missing")
     return line_blob, line_sql
@@ -158,14 +157,14 @@ def test_balances_match_the_required_formulas():
 
 def test_a_underpayment_then_second_payment_keeps_both_events():
     blob, sql = _reopen_blob()
-    assert "payment_status='approved_unpaid'" in sql
+    assert "payment_status=" not in sql
     settlement = blob["settlement"]
     assert settlement["correction_accounting"] is True
     assert settlement["cumulative_amount_paid"] == 600
     assert settlement["payment_history"][0]["reference"] == "ACH-600"
     assert settlement["payment_history"][0]["payment_date"] == "2026-09-18"
     assert settlement["payment_history"][0]["kind"] == "original"
-    assert blob["payment"]["reference"] == ""
+    assert blob["payment"]["reference"] == "ACH-600"
 
     settlement = stamp_settlement(settlement, 720)
     assert settlement["corrected_net"] == 720
@@ -253,7 +252,7 @@ def test_d_repeated_reopen_keeps_cumulative_history():
     conn = MagicMock()
     conn.cursor.return_value.rowcount = 1
     with patch("backend.payroll_payout_details.ensure_payout_details_columns"), patch(
-        "backend.payroll_payout_details.get_payout_batch", return_value=batch
+        "backend.payroll_payout_details.lock_payout_batch", return_value=batch
     ), patch(
         "backend.payroll_payout_details.get_payout_batch_details", return_value={"id": 9001}
     ):
@@ -274,7 +273,7 @@ def test_d_repeated_reopen_keeps_cumulative_history():
     assert [row["reference"] for row in later["payment_history"]] == ["ACH-600", "ACH-120"]
 
 
-def test_e_refresh_adds_the_missing_day_to_the_same_batch_and_keeps_paid_cash():
+def test_refresh_will_not_rebuild_lines_after_paid_batch_is_reopened():
     batch = {
         "id": 9001,
         "organization_id": 3,
@@ -284,109 +283,23 @@ def test_e_refresh_adds_the_missing_day_to_the_same_batch_and_keeps_paid_cash():
         "pay_period_start": "2026-09-07",
         "pay_period_end": "2026-09-13",
     }
-    records = []
-    for sid, day in enumerate((7, 8, 9, 10, 11), start=1):
-        records.append(
-            {
-                "id": sid,
-                "user_id": 7,
-                "worker_name": "Synthetic Worker",
-                "worker_category": "w2",
-                "profile_worker_category": "w2",
-                "classification_source": "profile",
-                "approved_hours": 9,
-                "clock_in_at": f"2026-09-{day:02d}T08:00:00",
-                "work_date": f"2026-09-{day:02d}",
-            }
-        )
-    captured = {}
-
-    def _add(_conn, _org, batch_id, body):
-        captured["batch_id"] = batch_id
-        captured["body"] = body
-        return {"id": 88}
-
-    ledger = {
-        "correction_accounting": True,
-        "cumulative_amount_paid": 600.0,
-        "payment_history": [
-            {
-                "amount": 600.0,
-                "payment_date": "2026-09-18",
-                "reference": "ACH-600",
-                "kind": "original",
-            }
-        ],
-    }
+    conn = MagicMock()
     with patch(
-        "backend.payroll_operations._fetch_payout_batch_core", return_value=batch
-    ), patch(
-        "backend.payroll_operations.list_time_records", return_value=records
-    ), patch(
-        "backend.payroll_operations._load_correction_ledgers", return_value={7: ledger}
-    ), patch(
-        "backend.payroll_operations.add_payout_batch_line", side_effect=_add
-    ), patch(
-        "backend.payroll_classification.write_line_classification_provenance"
-    ), patch(
-        "backend.payroll_workflow.resolve_rate_for_batch_line", return_value=20
-    ), patch(
-        "backend.payroll_overtime.resolve_batch_overtime_policy",
-        return_value={"enabled": True, "threshold_hours": 40, "multiplier": 1.5},
-    ), patch(
-        "backend.payroll_workflow.recalculate_w2_batch_taxes"
-    ), patch(
-        "backend.payroll_operations._restore_correction_ledgers"
-    ) as restore, patch(
-        "backend.payroll_operations.get_payout_batch", return_value={"id": 9001}
-    ):
+        "backend.payroll_operations.lock_payout_batch", return_value=batch
+    ), pytest.raises(ValueError, match="Cannot rebuild payroll with payment history"):
         build_batch_from_time_records(
-            MagicMock(),
+            conn,
             3,
             9001,
             from_date="2026-09-07",
             to_date="2026-09-13",
+            _schema_ready=True,
         )
-    assert captured["batch_id"] == 9001
-    assert 5 in captured["body"]["source_shift_session_ids"]
-    assert captured["body"]["ot_hours"] == 5.0
-    assert captured["body"]["approved_hours"] == 40.0
-    restore.assert_called_once()
-    assert restore.call_args.args[2] == 9001
-    assert restore.call_args.args[3][7]["cumulative_amount_paid"] == 600
-
-    conn = MagicMock()
-    select_cur = MagicMock()
-    update_cur = MagicMock()
-
-    def _cursor(*_args, **kwargs):
-        if kwargs.get("dictionary"):
-            return select_cur
-        return update_cur
-
-    conn.cursor.side_effect = _cursor
-    select_cur.fetchall.return_value = [
-        {
-            "id": 88,
-            "user_id": 7,
-            "gross_amount": 720,
-            "total_amount": 720,
-            "payout_details_json": "{}",
-        }
-    ]
-    _restore_correction_ledgers(conn, 3, 9001, {7: ledger})
-    written = None
-    for call in update_cur.execute.call_args_list:
-        if "UPDATE payout_batch_lines" in call.args[0]:
-            written = json.loads(call.args[1][0])
-    settlement = written["settlement"]
-    assert settlement["corrected_net"] == 720
-    assert settlement["cumulative_amount_paid"] == 600
-    assert settlement["remaining_due"] == 120
-    assert settlement["payment_history"][0]["reference"] == "ACH-600"
+    conn.cursor.assert_not_called()
+    conn.commit.assert_not_called()
 
 
-def test_refresh_refused_unless_explicitly_reopened_for_correction():
+def test_refresh_refused_for_approved_for_payment():
     refused = {
         "id": 12,
         "status": "approved_for_payment",
@@ -394,15 +307,15 @@ def test_refresh_refused_unless_explicitly_reopened_for_correction():
         "correction_reopened_at": None,
     }
     with patch(
-        "backend.payroll_operations._fetch_payout_batch_core", return_value=refused
+        "backend.payroll_operations.lock_payout_batch", return_value=refused
     ):
         try:
             build_batch_from_time_records(
-                MagicMock(), 3, 12, from_date="2026-09-07", to_date="2026-09-13"
+                MagicMock(), 3, 12, from_date="2026-09-07", to_date="2026-09-13", _schema_ready=True
             )
             assert False, "expected refresh refusal"
         except ValueError as exc:
-            assert "reopened for correction" in str(exc)
+            assert "draft or hours-reviewed" in str(exc)
 
 
 def test_f_missing_session_cannot_be_paid_on_another_batch():

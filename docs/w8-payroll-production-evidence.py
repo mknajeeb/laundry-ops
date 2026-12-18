@@ -2,7 +2,7 @@
 
 import argparse
 from collections import Counter, defaultdict
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 import json
 from pathlib import Path
@@ -425,6 +425,8 @@ def main():
     parser.add_argument("--config", type=Path, required=True, help="Local W1 Azure MySQL dotenv file")
     parser.add_argument("--expected-revision", default=REVISION)
     parser.add_argument("--report-replay", action="store_true", help="Replay candidate reports instead of the baseline audit")
+    parser.add_argument("--cutoff-et", type=date.fromisoformat, default=date(2026, 12, 17),
+                        help="ET payment cutoff for the reconciliation; defaults to the incident date")
     args = parser.parse_args()
     health(args.expected_revision)
     conn = connect(args.config)
@@ -433,7 +435,7 @@ def main():
         # WITH CONSISTENT SNAPSHOT, READ ONLY. Never call app GETs that can write.
         conn.start_transaction(isolation_level="REPEATABLE READ", readonly=True, consistent_snapshot=True)
         if args.report_replay:
-            replay_reports(conn)
+            replay_reports(conn, cutoff=args.cutoff_et)
         else:
             inspect(conn)
     finally:
@@ -445,7 +447,7 @@ def main():
     emit("complete", {"transaction": "rolled_back"})
 
 
-def replay_reports(conn):
+def replay_reports(conn, *, cutoff):
     """Run the candidate read model, and emit only counts and aggregate amounts."""
     import csv
     import io
@@ -478,7 +480,7 @@ def replay_reports(conn):
 
     def make(oid=3, **kwargs):
         return query_payroll_report(conn, oid, include_analytics=False,
-                                    estimate_open_burden=False, **kwargs)
+                                    estimate_open_burden=False, cutoff=cutoff, **kwargs)
 
     with (
         patch("backend.payroll_operations.ensure_payout_batches_tables", lambda cursor: None),
@@ -521,32 +523,47 @@ def replay_reports(conn):
             official_rows.extend(matching(make(report_type="monthly_paid", year=year, month=month,
                                                payroll_status="paid", payment_status="paid")))
         assert ids(official_rows) == ids([row for row in expected if row["official_pay_date"]])
-        days = {day for row in expected for day in row["individual_payment_dates"]}
+        days = {day for row in expected for day in row["recorded_payment_dates"]}
+        effective_days = {day for row in expected for day in row["individual_payment_dates"]}
         actual = make(report_type="custom_range", date_basis="actual_paid_date", date_from=min(days),
                       date_to=max(days), payroll_status="paid", payment_status="paid")
         actual_rows = matching(actual)
-        assert ids(actual_rows) == ids([row for row in expected if row["individual_payment_dates"]])
+        assert ids(actual_rows) == ids([row for row in expected if row["recorded_payment_dates"]])
         analysis = build_report_analytics(conn, 3, detail_rows=actual_rows, report_type="custom_range",
                                           filters=actual["filters"])
-        assert analysis["summary"]["amount_paid"] == round(sum(row["amount_paid"] for row in actual_rows), 2)
-        assert analysis["summary"]["actual_payment_date_count"] == len(days)
+        effective_paid = sum(money(row["effective_paid"]) for row in expected)
+        future_recorded = sum(money(row["future_recorded"]) for row in expected)
+        assert money(analysis["summary"]["amount_paid"]) == effective_paid
+        assert money(analysis["summary"]["future_recorded"]) == future_recorded
+        assert analysis["summary"]["actual_payment_date_count"] == len(effective_days)
+        if cutoff == date(2026, 12, 17):
+            batch_188 = [row for row in expected if row["batch_id"] == 188]
+            assert len(batch_188) == 11 and all(
+                not row["effective_paid"] and not row["remaining_to_record"]
+                and row["future_payment_dates"] == ["2026-12-19"] for row in batch_188
+            )
+            assert effective_paid == money("50220.60") and future_recorded == money("7211.76")
+            assert len(expected) - len(official_rows) == 26 and len(days) == 12
         # Use the same formatters as the authorized export routes. Do not retain output with wage PII.
         export = {**both_paid, "rows": expected, "groups": []}
         csv_rows = list(csv.DictReader(io.StringIO(build_payroll_report_csv(export).decode("utf-8-sig"))))
-        assert len(csv_rows) == len(expected) and all(row["Payment status"] == "Paid" for row in csv_rows)
+        assert len(csv_rows) == len(expected)
+        assert sum(money(row["Recorded paid (all dates)"]) for row in csv_rows) == effective_paid + future_recorded
+        assert sum(money(row["Future recorded"]) for row in csv_rows) == future_recorded
         assert build_payroll_report_html(export).count("class='data-row'") == len(expected)
         washpro = make(1, report_type="all_history")
     emit("candidate_report_replay", {
         "batches": sorted(affected), "paid_entries": len(expected), "pay_period_paid_entries": len(matching(period)),
-        "official_date_entries": len(official_rows), "actual_date_entries": len(actual_rows),
-        "actual_date_from_et": min(days), "actual_date_to_et": max(days),
+        "official_date_entries": len(official_rows), "recorded_date_entries": len(actual_rows),
+        "payment_cutoff_et": cutoff, "recorded_date_from_et": min(days), "recorded_date_to_et": max(days),
+        "distinct_recorded_payment_dates": len(days),
         "distinct_actual_payment_dates": analysis["summary"]["actual_payment_date_count"],
-        "actual_paid": analysis["summary"]["amount_paid"],
+        "effective_paid": effective_paid, "future_recorded": future_recorded,
         "pay_period_analysis_paid": period_analysis["summary"]["amount_paid"],
         "pay_period_weeks_not_published_for_trends": period_analysis["summary"]["unpublished_focus_period_count"],
         "recorded_paid": sum(money(line["amount_paid"]) for line in expected),
         "outstanding": sum(money(line["outstanding_balance"]) for line in expected),
-        "csv_entries": len(csv_rows), "pdf_detail_entries": len(expected), "washpro_report_entries": washpro["count"],
+        "csv_entries": len(csv_rows), "pdf_html_detail_entries": len(expected), "washpro_report_entries": washpro["count"],
     })
 
 

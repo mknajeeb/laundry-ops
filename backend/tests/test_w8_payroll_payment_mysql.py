@@ -37,6 +37,7 @@ TABLES = {
         status VARCHAR(32) NOT NULL, send_to_accountant TINYINT(1),
         payout_details_finalized_at DATETIME, payout_details_finalized_by INT, paid_at DATETIME,
         correction_reopened_at DATETIME, official_pay_date DATE,
+        accountant_payment_confirmed_at DATETIME, accountant_payment_confirmed_by INT,
         total_approved_hours DECIMAL(12,2) DEFAULT 0,
         total_gross_amount DECIMAL(12,2) DEFAULT 0,
         total_payout_amount DECIMAL(12,2) DEFAULT 0,
@@ -120,9 +121,12 @@ def db(connect):
 
 
 def seed_batch(cur, oid, category="temp", *, status=None, finalized=FINALIZED, routed=None,
-               paid_at=None, reopened_at=None):
+               paid_at=None, reopened_at=None, approval_evidence=True):
     bid = oid * 100
     status = status or ("accountant_reviewed" if category == "w2" else "hours_reviewed")
+    events = [{"event": "fixture_baseline"}]
+    if approval_evidence and category == "w2" and status in {"accountant_reviewed", "approved_for_payment"}:
+        events.append({"event": "accountant_approved", "actor_id": oid * 100 + 2, "at": FINALIZED})
     cur.execute(
         """INSERT INTO payout_batches
            (id, organization_id, batch_name, worker_category, pay_period_start, pay_period_end,
@@ -131,7 +135,7 @@ def seed_batch(cur, oid, category="temp", *, status=None, finalized=FINALIZED, r
            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
         (bid, oid, f"Fixture batch {oid}", category, PERIOD_START, PERIOD_END, status, routed,
          finalized, OFFICIAL_DAY, paid_at, reopened_at,
-         json.dumps({"events": [{"event": "fixture_baseline"}]})),
+         json.dumps({"events": events})),
     )
     return bid
 
@@ -236,8 +240,9 @@ def test_saving_and_finalizing_details_never_records_payment(db, monkeypatch, oi
     # This fixture has no schedule/profile data. Save, validation, finalization,
     # and subsequent settlement all execute their normal database writes.
     monkeypatch.setattr(details, "ensure_payout_details_columns", lambda *_: None)
-    monkeypatch.setattr(details, "get_payout_batch", batch_with_lines)
+    monkeypatch.setattr(details, "lock_payout_batch", batch_with_lines)
     monkeypatch.setattr(details, "get_payout_batch_details", batch_with_lines)
+    monkeypatch.setattr(details, "enrich_batch_payout_details", lambda _conn, _oid, batch: batch)
     monkeypatch.setattr(payroll_supplemental, "validate_batch_sessions_for_finalize", lambda *_: None)
     with closing(db()) as conn:
         details.update_payout_batch_details(conn, oid, bid, {"lines": [{
@@ -306,8 +311,9 @@ def test_finalized_unpaid_mixed_methods_and_dates(db, oid, category):
     assert batch["status"] == "paid"
     assert batch["paid_at"] is not None
     assert batch["official_pay_date"] == date.fromisoformat(OFFICIAL_DAY)
-    assert [event["detail"] for event in audit(batch)[1:]] == ["1 worker(s)", "2 worker(s)"]
-    assert {event["actor_id"] for event in audit(batch)[1:]} == {ACTORS[oid]}
+    recorded_audit = [event for event in audit(batch) if event["event"] == "external_payments_recorded"]
+    assert [event["detail"] for event in recorded_audit] == ["1 worker(s)", "2 worker(s)"]
+    assert {event["actor_id"] for event in recorded_audit} == {ACTORS[oid]}
     for line, payment, check, ref in zip(lines, payments, ["", "24", ""], ["", "", "bank-6"]):
         stored = json.loads(line["payout_details_json"])
         assert line["payment_status"] == stored["settlement"]["payment_recorded"] == "paid"
@@ -361,6 +367,13 @@ def test_accountant_gate_and_nonpayable_lines(db, oid):
         record(db, oid, bid, item(payable))
     with writer(db) as cur:
         cur.execute("UPDATE payout_batches SET payout_details_finalized_at=%s", (FINALIZED,))
+    # A legacy accountant-reviewed header is not approval evidence, even when finalized.
+    with pytest.raises(PaymentConflict, match="required approvals"):
+        record(db, oid, bid, item(payable))
+    with writer(db) as cur:
+        cur.execute("UPDATE payout_batches SET payout_details_audit_json=%s WHERE id=%s AND organization_id=%s",
+                    (json.dumps({"events": [{"event": "accountant_approved", "actor_id": oid * 100 + 2,
+                                             "at": FINALIZED}]}), bid, oid))
     baseline = snapshot(db, oid, bid)
     for lid in (excluded, zero):
         with pytest.raises(PaymentConflict, match="no longer has a payable balance"):

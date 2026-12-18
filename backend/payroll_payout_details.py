@@ -3,11 +3,21 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Optional
 
-from backend.payroll_operations import _money, get_payout_batch
+from backend.payroll_operations import _money
+from backend.payroll_payment_protection import (
+    PayrollLifecycleConflict,
+    audit_json_with_events,
+    batch_has_payment_history,
+    has_required_accountant_approval,
+    line_has_payment_history,
+    lock_payout_batch,
+    require_no_payment_history,
+    rollback_on_failure,
+)
 from backend.payroll_week_period import display_pay_period
 from backend.ta_helpers import invalidate_schema_cache, json_safe, table_has_column
 
@@ -417,9 +427,13 @@ def parse_line_payout_details(
         if "show_tax_payment_section" not in raw:
             base["show_tax_payment_section"] = False
 
-    gross = float(_money(line.get("gross_amount") or line.get("total_amount") or 0))
+    correction = bool(base["settlement"].get("correction_accounting"))
+    basis = line.get("total_amount") if correction and line.get("total_amount") is not None else (
+        line.get("gross_amount") or line.get("total_amount")
+    )
+    gross = float(_money(basis))
     base = reconcile_tax_summary(base)
-    if gross > 0:
+    if gross > 0 or (correction and basis is not None):
         base = apply_settlement_math(base, gross)
     return base
 
@@ -792,6 +806,7 @@ def apply_carryover_prior_tax_balance(
     return out
 
 
+@rollback_on_failure
 def refresh_carryover_prior_tax_balances(
     conn,
     organization_id: int,
@@ -802,24 +817,16 @@ def refresh_carryover_prior_tax_balances(
 ) -> dict:
     """Replace stale prior_unpaid_taxes with each worker's latest finalized remaining balance."""
     ensure_payout_details_columns(conn.cursor())
-    batch = get_payout_batch(conn, organization_id, batch_id)
+    batch = lock_payout_batch(conn, organization_id, batch_id)
     if not batch:
         raise ValueError("Batch not found")
     if not batch_ready_for_payout_details(batch):
         raise ValueError("Batch must be approved for payment before refreshing prior balances")
     if batch.get("payout_details_finalized_at"):
         raise ValueError("Payout details are finalized — prior balances are locked")
+    require_no_payment_history(batch, "Enter balance changes manually in the audited correction workflow.")
 
-    c = conn.cursor(dictionary=True)
-    c.execute(
-        """
-        SELECT id, user_id, worker_name_snapshot, gross_amount, total_amount, payout_details_json
-        FROM payout_batch_lines
-        WHERE batch_id=%s AND organization_id=%s
-        """,
-        (int(batch_id), int(organization_id)),
-    )
-    rows = c.fetchall() or []
+    rows = batch["lines"]
     want = {int(x) for x in (line_ids or [])} if line_ids else None
     updater = conn.cursor()
     refreshed: list[dict[str, Any]] = []
@@ -884,9 +891,9 @@ def refresh_carryover_prior_tax_balances(
             UPDATE payout_batches SET payout_details_audit_json=%s, updated_at=CURRENT_TIMESTAMP
             WHERE id=%s AND organization_id=%s
             """,
-            (json.dumps({"events": events}), int(batch_id), int(organization_id)),
+            (audit_json_with_events(batch, events), int(batch_id), int(organization_id)),
         )
-        conn.commit()
+    conn.commit()
 
     out = get_payout_batch_details(conn, organization_id, batch_id) or {}
     out["prior_balance_refresh"] = {
@@ -1323,7 +1330,7 @@ def finalize_blockers(batch: dict, lines: list[dict]) -> list[str]:
     if not can_finalize_payout_details(batch):
         if not batch_ready_for_payout_details(batch):
             return ["Batch is not ready to finalize payout details"]
-        return ["Batch is not ready to finalize payout details"]
+        return ["Accountant approval is required before finalizing payout details"]
     blockers: list[str] = []
     from backend.payroll_worker_categories import is_payment_vendor_name, is_vendor_receipt_category
 
@@ -1591,11 +1598,11 @@ def _audit_append(
     reason: str = "",
 ) -> list:
     audit = _parse_json_blob(batch.get("payout_details_audit_json"))
-    events = audit.get("events") if isinstance(audit.get("events"), list) else []
+    events = list(audit["events"]) if isinstance(audit.get("events"), list) else []
     entry: dict[str, Any] = {
         "event": event,
         "actor_id": int(actor_id),
-        "at": datetime.utcnow().isoformat(timespec="seconds"),
+        "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "detail": detail,
     }
     if old_value is not None or new_value is not None:
@@ -1752,13 +1759,14 @@ def payout_workflow_state(batch: dict) -> dict[str, Any]:
             "vendor_receipt_preview_available": ready and batch_uses_vendor_receipt(batch),
             "payment_receipt_available": bool(finalized) and doc_mode == "payment_receipt",
             "receipt_required_pending": receipt_required_pending,
-            "can_edit_details": ready and not finalized,
+            "can_edit_details": ready and not finalized and (
+                bool(batch.get("correction_reopened_at")) or not batch_has_payment_history(batch)
+            ),
             "can_finalize": can_finalize,
             "can_unfinalize": can_unfinalize,
-            "can_reopen_paid_for_correction": st in ("paid", "closed"),
+            "can_reopen_paid_for_correction": _can_reopen_payments(batch),
             "can_delete": can_delete,
-            "delete_requires_unfinalize": bool(finalized)
-            and st in ("approved_for_payment", "paid", "closed"),
+            "delete_requires_unfinalize": can_delete and bool(finalized),
             "finalize_blockers": finalize_blockers_list,
             "official_pay_date": opd,
             "pay_date_missing": opd is None,
@@ -2139,6 +2147,7 @@ def build_estimated_payout_details_patch(
     return reconcile_tax_summary(parse_line_payout_details({"payout_details_json": patch}))
 
 
+@rollback_on_failure
 def estimate_payout_batch_taxes(
     conn,
     organization_id: int,
@@ -2149,24 +2158,17 @@ def estimate_payout_batch_taxes(
 ) -> dict:
     """Auto-fill estimated withholding on batch lines (editable until finalize)."""
     ensure_payout_details_columns(conn.cursor())
-    batch = get_payout_batch(conn, organization_id, batch_id)
+    batch = lock_payout_batch(conn, organization_id, batch_id)
     if not batch:
         raise ValueError("Batch not found")
     if not batch_ready_for_payout_details(batch):
         raise ValueError("Batch must be approved for payment before estimating taxes")
     if batch.get("payout_details_finalized_at"):
         raise ValueError("Payout details are finalized — estimates are locked")
+    require_no_payment_history(batch, "Enter tax changes manually in the audited correction workflow.")
 
     pay_freq = infer_pay_frequency_from_batch(batch)
-    c = conn.cursor(dictionary=True)
-    c.execute(
-        """
-        SELECT id, user_id, worker_name_snapshot, gross_amount, total_amount, payout_details_json
-        FROM payout_batch_lines WHERE batch_id=%s
-        """,
-        (int(batch_id),),
-    )
-    rows = c.fetchall() or []
+    rows = batch["lines"]
     want = {int(x) for x in (line_ids or [])} if line_ids else None
     updated = 0
     for row in rows:
@@ -2174,7 +2176,7 @@ def estimate_payout_batch_taxes(
         if want is not None and lid not in want:
             continue
         gross = float(_money(row.get("gross_amount") or row.get("total_amount") or 0))
-        if gross <= 0:
+        if gross <= 0 or not row.get("user_id"):
             continue
         existing = parse_line_payout_details(row)
         estimate = build_estimated_payout_details_patch(
@@ -2197,8 +2199,9 @@ def estimate_payout_batch_taxes(
         merged = apply_settlement_math(merged, gross)
         c2 = conn.cursor()
         c2.execute(
-            "UPDATE payout_batch_lines SET payout_details_json=%s WHERE id=%s",
-            (json.dumps(merged), lid),
+            """UPDATE payout_batch_lines SET payout_details_json=%s
+               WHERE id=%s AND batch_id=%s AND organization_id=%s""",
+            (json.dumps(merged), lid, int(batch_id), int(organization_id)),
         )
         updated += 1
 
@@ -2209,7 +2212,7 @@ def estimate_payout_batch_taxes(
         UPDATE payout_batches SET payout_details_audit_json=%s, updated_at=CURRENT_TIMESTAMP
         WHERE id=%s AND organization_id=%s
         """,
-        (json.dumps({"events": events}), int(batch_id), int(organization_id)),
+        (audit_json_with_events(batch, events), int(batch_id), int(organization_id)),
     )
     conn.commit()
     return get_payout_batch_details(conn, organization_id, batch_id) or {}
@@ -2262,7 +2265,7 @@ def _merge_line_details(existing: dict, patch: dict, *, gross: float = 0) -> dic
         base["employee_note"] = str(patch.get("employee_note") or "").strip()
     gross_f = float(_money(gross))
     base = reconcile_tax_summary(base)
-    if gross_f > 0:
+    if gross_f > 0 or base["settlement"].get("correction_accounting"):
         base = apply_settlement_math(base, gross_f)
     return base
 
@@ -2320,7 +2323,7 @@ def _persist_line_vendor_snapshots(
     c = conn.cursor()
     updated = 0
     for ln in lines:
-        details = ln.get("payout_details") or parse_line_payout_details(ln)
+        details = _parse_json_blob(ln.get("payout_details_json"))
         if isinstance(details.get("vendor"), dict) and details["vendor"].get("name"):
             continue  # already snapshotted
         vendor = resolve_line_vendor(conn, int(organization_id), ln, batch)
@@ -2345,6 +2348,7 @@ def _persist_line_vendor_snapshots(
     return updated
 
 
+@rollback_on_failure
 def update_payout_batch_details(
     conn,
     organization_id: int,
@@ -2354,13 +2358,15 @@ def update_payout_batch_details(
     actor_id: int,
 ) -> dict:
     ensure_payout_details_columns(conn.cursor())
-    batch = get_payout_batch(conn, organization_id, batch_id)
+    batch = lock_payout_batch(conn, organization_id, batch_id)
     if not batch:
         raise ValueError("Batch not found")
     if not batch_ready_for_payout_details(batch):
         raise ValueError("Batch must be approved for payment before editing payout details")
     if batch.get("payout_details_finalized_at"):
         raise ValueError("Payout details are finalized — edits are locked")
+    if not batch.get("correction_reopened_at"):
+        require_no_payment_history(batch)
     lines_patch = body.get("lines") or []
     batch_note = body.get("batch_note")
     if not lines_patch and batch_note is None:
@@ -2381,53 +2387,51 @@ def update_payout_batch_details(
             UPDATE payout_batches SET payout_details_audit_json=%s, updated_at=CURRENT_TIMESTAMP
             WHERE id=%s AND organization_id=%s
             """,
-            (json.dumps({"events": events}), int(batch_id), int(organization_id)),
+            (audit_json_with_events(batch, events), int(batch_id), int(organization_id)),
         )
         conn.commit()
         return get_payout_batch_details(conn, organization_id, batch_id) or {}
+    lines_by_id = {int(line["id"]): line for line in batch["lines"]}
+    correction_changed_finances = False
     for item in lines_patch:
         line_id = item.get("line_id") or item.get("id")
         if not line_id:
             continue
-        c.execute(
-            """
-            SELECT payout_details_json, gross_amount, total_amount, user_id, worker_name_snapshot, payment_status
-            FROM payout_batch_lines
-            WHERE id=%s AND batch_id=%s AND organization_id=%s
-            """,
-            (int(line_id), int(batch_id), int(organization_id)),
-        )
-        row = c.fetchone()
-        if not row:
+        row_dict = lines_by_id.get(int(line_id))
+        if not row_dict:
             raise ValueError(f"Line {line_id} not found in batch")
-        row_dict = (
-            row
-            if isinstance(row, dict)
-            else {
-                "payout_details_json": row[0],
-                "gross_amount": row[1],
-                "total_amount": row[2],
-                "user_id": row[3],
-                "worker_name_snapshot": row[4],
-                "payment_status": row[5],
-            }
+        raw = _parse_json_blob(row_dict.get("payout_details_json"))
+        raw_settlement = raw.get("settlement") if isinstance(raw.get("settlement"), dict) else {}
+        protected_line = line_has_payment_history(row_dict)
+        correction_line = bool(raw_settlement.get("correction_accounting"))
+        if protected_line and not correction_line:
+            raise PayrollLifecycleConflict("Payment history on this worker line cannot be safely edited.")
+        gross_basis = row_dict.get("total_amount") if correction_line and row_dict.get("total_amount") is not None else (
+            row_dict.get("gross_amount") or row_dict.get("total_amount")
         )
-        line_gross = float(_money(row_dict.get("gross_amount") or row_dict.get("total_amount") or 0))
-        from backend.payroll_payment_facts import payment_facts
-
         patch = dict(item.get("payout_details") or item)
         inputs = patch.get("settlement") or {}
         patch["settlement"] = {key: inputs[key] for key in (
             "withheld_from_payment", "catch_up_withholding", "prior_unpaid_taxes",
             "prior_period_adjustment", "paid_full_gross_without_withholding",
         ) if key in inputs}
-        if payment_facts(row_dict, batch)["paid"]:
+        if protected_line:
             patch.pop("payment", None)
+            patch.pop("use_payment_receipt", None)
         merged = _merge_line_details(
-            _parse_json_blob(row_dict.get("payout_details_json")),
+            raw,
             patch,
-            gross=line_gross,
+            gross=float(_money(gross_basis)),
         )
+        if protected_line:
+            merged = {**raw, **merged, "payment": raw.get("payment")}
+        if batch.get("correction_reopened_at"):
+            before = compute_line_totals(row_dict, parse_line_payout_details(row_dict))
+            after = compute_line_totals({**row_dict, "payout_details_json": merged}, merged)
+            correction_changed_finances |= any(before[key] != after[key] for key in (
+                "net_pay", "amount_withheld", "total_employee_deductions", "total_employer_taxes",
+                "catch_up_withholding", "prior_period_adjustment",
+            ))
         c.execute(
             """
             UPDATE payout_batch_lines SET payout_details_json=%s, updated_at=CURRENT_TIMESTAMP
@@ -2440,10 +2444,9 @@ def update_payout_batch_details(
                 int(organization_id),
             ),
         )
-        if "vendor_id" in item and batch_uses_vendor_receipt(batch):
-            from backend.payroll_vendors import ensure_payroll_vendor_tables, get_vendor
+        if "vendor_id" in item and batch_uses_vendor_receipt(batch) and not protected_line:
+            from backend.payroll_vendors import get_vendor
 
-            ensure_payroll_vendor_tables(c)
             raw_vendor = item.get("vendor_id")
             vendor_val = None
             if raw_vendor not in (None, "", "null"):
@@ -2459,22 +2462,30 @@ def update_payout_batch_details(
                 (vendor_val, int(line_id), int(batch_id), int(organization_id)),
             )
     events = _audit_append(batch, "details_updated", actor_id, f"{len(lines_patch)} line(s)")
+    from backend.payroll_worker_categories import batch_send_to_accountant_enabled
+
+    if correction_changed_finances and batch_send_to_accountant_enabled(batch) and has_required_accountant_approval(batch):
+        events = _audit_append(
+            {**batch, "payout_details_audit_json": {"events": events}},
+            "accountant_approval_invalidated", actor_id, "Financial details changed after correction approval.",
+        )
     c.execute(
         """
         UPDATE payout_batches SET payout_details_audit_json=%s, updated_at=CURRENT_TIMESTAMP
         WHERE id=%s AND organization_id=%s
         """,
-        (json.dumps({"events": events}), int(batch_id), int(organization_id)),
+        (audit_json_with_events(batch, events), int(batch_id), int(organization_id)),
     )
     conn.commit()
     return get_payout_batch_details(conn, organization_id, batch_id) or {}
 
 
+@rollback_on_failure
 def confirm_accountant_payment(
     conn, organization_id: int, batch_id: int, *, actor_id: int
 ) -> dict:
     ensure_payout_details_columns(conn.cursor())
-    batch = get_payout_batch(conn, organization_id, batch_id)
+    batch = lock_payout_batch(conn, organization_id, batch_id)
     if not batch:
         raise ValueError("Batch not found")
     st = str(batch.get("status") or "")
@@ -2484,6 +2495,12 @@ def confirm_accountant_payment(
         )
     if batch.get("accountant_payment_confirmed_at"):
         raise ValueError("Payment already confirmed by accountant")
+    from backend.payroll_payment_facts import payment_facts
+
+    if not batch.get("payout_details_finalized_at") or not any(
+        payment_facts(line, batch)["paid"] for line in batch["lines"]
+    ):
+        raise ValueError("Only finalized payroll with recorded payments can be confirmed.")
     events = _audit_append(batch, "accountant_payment_confirmed", actor_id)
     c = conn.cursor()
     c.execute(
@@ -2497,7 +2514,7 @@ def confirm_accountant_payment(
         """,
         (
             int(actor_id),
-            json.dumps({"events": events}),
+            audit_json_with_events(batch, events),
             int(batch_id),
             int(organization_id),
         ),
@@ -2506,6 +2523,7 @@ def confirm_accountant_payment(
     return get_payout_batch_details(conn, organization_id, batch_id) or {}
 
 
+@rollback_on_failure
 def set_batch_document_mode(
     conn,
     organization_id: int,
@@ -2518,13 +2536,15 @@ def set_batch_document_mode(
     mode = str(document_mode or "").strip().lower()
     if mode not in DOCUMENT_MODES:
         raise ValueError("document_mode must be payment_receipt or official_paystub")
-    batch = get_payout_batch(conn, organization_id, batch_id)
+    ensure_payout_details_columns(conn.cursor())
+    batch = lock_payout_batch(conn, organization_id, batch_id)
     if not batch:
         raise ValueError("Batch not found")
     if not batch_ready_for_payout_details(batch):
         raise ValueError("Batch must be approved for payment before setting document mode")
     if batch.get("payout_details_finalized_at"):
         raise ValueError("Document mode cannot be changed after finalize")
+    require_no_payment_history(batch, "Document mode cannot be changed after payments have been recorded.")
     events = _audit_append(batch, "document_mode_set", actor_id, mode)
     c = conn.cursor()
     c.execute(
@@ -2537,7 +2557,7 @@ def set_batch_document_mode(
         """,
         (
             mode,
-            json.dumps({"events": events}),
+            audit_json_with_events(batch, events),
             int(batch_id),
             int(organization_id),
         ),
@@ -2569,6 +2589,7 @@ def _validate_finalize_batch(
     validate_batch_sessions_for_finalize(conn, organization_id, batch)
 
 
+@rollback_on_failure
 def finalize_payout_details(
     conn,
     organization_id: int,
@@ -2579,13 +2600,17 @@ def finalize_payout_details(
     confirm_pay_date: bool = False,
 ) -> dict:
     ensure_payout_details_columns(conn.cursor())
-    batch = get_payout_batch(conn, organization_id, batch_id)
+    batch = lock_payout_batch(conn, organization_id, batch_id)
     if not batch:
         raise ValueError("Batch not found")
     if not batch_ready_for_payout_details(batch):
         raise ValueError("Batch must be approved for payment before finalize")
     if batch.get("payout_details_finalized_at"):
         raise ValueError("Payout details already finalized")
+    if not has_required_accountant_approval(batch):
+        raise PayrollLifecycleConflict("Accountant approval is required before finalizing payout details.")
+    if not batch.get("correction_reopened_at"):
+        require_no_payment_history(batch)
     pay_date = _parse_official_pay_date(official_pay_date)
     if not pay_date:
         raise ValueError(
@@ -2597,19 +2622,16 @@ def finalize_payout_details(
             "Confirm the Official Pay Date explicitly before finalizing. "
             "A suggested date is not applied automatically."
         )
-    enriched = get_payout_batch_details(conn, organization_id, batch_id) or {}
-    changed = _persist_line_vendor_snapshots(
+    enriched = enrich_batch_payout_details(conn, organization_id, json_safe(batch))
+    _validate_finalize_batch(
+        conn, organization_id, enriched, official_pay_date=pay_date
+    )
+    _persist_line_vendor_snapshots(
         conn,
         organization_id,
         batch_id,
         enriched,
         enriched.get("lines") or [],
-    )
-    if changed:
-        conn.commit()
-    enriched = get_payout_batch_details(conn, organization_id, batch_id) or {}
-    _validate_finalize_batch(
-        conn, organization_id, enriched, official_pay_date=pay_date
     )
     events = _audit_append(
         batch,
@@ -2621,11 +2643,11 @@ def finalize_payout_details(
         reason="finalization",
     )
     events = _audit_append(
-        {**batch, "payout_details_audit_json": json.dumps({"events": events})},
+        {**batch, "payout_details_audit_json": audit_json_with_events(batch, events)},
         "official_pay_date_set",
         actor_id,
         detail="Set at finalization",
-        old_value=None,
+        old_value=batch_official_pay_date(batch),
         new_value=pay_date,
         reason="finalization",
     )
@@ -2643,7 +2665,7 @@ def finalize_payout_details(
         (
             pay_date,
             int(actor_id),
-            json.dumps({"events": events}),
+            audit_json_with_events(batch, events),
             int(batch_id),
             int(organization_id),
         ),
@@ -2704,99 +2726,11 @@ def set_line_payment_recorded(
     payment_date: Optional[str] = None,
     payment_reference: Optional[str] = None,
 ) -> dict:
-    """Flip Paid/Unpaid on a finalized (or draft) line without recalculating payroll."""
-    from backend.payroll_worker_categories import normalize_payment_recorded
-
-    rec = normalize_payment_recorded(recorded)
-    if rec not in ("paid", "unpaid"):
-        raise ValueError("Payment status must be Paid or Unpaid")
-    batch = get_payout_batch(conn, organization_id, batch_id)
-    if not batch:
-        raise ValueError("Batch not found")
-    c = conn.cursor()
-    c.execute(
-        """
-        SELECT payout_details_json, payment_status, gross_amount, total_amount
-        FROM payout_batch_lines
-        WHERE id=%s AND batch_id=%s AND organization_id=%s
-        """,
-        (int(line_id), int(batch_id), int(organization_id)),
-    )
-    row = c.fetchone()
-    if not row:
-        raise ValueError("Line not found")
-    if isinstance(row, dict):
-        blob = row.get("payout_details_json")
-    else:
-        blob = row[0]
-    current_status = str(row.get("payment_status") or "") if isinstance(row, dict) else str(row[1] or "")
-    details = parse_line_payout_details({"payout_details_json": blob})
-    settlement = dict(details.get("settlement") or {})
-    old = settlement.get("payment_recorded")
-    already = normalize_payment_recorded(old) == rec or current_status.strip().lower() == rec
-    if already:
-        return details
-    settlement["payment_recorded"] = rec
-    details["settlement"] = settlement
-    extra_sql = ""
-    extra_vals: list[Any] = []
-    if rec == "paid":
-        extra_sql = ", payment_date=COALESCE(%s, payment_date), payment_reference=COALESCE(%s, payment_reference)"
-        extra_vals = [payment_date, payment_reference]
-    c.execute(
-        f"""
-        UPDATE payout_batch_lines SET
-          payout_details_json=%s,
-          payment_status=%s,
-          line_status='approved'
-          {extra_sql},
-          updated_at=CURRENT_TIMESTAMP
-        WHERE id=%s AND batch_id=%s AND organization_id=%s
-        """,
-        (
-            json.dumps(details),
-            rec,
-            *extra_vals,
-            int(line_id),
-            int(batch_id),
-            int(organization_id),
-        ),
-    )
-    c.execute(
-        """
-        SELECT payout_details_audit_json FROM payout_batches
-        WHERE id=%s AND organization_id=%s
-        """,
-        (int(batch_id), int(organization_id)),
-    )
-    audit_row = c.fetchone()
-    audit_blob = (
-        audit_row.get("payout_details_audit_json")
-        if isinstance(audit_row, dict)
-        else (audit_row[0] if audit_row else None)
-    )
-    audit_batch = dict(batch)
-    if audit_blob is not None:
-        audit_batch["payout_details_audit_json"] = audit_blob
-    events = _audit_append(
-        audit_batch,
-        "payment_recorded_set",
-        actor_id or 0,
-        detail=f"line_id={line_id}",
-        old_value=old,
-        new_value=rec,
-        reason="payment_recorded",
-    )
-    c.execute(
-        """
-        UPDATE payout_batches SET payout_details_audit_json=%s, updated_at=CURRENT_TIMESTAMP
-        WHERE id=%s AND organization_id=%s
-        """,
-        (json.dumps({"events": events}), int(batch_id), int(organization_id)),
-    )
-    return details
+    """The legacy binary writer cannot append or reverse a payment event."""
+    raise PayrollLifecycleConflict("Use the audited payment recording or reversal workflow.")
 
 
+@rollback_on_failure
 def set_official_pay_date(
     conn,
     organization_id: int,
@@ -2808,7 +2742,7 @@ def set_official_pay_date(
 ) -> dict:
     """Assign or correct batch official_pay_date. Affects report membership only."""
     ensure_payout_details_columns(conn.cursor())
-    batch = get_payout_batch(conn, organization_id, batch_id)
+    batch = lock_payout_batch(conn, organization_id, batch_id)
     if not batch:
         raise ValueError("Batch not found")
     if not batch.get("payout_details_finalized_at"):
@@ -2823,6 +2757,7 @@ def set_official_pay_date(
         raise ValueError("A reason is required when setting or correcting Official Pay Date")
     old = batch_official_pay_date(batch)
     if old == pay_date:
+        conn.commit()
         return get_payout_batch_details(conn, organization_id, batch_id) or {}
     event_name = "official_pay_date_corrected" if old else "official_pay_date_set"
     events = _audit_append(
@@ -2845,7 +2780,7 @@ def set_official_pay_date(
         """,
         (
             pay_date,
-            json.dumps({"events": events}),
+            audit_json_with_events(batch, events),
             int(batch_id),
             int(organization_id),
         ),
@@ -2922,6 +2857,8 @@ def sync_payment_recorded_for_paid_lines(
             line_ref = row[4] if len(row) > 4 else None
         details = parse_line_payout_details({"payout_details_json": blob})
         settlement = dict(details.get("settlement") or {})
+        if settlement.get("payment_ledger_version") == 1:
+            continue  # The payment ledger must only be written by payment recording.
         if settlement.get("correction_accounting"):
             from backend.payroll_correction_settlement import record_additional_payment
 
@@ -2967,6 +2904,23 @@ def sync_payment_recorded_for_paid_lines(
         )
 
 
+def _can_reopen_payments(batch: dict) -> bool:
+    if not batch_ready_for_payout_details(batch) or (
+        batch.get("correction_reopened_at") and not batch.get("payout_details_finalized_at")
+    ):
+        return False
+    if "lines" not in batch:
+        return _money((batch.get("payment_summary") or {}).get("actual_paid")) > 0
+    from backend.payroll_payment_facts import payment_facts
+
+    for line in batch.get("lines") or []:
+        fact = payment_facts(line, batch)
+        if fact["status"] != "excluded" and (fact["paid"] > 0 or fact["ledger_history"]):
+            return True
+    return False
+
+
+@rollback_on_failure
 def reopen_paid_status_for_correction(
     conn,
     organization_id: int,
@@ -2975,163 +2929,99 @@ def reopen_paid_status_for_correction(
     actor_id: int,
     reason: str,
 ) -> dict:
-    """Reverse recorded payment on a paid batch so it can be corrected and re-paid.
-
-    Distinct from unfinalize_payout_details, which only unlocks editing.
-    Clears the payment fields mark_paid fills with COALESCE so the next
-    mark_paid writes a new paid_at and payment_date. Does not touch gross,
-    deductions, or withholding.
-    """
+    """Reopen the calculation, carrying forward cash and original document facts."""
     ensure_payout_details_columns(conn.cursor())
     reason_s = str(reason or "").strip()
     if len(reason_s) < 3:
         raise ValueError("A reason is required to reopen a paid batch for correction")
-    batch = get_payout_batch(conn, organization_id, batch_id)
+    batch = lock_payout_batch(conn, organization_id, batch_id)
     if not batch:
         raise ValueError("Batch not found")
-    st = str(batch.get("status") or "")
-    events = _audit_events(batch)
-    already = any(
-        isinstance(ev, dict) and ev.get("event") == "payment_reversed_for_correction"
-        for ev in events
-    )
-    if st not in ("paid", "closed"):
-        if already and st == "approved_for_payment":
-            return get_payout_batch_details(conn, organization_id, batch_id) or {}
-        raise ValueError("Only a paid batch can be reopened for correction")
+    if batch.get("correction_reopened_at") and not batch.get("payout_details_finalized_at"):
+        conn.commit()
+        return get_payout_batch_details(conn, organization_id, batch_id) or {}
+    if not _can_reopen_payments(batch):
+        raise PayrollLifecycleConflict("Only payroll with verifiable recorded payment amounts can be reopened.")
 
-    prior_status = st
-    prior_paid_at = batch.get("paid_at")
-    affected: list[dict] = []
-    line_updates: list[tuple] = []
-    for ln in batch.get("lines") or []:
-        if not _line_effective_paid(ln, batch):
+    from backend.payroll_correction_settlement import stamp_settlement
+    from backend.payroll_payment_facts import payment_facts
+
+    c = conn.cursor()
+    affected = []
+    for ln in batch["lines"]:
+        fact = payment_facts(ln, batch)
+        if fact["status"] == "excluded" or (not fact["paid"] and not fact["ledger_history"]):
             continue
-        raw = ln.get("payout_details_json")
-        if isinstance(raw, str):
-            try:
-                raw_details = json.loads(raw) if raw else {}
-            except (TypeError, ValueError):
-                raw_details = {}
-        elif isinstance(raw, dict):
-            raw_details = dict(raw)
-        else:
-            raw_details = {}
-        details = parse_line_payout_details(ln)
-        settlement_view = details.get("settlement") if isinstance(details.get("settlement"), dict) else {}
-        payment_view = details.get("payment") if isinstance(details.get("payment"), dict) else {}
-        raw_settlement = raw_details.get("settlement") if isinstance(raw_details.get("settlement"), dict) else {}
-        raw_payment = raw_details.get("payment") if isinstance(raw_details.get("payment"), dict) else {}
-        prior_recorded = raw_settlement.get("payment_recorded", settlement_view.get("payment_recorded"))
-        prior_amount = raw_settlement.get("amount_paid", settlement_view.get("amount_paid"))
-        prior_pay_date = ln.get("payment_date") or raw_payment.get("date") or payment_view.get("date")
-        prior_ref = (
-            ln.get("payment_reference")
-            or raw_payment.get("reference")
-            or raw_payment.get("check_number")
-            or payment_view.get("reference")
+        raw = _parse_json_blob(ln.get("payout_details_json"))
+        raw_settlement = raw.get("settlement") if isinstance(raw.get("settlement"), dict) else {}
+        raw_payment = raw.get("payment") if isinstance(raw.get("payment"), dict) else {}
+        payment = {**fact["payment"], **raw_payment}
+        for field in ("date", "reference", "method"):
+            if not payment.get(field):
+                payment[field] = fact["payment"].get(field)
+        # Preserve event identity and all metadata. If a truly legacy row has
+        # no ledger, payment_facts synthesizes just its evidenced original cash.
+        history = fact["ledger_history"]
+        settlement = stamp_settlement(
+            {
+                **raw_settlement,
+                "payment_history": history,
+                "cumulative_amount_paid": float(fact["paid"]),
+                "payment_recorded": "paid" if fact["paid"] else "unpaid",
+                "amount_withheld": float(fact["deductions"]),
+            },
+            fact["net"],
         )
         affected.append(
             {
-                "line_id": ln.get("id"),
-                "user_id": ln.get("user_id"),
-                "worker_name": ln.get("worker_name_snapshot"),
+                "line_id": ln["id"],
                 "prior_payment_status": ln.get("payment_status"),
-                "prior_payment_date": prior_pay_date.isoformat()
-                if hasattr(prior_pay_date, "isoformat")
-                else prior_pay_date,
-                "prior_payment_reference": prior_ref,
-                "prior_amount_paid": float(prior_amount) if prior_amount is not None else None,
-                "prior_payment_recorded": prior_recorded,
+                "prior_payment_date": json_safe(payment.get("date")),
+                "prior_payment_reference": payment.get("reference") or payment.get("check_number"),
+                "prior_amount_paid": float(fact["paid"]),
+                "prior_payment_recorded": raw_settlement.get("payment_recorded"),
             }
         )
-        stored = dict(raw_details)
-        settlement = dict(raw_settlement)
-        from backend.payroll_correction_settlement import open_correction_ledger
-
-        settlement = open_correction_ledger(
-            settlement,
-            amount_paid=prior_amount,
-            payment_date=prior_pay_date,
-            reference=prior_ref,
-            method=raw_payment.get("method") or payment_view.get("method"),
-        )
-        settlement["payment_recorded"] = "unpaid"
-        payment = dict(raw_payment)
-        payment["date"] = None
-        payment["reference"] = ""
-        payment["check_number"] = ""
-        stored["settlement"] = settlement
-        stored["payment"] = payment
-        line_updates.append((json.dumps(stored), int(ln["id"])))
-
-    prior_paid_at_s = (
-        prior_paid_at.isoformat() if hasattr(prior_paid_at, "isoformat") else prior_paid_at
-    )
-    events.append(
-        {
-            "event": "payment_reversed_for_correction",
-            "actor_id": int(actor_id),
-            "at": datetime.utcnow().isoformat(timespec="seconds"),
-            "reason": reason_s,
-                "detail": "Calculation reopened for correction. Money already paid stays on the settlement ledger",
-            "prior_batch_status": prior_status,
-            "prior_paid_at": prior_paid_at_s,
-            "lines": affected,
-        }
-    )
-    if batch.get("payout_details_finalized_at"):
-        events.append(
-            {
-                "event": "payout_details_unfinalized",
-                "actor_id": int(actor_id),
-                "at": datetime.utcnow().isoformat(timespec="seconds"),
-                "reason": reason_s,
-                "detail": "Cleared with payment reversal so official documents are no longer current",
-            }
+        c.execute(
+            """UPDATE payout_batch_lines SET payout_details_json=%s, updated_at=CURRENT_TIMESTAMP
+               WHERE id=%s AND batch_id=%s AND organization_id=%s""",
+            (
+                json.dumps(json_safe({**raw, "payment": payment, "settlement": settlement})),
+                int(ln["id"]), int(batch_id), int(organization_id),
+            ),
         )
 
-    c = conn.cursor()
+    events = _audit_append(
+        batch,
+        "payroll_reopened_for_correction",
+        actor_id,
+        "Calculation reopened. Original payment facts remain recorded.",
+        reason=reason_s,
+    )
+    events[-1].update(
+        prior_batch_status=batch.get("status"),
+        prior_paid_at=json_safe(batch.get("paid_at")),
+        prior_finalized_at=json_safe(batch.get("payout_details_finalized_at")),
+        prior_finalized_by=batch.get("payout_details_finalized_by"),
+        lines=affected,
+    )
     c.execute(
         """
         UPDATE payout_batches SET
           status='approved_for_payment',
-          paid_at=NULL,
-          correction_reopened_at=NOW(),
+          correction_reopened_at=UTC_TIMESTAMP(),
           payout_details_finalized_at=NULL,
           payout_details_finalized_by=NULL,
           payout_details_audit_json=%s,
           updated_at=CURRENT_TIMESTAMP
-        WHERE id=%s AND organization_id=%s AND status IN ('paid', 'closed')
+        WHERE id=%s AND organization_id=%s
         """,
         (
-            json.dumps({"events": events}),
+            audit_json_with_events(batch, events),
             int(batch_id),
             int(organization_id),
         ),
     )
-    if getattr(c, "rowcount", 1) == 0:
-        fresh = get_payout_batch(conn, organization_id, batch_id) or {}
-        if str(fresh.get("status") or "") == "approved_for_payment" and any(
-            isinstance(ev, dict) and ev.get("event") == "payment_reversed_for_correction"
-            for ev in _audit_events(fresh)
-        ):
-            return get_payout_batch_details(conn, organization_id, batch_id) or {}
-        raise ValueError("Paid batch changed before correction could be saved")
-    for blob, line_id in line_updates:
-        c.execute(
-            """
-            UPDATE payout_batch_lines SET
-              payout_details_json=%s,
-              payment_status='approved_unpaid',
-              payment_date=NULL,
-              payment_reference=NULL,
-              line_status='approved',
-              updated_at=CURRENT_TIMESTAMP
-            WHERE id=%s AND batch_id=%s AND organization_id=%s
-            """,
-            (blob, line_id, int(batch_id), int(organization_id)),
-        )
     conn.commit()
     return get_payout_batch_details(conn, organization_id, batch_id) or {}
 
@@ -3140,21 +3030,29 @@ def can_unfinalize_payout_details(batch: dict) -> bool:
     """Allow reopening finalized payout details for corrections (same readiness as edit)."""
     if not batch.get("payout_details_finalized_at"):
         return False
-    return batch_ready_for_payout_details(batch)
+    return batch_ready_for_payout_details(batch) and not batch_has_payment_history(batch)
 
 
+@rollback_on_failure
 def unfinalize_payout_details(
     conn, organization_id: int, batch_id: int, *, actor_id: int
 ) -> dict:
     ensure_payout_details_columns(conn.cursor())
-    batch = get_payout_batch(conn, organization_id, batch_id)
+    batch = lock_payout_batch(conn, organization_id, batch_id)
     if not batch:
         raise ValueError("Batch not found")
     if not batch.get("payout_details_finalized_at"):
         raise ValueError("Payout details are not finalized")
+    require_no_payment_history(batch, "Use Reopen for Correction to change finalized payroll with recorded payments.")
     if not can_unfinalize_payout_details(batch):
         raise ValueError("Batch is not in a state that allows reopening payout details")
-    events = _audit_append(batch, "payout_details_unfinalized", actor_id)
+    events = _audit_append(
+        batch, "payout_details_unfinalized", actor_id,
+        old_value={
+            "at": json_safe(batch.get("payout_details_finalized_at")),
+            "by": batch.get("payout_details_finalized_by"),
+        },
+    )
     c = conn.cursor()
     c.execute(
         """
@@ -3166,7 +3064,7 @@ def unfinalize_payout_details(
         WHERE id=%s AND organization_id=%s
         """,
         (
-            json.dumps({"events": events}),
+            audit_json_with_events(batch, events),
             int(batch_id),
             int(organization_id),
         ),
@@ -4902,20 +4800,6 @@ Pay period: {display_pay_period(batch.get('pay_period_start'), batch.get('pay_pe
     return html
 
 
-def _vendor_receipt_year(batch: dict, payment: dict) -> int:
-    for raw in (
-        batch.get("official_pay_date"),
-        payment.get("date"),
-        batch.get("pay_period_end"),
-    ):
-        if raw:
-            try:
-                return int(str(raw)[:4])
-            except (TypeError, ValueError):
-                continue
-    return datetime.utcnow().year
-
-
 def fetch_vendor_receipt_ytd_prior(
     conn,
     organization_id: int,
@@ -4926,51 +4810,10 @@ def fetch_vendor_receipt_ytd_prior(
     current_batch_id: Optional[int] = None,
     exclude_line_id: Optional[int] = None,
 ) -> float:
-    """Amount paid to a temp/1099 worker on finalized batches earlier this year.
+    from backend.payroll_cash_ytd import contractor_cash_ytd_prior
 
-    "Earlier" = pay date strictly before this line's pay date, or same date on an
-    earlier batch id. Only finalized vendor-receipt batches contribute.
-    """
-    c = conn.cursor(dictionary=True)
-    pd = str(pay_date or "")[:10]
-    bid = int(current_batch_id or 0)
-    params: list[Any] = [int(organization_id), int(user_id), int(year)]
-    date_clause = ""
-    if pd:
-        date_clause = (
-            " AND (COALESCE(pb.official_pay_date, pb.pay_period_end) < %s"
-            " OR (COALESCE(pb.official_pay_date, pb.pay_period_end) = %s AND pb.id < %s))"
-        )
-        params += [pd, pd, bid]
-    exclude_sql = ""
-    if exclude_line_id is not None:
-        exclude_sql = " AND pbl.id <> %s"
-        params.append(int(exclude_line_id))
-    c.execute(
-        f"""
-        SELECT pbl.gross_amount, pbl.total_amount, pbl.payout_details_json
-        FROM payout_batch_lines pbl
-        JOIN payout_batches pb ON pb.id = pbl.batch_id
-        WHERE pb.organization_id = %s
-          AND pbl.user_id = %s
-          AND pb.worker_category IN ('temp', 'contractor_1099', 'tryout')
-          AND pb.payout_details_finalized_at IS NOT NULL
-          AND YEAR(COALESCE(pb.official_pay_date, pb.pay_period_end)) = %s
-          {date_clause}{exclude_sql}
-        """,
-        tuple(params),
-    )
-    prior = 0.0
-    for row in c.fetchall() or []:
-        ln = {
-            "gross_amount": row.get("gross_amount"),
-            "total_amount": row.get("total_amount"),
-            "payout_details_json": row.get("payout_details_json"),
-        }
-        details = parse_line_payout_details(ln)
-        totals = compute_line_totals(ln, details)
-        prior += float(totals.get("amount_paid") or 0)
-    return round(prior, 2)
+    return contractor_cash_ytd_prior(conn, organization_id, user_id, year=year, pay_date=pay_date,
+                                     current_batch_id=current_batch_id, exclude_line_id=exclude_line_id)
 
 
 def _vendor_worker_contact(conn, user_id: Optional[int]) -> dict[str, str]:
@@ -5057,7 +4900,9 @@ def generate_vendor_receipt_html(
     """
     import html as _html
 
+    from backend.business_time import business_today
     from backend.payroll_overtime import compute_contractor_invoice_earnings
+    from backend.payroll_payment_facts import payment_facts, projected_payment_events
     from backend.payroll_vendors import resolve_line_vendor
 
     batch = get_payout_batch_details(conn, organization_id, batch_id)
@@ -5083,7 +4928,10 @@ def generate_vendor_receipt_html(
     gross = float(
         _money(line.get("total_amount") or line.get("gross_amount") or totals.get("gross_pay") or 0)
     )
-    amount_paid = float(totals.get("amount_paid") or gross)
+    today = business_today()
+    facts = payment_facts(line, batch, cutoff=today)
+    events = projected_payment_events(facts)
+    amount_paid = float(facts["effective_paid"])
     invoice = compute_contractor_invoice_earnings({**line, "gross_amount": gross})
     reg_hours = float(invoice.get("regular_hours") or 0)
     ot_hours = float(invoice.get("ot_hours") or 0)
@@ -5095,23 +4943,23 @@ def generate_vendor_receipt_html(
     # Receipt total must reconcile to stored total (never invent OT that wasn't paid).
     total_due = float(invoice.get("gross_pay") or gross)
 
-    year = _vendor_receipt_year(batch, payment)
-    pay_date = str(
-        payment.get("date") or batch.get("official_pay_date") or batch.get("pay_period_end") or ""
-    )[:10]
+    pay_date = min(max((event["payment_date"] for event in events if event["payment_date"]), default=today), today)
+    year = pay_date.year
     prior_ytd = fetch_vendor_receipt_ytd_prior(
         conn,
         int(organization_id),
         int(line.get("user_id") or 0),
         year=year,
-        pay_date=pay_date,
+        pay_date=pay_date.isoformat(),
         current_batch_id=int(batch.get("id") or 0),
         exclude_line_id=int(line.get("id") or 0) or None,
     )
-    ytd_including = round(prior_ytd + amount_paid, 2)
+    current_ytd = sum((_money(event["amount"]) for event in events
+                       if event["payment_date"] and event["payment_date"].year == year
+                       and event["payment_date"] <= pay_date), Decimal("0.00"))
+    ytd_including = round(prior_ytd + float(current_ytd), 2)
 
     worker_name = str(line.get("worker_name_snapshot") or "").strip()
-    method = _payment_method_label(payment.get("method"))
     reference = str(payment.get("reference") or "").strip()
     type_label = _vendor_receipt_type_label(str(batch.get("worker_category") or ""))
     vendor_name = str(vendor.get("name") or "").strip()
@@ -5166,9 +5014,11 @@ def generate_vendor_receipt_html(
         # Fallback for non-hourly / empty hour lines: still show total due.
         earnings_rows.append(row("Service amount", money(total_due), left=False))
 
-    outstanding = float(_money((details.get("settlement") or {}).get("outstanding_balance")))
-    settle = details.get("settlement") or {}
-    preserve_paid = bool(settle.get("preserve_amount_paid"))
+    outstanding = float(facts["remaining_to_record"])
+    effective_days = [event["payment_date"].isoformat() for event in events
+                      if event["payment_date"] and event["payment_date"] <= today]
+    methods = sorted({_payment_method_label(event["payment_method"]) for event in events
+                      if event["payment_date"] and event["payment_date"] <= today and event["payment_method"]})
 
     part1_rows = "".join(
         [
@@ -5179,19 +5029,19 @@ def generate_vendor_receipt_html(
             *earnings_rows,
             row("Total amount due", money(total_due), strong=True, left=False),
             (
-                row("Amount previously paid", money(amount_paid), left=False)
-                if (outstanding > 0.005 or preserve_paid)
+                row("Effective paid to date", money(amount_paid), left=False)
+                if facts["paid"] or outstanding > 0.005
                 else ""
             ),
             (
-                row("Outstanding OT balance", money(outstanding), strong=True, left=False)
+                row("Remaining to record", money(outstanding), strong=True, left=False)
                 if outstanding > 0.005
                 else ""
             ),
             (row("Total paid this year (before this payment)", money(prior_ytd), left=False)
              if prior_ytd > 0 else ""),
             row(
-                "Total paid this year (including this payment)",
+                f"Effective cash YTD through {pay_date.isoformat()} ET",
                 money(ytd_including),
                 strong=True,
                 left=False,
@@ -5201,15 +5051,20 @@ def generate_vendor_receipt_html(
 
     part2_rows = "".join(
         [
-            row("Amount paid", money(amount_paid), strong=True, left=False),
+            row("Payments recorded (all dates)", money(float(facts["paid"])), left=False),
+            row("Effective paid to date", money(amount_paid), strong=True, left=False),
+            row("Future-dated payment recorded", money(float(facts["future_recorded"])), left=False)
+            if facts["future_recorded"] else "",
+            row("Recorded without payment date", money(float(facts["unknown_date_recorded"])), left=False)
+            if facts["unknown_date_recorded"] else "",
             (
-                row("Outstanding OT balance", money(outstanding), strong=True, left=False)
+                row("Remaining to record", money(outstanding), strong=True, left=False)
                 if outstanding > 0.005
                 else ""
             ),
-            row("Payment method", esc(method)),
-            row("Payment reference", esc(reference)) if reference else "",
-            row("Payment date", esc(payment.get("date") or "—"), strong=True),
+            row("Effective payment method", esc(", ".join(methods))),
+            row("Payment reference", esc(reference)) if reference and len(events) == 1 and effective_days else "",
+            row("Effective payment dates (ET)", esc(", ".join(sorted(set(effective_days))) or "—"), strong=True),
         ]
     )
 

@@ -121,16 +121,18 @@ def test_resolve_worker_hourly_rate_prefers_payroll_schedule():
 
 
 def test_accountant_batch_processing_status_pending_and_processed():
-    assert accountant_batch_processing_status({"status": "sent_to_accountant"}) == "PENDING"
-    assert accountant_batch_processing_status({"status": "accountant_reviewed"}) == "PROCESSED"
+    routed = {"send_to_accountant": 1}
+    assert accountant_batch_processing_status({**routed, "status": "sent_to_accountant"}) == "PENDING"
+    assert accountant_batch_processing_status({**routed, "status": "accountant_reviewed"}) == "PENDING"
     assert (
         accountant_batch_processing_status(
-            {"status": "approved_for_payment", "accountant_payment_confirmed_at": "2026-06-20"}
+            {**routed, "status": "approved_for_payment", "accountant_payment_confirmed_by": 44,
+             "accountant_payment_confirmed_at": "2026-06-20T14:00:00Z"}
         )
         == "PROCESSED"
     )
-    assert accountant_batch_processing_status({"status": "approved_for_payment"}) == "PROCESSED"
-    assert accountant_batch_processing_status({"status": "paid"}) == "PROCESSED"
+    assert accountant_batch_processing_status({**routed, "status": "approved_for_payment"}) == "PENDING"
+    assert accountant_batch_processing_status({**routed, "status": "paid"}) == "PENDING"
     assert accountant_batch_processing_status({"status": "draft"}) is None
 
 
@@ -154,9 +156,10 @@ def test_available_actions_use_display_status():
     )
 
 
-def test_can_process_batch_as_accountant_only_when_sent():
-    assert can_process_batch_as_accountant({"status": "sent_to_accountant"}) is True
-    assert can_process_batch_as_accountant({"status": "accountant_reviewed"}) is False
+def test_can_process_batch_as_accountant_only_with_routing_and_missing_evidence():
+    assert can_process_batch_as_accountant({"status": "sent_to_accountant", "send_to_accountant": 1})
+    assert can_process_batch_as_accountant({"status": "accountant_reviewed", "send_to_accountant": 1})
+    assert not can_process_batch_as_accountant({"status": "accountant_reviewed", "send_to_accountant": 0})
 
 
 def test_revert_to_draft_action_registered():

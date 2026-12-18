@@ -18,6 +18,16 @@ from backend.payroll_identity import (
     get_or_create_payroll_cycle_unified,
     payroll_profiles_active,
 )
+from backend.payroll_payment_protection import (
+    PayrollLifecycleConflict,
+    audit_json_with_events,
+    batch_has_payment_history,
+    line_has_payment_history,
+    lock_payout_batch,
+    require_no_payment_history,
+    rollback_on_failure,
+    stored_dict,
+)
 from backend.payroll_worker_categories import (
     CATEGORY_LABELS,
     WORKER_CATEGORIES,
@@ -2175,13 +2185,13 @@ def list_payout_batches(
 
 def attach_list_payment_facts(cursor, organization_id: int, rows: list[dict]) -> None:
     """Fetch line facts for only the selected tenant's batch list, without worker data."""
-    from backend.payroll_payment_facts import attach_payment_summary, latest_payment_day, projected_payment_events
+    from backend.payroll_payment_facts import attach_payment_summary, payment_event_dates, projected_payment_events
 
     grouped = {row["id"]: [] for row in rows}
     if not grouped:
         return
     cursor.execute(
-        "SELECT batch_id, line_status, payment_status, gross_amount, total_amount, "
+        "SELECT id, batch_id, line_status, payment_status, gross_amount, total_amount, "
         "payment_date, payout_details_json "
         f"FROM payout_batch_lines WHERE organization_id=%s AND batch_id IN ({','.join(['%s'] * len(grouped))})",
         (int(organization_id), *grouped),
@@ -2195,8 +2205,8 @@ def attach_list_payment_facts(cursor, organization_id: int, rows: list[dict]) ->
         row["worker_count"] = settlement["total_workers"]
         row["total_gross_amount"] = settlement["gross_payroll"]
         row["total_payout_amount"] = settlement["net_payroll"]
-        latest = latest_payment_day(event for fact in facts for event in projected_payment_events(fact))
-        row["last_payment_date"] = latest.isoformat() if latest else None
+        dates = payment_event_dates(event for fact in facts for event in projected_payment_events(fact))
+        row.update({name: day.isoformat() if day else None for name, day in dates.items()})
 
 
 def _fetch_payout_batch_core(conn, organization_id: int, batch_id: int) -> Optional[dict]:
@@ -2239,6 +2249,7 @@ def get_payout_batch(conn, organization_id: int, batch_id: int) -> Optional[dict
     return enrich_payout_batch(conn, organization_id, batch)
 
 
+@rollback_on_failure
 def create_payout_batch(
     conn, organization_id: int, body: dict, *, created_by: Optional[int] = None
 ) -> dict:
@@ -2249,6 +2260,8 @@ def create_payout_batch(
         return create_supplemental_payout_batch(
             conn, organization_id, body, created_by=created_by
         )
+    if str(body.get("status") or "draft") != "draft":
+        raise ValueError("New payroll batches must start in draft.")
     cat = str(body.get("worker_category") or "").strip()
     if cat not in WORKER_CATEGORIES:
         raise ValueError("worker_category must be w2, contractor_1099, temp, or tryout")
@@ -2258,6 +2271,7 @@ def create_payout_batch(
     period_start = body.get("pay_period_start")
     period_end = body.get("pay_period_end")
     if period_start and period_end:
+        _prepare_clock_sync_schema(conn)
         from backend.payroll_week_period import canonical_inclusive_period
 
         start_d, end_d = canonical_inclusive_period(period_start, period_end)
@@ -2298,16 +2312,26 @@ def create_payout_batch(
             from_date=str(period_start),
             to_date=str(period_end),
             allow_empty=True,
+            _schema_ready=True,
         )
     return get_payout_batch(conn, organization_id, batch_id) or {}
 
 
+@rollback_on_failure
 def update_payout_batch(
     conn, organization_id: int, batch_id: int, body: dict
 ) -> Optional[dict]:
-    batch = _fetch_payout_batch_core(conn, organization_id, batch_id)
+    period_changed = any(
+        k in body and body[k] is not None for k in ("pay_period_start", "pay_period_end")
+    )
+    if period_changed:
+        _prepare_clock_sync_schema(conn)
+    batch = lock_payout_batch(conn, organization_id, batch_id)
     if not batch:
         raise ValueError("Batch not found")
+    require_no_payment_history(batch)
+    if batch.get("payout_details_finalized_at"):
+        raise PayrollLifecycleConflict("Finalized payroll is locked.")
     if str(batch.get("status") or "") not in ("draft", "hours_reviewed"):
         raise ValueError("Only draft or hours-reviewed batches can be edited")
     fields = []
@@ -2338,43 +2362,41 @@ def update_payout_batch(
         return batch
     vals.extend([int(batch_id), int(organization_id)])
     c = conn.cursor()
-    period_changed = any(
-        k in body and body[k] is not None for k in ("pay_period_start", "pay_period_end")
-    )
     c.execute(
         f"UPDATE payout_batches SET {', '.join(fields)}, updated_at=CURRENT_TIMESTAMP "
         f"WHERE id=%s AND organization_id=%s",
         tuple(vals),
     )
-    conn.commit()
     if period_changed:
-        batch = get_payout_batch(conn, organization_id, batch_id) or {}
-        if batch.get("pay_period_start") and batch.get("pay_period_end"):
+        start = body.get("pay_period_start") or batch.get("pay_period_start")
+        end = body.get("pay_period_end") or batch.get("pay_period_end")
+        if start and end:
             return build_batch_from_time_records(
                 conn,
                 organization_id,
                 batch_id,
-                from_date=str(batch["pay_period_start"]),
-                to_date=str(batch["pay_period_end"]),
+                from_date=str(start),
+                to_date=str(end),
                 allow_empty=True,
+                _schema_ready=True,
             )
+    conn.commit()
     return get_payout_batch(conn, organization_id, batch_id)
 
 
-# Early workflow: delete anytime. Post-finalize statuses: delete after unlock
-# (unfinalize) or via unlock_finalized=True (unfinalize & delete in one step).
 _EARLY_DELETABLE_STATUSES = frozenset({"draft", "hours_reviewed"})
-_POST_FINALIZE_DELETABLE_STATUSES = frozenset(
-    {"approved_for_payment", "paid", "closed"}
-)
+_POST_FINALIZE_DELETABLE_STATUSES = frozenset({"approved_for_payment"})
 
 
 def can_delete_payout_batch(batch: dict) -> bool:
     """Whether the batch can be deleted (possibly after unfinalize)."""
     st = str(batch.get("status") or "")
-    return st in _EARLY_DELETABLE_STATUSES or st in _POST_FINALIZE_DELETABLE_STATUSES
+    return not batch_has_payment_history(batch) and (
+        st in _EARLY_DELETABLE_STATUSES or st in _POST_FINALIZE_DELETABLE_STATUSES
+    )
 
 
+@rollback_on_failure
 def delete_payout_batch(
     conn,
     organization_id: int,
@@ -2382,28 +2404,18 @@ def delete_payout_batch(
     *,
     unlock_finalized: bool = False,
 ) -> bool:
-    """Delete a payout batch.
+    """Delete only an unpaid batch, with explicit confirmation if finalized."""
+    from backend.payroll_accrual import ensure_payroll_accrual_ledger, reverse_ledger_entries_for_batch
 
-    Draft / hours_reviewed: always allowed.
-    Approved / paid / closed: allowed when payout details are not finalized, or when
-    unlock_finalized=True (admin confirms Unfinalize & delete).
-    """
-    batch = get_payout_batch(conn, organization_id, batch_id)
+    ensure_payroll_accrual_ledger(conn.cursor())
+    batch = lock_payout_batch(conn, organization_id, batch_id)
     if not batch:
         return False
-    status = str(batch.get("status") or "")
-    finalized = bool(batch.get("payout_details_finalized_at"))
-    if status in _EARLY_DELETABLE_STATUSES:
-        pass
-    elif status in _POST_FINALIZE_DELETABLE_STATUSES:
-        if finalized and not unlock_finalized:
-            raise ValueError(
-                "Unfinalize this batch before deleting, or confirm Unfinalize & delete"
-            )
-    else:
-        raise ValueError("Only draft or hours-reviewed batches can be deleted")
-
-    from backend.payroll_accrual import reverse_ledger_entries_for_batch
+    require_no_payment_history(batch, "A batch with recorded payment history cannot be deleted.")
+    if not can_delete_payout_batch(batch):
+        raise ValueError("This payroll batch cannot be deleted in its current state.")
+    if batch.get("payout_details_finalized_at") and not unlock_finalized:
+        raise ValueError("Unfinalize this batch before deleting, or confirm Unfinalize & delete")
 
     reverse_ledger_entries_for_batch(conn, organization_id, int(batch_id))
     c = conn.cursor()
@@ -2415,20 +2427,33 @@ def delete_payout_batch(
     return c.rowcount > 0
 
 
-def delete_payout_batch_line(conn, organization_id: int, line_id: int) -> bool:
+@rollback_on_failure
+def delete_payout_batch_line(
+    conn, organization_id: int, line_id: int, *, batch_id: Optional[int] = None
+) -> bool:
     c = conn.cursor(dictionary=True)
     c.execute(
         "SELECT batch_id FROM payout_batch_lines WHERE id=%s AND organization_id=%s",
         (int(line_id), int(organization_id)),
     )
     row = c.fetchone()
-    if not row:
+    if not row or (batch_id is not None and int(row["batch_id"]) != int(batch_id)):
         return False
     batch_id = int(row["batch_id"])
+    from backend.payroll_accrual import ensure_payroll_accrual_ledger, reverse_ledger_entries_for_line
+
+    ensure_payroll_accrual_ledger(conn.cursor())
+    batch = lock_payout_batch(conn, organization_id, batch_id)
+    if not batch or not any(int(line["id"]) == int(line_id) for line in batch["lines"]):
+        return False
+    require_no_payment_history(batch, "Worker lines cannot be deleted from payroll with recorded payments.")
+    if batch.get("payout_details_finalized_at") or batch.get("status") not in _EARLY_DELETABLE_STATUSES:
+        raise PayrollLifecycleConflict("Only editable draft or hours-reviewed worker lines may be deleted.")
+    reverse_ledger_entries_for_line(conn, organization_id, int(line_id))
     c2 = conn.cursor()
     c2.execute(
-        "DELETE FROM payout_batch_lines WHERE id=%s AND organization_id=%s",
-        (int(line_id), int(organization_id)),
+        "DELETE FROM payout_batch_lines WHERE id=%s AND batch_id=%s AND organization_id=%s",
+        (int(line_id), int(batch_id), int(organization_id)),
     )
     _recompute_batch_totals(conn, batch_id)
     conn.commit()
@@ -2593,19 +2618,44 @@ def _compute_payout_line_amounts(
     return out
 
 
+def _require_editable_batch_wages(batch: dict, *, allow_correction: bool = False) -> None:
+    if batch.get("payout_details_finalized_at"):
+        raise PayrollLifecycleConflict("Finalized payroll is locked.")
+    if allow_correction and batch.get("correction_reopened_at") and batch.get("status") == "approved_for_payment":
+        return
+    require_no_payment_history(batch)
+    if batch.get("status") not in _EARLY_DELETABLE_STATUSES:
+        raise PayrollLifecycleConflict("Only editable draft or hours-reviewed batches may change wages.")
+
+
+def _prepare_wage_schema(conn):
+    from backend.payroll_accrual import ensure_payroll_accrual_ledger
+    from backend.payroll_workflow import ensure_payout_batch_line_extensions
+
+    c = conn.cursor()
+    ensure_payout_batch_line_extensions(c)
+    ensure_payroll_accrual_ledger(c)
+
+
+@rollback_on_failure
 def update_payout_batch_line(
-    conn, organization_id: int, batch_id: int, line_id: int, body: dict
+    conn, organization_id: int, batch_id: int, line_id: int, body: dict,
+    *, actor_id: Optional[int] = None, _commit: bool = True,
 ) -> dict:
-    batch = _fetch_payout_batch_core(conn, organization_id, batch_id)
+    if _commit:
+        _prepare_wage_schema(conn)
+    batch = lock_payout_batch(conn, organization_id, batch_id)
     if not batch:
         raise ValueError("Batch not found")
-    cuid = conn.cursor(dictionary=True)
-    cuid.execute(
-        "SELECT user_id FROM payout_batch_lines WHERE id=%s AND batch_id=%s",
-        (int(line_id), int(batch_id)),
-    )
-    u = cuid.fetchone() or {}
-    uid = u.get("user_id")
+    _require_editable_batch_wages(batch, allow_correction=True)
+    previous = next((line for line in batch["lines"] if int(line["id"]) == int(line_id)), None)
+    if previous is None:
+        raise ValueError("Line not found")
+    previous_raw = stored_dict(previous.get("payout_details_json"))
+    previous_settlement = stored_dict(previous_raw.get("settlement"))
+    if line_has_payment_history(previous) and not previous_settlement.get("correction_accounting"):
+        raise PayrollLifecycleConflict("Payment history on this worker line cannot be safely edited.")
+    uid = previous.get("user_id")
     amounts = _compute_payout_line_amounts(
         conn,
         organization_id,
@@ -2614,6 +2664,7 @@ def update_payout_batch_line(
         user_id=int(uid) if uid else None,
         batch_id=int(batch_id),
         line_id=int(line_id),
+        created_by=actor_id,
     )
     hours = amounts["approved_hours"]
     rate = amounts["rate"]
@@ -2644,7 +2695,9 @@ def update_payout_batch_line(
             amounts.get("health_credit_amount") or 0,
             amounts.get("bonus_tip_amount") or 0,
             amounts.get("reimbursement_amount") or 0,
-            str(body.get("line_status") or "pending_approval"),
+            previous["line_status"] if batch.get("correction_reopened_at") else str(
+                body.get("line_status") or "pending_approval"
+            ),
             body.get("notes"),
             int(line_id),
             int(batch_id),
@@ -2663,41 +2716,53 @@ def update_payout_batch_line(
             gross,
             pay_period_start=str(batch.get("pay_period_start") or "") or None,
         )
-    conn.commit()
+    if batch.get("correction_reopened_at"):
+        from backend.payroll_payout_details import (
+            _audit_append, apply_settlement_math, parse_line_payout_details,
+        )
+
+        if previous_settlement.get("correction_accounting"):
+            details = parse_line_payout_details(previous, worker_category=batch.get("worker_category"))
+            settlement = apply_settlement_math(details, total)["settlement"]
+            c.execute(
+                """UPDATE payout_batch_lines SET payout_details_json=%s
+                   WHERE id=%s AND batch_id=%s AND organization_id=%s""",
+                (json.dumps({**previous_raw, "settlement": settlement}), int(line_id), int(batch_id), int(organization_id)),
+            )
+        events = _audit_append(batch, "correction_wages_updated", actor_id or 0, f"line_id={line_id}")
+        c.execute(
+            """UPDATE payout_batches SET payout_details_audit_json=%s
+               WHERE id=%s AND organization_id=%s""",
+            (audit_json_with_events(batch, events), int(batch_id), int(organization_id)),
+        )
+    if _commit:
+        conn.commit()
     c2 = conn.cursor(dictionary=True)
-    c2.execute("SELECT * FROM payout_batch_lines WHERE id=%s", (int(line_id),))
+    c2.execute(
+        "SELECT * FROM payout_batch_lines WHERE id=%s AND batch_id=%s AND organization_id=%s",
+        (int(line_id), int(batch_id), int(organization_id)),
+    )
     return json_safe(c2.fetchone() or {})
 
 
 def update_payout_batch_status(
     conn, organization_id: int, batch_id: int, status: str, *, actor_id: Optional[int] = None
 ) -> Optional[dict]:
-    if status not in BATCH_STATUSES:
-        raise ValueError("Invalid batch status")
-    ensure_payout_batches_tables(conn.cursor())
-    c = conn.cursor()
-    extra = ""
-    if status == "sent_to_accountant":
-        extra = ", sent_to_accountant_at=COALESCE(sent_to_accountant_at, NOW())"
-    elif status == "paid":
-        extra = ", paid_at=COALESCE(paid_at, NOW())"
-    c.execute(
-        f"""
-        UPDATE payout_batches SET status=%s, approved_by=COALESCE(approved_by, %s),
-        updated_at=CURRENT_TIMESTAMP{extra}
-        WHERE id=%s AND organization_id=%s
-        """,
-        (status, actor_id, int(batch_id), int(organization_id)),
-    )
-    return get_payout_batch(conn, organization_id, batch_id)
+    raise ValueError("Manual status changes are disabled. Use workflow actions.")
 
 
+@rollback_on_failure
 def add_payout_batch_line(
-    conn, organization_id: int, batch_id: int, body: dict
+    conn, organization_id: int, batch_id: int, body: dict, *, _commit: bool = True
 ) -> dict:
-    batch = _fetch_payout_batch_core(conn, organization_id, batch_id)
+    if _commit:
+        _prepare_wage_schema(conn)
+    batch = lock_payout_batch(conn, organization_id, batch_id)
     if not batch:
         raise ValueError("Batch not found")
+    _require_editable_batch_wages(batch, allow_correction=True)
+    if str(body.get("payment_status") or "pending") != "pending":
+        raise ValueError("Use the payment recording workflow to record payment.")
     line_cat = str(body.get("worker_category") or batch["worker_category"])
     if line_cat != batch["worker_category"]:
         raise ValueError("Line worker_category must match batch category")
@@ -2825,84 +2890,11 @@ def add_payout_batch_line(
             gross,
             pay_period_start=str(batch.get("pay_period_start") or "") or None,
         )
-    conn.commit()
+    if _commit:
+        conn.commit()
     c2 = conn.cursor(dictionary=True)
     c2.execute("SELECT * FROM payout_batch_lines WHERE id=%s", (line_id,))
     return json_safe(c2.fetchone() or {})
-
-
-def _load_correction_ledgers(conn, organization_id: int, batch_id: int) -> dict[int, dict]:
-    """Cash already paid, keyed by user, before clock-record lines are rebuilt."""
-    from backend.payroll_correction_settlement import ledger_from_settlement
-    from backend.payroll_payout_details import parse_line_payout_details
-
-    c = conn.cursor(dictionary=True)
-    c.execute(
-        """
-        SELECT user_id, payout_details_json
-        FROM payout_batch_lines
-        WHERE batch_id=%s AND organization_id=%s
-        """,
-        (int(batch_id), int(organization_id)),
-    )
-    ledgers: dict[int, dict] = {}
-    for row in c.fetchall() or []:
-        if row.get("user_id") is None:
-            continue
-        details = parse_line_payout_details({"payout_details_json": row.get("payout_details_json")})
-        ledger = ledger_from_settlement(details.get("settlement"))
-        if ledger:
-            ledgers[int(row["user_id"])] = ledger
-    return ledgers
-
-
-def _restore_correction_ledgers(
-    conn, organization_id: int, batch_id: int, ledgers: dict[int, dict]
-) -> None:
-    """Put the prior payment ledger back on the rebuilt line and recompute due/overpayment."""
-    if not ledgers:
-        return
-    from backend.payroll_correction_settlement import stamp_settlement
-    from backend.payroll_payout_details import compute_line_totals, parse_line_payout_details
-
-    c = conn.cursor(dictionary=True)
-    c.execute(
-        """
-        SELECT id, user_id, gross_amount, total_amount, payout_details_json
-        FROM payout_batch_lines
-        WHERE batch_id=%s AND organization_id=%s
-        """,
-        (int(batch_id), int(organization_id)),
-    )
-    upd = conn.cursor()
-    for row in c.fetchall() or []:
-        if row.get("user_id") is None:
-            continue
-        ledger = ledgers.get(int(row["user_id"]))
-        if not ledger:
-            continue
-        details = parse_line_payout_details(row)
-        settlement = dict(details.get("settlement") or {})
-        settlement["correction_accounting"] = True
-        settlement["payment_history"] = list(ledger.get("payment_history") or [])
-        settlement["cumulative_amount_paid"] = ledger.get("cumulative_amount_paid")
-        settlement["preserve_amount_paid"] = True
-        details["settlement"] = settlement
-        totals = compute_line_totals(row, details)
-        details["settlement"] = stamp_settlement(settlement, totals.get("net_pay"))
-        upd.execute(
-            """
-            UPDATE payout_batch_lines
-            SET payout_details_json=%s, updated_at=CURRENT_TIMESTAMP
-            WHERE id=%s AND batch_id=%s AND organization_id=%s
-            """,
-            (
-                json.dumps(details),
-                int(row["id"]),
-                int(batch_id),
-                int(organization_id),
-            ),
-        )
 
 
 def _planned_clock_payloads(
@@ -2989,6 +2981,12 @@ def _planned_clock_payloads(
     return planned
 
 
+def _prepare_clock_sync_schema(conn):
+    _prepare_wage_schema(conn)
+    ensure_payroll_hours_approved_column(conn.cursor())
+
+
+@rollback_on_failure
 def build_batch_from_time_records(
     conn,
     organization_id: int,
@@ -2997,16 +2995,17 @@ def build_batch_from_time_records(
     from_date: str,
     to_date: str,
     allow_empty: bool = False,
+    _schema_ready: bool = False,
 ) -> dict:
-    batch = _fetch_payout_batch_core(conn, organization_id, batch_id)
+    if not _schema_ready:
+        _prepare_clock_sync_schema(conn)
+    batch = lock_payout_batch(conn, organization_id, batch_id)
     if not batch:
         raise ValueError("Batch not found")
-    from backend.payroll_correction_settlement import batch_can_sync_from_time_records
-
-    if not batch_can_sync_from_time_records(batch):
-        raise ValueError(
-            "Only draft, hours-reviewed, or a batch reopened for correction can sync from time records"
-        )
+    require_no_payment_history(
+        batch, "Cannot rebuild payroll with payment history. Correct wages on the existing worker lines."
+    )
+    _require_editable_batch_wages(batch)
     fd = from_date or batch.get("pay_period_start")
     td = to_date or batch.get("pay_period_end")
     records = list_time_records(
@@ -3017,11 +3016,8 @@ def build_batch_from_time_records(
         worker_category=None,
         status_filter="approved",
     )
-    ledgers: dict[int, dict] = {}
-    if batch.get("correction_reopened_at"):
-        ledgers = _load_correction_ledgers(conn, organization_id, batch_id)
-    c = conn.cursor()
     from backend.payroll_supplemental import attached_session_ids
+    from backend.payroll_accrual import reverse_ledger_entries_for_line
 
     # Query before deleting this batch's clock lines. except_batch_id keeps
     # this batch's own sessions eligible on refresh and excludes every other
@@ -3029,31 +3025,32 @@ def build_batch_from_time_records(
     omit_session_ids = attached_session_ids(
         conn, organization_id, except_batch_id=int(batch_id)
     )
-    c.execute(
-        """
-        DELETE FROM payout_batch_lines
-        WHERE batch_id=%s AND organization_id=%s AND source_type='clock_records'
-        """,
-        (int(batch_id), int(organization_id)),
-    )
-    if not records:
-        _recompute_batch_totals(conn, batch_id)
-        conn.commit()
-        if allow_empty:
-            return get_payout_batch(conn, organization_id, batch_id) or {}
-        raise ValueError(
-            "No approved time records in this period. Approve hours on the Time Records tab first."
-        )
     from backend.payroll_classification import write_line_classification_provenance
     from backend.payroll_week_ot import write_line_ot_week_snapshot
 
-    wrote = False
     planned = _planned_clock_payloads(
         conn,
         organization_id,
         batch,
         records,
         omit_session_ids=omit_session_ids,
+    )
+    if not planned and not allow_empty:
+        if batch.get("supplemental_for_user_id") not in (None, "", 0, "0"):
+            raise ValueError(
+                "No approved time records for this employee are available for a supplemental payout. "
+                "Hours already on another payout batch are not included again."
+            )
+        raise ValueError(
+            "No approved time records in this period. Approve hours on the Time Records tab first."
+        )
+    for line in batch["lines"]:
+        if line.get("source_type") == "clock_records":
+            reverse_ledger_entries_for_line(conn, organization_id, int(line["id"]))
+    conn.cursor().execute(
+        """DELETE FROM payout_batch_lines
+           WHERE batch_id=%s AND organization_id=%s AND source_type='clock_records'""",
+        (int(batch_id), int(organization_id)),
     )
     for agg in planned:
         created = add_payout_batch_line(
@@ -3072,6 +3069,7 @@ def build_batch_from_time_records(
                 "source_type": "clock_records",
                 "source_shift_session_ids": agg["session_ids"],
             },
+            _commit=False,
         )
         if created.get("id") is not None:
             write_line_classification_provenance(
@@ -3080,27 +3078,11 @@ def build_batch_from_time_records(
             write_line_ot_week_snapshot(
                 conn, int(created["id"]), agg.get("ot_week_override_snapshot")
             )
-        wrote = True
-    if not wrote:
-        _recompute_batch_totals(conn, batch_id)
-        conn.commit()
-        if allow_empty:
-            return get_payout_batch(conn, organization_id, batch_id) or {}
-        if batch.get("supplemental_for_user_id") not in (None, "", 0, "0"):
-            raise ValueError(
-                "No approved time records for this employee are available for a supplemental payout. "
-                "Hours already on another payout batch are not included again."
-            )
-        raise ValueError(
-            "No approved time records in this period. Approve hours on the Time Records tab first."
-        )
-    conn.commit()
     from backend.payroll_workflow import recalculate_w2_batch_taxes
 
-    recalculate_w2_batch_taxes(conn, organization_id, batch_id)
-    if ledgers:
-        _restore_correction_ledgers(conn, organization_id, batch_id, ledgers)
-        conn.commit()
+    _recompute_batch_totals(conn, batch_id)
+    recalculate_w2_batch_taxes(conn, organization_id, batch_id, _commit=False)
+    conn.commit()
     return get_payout_batch(conn, organization_id, batch_id) or {}
 
 

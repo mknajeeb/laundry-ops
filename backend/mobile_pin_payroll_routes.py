@@ -7,15 +7,12 @@ from flask import current_app, jsonify, request
 from backend.employee_mobile_pin_access import COLUMN_BY_KEY, get_access_row
 from backend.mobile_pin_clock import employee_is_clocked_in, load_clock_requirements, pin_clock_error
 from backend.mobile_pin_payroll import load_batch_detail, load_batch_list, parse_scope
+from backend.payroll_payment_requests import parse_payment_confirmation
 from backend.ta_routes import get_db, ta_bp
 from backend.tenant_entitlements import organization_module_enabled
 
 PREFIX = "/payroll/mobile/batches"
 GRANTS = ("payroll", "payroll_details", "payroll_payment")
-PAYMENT_FIELDS = frozenset({
-    "line_id", "payment_method", "payment_date", "check_number", "reference",
-    "expected_outstanding",
-})
 
 
 def _session(cursor):
@@ -97,25 +94,17 @@ def mobile_pin_payroll_detail(batch_id):
     return _with_access(2, handle)
 
 
-def _payment_items(body):
-    if not isinstance(body, dict) or set(body) != {"payments"}:
-        raise ValueError("Provide a payments list.")
-    payments = body["payments"]
-    if not isinstance(payments, list) or not payments:
-        raise ValueError("Provide at least one payment.")
-    if any(not isinstance(item, dict) or item.keys() - PAYMENT_FIELDS for item in payments):
-        raise ValueError("Invalid payment fields.")
-    return payments
-
-
 @ta_bp.post(f"{PREFIX}/<int:batch_id>/payments")
 def mobile_pin_payroll_payments(batch_id):
     def handle(conn, cursor, oid, uid, details_allowed, payment_allowed):
-        from backend.payroll_workflow import record_batch_payments
+        from backend.payroll_payment_recording import record_batch_payments
 
-        payments = _payment_items(request.get_json(silent=True))
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or body.keys() - {"payments", "request_id", "mode"}:
+            raise ValueError("Provide a payment confirmation.")
+        payments, request_id, bulk = parse_payment_confirmation(body)
         result = record_batch_payments(
-            conn, batch_id, oid, actor_user_id=uid, payments=payments,
+            conn, batch_id, oid, actor_user_id=uid, payments=payments, request_id=request_id, bulk=bulk,
         )
         return jsonify({"ok": True, "batch_id": batch_id, "count": result["count"]})
 

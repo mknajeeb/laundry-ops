@@ -1,9 +1,9 @@
 import { defaultPayPeriodRange } from "../payroll/payPeriodDefaults";
 import {
-  PAYROLL_PAYMENT_METHODS,
   payrollLinePaymentStatus,
+  payrollPaymentAmounts,
   payrollPaymentDate,
-  payrollPaymentMethod,
+  payrollPaymentHistory,
 } from "../payroll/payrollPaymentReview";
 
 const APPROVED = new Set(["ready_for_payroll", "ready_to_pay", "paid"]);
@@ -60,6 +60,7 @@ export function approvedPublicBatches(items) {
 }
 
 export function payrollSummary(summary = {}) {
+  const amounts = payrollPaymentAmounts(summary);
   return {
     batches: money(summary.batch_count),
     uniqueWorkers: money(summary.worker_count),
@@ -69,7 +70,12 @@ export function payrollSummary(summary = {}) {
     gross: money(summary.gross_amount),
     net: money(summary.obligation_amount ?? summary.payout_amount),
     paid: money(summary.paid_amount),
-    outstanding: money(summary.outstanding_amount),
+    outstanding: money(summary.remaining_to_record ?? summary.outstanding_amount),
+    ...(amounts.split ? {
+      recorded: money(summary.recorded_in_range ?? summary.recorded_paid),
+      effective: money(amounts.effective),
+      future: money(amounts.future),
+    } : {}),
     adjustments: money(summary.adjustments),
     overpayment: money(summary.overpayment_amount),
   };
@@ -127,17 +133,19 @@ export function payrollPeriodControls(periods, today, selected) {
   };
 }
 
-function paymentMethodLabel(value) {
-  const key = payrollPaymentMethod(value);
-  return PAYROLL_PAYMENT_METHODS.find(({ value: method }) => method === key)?.label || value || "";
-}
-
 export function workerPaymentRows(batch, basis, range) {
+  const cutoff = payrollPaymentDate(batch?.payment_cutoff_et);
   return (batch?.lines || []).flatMap((line) => {
-    const events = (line.payments || []).flatMap((event) => {
-      const date = payrollPaymentDate(event.payment_date);
+    const events = payrollPaymentHistory(line).flatMap(({ date, amount, method, reference, checkNumber, reversal, reversed }) => {
       if (basis === "paid" && (!date || date < range.start || date > range.end)) return [];
-      return [{ date, amount: money(event.amount), method: paymentMethodLabel(event.payment_method) }];
+      return [{
+        date, amount: money(amount), method,
+        ...(reference ? { reference } : {}),
+        ...(checkNumber ? { checkNumber } : {}),
+        ...(cutoff && date > cutoff ? { future: true } : {}),
+        ...(reversal ? { reversal } : {}),
+        ...(reversed ? { reversed } : {}),
+      }];
     });
     if (basis === "paid" && !events.length) return [];
     const worker = {
@@ -154,7 +162,12 @@ export function workerPaymentRows(batch, basis, range) {
       deductions: money(line.total_deductions),
       net: money(line.obligation_amount),
       paid: money(line.paid_amount),
-      outstanding: money(line.outstanding_amount),
+      outstanding: money(line.remaining_to_record ?? line.outstanding_amount),
+      ...(payrollPaymentAmounts(line).split ? {
+        recorded: money(line.recorded_paid ?? line.paid_amount),
+        effective: money(line.effective_paid),
+        future: money(line.future_recorded),
+      } : {}),
       overpayment: money(line.overpayment_amount),
     }];
   });

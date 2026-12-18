@@ -65,7 +65,7 @@ def _run(batch, reason="Correct a missed deduction"):
     cursor = conn.cursor.return_value
     cursor.rowcount = 1
     with patch("backend.payroll_payout_details.ensure_payout_details_columns"), patch(
-        "backend.payroll_payout_details.get_payout_batch", return_value=batch
+        "backend.payroll_payout_details.lock_payout_batch", return_value=batch
     ), patch(
         "backend.payroll_payout_details.get_payout_batch_details",
         return_value={"id": 50, "status": "approved_for_payment"},
@@ -91,16 +91,16 @@ def _line_updates(cursor):
     return found
 
 
-def test_reopen_fully_paid_reverses_every_paid_line_and_keeps_deductions():
+def test_reopen_fully_paid_keeps_payments_and_deductions():
     lines = [_line(1, "A"), _line(2, "B", fit=9)]
     conn, cursor, _out = _run(_batch(lines))
     sql, params = _batch_update(cursor)
     assert "status='approved_for_payment'" in sql
-    assert "paid_at=NULL" in sql
+    assert "paid_at=NULL" not in sql
     assert "payout_details_finalized_at=NULL" in sql
     audit = json.loads(params[0])
-    event = audit["events"][-2]
-    assert event["event"] == "payment_reversed_for_correction"
+    event = audit["events"][-1]
+    assert event["event"] == "payroll_reopened_for_correction"
     assert event["actor_id"] == 4
     assert event["reason"] == "Correct a missed deduction"
     assert event["prior_batch_status"] == "paid"
@@ -111,18 +111,17 @@ def test_reopen_fully_paid_reverses_every_paid_line_and_keeps_deductions():
     assert event["lines"][0]["prior_payment_reference"] == "CHK-17"
     assert event["lines"][0]["prior_amount_paid"] == 80.0
     assert event["lines"][0]["prior_payment_recorded"] == "paid"
-    assert audit["events"][-1]["event"] == "payout_details_unfinalized"
+    assert event["prior_finalized_by"] == 9
     updates = _line_updates(cursor)
     assert len(updates) == 2
     for _sql, line_params in updates:
         blob = json.loads(line_params[0])
-        assert blob["settlement"]["payment_recorded"] == "unpaid"
+        assert blob["settlement"]["payment_recorded"] == "paid"
         assert blob["employee_deductions"]["ss"] == 6.2
-        assert blob["settlement"]["amount_withheld"] == 20.0
-        assert blob["payment"]["date"] is None
-        assert "payment_date=NULL" in _sql
-        assert "payment_reference=NULL" in _sql
-        assert "payment_status='approved_unpaid'" in _sql
+        assert blob["payment"]["date"] == "2026-08-29"
+        assert "payment_date=NULL" not in _sql
+        assert "payment_reference=NULL" not in _sql
+        assert "payment_status=" not in _sql
     conn.commit.assert_called_once()
 
 
@@ -130,7 +129,7 @@ def test_reopen_leaves_explicitly_unpaid_lines_untouched():
     lines = [_line(1, "Paid"), _line(2, "Already", status="unpaid", recorded="unpaid")]
     _conn, cursor, _out = _run(_batch(lines))
     _sql, params = _batch_update(cursor)
-    event = json.loads(params[0])["events"][-2]
+    event = json.loads(params[0])["events"][-1]
     assert [row["line_id"] for row in event["lines"]] == [1]
     assert len(_line_updates(cursor)) == 1
 
@@ -145,16 +144,17 @@ def test_second_reopen_does_not_append_another_reversal():
         }
     ]
     batch = _batch([], status="approved_for_payment", audit=audit, finalized=None)
+    batch["correction_reopened_at"] = "2026-08-30T01:23:43"
     conn = MagicMock()
     with patch("backend.payroll_payout_details.ensure_payout_details_columns"), patch(
-        "backend.payroll_payout_details.get_payout_batch", return_value=batch
+        "backend.payroll_payout_details.lock_payout_batch", return_value=batch
     ), patch(
         "backend.payroll_payout_details.get_payout_batch_details",
         return_value={"id": 50, "status": "approved_for_payment", "payroll_display": {"display_status": "ready_for_payroll"}},
     ) as details:
         reopen_paid_status_for_correction(conn, 3, 50, actor_id=4, reason="again please")
     details.assert_called_once()
-    conn.commit.assert_not_called()
+    conn.commit.assert_called_once()
     conn.cursor.return_value.execute.assert_not_called()
 
 
@@ -209,11 +209,11 @@ def test_reason_required_and_unpaid_batch_rejected():
         except ValueError as exc:
             assert "reason" in str(exc).lower()
     with patch("backend.payroll_payout_details.ensure_payout_details_columns"), patch(
-        "backend.payroll_payout_details.get_payout_batch",
+        "backend.payroll_payout_details.lock_payout_batch",
         return_value=_batch([], status="approved_for_payment", finalized=None),
     ):
         try:
             reopen_paid_status_for_correction(conn, 3, 50, actor_id=1, reason="not paid")
             assert False, "expected status error"
         except ValueError as exc:
-            assert "paid" in str(exc).lower()
+            assert "recorded payment" in str(exc).lower()

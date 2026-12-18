@@ -13,6 +13,11 @@ export function payrollPaymentMethod(value) {
   return PAYROLL_PAYMENT_METHODS.some(({ value: method }) => method === key) ? key : "";
 }
 
+export function payrollPaymentMethodLabel(value) {
+  const key = payrollPaymentMethod(value);
+  return PAYROLL_PAYMENT_METHODS.find(({ value: method }) => method === key)?.label || value || "";
+}
+
 export function payrollPaymentDate(value) {
   const raw = String(value ?? "").trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
@@ -27,13 +32,45 @@ export function payrollPaymentDate(value) {
   return "";
 }
 
+export function payrollPaymentHistory(line) {
+  const events = line?.payment_audit ?? line?.payment_history ?? line?.payments ?? [];
+  const reversedIds = new Set(events.map((event) => event.reverses_event_id).filter(Boolean));
+  return events.map((event) => ({
+    id: event.event_id ?? event.id,
+    date: payrollPaymentDate(event.payment_date ?? event.effective_date),
+    method: payrollPaymentMethodLabel(event.payment_method ?? event.method),
+    amount: event.amount,
+    reference: event.payment_reference ?? event.reference,
+    checkNumber: event.check_number,
+    reversal: (event.kind ?? event.event_type) === "reversal",
+    reversed: reversedIds.has(event.event_id ?? event.id) || event.reversed === true || event.is_reversed === true,
+    reason: event.reason,
+    canReverse: event.can_reverse ?? (event.kind !== "reversal" && event.kind !== "legacy_adjustment" && Number(event.amount) > 0),
+  }));
+}
+
 export function payrollPaymentActionAllowed(batch, action) {
   return batch?.available_actions?.includes(action) === true;
+}
+
+export function payrollPaymentAmounts(settlement = {}) {
+  const { actual_paid, effective_paid, future_recorded, outstanding, remaining_to_record, overpayment } = settlement ?? {};
+  return {
+    recorded: settlement?.recorded_paid ?? settlement?.total_recorded ?? actual_paid,
+    effective: effective_paid,
+    future: future_recorded,
+    remaining: remaining_to_record ?? outstanding,
+    overpayment: overpayment ?? settlement?.overpayment_amount,
+    split: effective_paid != null || future_recorded != null || remaining_to_record != null,
+  };
 }
 
 export function payrollLinePaymentStatus(line) {
   const settlement = line?.payout_settlement || {};
   const status = String(settlement.payment_status || settlement.status || line?.payment_status || "").toLowerCase();
+  if (settlement.effective_payment_status === "recorded_future" || line?.effective_payment_status === "recorded_future" ||
+      status === "future_dated_payment_recorded" || status === "future_dated_recorded" ||
+      Number(settlement.future_recorded ?? line?.future_recorded) > 0) return "future_dated_payment_recorded";
   if (status === "fully_paid" || status === "paid") return "paid";
   if (status === "partially_paid" || status === "partial") return "partially_paid";
   if (status === "not_payable" || status === "excluded") return status;
@@ -42,6 +79,7 @@ export function payrollLinePaymentStatus(line) {
 
 export function payrollLinePaymentLabel(line) {
   const status = payrollLinePaymentStatus(line);
+  if (status === "future_dated_payment_recorded") return "Future-dated payment recorded";
   if (status === "paid") return "Paid";
   if (status === "partially_paid") return "Partially Paid";
   if (status === "not_payable") return "No Payment Due";
@@ -50,7 +88,7 @@ export function payrollLinePaymentLabel(line) {
 }
 
 export function canReviewPayrollLine(batch, line, action = "mark_line_paid") {
-  const outstanding = Number(line?.payout_settlement?.outstanding);
+  const outstanding = Number(payrollPaymentAmounts(line?.payout_settlement).remaining);
   return payrollPaymentActionAllowed(batch, action) &&
     line?.id != null &&
     line?.can_record_payment === true &&
@@ -69,7 +107,7 @@ export function canReviewAllPayrollPayments(batch) {
   if (!payrollPaymentActionAllowed(batch, "mark_paid")) return false;
   return Array.isArray(batch.lines)
     ? reviewPayrollLines(batch).length > 0
-    : Number(batch.payment_summary?.outstanding) > 0;
+    : Number(payrollPaymentAmounts(batch.payment_summary).remaining) > 0;
 }
 
 export function payrollLineSavedPayment(line) {
@@ -99,17 +137,57 @@ export function payrollLineSavedPayment(line) {
 }
 
 export function buildPayrollPaymentReview(batch, lineId = null) {
-  return reviewPayrollLines(batch, lineId).map((line) => ({
-    line_id: line.id,
-    name: line.worker_name_snapshot || line.worker_name || `Worker #${line.id}`,
-    net: line.payout_settlement.net_payroll ?? line.payout_settlement.net,
-    outstanding: Number(line.payout_settlement.outstanding),
-    ...payrollLineSavedPayment(line),
-  }));
+  return reviewPayrollLines(batch, lineId).map((line) => {
+    const outstanding = Number(payrollPaymentAmounts(line.payout_settlement).remaining);
+    return {
+      line_id: line.id,
+      name: line.worker_name_snapshot || line.worker_name || `Worker #${line.id}`,
+      net: line.payout_settlement.net_payroll ?? line.payout_settlement.net,
+      outstanding,
+      ...(lineId != null ? { amount: outstanding.toFixed(2) } : {}),
+      ...payrollLineSavedPayment(line),
+    };
+  });
 }
 
-export function payrollPaymentReviewTotal(rows) {
-  return rows.reduce((cents, row) => cents + Math.round(row.outstanding * 100), 0) / 100;
+function paymentCents(amount) {
+  const value = String(amount ?? "").trim();
+  if (!/^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(value)) return null;
+  const [whole, fraction = ""] = value.split(".");
+  const cents = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+  return Number.isSafeInteger(cents) && cents > 0 ? cents : null;
+}
+
+export function payrollPaymentReviewTotal(rows, lineId = null) {
+  return rows.reduce((cents, row) => cents + (paymentCents(lineId == null ? row.outstanding : row.amount ?? row.outstanding) ?? 0), 0) / 100;
+}
+
+function payrollRequestId() {
+  const crypto = globalThis.crypto;
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export function createPayrollPaymentSubmission(createId = payrollRequestId) {
+  let busy = false;
+  let requestId;
+
+  return {
+    get busy() { return busy; },
+    edited() {
+      if (!busy) requestId = undefined;
+    },
+    async submit(payload, onConfirm) {
+      if (busy) return;
+      busy = true;
+      try {
+        requestId ??= createId();
+        await onConfirm({ ...payload, request_id: requestId });
+      } finally {
+        busy = false;
+      }
+    },
+  };
 }
 
 export function buildPayrollDetailsSave(draft, line) {
@@ -147,8 +225,16 @@ export function buildPayrollPaymentAction(rows, lineId, today = businessTodayYmd
     if (!payment_date || payment_date > today) {
       return { error: `Enter a completed payment date (ET) for ${row.name}.` };
     }
-    if (!Number.isFinite(row.outstanding) || row.outstanding <= 0) {
+    const outstandingCents = paymentCents(row.outstanding);
+    if (outstandingCents == null) {
       return { error: `There is no outstanding payment to record for ${row.name}.` };
+    }
+    const amountCents = lineId == null ? outstandingCents : paymentCents(row.amount ?? row.outstanding);
+    if (amountCents == null) {
+      return { error: `Enter a positive amount with at most two decimal places for ${row.name}.` };
+    }
+    if (amountCents > outstandingCents) {
+      return { error: `The amount for ${row.name} cannot exceed the remaining balance.` };
     }
     const check_number = String(row.check_number ?? "").trim();
     const reference = String(row.reference ?? "").trim();
@@ -163,6 +249,7 @@ export function buildPayrollPaymentAction(rows, lineId, today = businessTodayYmd
     }
     payments.push({
       line_id: row.line_id,
+      ...(lineId != null ? { amount: amountCents / 100 } : {}),
       payment_method,
       payment_date,
       ...(payment_method === "check" && check_number ? { check_number } : {}),

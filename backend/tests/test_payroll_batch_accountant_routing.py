@@ -120,14 +120,17 @@ def test_send_to_accountant_action_does_not_grant_approval():
     enriched = {**batch, "available_actions": ["send_to_accountant"]}
     after = {**batch, "status": "sent_to_accountant"}
     with patch(
-        "backend.payroll_workflow.get_payout_batch",
-        side_effect=[batch, after],
+        "backend.payroll_workflow.lock_payout_batch", return_value=batch,
+    ), patch(
+        "backend.payroll_workflow.get_payout_batch", return_value=after,
     ), patch(
         "backend.payroll_workflow.enrich_payout_batch",
         side_effect=[enriched, after],
     ), patch("backend.payroll_workflow.backfill_batch_line_rates", return_value=False), patch(
         "backend.payroll_workflow.validate_batch_for_workflow"
-    ), patch("backend.payroll_workflow.ensure_payout_batch_line_extensions"):
+    ), patch("backend.payroll_workflow.ensure_payout_batch_line_extensions"), patch(
+        "backend.payroll_payout_details.ensure_payout_details_columns"
+    ):
         out = apply_batch_workflow_action(
             conn, 1, 55, "send_to_accountant", actor_id=3
         )

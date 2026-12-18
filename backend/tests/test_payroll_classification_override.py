@@ -277,11 +277,15 @@ def test_hour_edit_does_not_clear_classification_override():
 
 def test_reapprove_keeps_override():
     conn = MagicMock()
+    owner = MagicMock()
+    owner.fetchone.return_value = {"user_id": 25}
     upd = MagicMock()
     upd.rowcount = 1
-    conn.cursor.side_effect = [MagicMock(), upd]
+    conn.cursor.side_effect = [owner, MagicMock(), upd]
     with patch("backend.payroll_operations._session_in_org", return_value=True), patch(
         "backend.payroll_operations.ensure_payroll_hours_approved_column"
+    ), patch(
+        "backend.payroll_operations._finalized_payroll_session_ids", return_value=set()
     ), patch("backend.payroll_operations.table_has_column", return_value=False), patch(
         "backend.payroll_time_record_breaks.assert_no_open_break_for_approval"
     ):
@@ -374,16 +378,17 @@ def test_profile_edit_after_snapshot_does_not_change_stored_category():
 
 def test_paid_batch_sync_is_refused():
     with patch(
-        "backend.payroll_operations._fetch_payout_batch_core",
+        "backend.payroll_operations.lock_payout_batch",
         return_value={"id": 50, "status": "paid", "worker_category": "w2"},
     ):
-        with pytest.raises(ValueError, match="reopened for correction"):
+        with pytest.raises(ValueError, match="payment history"):
             build_batch_from_time_records(
                 MagicMock(),
                 3,
                 50,
                 from_date="2026-09-14",
                 to_date="2026-09-20",
+                _schema_ready=True,
             )
 
 

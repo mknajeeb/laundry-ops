@@ -258,18 +258,20 @@ function payrollPreview() {
       const batch = batches.find((item) => item.id === id);
       return { data: { ...structuredClone(batch), ...access, payment_summary: tally([batch], "period") } };
     },
-    record: async (id, payments) => {
+    record: async (id, { payments }) => {
       const batch = batches.find((item) => item.id === id);
       payments.forEach((payment) => {
         const line = batch.lines.find((item) => item.id === payment.line_id);
+        const amount = payment.amount ?? line.outstanding_amount;
         line.payments.push({
-          amount: line.outstanding_amount, payment_date: payment.payment_date, payment_method: payment.payment_method,
+          amount, payment_date: payment.payment_date, payment_method: payment.payment_method,
+          payment_reference: payment.reference, check_number: payment.check_number,
         });
-        line.paid_amount += line.outstanding_amount;
-        line.outstanding_amount = 0;
-        line.payout_settlement.outstanding = 0;
-        line.payment_status = "paid";
-        line.can_record_payment = false;
+        line.paid_amount = Math.round((line.paid_amount + amount) * 100) / 100;
+        line.outstanding_amount = Math.round((line.outstanding_amount - amount) * 100) / 100;
+        line.payout_settlement.outstanding = line.outstanding_amount;
+        line.payment_status = line.outstanding_amount ? "partially_paid" : "paid";
+        line.can_record_payment = line.outstanding_amount > 0;
       });
       if (batch.lines.every((line) => line.payment_status === "paid")) {
         batch.payroll_display = { display_status: "paid", display_status_label: "Paid" };

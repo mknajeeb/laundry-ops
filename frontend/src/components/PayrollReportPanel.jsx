@@ -50,6 +50,7 @@ import { VEEWASH_BRAND } from "../theme/veewashBrand";
 import { businessTodayYmd, inclusivePeriodText } from "../utils/businessTime";
 import { payrollPeriodChoicesFromMeta } from "../payroll/payPeriodOptions";
 import PayrollReportAnalyticsDashboard from "./PayrollReportAnalyticsDashboard";
+import PayrollReportPaymentFigures from "./PayrollReportPaymentFigures";
 
 const MONTH_OPTIONS = [
   { value: 1, label: "January" },
@@ -222,6 +223,8 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
     mixedWeekNotes.get(`${row.user_id ?? row.employee_name}|${row.pay_period_start || ""}|${row.pay_period_end || ""}`);
   const totals = report?.totals || {};
   const dateRule = report?.date_match_rule || meta.date_match_rule;
+  const paymentCutoff = report?.payment_cutoff_et || report?.filters?.payment_cutoff_et;
+  const hasRecordingBreakdown = totals.recorded_paid != null || totals.recorded_in_range != null;
   const canViewEmployeeDetail = meta.can_view_employee_detail !== false;
   const isMonthlyPaid = applied.rangeMode === "monthly_paid";
   const isActualPaidRange = applied.rangeMode === "date_range" && applied.dateBasis === "actual_paid_date";
@@ -236,7 +239,7 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
     (groupRows || []).reduce(
       (acc, row) => {
         for (const k of Object.keys(acc)) {
-          acc[k] += Number(row[k]) || 0;
+          if (row[k] != null) acc[k] = (acc[k] ?? 0) + (Number(row[k]) || 0);
         }
         return acc;
       },
@@ -252,10 +255,36 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
         net_pay: 0,
         amount_paid: 0,
         outstanding_balance: 0,
+        recorded_paid: null,
+        effective_paid: null,
+        future_recorded: null,
+        unknown_date_recorded: null,
+        remaining_to_record: null,
         employer_taxes: 0,
         total_payroll_cost: 0,
       },
     );
+
+  const renderPaymentDates = (row) => (
+    <>
+      {row.individual_payment_dates_display ? (
+        <Typography variant="caption" display="block">
+          Effective: {row.individual_payment_dates_display} ET
+        </Typography>
+      ) : null}
+      {row.future_payment_dates_display ? (
+        <Typography variant="caption" display="block">
+          Future-dated: {row.future_payment_dates_display} ET
+        </Typography>
+      ) : null}
+    </>
+  );
+  const renderRecordedAmount = (row) => (
+    <>
+      {money(row.recorded_paid ?? row.amount_paid)}
+      <PayrollReportPaymentFigures data={row} cutoff={paymentCutoff} breakdownOnly />
+    </>
+  );
 
   const renderEmployeeTable = (tableRows, subTotals) => (
     <TableContainer sx={{ overflowX: "auto" }}>
@@ -272,8 +301,8 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
             <TableCell align="right">Gross</TableCell>
             <TableCell align="right">EE taxes</TableCell>
             <TableCell align="right">Net</TableCell>
-            <TableCell align="right">Amount paid</TableCell>
-            <TableCell align="right">Outstanding</TableCell>
+            <TableCell align="right">{hasRecordingBreakdown ? "Total recorded" : "Amount paid"}</TableCell>
+            <TableCell align="right">{hasRecordingBreakdown ? "Remaining to record" : "Outstanding"}</TableCell>
             <TableCell align="right">ER taxes</TableCell>
             <TableCell align="right">Total cost</TableCell>
             <TableCell>Payment</TableCell>
@@ -294,11 +323,7 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
               <TableCell>{row.employee_category}</TableCell>
               <TableCell>
                 {row.pay_date_display || row.pay_date || "—"}
-                {row.individual_payment_dates_display && (
-                  <Typography variant="caption" display="block">
-                    Actual: {row.individual_payment_dates_display} ET
-                  </Typography>
-                )}
+                {renderPaymentDates(row)}
               </TableCell>
               <TableCell align="right">{hours(row.regular_hours)}</TableCell>
               <TableCell align="right">{hours(row.ot_hours)}</TableCell>
@@ -309,8 +334,8 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
               <TableCell align="right">{money(row.gross_pay)}</TableCell>
               <TableCell align="right">{money(row.employee_tax_deductions)}</TableCell>
               <TableCell align="right">{money(row.net_pay)}</TableCell>
-              <TableCell align="right">{money(row.amount_paid)}</TableCell>
-              <TableCell align="right">{money(row.outstanding_balance)}</TableCell>
+              <TableCell align="right">{renderRecordedAmount(row)}</TableCell>
+              <TableCell align="right">{money(row.remaining_to_record ?? row.outstanding_balance)}</TableCell>
               <TableCell align="right">{money(row.employer_taxes)}</TableCell>
               <TableCell align="right">{money(row.total_payroll_cost)}</TableCell>
               <TableCell>{row.payment_status}</TableCell>
@@ -326,8 +351,8 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
             <TableCell align="right" sx={{ fontWeight: 700 }}>{money(subTotals.gross_pay)}</TableCell>
             <TableCell align="right" sx={{ fontWeight: 700 }}>{money(subTotals.employee_tax_deductions)}</TableCell>
             <TableCell align="right" sx={{ fontWeight: 700 }}>{money(subTotals.net_pay)}</TableCell>
-            <TableCell align="right" sx={{ fontWeight: 700 }}>{money(subTotals.amount_paid)}</TableCell>
-            <TableCell align="right" sx={{ fontWeight: 700 }}>{money(subTotals.outstanding_balance)}</TableCell>
+            <TableCell align="right" sx={{ fontWeight: 700 }}>{renderRecordedAmount(subTotals)}</TableCell>
+            <TableCell align="right" sx={{ fontWeight: 700 }}>{money(subTotals.remaining_to_record ?? subTotals.outstanding_balance)}</TableCell>
             <TableCell align="right" sx={{ fontWeight: 700 }}>{money(subTotals.employer_taxes)}</TableCell>
             <TableCell align="right" sx={{ fontWeight: 700 }}>{money(subTotals.total_payroll_cost)}</TableCell>
             <TableCell />
@@ -751,6 +776,7 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
           <PayrollReportAnalyticsDashboard
             analytics={report.analytics}
             summary={report.summary}
+            paymentCutoff={paymentCutoff}
             compareWith={applied.compareWith}
             trendRange={applied.trendRange || applied.comparisonRange || 4}
             loading={loading}
@@ -773,8 +799,9 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
           </Typography>
           {report?.summary && isActualPaidRange ? (
             <Typography variant="caption" color="text.secondary" display="block">
-              Actual payment dates (ET): {report.summary.actual_payment_date_count ?? "—"} ·
-              Workers: {report.summary.unique_employees ?? "—"} · Paid in range: {money(totals.amount_paid)}
+              Effective payment dates (ET): {report.summary.actual_payment_date_count ?? "—"}
+              {report.summary.future_payment_date_count != null ? ` · Future-dated: ${report.summary.future_payment_date_count}` : ""}
+              {" · "}Workers: {report.summary.unique_employees ?? "—"}
             </Typography>
           ) : report?.summary ? (
             <Typography variant="caption" color="text.secondary" display="block">
@@ -786,6 +813,7 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
               {money(totals.total_payroll_cost)}
             </Typography>
           ) : null}
+          <PayrollReportPaymentFigures data={report?.totals} paidDateRange={isActualPaidRange} cutoff={paymentCutoff} />
           {dateRule ? (
             <Typography variant="caption" color="text.secondary" display="block">
               {dateRule}
@@ -855,9 +883,9 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
             <Typography variant="subtitle2" fontWeight={700} sx={{ pt: 1 }}>
               Month totals · Gross: {money(totals.gross_pay)} · EE taxes:{" "}
               {money(totals.employee_tax_deductions)} · Net: {money(totals.net_pay)} ·
-              Paid: {money(totals.amount_paid)} · Outstanding: {money(totals.outstanding_balance)} · Total
-              payroll cost: {money(totals.total_payroll_cost)}
+              Total payroll cost: {money(totals.total_payroll_cost)}
             </Typography>
+            <PayrollReportPaymentFigures data={totals} cutoff={paymentCutoff} />
           </Stack>
         ) : isActualPaidRange ? (
           <TableContainer sx={{ overflowX: "auto" }}>
@@ -867,8 +895,8 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
                   <TableCell>Employee</TableCell>
                   <TableCell>Category</TableCell>
                   <TableCell>Payroll period</TableCell>
-                  <TableCell>Actual paid date(s) (ET)</TableCell>
-                  <TableCell align="right">Paid in range</TableCell>
+                  <TableCell>Payment dates (ET)</TableCell>
+                  <TableCell align="right">{hasRecordingBreakdown ? "Recorded in range" : "Paid in range"}</TableCell>
                   <TableCell>Payment status</TableCell>
                   <TableCell>Batch status</TableCell>
                 </TableRow>
@@ -879,15 +907,21 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
                     <TableCell>{row.employee_name}</TableCell>
                     <TableCell>{row.employee_category}</TableCell>
                     <TableCell>{row.payroll_period}</TableCell>
-                    <TableCell>{row.individual_payment_dates_display}</TableCell>
-                    <TableCell align="right">{money(row.amount_paid)}</TableCell>
+                    <TableCell>{renderPaymentDates(row)}</TableCell>
+                    <TableCell align="right">
+                      {money(row.recorded_in_range ?? row.amount_paid)}
+                      <PayrollReportPaymentFigures data={row} paidDateRange cutoff={paymentCutoff} breakdownOnly />
+                    </TableCell>
                     <TableCell>{row.payment_status}</TableCell>
                     <TableCell>{row.payroll_status}</TableCell>
                   </TableRow>
                 ))}
                 <TableRow>
-                  <TableCell colSpan={4}>Total paid in range</TableCell>
-                  <TableCell align="right" sx={{ fontWeight: 700 }}>{money(totals.amount_paid)}</TableCell>
+                  <TableCell colSpan={4}>{hasRecordingBreakdown ? "Total recorded in range" : "Total paid in range"}</TableCell>
+                  <TableCell align="right" sx={{ fontWeight: 700 }}>
+                    {money(totals.recorded_in_range ?? totals.amount_paid)}
+                    <PayrollReportPaymentFigures data={totals} paidDateRange cutoff={paymentCutoff} breakdownOnly />
+                  </TableCell>
                   <TableCell colSpan={2} />
                 </TableRow>
               </TableBody>
@@ -918,8 +952,8 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
                   <TableCell align="right">Employee tax</TableCell>
                   <TableCell align="right">Other deductions</TableCell>
                   <TableCell align="right">Net pay</TableCell>
-                  <TableCell align="right">Amount paid</TableCell>
-                  <TableCell align="right">Outstanding</TableCell>
+                  <TableCell align="right">{hasRecordingBreakdown ? "Total recorded" : "Amount paid"}</TableCell>
+                  <TableCell align="right">{hasRecordingBreakdown ? "Remaining to record" : "Outstanding"}</TableCell>
                   <TableCell align="right">Employer taxes</TableCell>
                   <TableCell align="right">Total payroll cost</TableCell>
                   <TableCell>Payment status</TableCell>
@@ -945,11 +979,7 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
                     <TableCell>{row.payroll_period}</TableCell>
                     <TableCell>
                       {row.pay_date_display || row.pay_date || "—"}
-                      {row.individual_payment_dates_display && (
-                        <Typography variant="caption" display="block">
-                          Actual: {row.individual_payment_dates_display} ET
-                        </Typography>
-                      )}
+                      {renderPaymentDates(row)}
                     </TableCell>
                     <TableCell align="right">{hours(row.regular_hours)}</TableCell>
                     <TableCell align="right">{hours(row.ot_hours)}</TableCell>
@@ -964,8 +994,8 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
                     <TableCell align="right">{money(row.employee_tax_deductions)}</TableCell>
                     <TableCell align="right">{money(row.other_deductions)}</TableCell>
                     <TableCell align="right">{money(row.net_pay)}</TableCell>
-                    <TableCell align="right">{money(row.amount_paid)}</TableCell>
-                    <TableCell align="right">{money(row.outstanding_balance)}</TableCell>
+                    <TableCell align="right">{renderRecordedAmount(row)}</TableCell>
+                    <TableCell align="right">{money(row.remaining_to_record ?? row.outstanding_balance)}</TableCell>
                     <TableCell align="right">{money(row.employer_taxes)}</TableCell>
                     <TableCell align="right">{money(row.total_payroll_cost)}</TableCell>
                     <TableCell>{row.payment_status}</TableCell>
@@ -1004,10 +1034,10 @@ export default function PayrollReportPanel({ viewMode = "dashboard" }) {
                       {money(totals.net_pay)}
                     </TableCell>
                     <TableCell align="right" sx={{ fontWeight: 700 }}>
-                      {money(totals.amount_paid)}
+                      {renderRecordedAmount(totals)}
                     </TableCell>
                     <TableCell align="right" sx={{ fontWeight: 700 }}>
-                      {money(totals.outstanding_balance)}
+                      {money(totals.remaining_to_record ?? totals.outstanding_balance)}
                     </TableCell>
                     <TableCell align="right" sx={{ fontWeight: 700 }}>
                       {money(totals.employer_taxes)}

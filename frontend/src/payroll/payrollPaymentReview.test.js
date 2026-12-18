@@ -1,12 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   buildPayrollDetailsSave,
   buildPayrollPaymentAction,
   buildPayrollPaymentReview,
   canReviewAllPayrollPayments,
   canReviewPayrollLine,
+  createPayrollPaymentSubmission,
   payrollLinePaymentLabel,
+  payrollPaymentAmounts,
   payrollPaymentDate,
+  payrollPaymentHistory,
   payrollPaymentReviewTotal,
 } from "./payrollPaymentReview";
 
@@ -33,11 +36,11 @@ describe.each(["w2", "contractor_1099", "temp"])("%s payment review", (worker_ca
   it("uses the same single-worker flow and submits only the remaining amount", () => {
     const review = buildPayrollPaymentReview({ ...batch, worker_category }, 1);
     expect(review[0]).toMatchObject({ name: "Nina Santos", net: 130, outstanding: 30 });
-    expect(buildPayrollPaymentAction(review, 1, today).payload).toEqual({
+    expect(buildPayrollPaymentAction(review, 1).payload).toEqual({
       action: "mark_line_paid",
       line_id: 1,
       payments: [{
-        line_id: 1, payment_method: "check", payment_date: "2026-12-14",
+        line_id: 1, amount: 30, payment_method: "check", payment_date: "2026-12-14",
         check_number: "0041", reference: "receipt-1", expected_outstanding: 30,
       }],
     });
@@ -48,7 +51,7 @@ describe.each(["w2", "contractor_1099", "temp"])("%s payment review", (worker_ca
     expect(canReviewAllPayrollPayments(batch)).toBe(true);
     expect(payrollPaymentReviewTotal(review)).toBe(219.17);
     expect(payrollLinePaymentLabel(lines[0])).toBe("Partially Paid");
-    expect(buildPayrollPaymentAction(review, null, today).payload).toEqual({
+    expect(buildPayrollPaymentAction([{ ...review[0], amount: "12.59" }, review[1]], null).payload).toEqual({
       action: "mark_paid",
       payments: [
         {
@@ -113,27 +116,30 @@ it("does not mistake a synthesized detail method or a pay-period date for saved 
   expect(saved).toMatchObject({ payment_method: "zelle", payment_date: "2026-12-15", reference: "Z-22" });
 });
 
-it("converts explicit timestamps to ET and validates real, non-future calendar dates", () => {
+it("converts explicit timestamps to ET and rejects future dates in completed payment reviews", () => {
   expect(payrollPaymentDate("2026-12-16T02:20:00Z")).toBe("2026-12-15");
   expect(payrollPaymentDate("2026-07-04T04:30:00Z")).toBe("2026-07-04");
   expect(payrollPaymentDate("2026-12-15T08:30:00")).toBe("");
   expect(payrollPaymentDate("2026-02-29")).toBe("");
   const [review] = buildPayrollPaymentReview(batch);
+  expect(payrollPaymentDate("2099-12-17")).toBe("2099-12-17");
   expect(buildPayrollPaymentAction([{ ...review, payment_date: "2026-12-17" }], 1, today).error)
     .toMatch(/payment date \(ET\).*Nina/);
-  expect(buildPayrollPaymentAction([{ ...review, check_number: " " }], 1, today).error)
+  expect(buildPayrollPaymentAction([{ ...review, payment_date: "2026-12-32" }], 1, today).error)
+    .toMatch(/payment date \(ET\).*Nina/);
+  expect(buildPayrollPaymentAction([{ ...review, check_number: " " }], 1).error)
     .toMatch(/check number.*Nina/);
-  expect(buildPayrollPaymentAction([{ ...review, payment_method: "" }], 1, today).error)
+  expect(buildPayrollPaymentAction([{ ...review, payment_method: "" }], 1).error)
     .toMatch(/payment method.*Nina/);
 });
 
 it("sends an explicitly cleared reference so the server does not restore a saved value", () => {
   const [review] = buildPayrollPaymentReview(batch);
-  expect(buildPayrollPaymentAction([{ ...review, reference: "", clear_reference: true }], 1, today)
+  expect(buildPayrollPaymentAction([{ ...review, reference: "", clear_reference: true }], 1)
     .payload.payments[0].reference).toBe("");
-  expect(buildPayrollPaymentAction([{ ...review, reference: "r".repeat(256) }], 1, today).error)
+  expect(buildPayrollPaymentAction([{ ...review, reference: "r".repeat(256) }], 1).error)
     .toMatch(/255 characters/);
-  expect(buildPayrollPaymentAction([{ ...review, check_number: "1".repeat(65) }], 1, today).error)
+  expect(buildPayrollPaymentAction([{ ...review, check_number: "1".repeat(65) }], 1).error)
     .toMatch(/64 characters/);
 });
 
@@ -143,4 +149,65 @@ it("recognizes backend no-payment-due and excluded settlements", () => {
   expect(payrollLinePaymentLabel(zero)).toBe("No Payment Due");
   expect(payrollLinePaymentLabel(excluded)).toBe("Excluded");
   expect(buildPayrollPaymentReview({ ...batch, lines: [zero, excluded] })).toEqual([]);
+});
+
+it("defaults to remaining to record and validates a positive individual amount to the cent", () => {
+  const updated = {
+    ...lines[0], payout_settlement: {
+      ...lines[0].payout_settlement, effective_paid: 100, future_recorded: 10, remaining_to_record: 20,
+    },
+  };
+  const [row] = buildPayrollPaymentReview({ ...batch, lines: [updated] }, 1);
+  expect(row.amount).toBe("20.00");
+  expect(payrollLinePaymentLabel(updated)).toBe("Future-dated payment recorded");
+  expect(payrollPaymentAmounts(updated.payout_settlement)).toMatchObject({ effective: 100, future: 10, remaining: 20 });
+  for (const amount of ["", "0", "0.00", "-5", "1.234", "2e1", "+2", "1,23", "$3", "Infinity"]) {
+    expect(buildPayrollPaymentAction([{ ...row, amount }], 1).error).toMatch(/positive amount/);
+  }
+  expect(buildPayrollPaymentAction([{ ...row, amount: "20.01" }], 1).error).toMatch(/remaining balance/);
+  const partial = { ...row, amount: ".59" };
+  expect(payrollPaymentReviewTotal([partial], 1)).toBe(0.59);
+  expect(buildPayrollPaymentAction([partial], 1).payload.payments[0]).toMatchObject({
+    amount: 0.59, expected_outstanding: 20,
+  });
+  expect(canReviewPayrollLine(batch, {
+    ...updated, payout_settlement: { ...updated.payout_settlement, remaining_to_record: 0 },
+  })).toBe(false);
+});
+
+it("blocks overlap, retries with the same operation ID, and rotates the ID after an edit", async () => {
+  const submission = createPayrollPaymentSubmission(vi.fn()
+    .mockReturnValueOnce("request-1").mockReturnValueOnce("request-2").mockReturnValueOnce("request-3"));
+  const payload = { action: "mark_line_paid", payments: [{ line_id: 1, amount: 10 }] };
+  let reject;
+  const write = vi.fn()
+    .mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }))
+    .mockResolvedValue(undefined);
+  const first = submission.submit(payload, write);
+  await submission.submit(payload, write);
+  expect(write).toHaveBeenCalledTimes(1);
+  reject(new Error("network timeout"));
+  await expect(first).rejects.toThrow("network timeout");
+  await submission.submit(payload, write);
+  expect(write).toHaveBeenNthCalledWith(2, { ...payload, request_id: "request-1" });
+  submission.edited();
+  const edited = { ...payload, payments: [{ line_id: 1, amount: 5 }] };
+  await submission.submit(edited, write);
+  expect(write).toHaveBeenNthCalledWith(3, { ...edited, request_id: "request-2" });
+  submission.edited();
+  await submission.submit(payload, write);
+  expect(write).toHaveBeenNthCalledWith(4, { ...payload, request_id: "request-3" });
+});
+
+it("keeps the original and reversal in history without merging their metadata", () => {
+  const events = payrollPaymentHistory({ payments: [
+    { event_id: "p1", kind: "original", payment_date: "2026-12-16", payment_method: "check", amount: 20, reference: "A", check_number: "0041" },
+    { event_id: "p2", kind: "original", payment_date: "2026-12-17", payment_method: "zelle", amount: 15, reference: "B" },
+    { event_id: "r1", kind: "reversal", reverses_event_id: "p1", payment_date: "2026-12-18", amount: -20, reason: "Wrong record" },
+  ] });
+  expect(events).toMatchObject([
+    { id: "p1", date: "2026-12-16", method: "Check", reference: "A", checkNumber: "0041", reversed: true },
+    { id: "p2", date: "2026-12-17", method: "Zelle", reference: "B", reversed: false, canReverse: true },
+    { id: "r1", date: "2026-12-18", amount: -20, reversal: true, reason: "Wrong record", canReverse: false },
+  ]);
 });

@@ -163,7 +163,7 @@ def test_payout_workflow_state_transitions():
         "accountant_payment_confirmed_at": "2026-06-19",
     }
     wf2 = payout_workflow_state(batch2)
-    assert wf2["can_edit_details"] is True
+    assert wf2["can_edit_details"] is False
     assert wf2["awaiting_accountant_confirmation"] is False
     assert wf2["paystub_available"] is False
 
@@ -191,13 +191,13 @@ def test_payout_workflow_state_transitions():
     batch5 = {"status": "paid", "payout_details_finalized_at": "2026-06-20"}
     wf5 = payout_workflow_state(batch5)
     assert wf5["awaiting_accountant_confirmation"] is False
-    assert wf5["can_delete"] is True
-    assert wf5["can_unfinalize"] is True
-    assert wf5["delete_requires_unfinalize"] is True
+    assert wf5["can_delete"] is False
+    assert wf5["can_unfinalize"] is False
+    assert wf5["delete_requires_unfinalize"] is False
 
     batch6 = {"status": "paid", "payout_details_finalized_at": None}
     wf6 = payout_workflow_state(batch6)
-    assert wf6["can_delete"] is True
+    assert wf6["can_delete"] is False
     assert wf6["delete_requires_unfinalize"] is False
 
 
@@ -317,7 +317,7 @@ def test_can_edit_payout_details_admin():
 def test_confirm_payment_blocks_wrong_status():
     conn = MagicMock()
     with patch(
-        "backend.payroll_payout_details.get_payout_batch",
+        "backend.payroll_payout_details.lock_payout_batch",
         return_value={"id": 1, "status": "draft"},
     ), patch(
         "backend.payroll_payout_details.ensure_payout_details_columns",
@@ -346,7 +346,7 @@ def test_batch_ready_for_payout_details():
 def test_finalize_requires_approved_status():
     conn = MagicMock()
     with patch(
-        "backend.payroll_payout_details.get_payout_batch",
+        "backend.payroll_payout_details.lock_payout_batch",
         return_value={"id": 1, "status": "draft"},
     ), patch(
         "backend.payroll_payout_details.ensure_payout_details_columns",
@@ -367,7 +367,7 @@ def test_update_details_allowed_before_accountant_confirm():
         None,
     ]
     with patch(
-        "backend.payroll_payout_details.get_payout_batch",
+        "backend.payroll_payout_details.lock_payout_batch",
         return_value={
             "id": 1,
             "status": "approved_for_payment",
@@ -389,7 +389,7 @@ def test_update_details_allowed_before_accountant_confirm():
 def test_update_details_blocks_before_finalize_lock():
     conn = MagicMock()
     with patch(
-        "backend.payroll_payout_details.get_payout_batch",
+        "backend.payroll_payout_details.lock_payout_batch",
         return_value={
             "id": 1,
             "status": "approved_for_payment",
@@ -1136,12 +1136,25 @@ def test_refresh_carryover_prior_tax_balances_replaces_stale_prior():
     with patch(
         "backend.payroll_payout_details.ensure_payout_details_columns",
     ), patch(
-        "backend.payroll_payout_details.get_payout_batch",
+        "backend.payroll_payout_details.lock_payout_batch",
         return_value={
             "id": 23,
             "status": "approved_for_payment",
             "payout_details_finalized_at": None,
             "payout_details_audit_json": None,
+            "lines": [
+                {
+                    "id": 100,
+                    "user_id": 22,
+                    "worker_name_snapshot": "Alec Coaxum",
+                    "gross_amount": 120.19,
+                    "total_amount": 120.19,
+                    "payout_details_json": {
+                        "employee_deductions": {"fit": 4.33, "ss": 7.45, "medicare": 1.74},
+                        "settlement": {"prior_unpaid_taxes": 161.02},
+                    },
+                }
+            ],
         },
     ), patch(
         "backend.payroll_payout_details.batch_ready_for_payout_details",
@@ -1153,19 +1166,6 @@ def test_refresh_carryover_prior_tax_balances_replaces_stale_prior():
         "backend.payroll_payout_details.get_payout_batch_details",
         return_value={"id": 23, "lines": [], "prior_balance_refresh": {"updated": 1}},
     ):
-        batch_cursor.fetchall.return_value = [
-            {
-                "id": 100,
-                "user_id": 22,
-                "worker_name_snapshot": "Alec Coaxum",
-                "gross_amount": 120.19,
-                "total_amount": 120.19,
-                "payout_details_json": {
-                    "employee_deductions": {"fit": 4.33, "ss": 7.45, "medicare": 1.74},
-                    "settlement": {"prior_unpaid_taxes": 161.02},
-                },
-            }
-        ]
         out = refresh_carryover_prior_tax_balances(batch_conn, 3, 23, actor_id=1)
 
     assert out["prior_balance_refresh"]["updated"] == 1
@@ -1180,13 +1180,13 @@ def test_unfinalize_clears_finalized_timestamp():
     conn = MagicMock()
     finalized_batch = {
         "id": 1,
-        "status": "paid",
+        "status": "approved_for_payment",
         "worker_category": "w2",
         "payout_details_finalized_at": "2026-06-20",
         "payout_details_audit_json": None,
     }
     with patch(
-        "backend.payroll_payout_details.get_payout_batch",
+        "backend.payroll_payout_details.lock_payout_batch",
         return_value=finalized_batch,
     ), patch(
         "backend.payroll_payout_details.ensure_payout_details_columns",
@@ -1205,6 +1205,7 @@ def test_finalize_blockers_clear_when_pay_period_can_default_cash_date():
     batch = {
         "status": "approved_for_payment",
         "worker_category": "w2",
+        "send_to_accountant": 0,
         "document_mode": "official_paystub",
         "pay_period_start": "2026-05-11",
         "pay_period_end": "2026-05-17",
@@ -1223,11 +1224,12 @@ def test_finalize_blockers_clear_when_pay_period_can_default_cash_date():
     assert finalize_blockers(batch, batch["lines"]) == []
 
 
-def test_finalize_receipt_mode_requires_payment_fields():
+def test_finalize_receipt_mode_leaves_actual_payment_recording_separate():
     conn = MagicMock()
     enriched = {
         "document_mode": "payment_receipt",
         "worker_category": "w2",
+        "send_to_accountant": 0,
         "status": "approved_for_payment",
         "lines": [
             {
@@ -1240,32 +1242,29 @@ def test_finalize_receipt_mode_requires_payment_fields():
         ],
     }
     with patch(
-        "backend.payroll_payout_details.get_payout_batch",
-        return_value={"id": 1, "status": "approved_for_payment", "accountant_payment_confirmed_at": "x"},
+        "backend.payroll_payout_details.lock_payout_batch", return_value={"id": 1, **enriched},
     ), patch(
         "backend.payroll_payout_details.ensure_payout_details_columns",
+    ), patch(
+        "backend.payroll_payout_details.enrich_batch_payout_details", return_value=enriched,
+    ), patch(
+        "backend.payroll_supplemental.validate_batch_sessions_for_finalize",
     ), patch(
         "backend.payroll_payout_details.get_payout_batch_details",
         return_value=enriched,
     ):
-        try:
-            finalize_payout_details(
-                conn,
-                1,
-                1,
-                actor_id=9,
-                official_pay_date="2026-07-10",
-                confirm_pay_date=True,
-            )
-            assert False, "expected ValueError"
-        except ValueError as e:
-            assert "amount paid" in str(e).lower() or "payment date" in str(e).lower() or "official pay date" in str(e).lower()
+        finalize_payout_details(
+            conn, 1, 1, actor_id=9, official_pay_date="2026-07-10", confirm_pay_date=True,
+        )
+    sql = " ".join(call.args[0] for call in conn.cursor.return_value.execute.call_args_list)
+    assert "payout_details_finalized_at" in sql
+    assert "payment_status" not in sql
 
 
 def test_set_document_mode_blocks_after_finalize():
     conn = MagicMock()
     with patch(
-        "backend.payroll_payout_details.get_payout_batch",
+        "backend.payroll_payout_details.lock_payout_batch",
         return_value={
             "id": 1,
             "status": "approved_for_payment",

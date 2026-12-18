@@ -74,9 +74,11 @@ import {
   canReviewPayrollLine,
   payrollLinePaymentLabel,
   payrollLinePaymentStatus,
+  payrollPaymentAmounts,
 } from "../payroll/payrollPaymentReview";
 import { isVendorReceiptCategory, paymentVendorDisplayName } from "../payroll/employmentCategory";
 import PayrollBatchSummaryCard from "./PayrollBatchSummaryCard";
+import PayrollPaymentHistory from "./PayrollPaymentHistory";
 import TaxWithheldBreakdownDialog from "./TaxWithheldBreakdownDialog";
 
 const CATEGORY_BATCH = WORKER_CATEGORY_OPTIONS.filter((o) => o.value !== "all");
@@ -131,6 +133,7 @@ const BatchWorkerTable = memo(function BatchWorkerTable({
   onEditLine,
   onRemoveLine,
   onMarkPaid,
+  onReversePayment,
   paymentLoading,
   onTaxWithheldClick,
 }) {
@@ -207,6 +210,7 @@ const BatchWorkerTable = memo(function BatchWorkerTable({
   };
 
   const formatAmt = formatPayrollMoney;
+  const split = payrollPaymentAmounts(batch?.payment_summary).split;
 
   return (
     <TableContainer>
@@ -218,8 +222,8 @@ const BatchWorkerTable = memo(function BatchWorkerTable({
             <TableCell align="right">Gross</TableCell>
             <TableCell align="right">Withholding</TableCell>
             <TableCell align="right">Net</TableCell>
-            <TableCell align="right">Paid</TableCell>
-            <TableCell align="right">Outstanding</TableCell>
+            <TableCell align="right">{split ? "Total recorded" : "Paid"}</TableCell>
+            <TableCell align="right">{split ? "Remaining to record" : "Outstanding"}</TableCell>
             <TableCell align="right">Payment</TableCell>
           </TableRow>
         </TableHead>
@@ -229,9 +233,10 @@ const BatchWorkerTable = memo(function BatchWorkerTable({
             const gross = lineGross(ln);
             const tax = lineTaxAmount(ln);
             const settlement = ln.payout_settlement;
+            const amounts = payrollPaymentAmounts(settlement);
             const net = settlement ? (settlement.net_payroll ?? settlement.net) : lineNetAmount(ln);
-            const paid = settlement ? settlement.actual_paid : linePaidAmount(ln);
-            const outstanding = settlement ? settlement.outstanding : lineOutstandingAmount(ln);
+            const paid = settlement ? amounts.recorded : linePaidAmount(ln);
+            const outstanding = settlement ? amounts.remaining : lineOutstandingAmount(ln);
             const paymentStatus = payrollLinePaymentStatus(ln);
             const paymentLabel = settlement ? payrollLinePaymentLabel(ln) : linePaymentHint(ln);
             const taxDisplay = showSettlementColumns
@@ -338,6 +343,7 @@ const BatchWorkerTable = memo(function BatchWorkerTable({
                           <DeleteIcon fontSize="small" />
                         </IconButton>
                       </Stack>
+                      {isOpen ? <PayrollPaymentHistory batch={batch} line={ln} onReverse={onReversePayment} /> : null}
                     </Collapse>
                   </TableCell>
                 </TableRow>
@@ -366,6 +372,7 @@ export default function PayoutBatchesPanel({
   onNavigateTab,
   onBatchesChange,
   onReviewPayment,
+  onReversePayment,
   paymentLoading = false,
   recordedPaymentBatch,
 }) {
@@ -773,14 +780,24 @@ export default function PayoutBatchesPanel({
     a.click();
   };
 
+  const batchHasPaymentHistory = (batch) =>
+    Boolean(
+      batch?.payment_summary?.has_payment_history ||
+      Number(batch?.payment_summary?.actual_paid || 0) > 0 ||
+      batch?.payment_status === "paid" ||
+      batch?.payment_status === "partially_paid" ||
+      ["paid", "closed"].includes(batch?.status),
+    );
   const isEditable = detail?.status === "draft" || detail?.status === "hours_reviewed";
   const canRefreshFromTimeRecords =
-    isEditable ||
-    (detail?.status === "approved_for_payment" && Boolean(detail?.correction_reopened_at));
+    !batchHasPaymentHistory(detail) &&
+    (isEditable ||
+      (detail?.status === "approved_for_payment" && Boolean(detail?.correction_reopened_at)));
   const canDeleteBatch =
-    isEditable ||
-    ["approved_for_payment", "paid", "closed"].includes(detail?.status);
+    !batchHasPaymentHistory(detail) &&
+    (isEditable || detail?.status === "approved_for_payment");
   const canRevertToDraft =
+    !batchHasPaymentHistory(detail) &&
     ["hours_reviewed", "sent_to_accountant", "accountant_reviewed"].includes(detail?.status) &&
     !detail?.payout_details_finalized_at &&
     !["paid", "closed", "approved_for_payment"].includes(detail?.status);
@@ -841,6 +858,10 @@ export default function PayoutBatchesPanel({
   };
 
   const handleDeleteBatchClick = async () => {
+    if (batchHasPaymentHistory(detail)) {
+      setError("This batch has recorded payment history and cannot be deleted.");
+      return;
+    }
     if (isEditable || canDeleteBatch) {
       setDeleteOpen(true);
       return;
@@ -1090,13 +1111,12 @@ export default function PayoutBatchesPanel({
                   color={displayStatusColor(b)}
                   sx={{ ml: 0.5, flexShrink: 0 }}
                 />
-                {b.status === "draft" ||
-                b.status === "hours_reviewed" ||
-                b.status === "sent_to_accountant" ||
-                b.status === "accountant_reviewed" ||
-                b.status === "approved_for_payment" ||
-                b.status === "paid" ||
-                b.status === "closed" ? (
+                {!batchHasPaymentHistory(b) &&
+                (b.status === "draft" ||
+                  b.status === "hours_reviewed" ||
+                  b.status === "sent_to_accountant" ||
+                  b.status === "accountant_reviewed" ||
+                  b.status === "approved_for_payment") ? (
                   <Tooltip title="Delete batch">
                     <IconButton
                       size="small"
@@ -1245,7 +1265,7 @@ export default function PayoutBatchesPanel({
                   variant="outlined"
                   startIcon={<DeleteIcon />}
                   onClick={handleDeleteBatchClick}
-                  disabled={actionLoading}
+                  disabled={actionLoading || (!canDeleteBatch && !canRevertToDraft)}
                 >
                   Delete
                 </Button>
@@ -1309,6 +1329,7 @@ export default function PayoutBatchesPanel({
                   Edit batch
                 </MenuItem>
                 <MenuItem
+                  disabled={!canDeleteBatch && !canRevertToDraft}
                   onClick={() => {
                     setMoreAnchor(null);
                     handleDeleteBatchClick();
@@ -1379,6 +1400,7 @@ export default function PayoutBatchesPanel({
                 onEditLine={(ln) => setLineEdit({ ...ln })}
                 onRemoveLine={removeLine}
                 onMarkPaid={onReviewPayment ? (lineId) => onReviewPayment(detail, lineId) : undefined}
+                onReversePayment={onReversePayment}
                 paymentLoading={paymentLoading}
                 onTaxWithheldClick={(ln) =>
                   setTaxDialog({

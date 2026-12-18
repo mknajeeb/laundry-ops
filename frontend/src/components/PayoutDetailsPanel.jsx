@@ -66,6 +66,7 @@ import {
 } from "../api";
 import { PayrollDateField } from "./PayrollDateTimeField";
 import PayrollBatchSummaryCard from "./PayrollBatchSummaryCard";
+import PayrollPaymentHistory from "./PayrollPaymentHistory";
 import EmployeePaystubArchivePanel from "./EmployeePaystubArchivePanel";
 import TaxWithheldBreakdownDialog from "./TaxWithheldBreakdownDialog";
 import FinancePayrollFinalizeRow from "./FinancePayrollFinalizeRow";
@@ -84,6 +85,7 @@ import {
   PAYROLL_PAYMENT_METHODS,
   payrollLinePaymentLabel,
   payrollLinePaymentStatus,
+  payrollPaymentAmounts,
   payrollPaymentDate,
 } from "../payroll/payrollPaymentReview";
 import {
@@ -292,6 +294,7 @@ function formatDraftMoney(v) {
 }
 
 function LineDetailsReadonly({ draft, ln, totals, isReceiptMode }) {
+  const amounts = payrollPaymentAmounts(ln.payout_settlement);
   const method =
     PAYROLL_PAYMENT_METHODS.find((m) => m.value === draft.payment?.method)?.label ||
     draft.payment?.method ||
@@ -351,12 +354,12 @@ function LineDetailsReadonly({ draft, ln, totals, isReceiptMode }) {
             Settlement
           </Typography>
           <Stack direction="row" flexWrap="wrap" gap={2}>
-            <Typography variant="body2">
-              Amount paid: <strong>{formatPayrollMoney(ln.payout_settlement?.actual_paid)}</strong>
-            </Typography>
-            <Typography variant="body2">
-              Outstanding: <strong>{formatPayrollMoney(ln.payout_settlement?.outstanding)}</strong>
-            </Typography>
+            {!amounts.split ? (
+              <>
+                <Typography variant="body2">Amount paid: <strong>{formatPayrollMoney(amounts.recorded)}</strong></Typography>
+                <Typography variant="body2">Outstanding: <strong>{formatPayrollMoney(amounts.remaining)}</strong></Typography>
+              </>
+            ) : null}
             <Typography variant="body2">
               Withheld: <strong>{formatDraftMoney(draft.settlement?.amount_withheld)}</strong>
             </Typography>
@@ -409,6 +412,7 @@ function LineDetailsReadonly({ draft, ln, totals, isReceiptMode }) {
 export default function PayoutDetailsPanel({
   initialBatchId = null,
   onReviewPayment,
+  onReversePayment,
   paymentLoading = false,
   recordedPaymentBatch,
   onBatchesChange,
@@ -766,7 +770,7 @@ export default function PayoutDetailsPanel({
       setDetail(res.data);
       setReopenOpen(false);
       setReopenReason("");
-      setInfo("Paid status reversed. Edit the batch, then finalize and mark paid again.");
+      setInfo("Payroll details reopened for correction. Recorded payments are unchanged.");
       const drafts = {};
       (res.data.lines || []).forEach((ln) => {
         drafts[ln.id] = emptyLineState(ln, res.data);
@@ -1371,8 +1375,8 @@ export default function PayoutDetailsPanel({
                   <TableCell align="right">Total tax</TableCell>
                   <TableCell align="right">Net pay</TableCell>
                   <TableCell>Method</TableCell>
-                  <TableCell align="right">Paid</TableCell>
-                  <TableCell align="right">Outstanding</TableCell>
+                  <TableCell align="right">{payrollPaymentAmounts(detail.payment_summary).split ? "Total recorded" : "Paid"}</TableCell>
+                  <TableCell align="right">{payrollPaymentAmounts(detail.payment_summary).split ? "Remaining to record" : "Outstanding"}</TableCell>
                   <TableCell align="right" width={72} />
                 </TableRow>
               </TableHead>
@@ -1385,6 +1389,7 @@ export default function PayoutDetailsPanel({
                   const isOpen = expanded[ln.id];
                   const paymentStatus = payrollLinePaymentStatus(ln);
                   const settlement = ln.payout_settlement;
+                  const amounts = payrollPaymentAmounts(settlement);
                   const canMarkPaid = onReviewPayment && canReviewPayrollLine(detail, ln);
                   const vendorLabel = paymentVendorDisplayName(
                     ln.vendor?.name || ln.vendor?.display_name || doc.vendor?.name || "",
@@ -1454,9 +1459,9 @@ export default function PayoutDetailsPanel({
                           {PAYROLL_PAYMENT_METHODS.find((m) => m.value === method)?.label || method || "—"}
                         </TableCell>
                         <TableCell align="right">
-                          {formatPayrollMoney(settlement?.actual_paid)}
+                          {formatPayrollMoney(amounts.recorded)}
                         </TableCell>
-                        <TableCell align="right">{formatPayrollMoney(settlement?.outstanding)}</TableCell>
+                        <TableCell align="right">{formatPayrollMoney(amounts.remaining)}</TableCell>
                         <TableCell align="right">
                           {canMarkPaid ? (
                             <Button size="small" disabled={paymentLoading}
@@ -1546,6 +1551,7 @@ export default function PayoutDetailsPanel({
                                   isReceiptMode={isReceiptMode}
                                 />
                               )}
+                              {isOpen ? <PayrollPaymentHistory batch={detail} line={ln} onReverse={onReversePayment} /> : null}
                               {showPaystubActions ? (
                                 <Stack direction="row" spacing={1} sx={{ mt: 1.5 }}>
                                   <Button
@@ -1680,13 +1686,11 @@ export default function PayoutDetailsPanel({
       </Dialog>
 
       <Dialog open={reopenOpen} onClose={() => setReopenOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>Reopen paid status for correction?</DialogTitle>
+        <DialogTitle>Reopen payroll details for correction?</DialogTitle>
         <DialogContent>
           <Typography variant="body2" sx={{ mb: 1.5 }}>
-            This reverses recorded payment for every worker who is currently paid.
-            Workers already marked unpaid stay unpaid. Gross, deductions, and
-            withholding stay. The batch will no longer show as Paid. You can edit,
-            finalize, and mark paid again. This is not the same as Unfinalize.
+            This unlocks payroll details for correction. Recorded payments and original
+            documents are preserved. To reverse a payment, open the worker’s payment history.
           </Typography>
           <TextField
             autoFocus

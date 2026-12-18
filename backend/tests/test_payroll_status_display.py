@@ -27,6 +27,8 @@ def test_finalized_w2_ready_to_pay_after_approval():
         "worker_category": "w2",
         "payout_details_finalized_at": "2026-01-01",
     }
+    assert compute_display_status(approved) == "ready_for_payroll"
+    approved.update(accountant_payment_confirmed_at="2026-01-01 19:00:00", accountant_payment_confirmed_by=33)
     assert compute_display_status(approved) == "ready_to_pay"
     sent = {"status": "sent_to_accountant", "worker_category": "w2"}
     assert compute_display_status(sent) == "ready_for_payroll"
@@ -55,6 +57,24 @@ def test_line_paid_is_per_worker_not_batch_status():
 def test_display_status_paid():
     assert compute_display_status({"status": "paid"}) == "paid"
     assert compute_display_status({"status": "closed"}) == "paid"
+
+
+def test_scheduled_record_qualifies_display_without_reopening_payment():
+    from datetime import date
+
+    from backend.payroll_payment_facts import attach_payment_summary
+
+    batch = {"status": "hours_reviewed", "worker_category": "temp",
+             "payout_details_finalized_at": "2026-12-17"}
+    attach_payment_summary(batch, [{"payment_status": "paid", "gross_amount": 40,
+                                    "payment_date": "2026-12-19"}], cutoff=date(2026, 12, 17))
+    display = build_payroll_display(batch)
+    assert display["display_status"] == "paid"
+    assert display["display_status_label"] == "Paid (future-dated record)"
+    assert display["effective_payment_status_label"] == "Recorded for a Future Date"
+    assert display["primary_action"]["action"] == "view_documents"
+    assert display["payroll_summary"]["recorded_paid"] == display["payroll_summary"]["future_recorded"] == 40
+    assert display["payroll_summary"]["effective_paid"] == display["payroll_summary"]["remaining_to_record"] == 0
 
 
 def test_primary_action_on_draft():

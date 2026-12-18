@@ -98,9 +98,15 @@ def test_finalize_requires_accountant_approval_only_for_routed_batches():
     assert not can_finalize_payout_details(
         {"status": "hours_reviewed", "worker_category": "w2", "send_to_accountant": 1}
     )
-    assert can_finalize_payout_details(
+    assert not can_finalize_payout_details(
         {"status": "approved_for_payment", "worker_category": "w2", "send_to_accountant": 1}
     )
+    assert can_finalize_payout_details({
+        "status": "approved_for_payment", "worker_category": "w2", "send_to_accountant": 1,
+        "payout_details_audit_json": {"events": [
+            {"event": "accountant_approved", "actor_id": 25, "at": "2026-06-20T14:00:00Z"},
+        ]},
+    })
     assert not can_finalize_payout_details(
         {"status": "sent_to_accountant", "worker_category": "w2", "send_to_accountant": 1}
     )

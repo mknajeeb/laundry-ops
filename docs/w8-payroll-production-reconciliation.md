@@ -4,6 +4,17 @@ Evidence: Dec 16, 2026, 6:10–6:13 PM ET on `c83d57e4d7fd8e5bee56002c213f6d393b
 
 The [W1 Planner API release](https://github.com/mknajeeb/laundry-ops/actions/runs/49932803418) fast-forwarded `origin/main` to `d31d464b` at 6:34 PM ET, per W1's successful push and remote ref check. The local `origin/main` tracking ref matches that SHA; a fresh GitHub ref check from W8 was unavailable because `gh` was not authenticated. The two Git trees differ only in Planner source, tests, migration, and handoff docs; no payroll API or mobile payroll source changed. W1's before/after fingerprints also match for all 101 payout batches, 553 payout lines, and 58 employment-category rows.
 
+## W8 blocker-resolution replay — Dec 17, 2026
+
+Live API revision (`https://laundryops-api-dscucxa8c6dbghd9.centralus-01.azurewebsites.net/health`) and `origin/main` both matched `c91b2e1b0c365a5145a5ddab1eff2d7657880f52`; the delta from `879e00e2` is two W3 Planner-only commits (`7dac7fab`, `c91b2e1b`, zero payroll files). Read-only replay of the final blocker-resolved candidate against production Azure MySQL (`REPEATABLE READ`, `START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY`, rolled back in `finally`, zero writes) ran with `--cutoff-et 2026-12-17` and verified:
+
+- **15 VeeWash batches (`174..185, 187, 188, 189`), 111 historical entries, 0 Washpro entries.**
+- **Total recorded (all dates):** **$57,432.36** | **Remaining to record:** **$0.00**.
+- **Effective paid through `2026-12-17 ET`:** **$50,220.60** across **11 distinct effective payment dates** (100 entries).
+- **Future-dated recorded (`2026-12-19 ET`, batch #188, 11 entries):** **$7,211.76** — separated from effective paid on Dec 17 ET, reported as `Future-dated payment recorded` / `Paid (future-dated record)`, and blocked from duplicate payment recording (`$0.00` remaining to record) without altering any stored dates or records.
+- **Official-date monthly reporting:** **85 of 111** included; **26 entries** without an official batch Pay Date (`#178`, `#182`, `#183`) preserved as excluded.
+- **Export parity:** CSV retained **111 entries**; PDF detail HTML retained **111 entries**. Actual downloaded All History and Actual Paid Date PDFs were additionally rendered and visually inspected on isolated InnoDB data with zero layout clipping.
+
 ## Payroll Report follow-up — Dec 17, 2026
 
 Live API revision and `origin/main` both matched `879e00e2a114fa14d2d6de49041ea90f7279df8a`; the delta from `d31d464b` is Planner-only. Replay of candidate code against the read-only production snapshot ran **3:38:02–3:38:55 PM ET**. The report verified the exact line membership, status, outstanding balance and recorded amount for each of the 15 affected VeeWash batches. Washpro had no report entries in these tables.

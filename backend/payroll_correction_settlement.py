@@ -219,11 +219,15 @@ def dashboard_slice(details: Optional[dict]) -> Optional[dict[str, float]]:
 
 
 def batch_can_sync_from_time_records(batch: Optional[dict]) -> bool:
-    """Refresh Hours stays limited to drafts, hours-reviewed, and explicit corrections."""
-    status = str((batch or {}).get("status") or "")
-    if status in ("draft", "hours_reviewed"):
-        return True
-    return status == "approved_for_payment" and bool((batch or {}).get("correction_reopened_at"))
+    """Rebuilding lines is allowed only before finalization and payment history."""
+    from backend.payroll_payment_protection import batch_has_payment_history
+
+    row = batch or {}
+    return (
+        row.get("status") in ("draft", "hours_reviewed")
+        and not row.get("payout_details_finalized_at")
+        and not batch_has_payment_history(row)
+    )
 
 
 def batch_reserves_coverage(batch: Optional[dict]) -> bool:

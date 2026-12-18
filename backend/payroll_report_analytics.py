@@ -12,7 +12,7 @@ from typing import Any, Optional
 
 from backend.business_time import business_today
 from backend.payroll_operations import CATEGORY_LABELS
-from backend.payroll_payment_facts import VOID_STATUSES, count_actual_payment_days
+from backend.payroll_payment_facts import VOID_STATUSES, payment_event_day
 
 COMPARISON_RANGE_OPTIONS = (3, 4, 5, 6, 8, 12)  # union; mode-specific below
 DEFAULT_COMPARISON_RANGE = 4
@@ -69,6 +69,10 @@ COMPARISON_DELTA_KEYS = (
     "net_pay",
     "employer_taxes",
     "amount_paid",
+    "recorded_paid",
+    "effective_paid",
+    "future_recorded",
+    "remaining_to_record",
     "outstanding_balance",
     "avg_cost_per_hour",
     "avg_pay_rate",
@@ -88,6 +92,7 @@ NEUTRAL_TREND_KEYS = frozenset(
         "avg_pay_rate",
         "employee_tax_deductions",
         "outstanding_balance",
+        "remaining_to_record",
     }
 )
 
@@ -156,7 +161,7 @@ def period_label(ps: str, pe: str) -> str:
 
 def aggregate_period_metrics(rows: list[dict]) -> dict[str, Any]:
     """Roll up filtered report rows into one period metrics blob."""
-    from backend.payroll_report import _sum_totals
+    from backend.payroll_report import _payment_date_summary, _sum_totals
 
     # Ensure management earnings fields exist (derive from hours × rates when missing).
     normalized = []
@@ -211,6 +216,7 @@ def aggregate_period_metrics(rows: list[dict]) -> dict[str, Any]:
     )
     return {
         **totals,
+        **_payment_date_summary(normalized),
         "total_hours": total_hours,
         "worker_count": worker_count,
         "pay_dates": pay_dates,
@@ -898,6 +904,11 @@ def employee_summaries_by_category(
                     "gross_pay": metrics.get("gross_pay"),
                     "employer_taxes": metrics.get("employer_taxes"),
                     "total_payroll_cost": metrics.get("total_payroll_cost"),
+                    "recorded_paid": metrics.get("recorded_paid"),
+                    "effective_paid": metrics.get("effective_paid"),
+                    "future_recorded": metrics.get("future_recorded"),
+                    "unknown_date_recorded": metrics.get("unknown_date_recorded"),
+                    "remaining_to_record": metrics.get("remaining_to_record"),
                     "avg_pay_rate": metrics.get("avg_pay_rate"),
                     "avg_cost_per_hour": metrics.get("avg_cost_per_hour"),
                     "is_supplemental": all(bool(r.get("is_supplemental")) for r in emp_rows),
@@ -962,6 +973,11 @@ def workforce_breakdown_totals(categories: list[dict]) -> dict[str, Any]:
         "employer_taxes",
         "total_payroll_cost",
         "employer_cost",
+        "recorded_paid",
+        "effective_paid",
+        "future_recorded",
+        "unknown_date_recorded",
+        "remaining_to_record",
     )
     tot = {k: 0.0 for k in keys}
     for c in categories:
@@ -1226,6 +1242,7 @@ def fetch_rows_for_periods(
     worker_category: Optional[str] = None,
     payroll_status: Optional[str] = None,
     payment_status: Optional[str] = None,
+    cutoff=None,
 ) -> list[dict]:
     """Load report rows for explicit payroll periods (no nested analytics)."""
     if not periods:
@@ -1244,6 +1261,7 @@ def fetch_rows_for_periods(
         worker_category=worker_category,
         payroll_status=payroll_status,
         payment_status=payment_status,
+        cutoff=cutoff,
         include_analytics=False,
         limit=20000,
     )
@@ -1260,6 +1278,7 @@ def _fetch_monthly_paid_rows(
     worker_category: Optional[str] = None,
     payroll_status: Optional[str] = None,
     payment_status: Optional[str] = None,
+    cutoff=None,
 ) -> list[dict]:
     """Load the same official-date monthly rows as the focus report."""
     from backend.payroll_report import query_payroll_report
@@ -1275,6 +1294,7 @@ def _fetch_monthly_paid_rows(
         worker_category=worker_category,
         payroll_status=payroll_status,
         payment_status=payment_status,
+        cutoff=cutoff,
         include_analytics=False,
         limit=20000,
     )
@@ -1299,17 +1319,21 @@ def build_report_analytics(
     trend_range: Optional[int] = None,
 ) -> dict[str, Any]:
     """Aggregate report projections, without reclassifying workflow or payment amounts."""
+    from backend.payroll_report import ACTUAL_PAID_MONEY_KEYS, _payment_date_summary, _sum_totals
+
     if report_type == "custom_range" and filters.get("date_basis") == "actual_paid_date":
         # A payment event does not carry earned wages, hours, or an as-of balance.
         # Keep this view cash-only, including in the dashboard and export payloads.
-        metrics = aggregate_period_metrics(detail_rows)
+        totals = _sum_totals(detail_rows)
+        dates = _payment_date_summary(detail_rows)
         focus_label = f"{filters['date_from']} – {filters['date_to']}"
         return {
             "summary": {
                 "focus_period": focus_label,
-                "amount_paid": metrics["amount_paid"],
-                "unique_employees": metrics["worker_count"],
-                "actual_payment_date_count": count_actual_payment_days(detail_rows),
+                "payment_cutoff_et": filters.get("payment_cutoff_et"),
+                **{key: totals[key] for key in ACTUAL_PAID_MONEY_KEYS},
+                **dates,
+                "unique_employees": dates["effective_worker_count"],
             },
             "comparison_mode": "range",
             "period_comparison": [],
@@ -1328,11 +1352,13 @@ def build_report_analytics(
         compare_with or filters.get("compare_with"), mode=comparison_mode
     )
 
+    cutoff = payment_event_day(filters.get("payment_cutoff_et")) or business_today()
     common_filters = dict(
         user_id=filters.get("user_id"),
         worker_category=filters.get("worker_category"),
         payroll_status=filters.get("payroll_status"),
         payment_status=filters.get("payment_status"),
+        cutoff=cutoff,
     )
 
     # Terminal / coverage sets are resolved in period mode (see below).
@@ -1366,7 +1392,7 @@ def build_report_analytics(
         if not (month_i and year_i and 1 <= month_i <= 12):
             month_i = year_i = None
 
-        today = business_today()
+        today = cutoff
         focus_is_partial = bool(
             month_i and year_i and (year_i, month_i) >= (today.year, today.month)
         )

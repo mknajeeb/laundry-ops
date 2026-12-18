@@ -224,7 +224,7 @@ def _supplemental_body(**extra):
     return body
 
 
-def test_empty_repeat_deletes_only_the_new_draft():
+def test_empty_repeat_rolls_back_the_new_draft():
     conn = MagicMock()
     cur = MagicMock()
     cur.lastrowid = 501
@@ -239,7 +239,8 @@ def test_empty_repeat_deletes_only_the_new_draft():
             create_supplemental_payout_batch(
                 conn, 3, _supplemental_body(), created_by=15
             )
-    delete.assert_called_once_with(conn, 3, 501)
+    delete.assert_not_called()
+    conn.rollback.assert_called_once()
     sql, params = cur.execute.call_args[0]
     assert "INSERT INTO payout_batches" in sql
     assert "draft" in params
@@ -294,17 +295,18 @@ def test_build_skips_sessions_already_on_another_batch_and_other_employees():
         "supplemental_for_user_id": 27,
         "pay_period_start": "2026-08-31",
         "pay_period_end": "2026-09-06",
+        "lines": [],
     }
     captured = {}
 
-    def _add(_conn, _org, batch_id, body):
+    def _add(_conn, _org, batch_id, body, **_kwargs):
         captured["batch_id"] = batch_id
         captured["body"] = body
         return {"id": 88}
 
     conn = MagicMock()
     with patch(
-        "backend.payroll_operations._fetch_payout_batch_core", return_value=batch
+        "backend.payroll_operations.lock_payout_batch", return_value=batch
     ), patch(
         "backend.payroll_operations.list_time_records", return_value=records
     ), patch(
@@ -325,7 +327,7 @@ def test_build_skips_sessions_already_on_another_batch_and_other_employees():
         return_value={"id": 501, "status": "draft"},
     ):
         build_batch_from_time_records(
-            conn, 3, 501, from_date="2026-08-31", to_date="2026-09-06"
+            conn, 3, 501, from_date="2026-08-31", to_date="2026-09-06", _schema_ready=True
         )
     assert captured["batch_id"] == 501
     assert captured["body"]["source_shift_session_ids"] == GUIYING_IDS
@@ -348,7 +350,7 @@ def test_refresh_of_already_batched_employee_does_not_reinclude_sessions():
     }
     conn = MagicMock()
     with patch(
-        "backend.payroll_operations._fetch_payout_batch_core", return_value=batch
+        "backend.payroll_operations.lock_payout_batch", return_value=batch
     ), patch(
         "backend.payroll_operations.list_time_records", return_value=_guiying_records()
     ), patch(
@@ -364,7 +366,7 @@ def test_refresh_of_already_batched_employee_does_not_reinclude_sessions():
     ):
         with pytest.raises(ValueError, match="Approve hours"):
             build_batch_from_time_records(
-                conn, 3, 700, from_date="2026-08-31", to_date="2026-09-06"
+                conn, 3, 700, from_date="2026-08-31", to_date="2026-09-06", _schema_ready=True
             )
     add.assert_not_called()
 

@@ -63,6 +63,19 @@ function Figure({ label, value }) {
   );
 }
 
+function PaymentFigures({ payment, basis, t }) {
+  if (payment.recorded == null) {
+    return <Figure label={t("pinMgmt.actualPaid")} value={formatMoney(payment.paid)} />;
+  }
+  return (
+    <>
+      <Figure label={t(basis === "paid" ? "pinMgmt.recordedInRange" : "pinMgmt.totalRecorded")} value={formatMoney(payment.recorded)} />
+      <Figure label={t("pinMgmt.effectivePaid")} value={formatMoney(payment.effective)} />
+      <Figure label={t("pinMgmt.futureRecorded")} value={formatMoney(payment.future)} />
+    </>
+  );
+}
+
 function PayrollFigures({ summary, basis, t, showBatchCount = false }) {
   return (
     <Box sx={FIGURES}>
@@ -76,12 +89,12 @@ function PayrollFigures({ summary, basis, t, showBatchCount = false }) {
           <Figure label={t("pinMgmt.approvedHours")} value={summary.hours} />
           <Figure label={t("pinMgmt.grossWages")} value={formatMoney(summary.gross)} />
           <Figure label={t("pinMgmt.netPayroll")} value={formatMoney(summary.net)} />
-          <Figure label={t("pinMgmt.remaining")} value={formatMoney(summary.outstanding)} />
+          <Figure label={t(summary.recorded == null ? "pinMgmt.remaining" : "pinMgmt.remainingToRecord")} value={formatMoney(summary.outstanding)} />
           {Boolean(summary.adjustments) && <Figure label={t("pinMgmt.adjustments")} value={formatMoney(summary.adjustments)} />}
           {Boolean(summary.overpayment) && <Figure label={t("pinMgmt.overpayment")} value={formatMoney(summary.overpayment)} />}
         </>
       )}
-      <Figure label={t("pinMgmt.actualPaid")} value={formatMoney(summary.paid)} />
+      <PaymentFigures payment={summary} basis={basis} t={t} />
     </Box>
   );
 }
@@ -106,8 +119,10 @@ function BatchCard({ row, basis, t, onOpen, expanded = false }) {
         <PayrollFigures summary={row.summary} basis={basis} t={t} />
       ) : (
         <Typography variant="body2">
-          {t("pinMgmt.actualPaid")}: {formatMoney(row.summary.paid)}
-          {basis === "period" && ` · ${t("pinMgmt.remaining")}: ${formatMoney(row.summary.outstanding)}`}
+          {t(row.summary.recorded == null ? "pinMgmt.actualPaid" : basis === "paid" ? "pinMgmt.recordedInRange" : "pinMgmt.totalRecorded")}:{" "}
+          {formatMoney(row.summary.recorded ?? row.summary.paid)}
+          {basis === "period" && ` · ${t(row.summary.recorded == null ? "pinMgmt.remaining" : "pinMgmt.remainingToRecord")}: ${formatMoney(row.summary.outstanding)}`}
+          {Number(row.summary.future) > 0 && ` · ${t("pinMgmt.paymentStatus.future_dated_payment_recorded")}`}
         </Typography>
       )}
     </Stack>
@@ -126,15 +141,23 @@ function WorkerCard({ worker, basis, t, onReview }) {
             {worker.gross != null && <Figure label={t("pinMgmt.grossWages")} value={formatMoney(worker.gross)} />}
             {worker.deductions != null && <Figure label={t("pinMgmt.deductions")} value={formatMoney(worker.deductions)} />}
             <Figure label={t("pinMgmt.netPayroll")} value={formatMoney(worker.net)} />
-            <Figure label={t("pinMgmt.actualPaid")} value={formatMoney(worker.paid)} />
-            <Figure label={t("pinMgmt.remaining")} value={formatMoney(worker.outstanding)} />
+            <PaymentFigures payment={worker} basis={basis} t={t} />
+            <Figure label={t(worker.recorded == null ? "pinMgmt.remaining" : "pinMgmt.remainingToRecord")} value={formatMoney(worker.outstanding)} />
             {Boolean(worker.overpayment) && <Figure label={t("pinMgmt.overpayment")} value={formatMoney(worker.overpayment)} />}
           </Box>
         </>
       )}
       {worker.events.map((event, index) => (
         <Typography variant="body2" key={`${event.date}-${index}`}>
-          {[event.date ? `${event.date} ET` : t("pinMgmt.undatedPayment"), event.method, formatMoney(event.amount)]
+          {[
+            event.date ? `${event.date} ET` : t("pinMgmt.undatedPayment"),
+            event.method, formatMoney(event.amount),
+            event.future ? t("pinMgmt.futureRecorded") : null,
+            event.checkNumber ? `${t("pinMgmt.checkNumber")}: ${event.checkNumber}` : null,
+            event.reference ? `${t("pinMgmt.paymentReference")}: ${event.reference}` : null,
+            event.reversal ? t("pinMgmt.paymentReversal") : null,
+            event.reversed ? t("pinMgmt.paymentReversed") : null,
+          ]
             .filter(Boolean).join(" · ")}
         </Typography>
       ))}
@@ -242,9 +265,11 @@ export default function PinPayrollFlow({ onBack, onLock, preview = null }) {
     setSelected(null);
     setReview(null);
   };
-  const confirmPayment = async ({ payments }) => {
+  const confirmPayment = async ({ action, payments, request_id }) => {
     try {
-      const { data } = await (preview?.record || postPinPayrollPayments)(selectedId, payments);
+      const { data } = await (preview?.record || postPinPayrollPayments)(selectedId, {
+        payments, request_id, mode: action === "mark_paid" ? "bulk" : "individual",
+      });
       if (data?.ok !== true) throw new Error(t("pinMgmt.paymentFailed"));
     } catch (error) {
       const { response } = error;

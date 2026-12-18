@@ -179,13 +179,14 @@ def create_supplemental_payout_batch(
     same sessions already attached does not leave an empty batch behind.
     """
     from backend.payroll_operations import (
+        _prepare_clock_sync_schema,
         build_batch_from_time_records,
-        delete_payout_batch,
         ensure_payout_batches_tables,
     )
 
     ensure_payout_batches_tables(conn.cursor())
     _require_supplemental_columns(conn.cursor())
+    _prepare_clock_sync_schema(conn)
     try:
         user_id = int(body.get("supplemental_for_user_id"))
     except (TypeError, ValueError):
@@ -249,9 +250,10 @@ def create_supplemental_payout_batch(
             from_date=start,
             to_date=end,
             allow_empty=False,
+            _schema_ready=True,
         )
     except ValueError as exc:
-        delete_payout_batch(conn, organization_id, batch_id)
+        conn.rollback()
         text = str(exc)
         if "No approved" in text or "not included again" in text:
             raise ValueError(

@@ -120,7 +120,7 @@ def test_finalize_blocked_without_pay_date():
     with patch(
         "backend.payroll_payout_details.ensure_payout_details_columns",
     ), patch(
-        "backend.payroll_payout_details.get_payout_batch",
+        "backend.payroll_payout_details.lock_payout_batch",
         return_value={
             "id": 1,
             "status": "approved_for_payment",
@@ -196,7 +196,7 @@ def test_set_official_pay_date_creates_audit_with_reason():
     with patch(
         "backend.payroll_payout_details.ensure_payout_details_columns",
     ), patch(
-        "backend.payroll_payout_details.get_payout_batch",
+        "backend.payroll_payout_details.lock_payout_batch",
         return_value=batch,
     ), patch(
         "backend.payroll_payout_details.get_payout_batch_details",

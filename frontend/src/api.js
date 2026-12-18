@@ -2598,8 +2598,8 @@ export const getPinPayrollBatches = (params, { signal } = {}) =>
 export const getPinPayrollBatch = (batchId, { signal } = {}) =>
   axios.get(`${PIN_PAYROLL_BATCHES}/${batchId}`, { signal });
 
-export const postPinPayrollPayments = (batchId, payments) =>
-  axios.post(`${PIN_PAYROLL_BATCHES}/${batchId}/payments`, { payments });
+export const postPinPayrollPayments = (batchId, { payments, request_id, mode }) =>
+  axios.post(`${PIN_PAYROLL_BATCHES}/${batchId}/payments`, { payments, request_id, mode });
 
 export const getPayrollAnalysisWeekAvailability = (params) =>
   axios.get(`${API_BASE}/api/ta/payroll/analysis-week-availability`, { params });
@@ -2642,6 +2642,9 @@ export const getPayoutBatch = (batchId, params) =>
 
 export const patchPayoutBatch = (batchId, body) =>
   axios.patch(`${API_BASE}/api/ta/payroll/payout-batches/${batchId}`, body);
+
+export const reversePayrollPayment = (batchId, body) =>
+  axios.post(`${API_BASE}/api/ta/payroll/payout-batches/${batchId}/payment-reversals`, body);
 
 export const processPayoutBatch = (batchId) =>
   patchPayoutBatch(batchId, { action: "process_batch" });

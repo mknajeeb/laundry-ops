@@ -11,7 +11,9 @@ from backend.payroll_payment_facts import (
     PAYMENT_STATUS_LABELS, latest_payment_day, payment_event_day as _day, payment_facts, payment_status_from_summary,
     projected_payment_events, public_settlement, summarize_payment_facts,
 )
-from backend.payroll_status_display import DISPLAY_STATUS_LABELS, compute_display_status
+from backend.payroll_status_display import (
+    compute_display_status, display_status_label, effective_payment_status_fields, recorded_status_label,
+)
 from backend.payroll_worker_categories import CATEGORY_LABELS
 
 
@@ -49,11 +51,13 @@ def parse_scope(args):
     return Scope(basis, start, end)
 
 
-# The list does not read worker names, rates, banking, profile, or audit columns.
-# Payout JSON is used privately to calculate settlement facts; never serialized wholesale.
+# The list does not read worker names, rates, banking, or profiles.
+# Settlement and approval audit JSON are evaluated privately; neither is serialized.
 BATCH_FIELDS = """
     b.id, b.batch_name, b.worker_category, b.pay_period_start, b.pay_period_end,
     b.status, b.payout_details_finalized_at, b.official_pay_date, b.send_to_accountant,
+    b.accountant_payment_confirmed_at, b.accountant_payment_confirmed_by,
+    b.correction_reopened_at, b.payout_details_audit_json,
     b.total_approved_hours, b.total_gross_amount, b.total_payout_amount, b.total_adjustments
 """
 LINE_FIELDS = """
@@ -68,7 +72,7 @@ APPROVED_SQL = """(
 ) AND b.status NOT IN ('cancelled', 'canceled', 'void', 'voided', 'replaced', 'deleted', 'abandoned')"""
 
 
-def _selected_batches(cursor, oid, scope=None, *, batch_id=None, detail=False):
+def _selected_batches(cursor, oid, scope=None, *, batch_id=None, detail=False, cutoff):
     where, params = [f"b.organization_id = %s AND {APPROVED_SQL}"], [oid]
     if batch_id is not None:
         where.append("b.id = %s")
@@ -96,12 +100,12 @@ def _selected_batches(cursor, oid, scope=None, *, batch_id=None, detail=False):
     for row in cursor:
         group = grouped.setdefault(row["id"], (row, []))
         if row.get("line_id") is not None:
-            group[1].append(_line_facts(row, group[0]))
+            group[1].append(_line_facts(row, group[0], cutoff=cutoff))
     return grouped.values()
 
 
-def _line_facts(row, batch):
-    fact = payment_facts(row, batch)
+def _line_facts(row, batch, *, cutoff):
+    fact = payment_facts(row, batch, cutoff=cutoff)
     return {
         **fact,
         "id": row["line_id"],
@@ -118,29 +122,46 @@ def _cents(value):
     return float(_money(value))
 
 
-def _tally(entries, scope):
-    """Scope Paid money and people to payment events, not whole selected batches."""
+def _scoped_events(lines, *, cutoff, scope=None):
+    events = [
+        event for line in lines for event in line["events"]
+        if scope is None or scope.includes(event["payment_date"])
+    ]
+    return (
+        [e for e in events if e["payment_date"] is not None and e["payment_date"] <= cutoff],
+        [e for e in events if e["payment_date"] is not None and e["payment_date"] > cutoff],
+    )
+
+
+def _tally(entries, scope, *, cutoff):
+    """Paid scope counts only effective in-range events in its cash headline."""
     tally = defaultdict(Decimal)
-    workers, paid_workers, unpaid_workers = set(), set(), set()
+    effective_net_by_worker = defaultdict(Decimal)
+    workers, paid_workers, unpaid_workers, future_workers = set(), set(), set(), set()
+    payments_only = scope.basis == "paid"
     for batch, lines in entries:
-        if scope.basis == "period":
+        if not payments_only:
             tally["adjustments"] += _money(batch.get("total_adjustments"))
         for line in lines:
             if line["status"] == "excluded":
                 continue
             worker = line["worker_key"]
-            matching = [
-                event for event in line["events"]
-                if scope.basis == "period" or scope.includes(event["payment_date"])
-            ]
-            tally["payment_count"] += len(matching)
-            if scope.basis == "paid":
-                if matching:
+            effective, future = _scoped_events([line], cutoff=cutoff, scope=scope if payments_only else None)
+            tally["effective_payment_count"] += len(effective)
+            tally["future_payment_count"] += len(future)
+            if future:
+                future_workers.add(worker)
+                tally["future_payroll_entry_count"] += 1
+            if payments_only:
+                if effective:
                     tally["payroll_entry_count"] += 1
-                    tally["paid_amount"] += sum(_money(event["amount"]) for event in matching)
                     workers.add(worker)
-                    paid_workers.add(worker)
+                    effective_amount = sum(_money(event["amount"]) for event in effective)
+                    effective_net_by_worker[worker] += effective_amount
+                    tally["effective_paid"] += effective_amount
+                tally["future_recorded"] += sum(_money(event["amount"]) for event in future)
                 continue
+            tally["payment_count"] += len(line["events"])
             workers.add(worker)
             tally["payroll_entry_count"] += 1
             tally["approved_hours"] += _money(line["approved_hours"])
@@ -152,16 +173,29 @@ def _tally(entries, scope):
                 unpaid_workers.add(worker)
             for field in ("paid", "outstanding", "obligation", "overpayment"):
                 tally[f"{field}_amount"] += line[field]
+            for field in ("effective_paid", "future_recorded", "unknown_date_recorded"):
+                tally[field] += line[field]
 
-    payments_only = scope.basis == "paid"
+    if payments_only:
+        paid_workers = {worker for worker, total in effective_net_by_worker.items() if total > 0}
     return {
         "batch_count": len(entries),
         "worker_count": len(workers),
         "payroll_entry_count": int(tally["payroll_entry_count"]),
         "paid_worker_count": len(paid_workers - unpaid_workers),
         "unpaid_worker_count": None if payments_only else len(unpaid_workers),
-        "payment_count": int(tally["payment_count"]),
-        "paid_amount": _cents(tally["paid_amount"]),
+        "payment_count": int(tally["effective_payment_count"] if payments_only else tally["payment_count"]),
+        "effective_payment_count": int(tally["effective_payment_count"]),
+        "future_payment_count": int(tally["future_payment_count"]),
+        "future_payroll_entry_count": int(tally["future_payroll_entry_count"]),
+        "future_worker_count": len(future_workers),
+        "paid_amount": _cents(tally["effective_paid"] if payments_only else tally["paid_amount"]),
+        "effective_paid": _cents(tally["effective_paid"]),
+        "future_recorded": _cents(tally["future_recorded"]),
+        "recorded_paid": None if payments_only else _cents(tally["paid_amount"]),
+        "unknown_date_recorded": None if payments_only else _cents(tally["unknown_date_recorded"]),
+        "remaining_to_record": None if payments_only else _cents(tally["outstanding_amount"]),
+        "recorded_in_range": _cents(tally["effective_paid"] + tally["future_recorded"]) if payments_only else None,
         **{
             key: None if payments_only else _cents(tally[key])
             for key in ("approved_hours", "gross_amount", "total_deductions", "adjustments",
@@ -170,10 +204,12 @@ def _tally(entries, scope):
     }
 
 
-def _batch_projection(batch, summary, lines, *, paid_scope=None):
+def _batch_projection(batch, summary, lines, *, cutoff, paid_scope=None):
     settlement = summarize_payment_facts(lines)
+    settlement["future_payment_entry_count"] = summary["future_payroll_entry_count"]
     batch = dict(batch, payment_summary=settlement, payment_status=payment_status_from_summary(settlement))
     status = compute_display_status(batch)
+    effective, future = _scoped_events(lines, cutoff=cutoff, scope=paid_scope)
     return {
         "id": batch["id"],
         "batch_name": batch.get("batch_name"),
@@ -182,10 +218,10 @@ def _batch_projection(batch, summary, lines, *, paid_scope=None):
         "pay_period_start": _day(batch.get("pay_period_start")),
         "pay_period_end": _day(batch.get("pay_period_end")),
         "official_pay_date": _day(batch.get("official_pay_date")),
-        "last_payment_date": latest_payment_day(
-            event for line in lines for event in line["events"]
-            if paid_scope is None or paid_scope.includes(event["payment_date"])
-        ),
+        "payment_cutoff_et": cutoff,
+        "last_payment_date": latest_payment_day(effective),
+        "last_recorded_payment_date": latest_payment_day([*effective, *future]),
+        "last_future_recorded_date": max((event["payment_date"] for event in future), default=None),
         "payment_status": batch["payment_status"],
         "worker_count": summary["worker_count"],
         "total_approved_hours": summary["approved_hours"],
@@ -194,7 +230,8 @@ def _batch_projection(batch, summary, lines, *, paid_scope=None):
         "total_adjustments": summary["adjustments"],
         "payroll_display": {
             "display_status": status,
-            "display_status_label": DISPLAY_STATUS_LABELS[status],
+            "display_status_label": display_status_label(batch, status=status),
+            **effective_payment_status_fields(settlement["effective_payment_status"]),
         },
         "payment_summary": summary,
     }
@@ -224,25 +261,29 @@ def _iso_dates(body):
 
 
 def load_batch_list(cursor, oid, scope):
+    cutoff = business_today()
     entries = []
     items = []
-    for batch, lines in _selected_batches(cursor, oid, scope):
+    for batch, lines in _selected_batches(cursor, oid, scope, cutoff=cutoff):
         entry = (batch, lines)
-        summary = _tally([entry], scope)
-        if scope.basis == "paid" and not summary["payment_count"]:
+        summary = _tally([entry], scope, cutoff=cutoff)
+        if scope.basis == "paid" and not (summary["payment_count"] or summary["future_payment_count"]):
             continue
         entries.append(entry)
-        items.append(_batch_projection(batch, summary, lines, paid_scope=scope if scope.basis == "paid" else None))
+        items.append(_batch_projection(batch, summary, lines, cutoff=cutoff,
+                                       paid_scope=scope if scope.basis == "paid" else None))
     return _iso_dates({
         "items": items,
-        "summary": _tally(entries, scope),
+        "summary": _tally(entries, scope, cutoff=cutoff),
+        "payment_cutoff_et": cutoff,
         "periods": _list_periods(cursor, oid) if scope.basis == "period" else [],
     })
 
 
-def _public_line(line, payment_allowed):
+def _public_line(line, payment_allowed, cutoff):
     events = line["events"]
     latest = events[-1] if events else {}
+    effective, future = _scoped_events([line], cutoff=cutoff)
     return {
         "id": line["id"],
         "worker_name": line["worker_name"],
@@ -251,13 +292,21 @@ def _public_line(line, payment_allowed):
         "gross_amount": _cents(line["gross"]),
         "total_deductions": _cents(line["deductions"]),
         "payment_status": "partial" if line["status"] == "partially_paid" else line["status"],
-        "payment_status_label": PAYMENT_STATUS_LABELS[line["status"]],
+        "payment_status_label": recorded_status_label(PAYMENT_STATUS_LABELS[line["status"]], has_future=bool(future)),
+        **effective_payment_status_fields(line["effective_payment_status"]),
         "paid_amount": _cents(line["paid"]),
+        "recorded_paid": _cents(line["paid"]),
+        "effective_paid": _cents(line["effective_paid"]),
+        "future_recorded": _cents(line["future_recorded"]),
+        "unknown_date_recorded": _cents(line["unknown_date_recorded"]),
+        "remaining_to_record": _cents(line["outstanding"]),
         "outstanding_amount": _cents(line["outstanding"]),
         "obligation_amount": _cents(line["obligation"]),
         "overpayment_amount": _cents(line["overpayment"]),
         "payment_date": latest.get("payment_date"),
-        "last_payment_date": latest.get("payment_date"),
+        "last_payment_date": latest_payment_day(effective),
+        "last_recorded_payment_date": latest_payment_day(events),
+        "last_future_recorded_date": max((event["payment_date"] for event in future), default=None),
         "payment_method": latest.get("payment_method"),
         "payments": events,
         "payout_settlement": public_settlement(line),
@@ -269,13 +318,14 @@ def _public_line(line, payment_allowed):
 
 
 def load_batch_detail(cursor, oid, batch_id, *, payment_allowed=False):
-    entries = list(_selected_batches(cursor, oid, batch_id=batch_id, detail=True))
+    cutoff = business_today()
+    entries = list(_selected_batches(cursor, oid, batch_id=batch_id, detail=True, cutoff=cutoff))
     if not entries:
         return None
     batch, lines = entries[0]
-    summary = _tally(entries, Scope("period", None, None))
+    summary = _tally(entries, Scope("period", None, None), cutoff=cutoff)
     return _iso_dates({
-        **_batch_projection(batch, summary, lines),
+        **_batch_projection(batch, summary, lines, cutoff=cutoff),
         "available_actions": ["mark_paid", "mark_line_paid"] if payment_allowed and any(line["eligible"] for line in lines) else [],
-        "lines": [_public_line(line, payment_allowed) for line in lines if line["status"] != "excluded"],
+        "lines": [_public_line(line, payment_allowed, cutoff) for line in lines if line["status"] != "excluded"],
     })

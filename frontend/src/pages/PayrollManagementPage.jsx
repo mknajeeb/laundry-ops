@@ -9,7 +9,7 @@ import {
 } from "@mui/material";
 import { useAuth } from "../context/AuthContext";
 import { useI18n } from "../i18n/I18nContext";
-import { getPayoutBatchDetails, getPayoutBatches, patchPayoutBatch } from "../api";
+import { getPayoutBatchDetails, getPayoutBatches, patchPayoutBatch, reversePayrollPayment } from "../api";
 import AccountantPayrollPanel from "../components/AccountantPayrollPanel";
 import AccountantW2DocumentsPanel from "../components/AccountantW2DocumentsPanel";
 import PayrollWorkerDocumentsPanel from "../components/PayrollWorkerDocumentsPanel";
@@ -20,6 +20,7 @@ import PayoutBatchesPanel from "../components/PayoutBatchesPanel";
 import PayoutDetailsPanel from "../components/PayoutDetailsPanel";
 import PayrollDashboard from "../components/PayrollDashboard";
 import PayrollPaymentReview from "../components/PayrollPaymentReview";
+import PayrollPaymentReversal from "../components/PayrollPaymentReversal";
 import PayrollWorkerPaymentsPanel from "../components/PayrollWorkerPaymentsPanel";
 import PayrollVendorsPanel from "../components/PayrollVendorsPanel";
 import PayrollTaxSettingsPanel from "../components/PayrollTaxSettingsPanel";
@@ -152,6 +153,7 @@ export default function PayrollManagementPage() {
   const [paymentNotice, setPaymentNotice] = useState("");
   const [paymentOpening, setPaymentOpening] = useState(false);
   const [paymentReview, setPaymentReview] = useState(null);
+  const [paymentReversal, setPaymentReversal] = useState(null);
   const [recordedPaymentBatch, setRecordedPaymentBatch] = useState(null);
   const paymentOpeningRef = useRef(false);
 
@@ -210,6 +212,28 @@ export default function PayrollManagementPage() {
     setPaymentReview(null);
     setPaymentNotice(payload.payments.length === 1 ? "Payment recorded." : "Payments recorded.");
     refreshBatches();
+  };
+
+  const openPaymentReversal = (batch, line, event) => {
+    if (batch.payment_reversal_allowed !== true) return;
+    setDashboardError("");
+    setPaymentNotice("");
+    setPaymentReversal({ batch, line, event });
+  };
+
+  const confirmPaymentReversal = async (payload) => {
+    const { batch } = paymentReversal;
+    await reversePayrollPayment(batch.id, payload);
+    setPaymentNotice("Payment reversal recorded. No money was moved.");
+    refreshBatches();
+    try {
+      const { data } = await getPayoutBatchDetails(batch.id);
+      setRecordedPaymentBatch(data);
+    } catch {
+      setRecordedPaymentBatch({ ...batch, payment_reversal_allowed: false, available_actions: [] });
+      setDashboardError("The reversal was recorded, but the updated batch could not be loaded. Reopen the batch to see the new balance.");
+    }
+    setPaymentReversal(null);
   };
 
   useEffect(() => {
@@ -381,6 +405,7 @@ export default function PayrollManagementPage() {
               onNavigateTab={goToTab}
               onBatchesChange={refreshBatches}
               onReviewPayment={canRecordPayment ? openPaymentReview : undefined}
+              onReversePayment={openPaymentReversal}
               paymentLoading={paymentOpening}
               recordedPaymentBatch={recordedPaymentBatch}
             />
@@ -390,6 +415,7 @@ export default function PayrollManagementPage() {
           <PayoutDetailsPanel
             initialBatchId={detailsBatchId}
             onReviewPayment={canRecordPayment ? openPaymentReview : undefined}
+            onReversePayment={openPaymentReversal}
             paymentLoading={paymentOpening}
             recordedPaymentBatch={recordedPaymentBatch}
             onBatchesChange={refreshBatches}
@@ -440,6 +466,14 @@ export default function PayrollManagementPage() {
           lineId={paymentReview.lineId}
           onClose={() => setPaymentReview(null)}
           onConfirm={confirmPaymentReview}
+        />
+      ) : null}
+      {paymentReversal ? (
+        <PayrollPaymentReversal
+          line={paymentReversal.line}
+          event={paymentReversal.event}
+          onClose={() => setPaymentReversal(null)}
+          onConfirm={confirmPaymentReversal}
         />
       ) : null}
     </Box>

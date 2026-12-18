@@ -73,6 +73,30 @@ def compute_display_status(batch: dict) -> str:
     return "draft"
 
 
+def recorded_status_label(label: str, *, has_future: bool) -> str:
+    """Qualify the recorded status without changing its filter key or actions."""
+    return f"{label} (future-dated record)" if has_future else label
+
+
+def display_status_label(batch: dict, *, status: str | None = None) -> str:
+    status = status if status is not None else compute_display_status(batch)
+    settlement = batch.get("payment_summary") or {}
+    return recorded_status_label(
+        DISPLAY_STATUS_LABELS.get(status, status),
+        has_future=bool(settlement.get("future_recorded") or settlement.get("future_payment_entry_count")
+                        or settlement.get("effective_payment_status") == "recorded_future"),
+    )
+
+
+def effective_payment_status_fields(status: str | None) -> dict[str, Any]:
+    from backend.payroll_payment_facts import EFFECTIVE_PAYMENT_STATUS_LABELS
+
+    return {
+        "effective_payment_status": status,
+        "effective_payment_status_label": EFFECTIVE_PAYMENT_STATUS_LABELS.get(status),
+    }
+
+
 def _skips_accountant_review(batch: dict) -> bool:
     """True when this batch does not route to accountant (persisted flag)."""
     from backend.payroll_worker_categories import batch_send_to_accountant_enabled
@@ -131,16 +155,9 @@ def batch_ready_for_payout_details(batch: dict) -> bool:
 
 def can_finalize_payout_details(batch: dict) -> bool:
     """Finance may prepare details after handoff; required approval gates finalization."""
-    if not batch_ready_for_payout_details(batch):
-        return False
-    if not _skips_accountant_review(batch):
-        return str(batch.get("status") or "") in (
-            "accountant_reviewed",
-            "approved_for_payment",
-            "paid",
-            "closed",
-        )
-    return True
+    from backend.payroll_payment_protection import has_required_accountant_approval
+
+    return batch_ready_for_payout_details(batch) and has_required_accountant_approval(batch)
 
 
 def _money_summary(batch: dict) -> dict[str, Any]:
@@ -152,6 +169,7 @@ def _money_summary(batch: dict) -> dict[str, Any]:
         return {**payment, "employee_count": payment["total_workers"],
                 "tax_withheld": deductions if show_withholding else None,
                 "paid_amount": payment["actual_paid"], "outstanding_amount": payment["outstanding"],
+                "recorded_paid": payment["actual_paid"],
                 "overpayment_amount": payment["overpayment"], "obligation_amount": payment["net_payroll"]}
     summary = batch.get("summary") or {}
     gross = summary.get("gross_total") or batch.get("total_payout_amount") or 0
@@ -209,7 +227,11 @@ def _money_summary(batch: dict) -> dict[str, Any]:
         "tax_withheld": float(taxes) if taxes is not None else None,
         "net_payroll": float(net) if net is not None else None,
         "paid_amount": float(paid or 0),
+        "recorded_paid": float(paid or 0),
         "outstanding_amount": float(unpaid or 0),
+        "remaining_to_record": float(unpaid or 0),
+        "effective_paid": None,
+        "future_recorded": None,
         "overpayment_amount": float(summary.get("overpayment_amount") or 0),
         "obligation_amount": (
             float(summary.get("obligation_amount"))
@@ -228,7 +250,8 @@ def build_payroll_display(batch: dict) -> dict[str, Any]:
     return json_safe(
         {
             "display_status": display_status,
-            "display_status_label": DISPLAY_STATUS_LABELS.get(display_status, "Draft"),
+            "display_status_label": display_status_label(batch, status=display_status),
+            **effective_payment_status_fields((batch.get("payment_summary") or {}).get("effective_payment_status")),
             "display_status_color": DISPLAY_STATUS_COLORS.get(display_status, "default"),
             "primary_action": primary,
             "payroll_summary": _money_summary(batch),
@@ -261,7 +284,8 @@ def enrich_list_item_payroll_display(batch: dict) -> dict:
     batch["payroll_display"] = json_safe(
         {
             "display_status": display_status,
-            "display_status_label": DISPLAY_STATUS_LABELS.get(display_status, "Draft"),
+            "display_status_label": display_status_label(batch, status=display_status),
+            **effective_payment_status_fields(None),
             "display_status_color": DISPLAY_STATUS_COLORS.get(display_status, "default"),
             "primary_action": primary,
             "payroll_summary": {
@@ -270,7 +294,11 @@ def enrich_list_item_payroll_display(batch: dict) -> dict:
                 "tax_withheld": None,
                 "net_payroll": None,
                 "paid_amount": None,
+                "recorded_paid": None,
                 "outstanding_amount": None,
+                "remaining_to_record": None,
+                "effective_paid": None,
+                "future_recorded": None,
             },
             "pay_period_start": batch.get("pay_period_start"),
             "pay_period_end": batch.get("pay_period_end"),

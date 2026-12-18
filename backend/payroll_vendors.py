@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from backend.ta_helpers import invalidate_schema_cache, json_safe, table_has_column
+from backend.ta_helpers import invalidate_schema_cache, json_safe, table_exists, table_has_column
 
 # Seeded default vendor. Existing temp/1099 workers default to this.
 DEFAULT_VENDOR_NAME = "Washmate Inc"
@@ -21,8 +21,9 @@ DEFAULT_VENDOR_LOGO_URL = "/assets/washmate-logo.png"
 
 def ensure_payroll_vendor_tables(cursor) -> None:
     """Create payroll_vendors and add vendor linkage columns (idempotent)."""
-    cursor.execute(
-        """
+    # Even CREATE TABLE IF NOT EXISTS commits a MySQL transaction.
+    if not table_exists(cursor, "payroll_vendors"):
+        cursor.execute("""
         CREATE TABLE IF NOT EXISTS payroll_vendors (
           id INT AUTO_INCREMENT PRIMARY KEY,
           organization_id INT NOT NULL,
@@ -36,8 +37,8 @@ def ensure_payroll_vendor_tables(cursor) -> None:
           updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
           UNIQUE KEY uq_vendor_org_name (organization_id, name)
         )
-        """
-    )
+        """)
+        invalidate_schema_cache()
     # Authorized signer for the vendor (additive; nullable for existing rows).
     for col in ("representative_name", "representative_title"):
         if not table_has_column(cursor, "payroll_vendors", col):

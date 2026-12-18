@@ -1,12 +1,20 @@
 import json
 import sqlite3
+from datetime import date
 from itertools import product
 from types import SimpleNamespace
 
 import pytest
 from flask import Flask
 
-from backend import mobile_pin_payroll_routes as routes, payroll_operations, payroll_payout_details, payroll_workflow
+from backend import (
+    mobile_pin_payroll_routes as routes,
+    payroll_operations,
+    payroll_payment_recording,
+    payroll_payout_details,
+    payroll_workflow,
+)
+from backend import payroll_workflow
 from backend.ta_routes import register_ta_routes
 
 
@@ -108,6 +116,12 @@ def api(monkeypatch):
             (oid * 10000, oid * 100 + 1, 900, 999, "Foreign worker", 999, 999,
              "paid", "2026-11-09", "cash", "{}", 99),
         )
+    db.executescript("""
+        ALTER TABLE payout_batches ADD COLUMN accountant_payment_confirmed_at TEXT;
+        ALTER TABLE payout_batches ADD COLUMN accountant_payment_confirmed_by INT;
+        ALTER TABLE payout_batches ADD COLUMN correction_reopened_at TEXT;
+        ALTER TABLE payout_batches ADD COLUMN payout_details_audit_json TEXT;
+    """)
     db.commit()
     state = SimpleNamespace(
         me={"organization_id": 1, "user_id": 11, "pin_hub_module": "payroll"},
@@ -115,6 +129,7 @@ def api(monkeypatch):
         enabled={1, 3}, calls=[], db=db,
     )
     monkeypatch.setattr(routes, "get_db", lambda: SimpleNamespace(cursor=lambda **_: Cursor(db), close=lambda: None))
+    monkeypatch.setattr("backend.mobile_pin_payroll.business_today", lambda: date(2026, 12, 17))
     monkeypatch.setattr(routes, "_session", lambda _cursor: state.me)
     monkeypatch.setattr(routes, "organization_module_enabled",
                         lambda _cursor, oid, module: module == "payroll" and oid in state.enabled)
@@ -124,13 +139,13 @@ def api(monkeypatch):
     monkeypatch.setattr(routes, "load_clock_requirements", lambda *_: state.clocks)
     monkeypatch.setattr(routes, "employee_is_clocked_in", lambda *_: state.clocked)
 
-    def record(conn, batch_id, organization_id, *, actor_user_id, payments):
-        state.calls.append((batch_id, organization_id, actor_user_id, payments))
+    def record(conn, batch_id, organization_id, *, actor_user_id, payments, request_id, bulk):
+        state.calls.append((batch_id, organization_id, actor_user_id, payments, request_id, bulk))
         if batch_id // 100 != organization_id:
             raise LookupError("Not found")
         return {"count": len(payments), "private": "do not leak core payload"}
 
-    monkeypatch.setattr(payroll_workflow, "record_batch_payments", record, raising=False)
+    monkeypatch.setattr(payroll_payment_recording, "record_batch_payments", record)
     app = Flask(__name__)
     register_ta_routes(app)
     yield app.test_client(), state
@@ -158,6 +173,10 @@ def test_period_overlap_detail_and_tenant_scope(api, oid, uid):
         "payment_count": 2, "approved_hours": 10, "gross_amount": 200, "total_deductions": 0,
         "adjustments": -10, "paid_amount": 55, "outstanding_amount": 140,
         "obligation_amount": 195, "overpayment_amount": 0,
+        "effective_payment_count": 2, "future_payment_count": 0,
+        "future_payroll_entry_count": 0, "future_worker_count": 0,
+        "effective_paid": 55, "future_recorded": 0, "recorded_paid": 55,
+        "unknown_date_recorded": 0, "remaining_to_record": 140, "recorded_in_range": None,
     }
     data = response.get_data(as_text=True)
     assert not any(key in data for key in ("lines", "Worker ", "SECRET", "PRIVATE", "check_number", "rate"))
@@ -184,12 +203,66 @@ def test_paid_range_counts_actual_events_only_and_deduplicates_workers(api):
 
 
 @pytest.mark.parametrize("oid,uid", [(1, 11), (3, 33)])
+def test_future_record_does_not_count_as_effective_or_create_payable_balance(api, oid, uid):
+    client, state = api
+    state.me.update(organization_id=oid, user_id=uid)
+    bid = oid * 100 + 2
+    state.db.execute("UPDATE payout_batches SET official_pay_date='2026-12-19',"
+                     " payout_details_finalized_at='2026-12-17 01:00:00' WHERE id=?", (bid,))
+    state.db.execute("UPDATE payout_batch_lines SET payment_date='2026-12-19', payout_details_json=? WHERE batch_id=?",
+                     (json.dumps({"settlement": {"amount_paid": 95, "payment_recorded": "paid"}}), bid))
+
+    before = client.get(URL, query_string={"basis": "paid", "from_date": "2026-12-01",
+                                           "to_date": "2026-12-17"}).json
+    assert not before["items"]
+    future = client.get(URL, query_string={"basis": "paid", "from_date": "2026-12-19",
+                                           "to_date": "2026-12-19"}).json
+    assert future["payment_cutoff_et"] == "2026-12-17"
+    [batch] = future["items"]
+    assert batch["id"] == bid
+    assert batch["last_payment_date"] is None
+    assert batch["last_recorded_payment_date"] == batch["last_future_recorded_date"] == "2026-12-19"
+    assert batch["payment_status"] == batch["payroll_display"]["display_status"] == "paid"
+    assert batch["payroll_display"]["display_status_label"] == "Paid (future-dated record)"
+    assert future["summary"]["payment_count"] == future["summary"]["worker_count"] == 0
+    assert future["summary"]["future_payment_count"] == future["summary"]["future_worker_count"] == 1
+    assert future["summary"]["recorded_in_range"] == future["summary"]["future_recorded"] == 95
+    assert future["summary"]["paid_amount"] == future["summary"]["effective_paid"] == 0
+    assert future["summary"]["remaining_to_record"] is None  # Date mode does not imply a balance.
+
+    detail = client.get(f"{URL}/{bid}").json
+    [line] = detail["lines"]
+    assert line["payment_status"] == "paid"
+    assert line["effective_payment_status"] == "recorded_future"
+    assert line["recorded_paid"] == line["future_recorded"] == 95
+    assert line["effective_paid"] == line["remaining_to_record"] == 0
+    assert not line["can_record_payment"]
+    assert detail["available_actions"] == []
+
+
+@pytest.mark.parametrize("oid,uid", [(1, 11), (3, 33)])
+def test_mobile_payment_actions_require_persisted_accountant_approval(api, oid, uid):
+    client, state = api
+    state.me.update(organization_id=oid, user_id=uid)
+    bid = oid * 100 + 4
+    state.db.execute("UPDATE payout_batches SET status='approved_for_payment', send_to_accountant=1,"
+                     " payout_details_finalized_at='2026-12-17 01:00:00' WHERE id=?", (bid,))
+    assert client.get(f"{URL}/{bid}").json["available_actions"] == []
+
+    state.db.execute("UPDATE payout_batches SET accountant_payment_confirmed_at='2026-12-16 20:00:00',"
+                     " accountant_payment_confirmed_by=33 WHERE id=?", (bid,))
+    response = client.get(f"{URL}/{bid}")
+    assert response.json["available_actions"] == ["mark_paid", "mark_line_paid"]
+    assert response.json["lines"][0]["can_record_payment"]
+    assert "accountant_payment_confirmed_by" not in response.json
+
+
+@pytest.mark.parametrize("oid,uid", [(1, 11), (3, 33)])
 def test_desktop_and_pin_read_the_same_settlement_and_actual_dates(api, monkeypatch, oid, uid):
     client, state = api
     state.me.update(organization_id=oid, user_id=uid)
     bid = oid * 100 + 1
     db = state.db
-    db.execute("ALTER TABLE payout_batches ADD COLUMN accountant_payment_confirmed_at TEXT")
     db.execute("UPDATE payout_batches SET payout_details_finalized_at='2026-11-30 01:00:00' WHERE id IN (?,?,?)",
                (bid, bid + 2, bid + 3))
     db.execute("UPDATE payout_batches SET send_to_accountant=1 WHERE id=?", (bid + 3,))
@@ -317,11 +390,25 @@ def test_payment_only_delegates_scoped_input_to_core(api):
     state.me.update(organization_id=3, user_id=33)
     result = client.post(f"{URL}/301/payments", json=payment(3010))
     assert result.json == {"ok": True, "batch_id": 301, "count": 1}
-    assert state.calls == [(301, 3, 33, payment(3010)["payments"])]
+    assert state.calls == [(301, 3, 33, payment(3010)["payments"], None, False)]
     assert client.post(f"{URL}/101/payments", json=payment()).status_code == 404
     assert client.post(f"{URL}/301/payments", json={**payment(), "organization_id": 1}).status_code == 400
     assert client.post(f"{URL}/301/payments", json={"payments": [dict(payment()["payments"][0], amount=1)]}).status_code == 400
     assert len(state.calls) == 2
+
+
+@pytest.mark.parametrize("oid,uid", [(1, 11), (3, 33)])
+def test_pin_accepts_individual_amount_only_with_retry_key(api, oid, uid):
+    client, state = api
+    state.me.update(organization_id=oid, user_id=uid)
+    batch_id = oid * 100 + 1
+    endpoint = f"{URL}/{batch_id}/payments"
+    item = dict(payment(batch_id * 10)["payments"][0], amount="10.25")
+    body = {"payments": [item], "request_id": "partial-001"}
+    assert client.post(endpoint, json={**body, "mode": "bulk"}).status_code == 400
+    assert client.post(endpoint, json={"payments": [item], "mode": "individual"}).status_code == 400
+    assert client.post(endpoint, json={**body, "mode": "individual"}).status_code == 200
+    assert state.calls == [(batch_id, oid, uid, [item], "partial-001", False)]
 
 
 def test_auth_entitlement_and_filter_validation(api):

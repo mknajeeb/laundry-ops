@@ -1,7 +1,10 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import PayrollBatchSummaryCard from "./PayrollBatchSummaryCard";
+import PayrollPaymentHistory from "./PayrollPaymentHistory";
 import PayrollPaymentReview from "./PayrollPaymentReview";
+import PayrollPaymentReversal from "./PayrollPaymentReversal";
+import PayrollReportPaymentFigures from "./PayrollReportPaymentFigures";
 
 vi.mock("@mui/material", async (importOriginal) => ({
   ...await importOriginal(),
@@ -92,6 +95,7 @@ describe("desktop payment controls", () => {
       expect(markup).toContain(value);
     }
     expect(markup).toContain("does not send money");
+    expect(markup).not.toContain("Payment amount (USD)");
     expect(markup).not.toContain("Finn Roberts");
   });
 
@@ -101,6 +105,78 @@ describe("desktop payment controls", () => {
     />);
     expect(markup).toContain("Frank Vega");
     expect(markup).toContain("Confirm Mark Paid");
+    expect(markup).toContain("Payment amount (USD)");
+    expect(markup).toContain('value="70.00"');
     expect(markup).not.toContain("Gwen Bond");
+  });
+
+  it("shows future-dated recordings without labeling them effective cash", () => {
+    const markup = renderToStaticMarkup(<PayrollBatchSummaryCard
+      batch={{ ...batch, payment_summary: {
+        ...batch.payment_summary, effective_paid: 40, future_recorded: 65, remaining_to_record: 155,
+      } }}
+    />);
+    for (const text of [
+      "Future-dated payment recorded", "Total recorded", "Effective paid", "Future-dated recorded",
+      "Remaining to record", "$105.00", "$40.00", "$65.00", "$155.00",
+    ]) expect(markup).toContain(text);
+  });
+
+  it("shows reversal only for an unreversed original on a server-authorized desktop batch", () => {
+    const line = { ...batch.lines[0], payments: [
+      { event_id: "p1", kind: "original", payment_date: "2026-12-15", amount: 40, payment_method: "check", check_number: "0041", reference: "check-memo" },
+      { event_id: "p2", kind: "original", payment_date: "2026-12-16", amount: 16, payment_method: "zelle", reference: "Z-22" },
+      { event_id: "r1", kind: "reversal", reverses_event_id: "p2", payment_date: "2026-12-17", amount: -16, reason: "Duplicate" },
+    ] };
+    const renderHistory = (permission, callback = vi.fn()) => renderToStaticMarkup(
+      <PayrollPaymentHistory batch={{ ...batch, payment_reversal_allowed: permission }} line={line} onReverse={callback} />,
+    );
+    expect(renderHistory(false)).not.toContain("Reverse payment");
+    expect(renderHistory(true, null)).not.toContain("Reverse payment");
+    const markup = renderHistory(true);
+    expect(markup.match(/>Reverse payment</g)).toHaveLength(1);
+    for (const text of ["2026-12-15 ET", "2026-12-16 ET", "Check #0041", "check-memo", "Z-22", "Reversed", "Duplicate"]) {
+      expect(markup).toContain(text);
+    }
+
+    const dialog = renderToStaticMarkup(
+      <PayrollPaymentReversal line={line} event={{ id: "p1", date: "2099-12-20", amount: 40 }}
+        onClose={vi.fn()} onConfirm={vi.fn()} />,
+    );
+    for (const text of ["2099-12-20", "Reversal effective date (ET)", "Reason for reversal", "Confirm reversal", "audited reversal"]) {
+      expect(dialog).toContain(text);
+    }
+
+    const overpaid = renderToStaticMarkup(
+      <PayrollPaymentHistory
+        batch={{ ...batch, payment_reversal_allowed: true }}
+        line={{
+          ...line,
+          payout_settlement: {
+            net_payroll: 60, actual_paid: 80, effective_paid: 80, future_recorded: 0,
+            remaining_to_record: 0, overpayment: 20, payment_status: "paid",
+          },
+        }}
+        onReverse={vi.fn()}
+      />,
+    );
+    expect(overpaid).toContain("Overpayment reconciliation");
+    expect(overpaid).toContain("$20.00");
+  });
+
+  it("labels recorded-in-range figures separately from cash at the ET cutoff", () => {
+    const data = { amount_paid: 25, effective_paid: 25, future_recorded: 45, recorded_in_range: 70, outstanding_balance: 200 };
+    const markup = renderToStaticMarkup(
+      <PayrollReportPaymentFigures data={data} paidDateRange cutoff="2026-12-17" />,
+    );
+    expect(markup).toContain("Recorded in range: $70.00");
+    expect(markup).toContain("Effective paid through 2026-12-17 ET (in range): $25.00");
+    expect(markup).toContain("Future-dated recorded in range: $45.00");
+    expect(markup).not.toContain("Outstanding");
+
+    const legacy = renderToStaticMarkup(<PayrollReportPaymentFigures data={{ amount_paid: 25, outstanding_balance: 200 }} />);
+    expect(legacy).toContain("Amount paid: $25.00");
+    expect(legacy).toContain("Outstanding balance: $200.00");
+    expect(legacy).not.toContain("cutoff");
   });
 });

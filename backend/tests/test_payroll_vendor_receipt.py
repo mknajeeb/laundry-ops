@@ -301,3 +301,41 @@ def test_vendor_receipt_shows_full_ot_earnings_not_premium():
     assert "$859.01" in html
     assert "OT Premium" not in html
     assert "Total approved hours" not in html
+
+
+def test_vendor_receipt_does_not_count_future_record_or_prior_year_in_cash_ytd():
+    from datetime import date
+
+    vendor = {"id": 1, "name": "Fixture Vendor", "snapshot": True}
+    batch = _vendor_receipt_batch(vendor)
+    line = batch["lines"][0]
+    line.update(
+        total_amount=100,
+        gross_amount=100,
+        payment_status="paid",
+        payout_details_json={
+            "payment": {"method": "check", "date": "2025-12-30"},
+            "settlement": {
+                "payment_ledger_version": 1,
+                "payment_history": [
+                    {"payment_date": "2025-12-30", "method": "check", "amount": 20},
+                    {"payment_date": "2026-12-15", "method": "cash", "amount": 30},
+                    {"payment_date": "2026-12-19", "method": "check", "amount": 50},
+                ],
+            },
+        },
+    )
+    with mock.patch("backend.business_time.business_today", return_value=date(2026, 12, 17)), mock.patch.object(
+        ppd, "get_payout_batch_details", return_value=batch
+    ), mock.patch.object(ppd, "_vendor_worker_contact", return_value={"phone": "", "email": ""}), mock.patch.object(
+        ppd, "fetch_vendor_receipt_ytd_prior", return_value=7.0
+    ) as prior, mock.patch.object(ppd, "_org_service_recipient", return_value={}), mock.patch(
+        "backend.payroll_vendors.resolve_line_vendor", return_value=vendor
+    ):
+        html = generate_vendor_receipt_html(object(), 3, 22, 211)
+    assert prior.call_args.kwargs["year"] == 2026
+    assert prior.call_args.kwargs["pay_date"] == "2026-12-17"
+    assert "Effective cash YTD through 2026-12-17 ET</strong>" in html and "$37.00" in html
+    assert "Future-dated payment recorded" in html and "$50.00" in html
+    assert "Effective paid to date" in html
+    assert "$100.00" in html

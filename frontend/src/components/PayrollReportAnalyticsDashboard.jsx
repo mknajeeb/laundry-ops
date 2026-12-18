@@ -43,6 +43,7 @@ import {
 } from "recharts";
 import { VEEWASH_BRAND } from "../theme/veewashBrand";
 import { HourlyCostInfo } from "./HourlyCostAnalysis";
+import PayrollReportPaymentFigures from "./PayrollReportPaymentFigures";
 import {
   burdenCaption,
   formatBurdenPercent,
@@ -225,6 +226,7 @@ function pctDelta(v) {
 export default function PayrollReportAnalyticsDashboard({
   analytics,
   summary,
+  paymentCutoff,
   compareWith,
   trendRange,
   loading,
@@ -331,7 +333,7 @@ export default function PayrollReportAnalyticsDashboard({
           </Typography>
           {isActualPaidRange ? (
             <Typography variant="caption" color="text.secondary" display="block">
-              Amount paid uses recorded employee payment events in the selected range.
+              Recorded totals include all payment events in the selected range. Only payments effective through the cutoff count as paid.
             </Typography>
           ) : !isMonth ? (
             <Typography variant="caption" color="text.secondary" display="block">
@@ -353,12 +355,11 @@ export default function PayrollReportAnalyticsDashboard({
               Selected periods are included in totals even when unavailable for trends. Comparisons use published periods only.
             </Typography>
           ) : null}
-          {summary?.amount_paid != null ? (
+          <PayrollReportPaymentFigures data={summary} paidDateRange={isActualPaidRange} cutoff={paymentCutoff} />
+          {isActualPaidRange && summary?.actual_payment_date_count != null ? (
             <Typography variant="caption" color="text.secondary" display="block">
-              Amount paid: {money(summary.amount_paid)}
-              {isActualPaidRange
-                ? ` · Actual payment dates (ET): ${summary.actual_payment_date_count ?? "—"}`
-                : ` · Outstanding balance: ${money(summary.outstanding_balance)}`}
+              Effective payment dates (ET): {summary.actual_payment_date_count}
+              {summary.future_payment_date_count != null ? ` · Future-dated: ${summary.future_payment_date_count}` : ""}
             </Typography>
           ) : null}
             {summary?.employer_cost_basis === "estimated" ? (

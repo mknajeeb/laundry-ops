@@ -23,6 +23,17 @@ from backend.payroll_operations import (
     list_time_records,
     worker_category_for_user,
 )
+from backend.payroll_payment_protection import (
+    ACCOUNTANT_APPROVAL_INVALIDATED,
+    ACCOUNTANT_APPROVED,
+    PayrollLifecycleConflict,
+    audit_json_with_events,
+    batch_has_payment_history,
+    has_required_accountant_approval,
+    lock_payout_batch,
+    require_no_payment_history,
+    rollback_on_failure,
+)
 from backend.payroll_tax_messages import (
     ACCOUNTANT_BATCH_READY_MESSAGE,
     ESTIMATE_DISCLAIMER,
@@ -74,15 +85,16 @@ ACCOUNTANT_PROCESSED_STATUSES = frozenset(
 def accountant_batch_processing_status(batch: dict) -> Optional[str]:
     """Accounting-review state only; settlement is projected from the lines."""
     st = str(batch.get("status") or "")
-    if st == "sent_to_accountant":
-        return "PENDING"
-    if st in ACCOUNTANT_PROCESSED_STATUSES:
-        return "PROCESSED"
+    if st in ACCOUNTANT_VISIBLE_STATUSES:
+        from backend.payroll_worker_categories import batch_send_to_accountant_enabled
+
+        if batch_send_to_accountant_enabled(batch):
+            return "PROCESSED" if has_required_accountant_approval(batch) else "PENDING"
     return None
 
 
 def can_process_batch_as_accountant(batch: dict) -> bool:
-    return str(batch.get("status") or "") == "sent_to_accountant"
+    return accountant_batch_processing_status(batch) == "PENDING"
 
 
 def ensure_payout_batch_line_extensions(cursor) -> None:
@@ -338,24 +350,21 @@ def persist_w2_line_taxes(
     )
 
 
-def recalculate_w2_batch_taxes(conn, organization_id: int, batch_id: int) -> None:
+@rollback_on_failure
+def recalculate_w2_batch_taxes(conn, organization_id: int, batch_id: int, *, _commit: bool = True) -> None:
     if MANUAL_TAX_DEDUCTIONS_ONLY:
         return
     from backend.payroll_operations import _recompute_batch_totals
 
-    c = conn.cursor(dictionary=True)
-    c.execute(
-        "SELECT worker_category, pay_period_start FROM payout_batches WHERE id=%s AND organization_id=%s",
-        (int(batch_id), int(organization_id)),
-    )
-    batch = c.fetchone()
+    if _commit:
+        ensure_payout_batch_line_extensions(conn.cursor())
+    batch = lock_payout_batch(conn, organization_id, batch_id)
     if not batch or str(batch.get("worker_category")) != "w2":
         return
-    c.execute(
-        "SELECT id, user_id, gross_amount, approved_hours, rate FROM payout_batch_lines WHERE batch_id=%s",
-        (int(batch_id),),
-    )
-    for ln in c.fetchall() or []:
+    require_no_payment_history(batch)
+    if batch.get("payout_details_finalized_at"):
+        raise PayrollLifecycleConflict("Finalized payroll is locked.")
+    for ln in batch["lines"]:
         uid = ln.get("user_id")
         if not uid:
             continue
@@ -371,7 +380,8 @@ def recalculate_w2_batch_taxes(conn, organization_id: int, batch_id: int) -> Non
             pay_period_start=str(batch.get("pay_period_start") or ""),
         )
     _recompute_batch_totals(conn, batch_id)
-    conn.commit()
+    if _commit:
+        conn.commit()
 
 
 def prepare_w2_line_tax_fields(conn, user_id: int, gross: float, organization_id: int = 0) -> dict[str, Any]:
@@ -845,9 +855,8 @@ def enrich_payout_batch(
                 row["net_pay_note"] = row.get("tax_calc_notes") or "Tax calculation pending"
         enriched_lines.append(json_safe(row))
     batch["lines"] = enriched_lines
-    batch["last_payment_date"] = max(
-        (day for line in enriched_lines if (day := line["last_payment_date"]) is not None), default=None
-    )
+    for field in ("last_payment_date", "last_recorded_payment_date", "last_future_recorded_date"):
+        batch[field] = max((line[field] for line in enriched_lines if line[field] is not None), default=None)
     employer_tax_total = None if MANUAL_TAX_DEDUCTIONS_ONLY else _sum_estimated_tax_field(enriched_lines, "total_employer_taxes")
     employer_cost_total = None if MANUAL_TAX_DEDUCTIONS_ONLY else _sum_estimated_tax_field(enriched_lines, "total_employer_cost")
     batch["summary"] = json_safe(
@@ -967,7 +976,7 @@ def apply_payment_workflow_summary(batch: dict) -> None:
 
 def _apply_line_payment_projection(line: dict, fact: dict) -> None:
     from backend.payroll_payment_facts import (
-        PAYMENT_STATUS_LABELS, latest_payment_day, projected_payment_events, public_settlement,
+        PAYMENT_STATUS_LABELS, payment_event_dates, projected_payment_events, public_settlement,
     )
 
     events = projected_payment_events(fact)
@@ -978,7 +987,7 @@ def _apply_line_payment_projection(line: dict, fact: dict) -> None:
     line["payment_status_label"] = PAYMENT_STATUS_LABELS[fact["status"]]
     line["payments"] = events
     # Keep the original compatibility date for documents and prepared payment inputs.
-    line["last_payment_date"] = latest_payment_day(events)
+    line.update(payment_event_dates(events))
     if line.get("payout_details_finalized"):
         line["net_paid"] = float(fact["paid"])
         line["tax_withheld"] = float(fact["deductions"])
@@ -1031,10 +1040,9 @@ def backfill_batch_line_rates(conn, organization_id: int, batch: dict) -> bool:
     """Persist scheduling/profile rates onto batch lines that still have rate=0."""
     if batch.get("payout_details_finalized_at") or str(batch.get("status") or "") not in ("draft", "hours_reviewed"):
         return False
-    from backend.payroll_payment_facts import payment_facts
     from backend.payroll_operations import update_payout_batch_line
 
-    if any(payment_facts(line, batch)["paid"] for line in batch.get("lines") or []):
+    if batch_has_payment_history(batch):
         return False
     batch_id = int(batch["id"])
     updated = False
@@ -1064,17 +1072,20 @@ def backfill_batch_line_rates(conn, organization_id: int, batch: dict) -> bool:
     return updated
 
 
+@rollback_on_failure
 def refresh_batch_line_rates(conn, organization_id: int, batch_id: int) -> dict:
     """Re-apply hourly rates from worker profiles onto batch lines."""
-    batch = get_payout_batch(conn, organization_id, batch_id)
+    from backend.payroll_operations import _prepare_wage_schema, update_payout_batch_line
+
+    _prepare_wage_schema(conn)
+    batch = lock_payout_batch(conn, organization_id, batch_id)
     if not batch:
         raise ValueError("Batch not found")
-    if batch.get("payout_details_finalized_at") or (batch.get("payment_summary") or {}).get("actual_paid"):
-        raise ValueError("Finalized or paid payroll cannot refresh wages. Use payroll correction.")
+    require_no_payment_history(batch)
+    if batch.get("payout_details_finalized_at"):
+        raise PayrollLifecycleConflict("Finalized payroll cannot refresh wages.")
     if str(batch.get("status") or "") not in ("draft", "hours_reviewed"):
         raise ValueError("Only draft or hours-reviewed batches can refresh rates")
-    from backend.payroll_operations import update_payout_batch_line
-
     for ln in batch.get("lines") or []:
         uid = ln.get("user_id")
         if not uid:
@@ -1094,12 +1105,15 @@ def refresh_batch_line_rates(conn, organization_id: int, batch_id: int) -> dict:
                     "adjustments": ln.get("adjustments") or 0,
                     "line_status": ln.get("line_status") or "approved",
                 },
+                _commit=False,
             )
-    recalculate_w2_batch_taxes(conn, organization_id, batch_id)
+    recalculate_w2_batch_taxes(conn, organization_id, batch_id, _commit=False)
+    conn.commit()
     out = get_payout_batch(conn, organization_id, batch_id) or {}
     return enrich_payout_batch(conn, organization_id, out)
 
 
+@rollback_on_failure
 def apply_batch_workflow_action(
     conn,
     organization_id: int,
@@ -1120,33 +1134,27 @@ def apply_batch_workflow_action(
             raise ValueError("Confirm one payment for the selected worker.")
         record_batch_payments(conn, batch_id, organization_id, actor_user_id=actor_id, payments=payments)
         return get_payout_batch(conn, organization_id, batch_id) or {}
-    batch = get_payout_batch(conn, organization_id, batch_id)
+    if action == "mark_line_unpaid":
+        raise ValueError("Use the audited payroll correction workflow to correct a recorded payment.")
+    if action == "refresh_rates":
+        return refresh_batch_line_rates(conn, organization_id, batch_id)
+    from backend.payroll_payout_details import _audit_append, ensure_payout_details_columns
+
+    ensure_payout_details_columns(conn.cursor())
+    ensure_payout_batch_line_extensions(conn.cursor())
+    batch = lock_payout_batch(conn, organization_id, batch_id)
     if not batch:
         raise ValueError("Batch not found")
-    batch = enrich_payout_batch(conn, organization_id, batch)
-    ensure_payout_batch_line_extensions(conn.cursor())
+    if action != "process_batch":
+        require_no_payment_history(batch)
+        if batch.get("payout_details_finalized_at"):
+            raise PayrollLifecycleConflict("Finalized payroll is locked.")
+    if action in ("approve_hours", "hours_reviewed"):
+        if batch.get("status") not in ("draft", "hours_reviewed"):
+            raise PayrollLifecycleConflict("Revert to draft before changing reviewed payroll hours.")
+        batch = enrich_payout_batch(conn, organization_id, batch)
     c = conn.cursor()
     if action == "approve_hours":
-        validate_batch_for_workflow(batch, "hours_reviewed")
-        c.execute(
-            """
-            UPDATE payout_batches SET status='hours_reviewed', approved_by=COALESCE(approved_by, %s),
-            updated_at=CURRENT_TIMESTAMP WHERE id=%s AND organization_id=%s
-            """,
-            (actor_id, int(batch_id), int(organization_id)),
-        )
-        c.execute(
-            """
-            UPDATE payout_batch_lines SET payment_status='approved_unpaid', line_status='approved'
-            WHERE batch_id=%s AND organization_id=%s AND payment_status='pending'
-            """,
-            (int(batch_id), int(organization_id)),
-        )
-        conn.commit()
-        batch = get_payout_batch(conn, organization_id, batch_id)
-        if not batch:
-            raise ValueError("Batch not found")
-        batch = enrich_payout_batch(conn, organization_id, batch)
         validate_batch_for_workflow(batch, "hours_reviewed")
         c.execute(
             """
@@ -1185,6 +1193,7 @@ def apply_batch_workflow_action(
             raise ValueError("This batch is not routed to accountant (Send to Accountant = No)")
         if str(batch.get("status") or "") != "hours_reviewed":
             raise ValueError("Approve hours before sending to accountant")
+        batch = enrich_payout_batch(conn, organization_id, batch)
         validate_batch_for_workflow(batch, action)
         # Sending opens the accountant queue; it is not accounting approval.
         c.execute(
@@ -1209,18 +1218,18 @@ def apply_batch_workflow_action(
             raise ValueError(
                 "Only draft-eligible batches can be reverted (hours reviewed or awaiting accountant)"
             )
-        if batch.get("payout_details_finalized_at"):
-            raise ValueError("Cannot revert — payroll details are already finalized")
+        events = _audit_append(batch, ACCOUNTANT_APPROVAL_INVALIDATED, actor_id or 0, "Reverted to draft")
         c.execute(
             """
             UPDATE payout_batches
             SET status='draft',
                 sent_to_accountant_at=NULL,
                 approved_by=NULL,
+                payout_details_audit_json=%s,
                 updated_at=CURRENT_TIMESTAMP
             WHERE id=%s AND organization_id=%s
             """,
-            (int(batch_id), int(organization_id)),
+            (audit_json_with_events(batch, events), int(batch_id), int(organization_id)),
         )
         c.execute(
             """
@@ -1235,20 +1244,18 @@ def apply_batch_workflow_action(
 
         if not actor_id or not can_process_accountant_batch(conn, int(actor_id)):
             raise ValueError("Only accountant role can process batches")
-        if str(batch.get("status") or "") != "sent_to_accountant":
+        if not can_process_batch_as_accountant(batch):
             raise ValueError("Batch must be available for accountant review before processing")
+        events = _audit_append(batch, ACCOUNTANT_APPROVED, actor_id)
         c.execute(
             """
-            UPDATE payout_batches SET status='approved_for_payment',
+            UPDATE payout_batches
+            SET status=CASE WHEN status IN ('paid', 'closed') THEN status ELSE 'approved_for_payment' END,
+            payout_details_audit_json=%s,
             updated_at=CURRENT_TIMESTAMP WHERE id=%s AND organization_id=%s
             """,
-            (int(batch_id), int(organization_id)),
+            (audit_json_with_events(batch, events), int(batch_id), int(organization_id)),
         )
-    elif action == "mark_line_unpaid":
-        raise ValueError("Use the audited payroll correction workflow to correct a recorded payment.")
-    elif action == "refresh_rates":
-        conn.commit()
-        return refresh_batch_line_rates(conn, organization_id, batch_id)
     elif action == "recalculate_taxes":
         if MANUAL_TAX_DEDUCTIONS_ONLY:
             raise ValueError(
@@ -1258,7 +1265,8 @@ def apply_batch_workflow_action(
             raise ValueError(
                 "Tax recalculation applies to W-2 batches only. Temp/1099/Try Out remain gross payout tracking."
             )
-        recalculate_w2_batch_taxes(conn, organization_id, batch_id)
+        recalculate_w2_batch_taxes(conn, organization_id, batch_id, _commit=False)
+        conn.commit()
         out = get_payout_batch(conn, organization_id, batch_id) or {}
         return enrich_payout_batch(conn, organization_id, out)
     conn.commit()

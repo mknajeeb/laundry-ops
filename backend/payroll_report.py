@@ -17,15 +17,19 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Optional
 
+from backend.business_time import business_today, system_datetime_to_et
 from backend.payroll_operations import BATCH_STATUSES, CATEGORY_LABELS, WORKER_CATEGORIES
 from backend.payroll_overtime import earnings_breakdown_from_line
 from backend.payroll_payment_facts import (
-    PAYMENT_STATUS_LABELS, attach_payment_summary, count_actual_payment_days, payment_facts,
+    PAYMENT_STATUS_LABELS, attach_payment_summary, payment_event_day, payment_facts,
     projected_payment_events,
 )
 from backend.payroll_status_display import (
     DISPLAY_STATUS_LABELS,
     compute_display_status,
+    display_status_label,
+    effective_payment_status_fields,
+    recorded_status_label,
 )
 from backend.ta_helpers import json_safe, table_has_column
 
@@ -42,8 +46,12 @@ DATE_MATCH_RULE_MONTHLY = (
     "Rows without an official Pay Date are excluded."
 )
 DATE_MATCH_RULE_ACTUAL_PAID = (
-    "Includes recorded worker payments with an actual payment date in the selected Eastern Time range. "
-    "Only amounts paid in the range are totaled."
+    "Includes payment records dated in the selected Eastern Time range. Only dates through the "
+    "ET cutoff count as effective paid; later dates in the range are shown separately."
+)
+PAYMENT_CUTOFF_NOTE = (
+    "Effective paid is based on stored payment dates, not bank clearance. Future-dated records "
+    "are not effective yet. Remaining to record uses all recorded activity, not the cutoff."
 )
 DATE_MATCH_RULE_PAYROLL_PERIOD = "Includes rows for the selected payroll period(s)."
 DATE_MATCH_RULE_ALL_HISTORY = (
@@ -61,7 +69,8 @@ DATE_BASES = ("pay_date", "period_overlap", "actual_paid_date")
 PAYMENT_FILTER_ALIASES = {"partial": "partially_paid", "pending": "unpaid", "approved_unpaid": "unpaid"}
 REPORT_PAYMENT_OPTIONS = [
     {"value": "all", "label": "All payment statuses"},
-    *({"value": key, "label": value} for key, value in PAYMENT_STATUS_LABELS.items()),
+    *({"value": key, "label": PAYMENT_STATUS_LABELS[key]}
+      for key in ("paid", "partially_paid", "unpaid", "not_payable", "excluded")),
 ]
 
 # Record-level columns (Excel / JSON). PDF uses a readable subset.
@@ -74,6 +83,8 @@ REPORT_COLUMNS = (
     ("pay_period_end", "Payroll-period end"),
     ("pay_date", "Official Pay Date"),
     ("individual_payment_dates_display", "Actual Payment Dates (ET)"),
+    ("future_payment_dates_display", "Future Recorded Dates (ET)"),
+    ("payment_cutoff_et", "Payment Cutoff (ET)"),
     ("finalized_date", "Finalized date"),
     ("regular_hours", "Regular hours"),
     ("ot_hours", "OT hours"),
@@ -84,19 +95,24 @@ REPORT_COLUMNS = (
     ("employee_tax_deductions", "Employee taxes"),
     ("other_deductions", "Deductions"),
     ("net_pay", "Net pay"),
-    ("amount_paid", "Recorded paid"),
-    ("outstanding_balance", "Outstanding balance"),
+    ("recorded_paid", "Recorded paid (all dates)"),
+    ("effective_paid", "Effective paid through cutoff"),
+    ("future_recorded", "Future recorded"),
+    ("unknown_date_recorded", "Recorded without payment date"),
+    ("remaining_to_record", "Remaining to record"),
     ("employer_taxes", "Employer taxes"),
     ("total_payroll_cost", "Total payroll cost"),
     ("payroll_status", "Payroll status"),
     ("payment_status", "Payment status"),
+    ("effective_payment_status_label", "Effective status through cutoff"),
 )
 
 PDF_COLUMNS = (
     ("employee_name", "Employee"),
     ("employee_category", "Category"),
     ("pay_date_display", "Official pay date"),
-    ("individual_payment_dates_display", "Actual paid (ET)"),
+    ("individual_payment_dates_display", "Effective dates (ET)"),
+    ("future_payment_dates_display", "Future dates (ET)"),
     ("regular_hours", "Reg hrs"),
     ("ot_hours", "OT hrs"),
     ("base_earnings", "Base"),
@@ -104,26 +120,35 @@ PDF_COLUMNS = (
     ("gross_pay", "Gross"),
     ("employee_tax_deductions", "EE taxes"),
     ("net_pay", "Net"),
-    ("amount_paid", "Paid"),
-    ("outstanding_balance", "Due"),
+    ("recorded_paid", "Recorded paid"),
+    ("effective_paid", "Effective paid"),
+    ("future_recorded", "Future recorded"),
+    ("remaining_to_record", "Left to record"),
     ("employer_taxes", "ER taxes"),
     ("total_payroll_cost", "Total cost"),
     ("payroll_status", "Batch status"),
-    ("payment_status", "Payment"),
+    ("payment_status", "Recorded status"),
+    ("effective_payment_status_label", "Effective status"),
 )
 ACTUAL_PAID_COLUMNS = tuple(
-    (key, "Paid in range" if key == "amount_paid" else label)
+    (key, {"effective_paid": "Effective paid in range",
+           "future_recorded": "Future recorded in range",
+           "payment_status": "Recorded payment status"}.get(key, label))
     for key, label in REPORT_COLUMNS
     if key in {"employee_name", "employee_category", "batch_name", "batch_id",
                "pay_period_start", "pay_period_end", "pay_date",
-               "individual_payment_dates_display", "amount_paid", "payroll_status", "payment_status"}
-)
+               "individual_payment_dates_display", "future_payment_dates_display",
+               "payment_cutoff_et", "effective_paid", "future_recorded", "payroll_status", "payment_status"}
+) + (("recorded_in_range", "Recorded in range (all dates)"),)
 ACTUAL_PAID_PDF_COLUMNS = tuple(
-    (key, "Paid in range" if key == "amount_paid" else label)
+    (key, {"future_recorded": "Future in range",
+           "payment_status": "Recorded status"}.get(key, label))
     for key, label in PDF_COLUMNS
     if key in {"employee_name", "employee_category", "pay_date_display",
-               "individual_payment_dates_display", "amount_paid", "payroll_status", "payment_status"}
+               "individual_payment_dates_display", "future_payment_dates_display",
+               "effective_paid", "future_recorded", "payroll_status", "payment_status"}
 )
+ACTUAL_PAID_MONEY_KEYS = ("amount_paid", "effective_paid", "future_recorded", "recorded_in_range")
 
 
 def _actual_paid_basis(report_or_filters):
@@ -142,6 +167,12 @@ MONEY_TOTAL_KEYS = (
     "other_deductions",
     "net_pay",
     "amount_paid",
+    "recorded_paid",
+    "recorded_in_range",
+    "effective_paid",
+    "future_recorded",
+    "unknown_date_recorded",
+    "remaining_to_record",
     "outstanding_balance",
     "employer_taxes",
     "total_payroll_cost",
@@ -153,6 +184,7 @@ DATE_CELL_KEYS = (
     "pay_period_end",
     "finalized_date",
     "official_pay_date",
+    "payment_cutoff_et",
 )
 
 
@@ -285,21 +317,48 @@ def _finalized_date_str(batch: dict) -> str:
     raw = batch.get("payout_details_finalized_at")
     if not raw:
         return ""
-    if isinstance(raw, datetime):
-        return raw.date().isoformat()
-    if isinstance(raw, date):
+    if isinstance(raw, date) and not isinstance(raw, datetime):
         return raw.isoformat()
-    s = str(raw).strip()
-    if not s:
-        return ""
-    d = _parse_ymd(s[:10])
-    return d.isoformat() if d else s[:19]
+    if day := payment_event_day(raw):
+        return day.isoformat()
+    if isinstance(raw, str):
+        try:
+            raw = datetime.fromisoformat(raw.strip())
+        except ValueError:
+            return ""
+    finalized_et = system_datetime_to_et(raw)
+    return finalized_et.date().isoformat() if finalized_et else ""
 
 
-def build_report_row(batch: dict, line: dict, *, report_type: Optional[str] = None, payment=None) -> dict[str, Any]:
+def _partition_payment_events(events, cutoff):
+    # Unknown legacy dates belong to the recorded balance, not either dated bucket.
+    return (
+        [e for e in events if e["payment_date"] is not None and e["payment_date"] <= cutoff],
+        [e for e in events if e["payment_date"] is not None and e["payment_date"] > cutoff],
+    )
+
+
+def _payment_day_fields(effective, future):
+    effective_days = sorted({event["payment_date"].isoformat() for event in effective})
+    future_days = sorted({event["payment_date"].isoformat() for event in future})
+    return {
+        "individual_payment_dates": effective_days,
+        "individual_payment_dates_display": ", ".join(effective_days),
+        "future_payment_dates": future_days,
+        "future_payment_dates_display": ", ".join(future_days),
+        "recorded_payment_dates": sorted(set(effective_days) | set(future_days)),
+        "effective_payment_entry_count": int(bool(effective)),
+        "future_payment_entry_count": int(bool(future)),
+    }
+
+
+def build_report_row(
+    batch: dict, line: dict, *, report_type: Optional[str] = None, payment=None, cutoff: date | None = None,
+) -> dict[str, Any]:
     details = line.get("payout_details") or _parse_details(line.get("payout_details_json"))
+    cutoff = cutoff if cutoff is not None else business_today()
     if payment is None:
-        payment = payment_facts(line, batch)
+        payment = payment_facts(line, batch, cutoff=cutoff)
     breakdown = earnings_breakdown_from_line(line)
     cat = str(batch.get("worker_category") or line.get("worker_category") or "")
     display_status = compute_display_status(
@@ -342,8 +401,7 @@ def build_report_row(batch: dict, line: dict, *, report_type: Optional[str] = No
         }
 
     payment_st = payment["status"]
-    events = projected_payment_events(payment)
-    paid_dates = sorted({event["payment_date"].isoformat() for event in events if event["payment_date"]})
+    effective, future = _partition_payment_events(projected_payment_events(payment), cutoff)
     vendor = details.get("vendor") if isinstance(details.get("vendor"), dict) else {}
     from backend.payroll_worker_categories import payment_vendor_display_name
 
@@ -360,8 +418,8 @@ def build_report_row(batch: dict, line: dict, *, report_type: Optional[str] = No
         "pay_period_end": str(pe)[:10] if pe else "",
         "pay_date": pay_date or "",
         "official_pay_date": pay_date or "",
-        "individual_payment_dates": paid_dates,
-        "individual_payment_dates_display": ", ".join(paid_dates),
+        **_payment_day_fields(effective, future),
+        "payment_cutoff_et": cutoff.isoformat(),
         "pay_date_missing": pay_date_missing,
         "pay_date_display": pay_date if pay_date else "Pay Date Missing",
         "finalized_date": _finalized_date_str(batch),
@@ -380,6 +438,11 @@ def build_report_row(batch: dict, line: dict, *, report_type: Optional[str] = No
         "other_deductions": other_ded,
         "net_pay": net,
         "amount_paid": float(payment["paid"]),
+        "recorded_paid": float(payment["paid"]),
+        "effective_paid": float(payment["effective_paid"]),
+        "future_recorded": float(payment["future_recorded"]),
+        "unknown_date_recorded": float(payment["unknown_date_recorded"]),
+        "remaining_to_record": float(payment["outstanding"]),
         "outstanding_balance": float(payment["outstanding"]),
         "overpayment_amount": float(payment["overpayment"]),
         "employer_taxes": employer_taxes,
@@ -391,9 +454,10 @@ def build_report_row(batch: dict, line: dict, *, report_type: Optional[str] = No
             if hasattr(batch.get("payout_details_finalized_at"), "isoformat")
             else (str(batch.get("payout_details_finalized_at")) if batch.get("payout_details_finalized_at") else "")
         ),
-        "payment_status": _payment_status_label(payment_st),
+        "payment_status": recorded_status_label(_payment_status_label(payment_st), has_future=bool(future)),
         "payment_status_key": payment_st,
-        "payroll_status": DISPLAY_STATUS_LABELS.get(display_status, display_status),
+        **effective_payment_status_fields(payment["effective_payment_status"]),
+        "payroll_status": display_status_label(batch, status=display_status),
         "payroll_status_key": display_status,
         "batch_status": batch.get("status"),
         "stored_line_payment_status": line.get("payment_status"),
@@ -415,6 +479,27 @@ def _employer_cost_basis(rows: list[dict]) -> str:
     from backend.payroll_hourly_cost import employer_cost_basis_for_rows
 
     return employer_cost_basis_for_rows(rows)
+
+
+def _payment_date_summary(rows):
+    def distinct_dates(key):
+        return len({day for row in rows for day in row.get(key) or [] if payment_event_day(day)})
+
+    def workers_with_dates(key):
+        return {row["user_id"] for row in rows if row.get("user_id") is not None and row.get(key)}
+
+    effective_workers = workers_with_dates("individual_payment_dates")
+    future_workers = workers_with_dates("future_payment_dates")
+    return {
+        "actual_payment_date_count": distinct_dates("individual_payment_dates"),
+        "future_payment_date_count": distinct_dates("future_payment_dates"),
+        "recorded_payment_date_count": distinct_dates("recorded_payment_dates"),
+        "effective_payment_entry_count": sum(row.get("effective_payment_entry_count", 0) for row in rows),
+        "future_payment_entry_count": sum(row.get("future_payment_entry_count", 0) for row in rows),
+        "effective_worker_count": len(effective_workers),
+        "future_worker_count": len(future_workers),
+        "recorded_worker_count": len(effective_workers | future_workers),
+    }
 
 
 def _build_summary(rows: list[dict], totals: dict[str, float]) -> dict[str, Any]:
@@ -439,7 +524,7 @@ def _build_summary(rows: list[dict], totals: dict[str, float]) -> dict[str, Any]
         "unique_employees": len(user_ids),
         "payroll_period_count": len(periods),
         "official_pay_date_count": len(pay_dates),
-        "actual_payment_date_count": count_actual_payment_days(rows),
+        **_payment_date_summary(rows),
         "total_hours": round(
             float(totals.get("regular_hours") or 0) + float(totals.get("ot_hours") or 0),
             2,
@@ -482,19 +567,23 @@ def _normalize_date_basis(date_basis: Optional[str]) -> str:
     return basis
 
 
-def _actual_paid_row(row, payment, start, end):
+def _actual_paid_row(row, payment, start, end, cutoff):
     events = [event for event in projected_payment_events(payment)
               if event["payment_date"] and start <= event["payment_date"] <= end]
     if not events:
         return None
-    dates = sorted({event["payment_date"].isoformat() for event in events})
+    effective, future = _partition_payment_events(events, cutoff)
+    effective_paid = round(sum(event["amount"] for event in effective), 2)
+    future_recorded = round(sum(event["amount"] for event in future), 2)
     return {
         **row,
         **dict.fromkeys((*HOUR_TOTAL_KEYS, *MONEY_TOTAL_KEYS, "earned_gross",
                          "regular_rate", "ot_rate")),
-        "individual_payment_dates": dates,
-        "individual_payment_dates_display": ", ".join(dates),
-        "amount_paid": round(sum(event["amount"] for event in events), 2),
+        **_payment_day_fields(effective, future),
+        "amount_paid": effective_paid,  # Legacy cash-report alias, never includes future events.
+        "effective_paid": effective_paid,
+        "future_recorded": future_recorded,
+        "recorded_in_range": round(effective_paid + future_recorded, 2),
         "overpayment_amount": None,
     }
 
@@ -523,10 +612,14 @@ def query_payroll_report(
     include_analytics: bool = True,
     include_employee_detail: bool = True,
     estimate_open_burden: bool = True,
+    cutoff: date | None = None,
 ) -> dict[str, Any]:
     """Return filtered payroll report rows + totals across categories/periods."""
     from backend.payroll_operations import ensure_payout_batches_tables
 
+    cutoff = business_today() if cutoff is None else payment_event_day(cutoff)
+    if cutoff is None:
+        raise ValueError("Payment cutoff must be an Eastern Time date.")
     ensure_payout_batches_tables(conn.cursor())
     c = conn.cursor(dictionary=True)
     has_details = table_has_column(c, "payout_batch_lines", "payout_details_json")
@@ -569,6 +662,14 @@ def query_payroll_report(
         select_cols += ", pb.send_to_accountant"
     if has_details:
         select_cols += ", pbl.payout_details_json"
+    # Read approval evidence privately. A report's payment status filter is
+    # based on recorded amounts, but Ready To Pay also requires approval.
+    approval_columns = [
+        key for key in ("accountant_payment_confirmed_at", "accountant_payment_confirmed_by",
+                        "correction_reopened_at", "payout_details_audit_json")
+        if table_has_column(c, "payout_batches", key)
+    ]
+    select_cols += "".join(f", pb.{key}" for key in approval_columns)
 
     period_pairs: list[tuple[str, str]] = []
     starts = [str(s).strip()[:10] for s in (period_starts or []) if str(s).strip()]
@@ -619,6 +720,7 @@ def query_payroll_report(
                     "count": 0,
                     "report_type": resolved_type,
                     "date_basis": basis,
+                    "payment_cutoff_et": cutoff.isoformat(),
                     "excluded_missing_pay_date_count": 0,
                     "filters": {
                         "report_type": resolved_type,
@@ -635,6 +737,7 @@ def query_payroll_report(
                         "payroll_status": payroll_status or "all",
                         "payment_status": payment_status or "all",
                         "date_match_rule": match_rule,
+                        "payment_cutoff_et": cutoff.isoformat(),
                     },
                     "date_match_rule": match_rule,
                     "columns": [{"key": k, "label": lab} for k, lab in REPORT_COLUMNS],
@@ -742,6 +845,7 @@ def query_payroll_report(
             "payout_details_finalized_at": raw.get("payout_details_finalized_at"),
             "official_pay_date": raw.get("official_pay_date") if has_official_pay_date else None,
             "supplemental_for_user_id": raw.get("supplemental_for_user_id") if has_supplemental else None,
+            **{key: raw.get(key) for key in approval_columns},
         }
         line = {
             "id": line_id,
@@ -769,7 +873,7 @@ def query_payroll_report(
         line_index = len(lines_by_batch[bid])
         lines_by_batch[bid].append(line)
         line_order.append((bid, line_index))
-    facts_by_batch = {bid: attach_payment_summary(batch, lines_by_batch[bid])
+    facts_by_batch = {bid: attach_payment_summary(batch, lines_by_batch[bid], cutoff=cutoff)
                       for bid, batch in batches.items()}
     rows = []
     for bid, idx in line_order:
@@ -781,14 +885,14 @@ def query_payroll_report(
         if batch_filter and batch_filter != "all" and compute_display_status(batch) != batch_filter:
             continue
         if resolved_type == "monthly_paid":
-            if not payment["paid"]:
+            if not payment["paid"] and not payment["events"]:
                 continue
             if not _batch_official_pay_date(batch):
                 excluded_missing_pay_date_count += 1
                 continue
-        row = build_report_row(batch, line, report_type=resolved_type, payment=payment)
+        row = build_report_row(batch, line, report_type=resolved_type, payment=payment, cutoff=cutoff)
         if actual_paid:
-            row = _actual_paid_row(row, payment, df, dt)
+            row = _actual_paid_row(row, payment, df, dt, cutoff)
             if row is None:
                 continue
         elif use_custom_range and not _row_matches_date_range(row, df, dt, date_basis=basis):
@@ -808,8 +912,10 @@ def query_payroll_report(
 
     totals = _sum_totals(rows)
     if actual_paid:
-        totals.update({key: None for key in totals if key != "amount_paid"})
+        totals.update({key: None for key in totals if key not in ACTUAL_PAID_MONEY_KEYS})
     summary = _build_summary(rows, totals)
+    if actual_paid:
+        summary["unique_employees"] = summary["effective_worker_count"]
     from backend.payroll_report_analytics import (
         build_report_analytics,
         normalize_trend_range,
@@ -835,6 +941,7 @@ def query_payroll_report(
         "payroll_status": batch_filter or "all",
         "payment_status": paid_filter,
         "date_match_rule": match_rule,
+        "payment_cutoff_et": cutoff.isoformat(),
         "comparison_range": cmp_range,
         "trend_range": cmp_range,
         "compare_with": compare_with or "",
@@ -850,6 +957,7 @@ def query_payroll_report(
         "report_heading": report_heading(filters),
         "filters": filters,
         "date_match_rule": match_rule,
+        "payment_cutoff_et": cutoff.isoformat(),
         "columns": [{"key": k, "label": lab} for k, lab in (
             ACTUAL_PAID_COLUMNS if actual_paid else REPORT_COLUMNS
         )],
@@ -1020,12 +1128,16 @@ def build_payroll_report_xlsx(report: dict) -> bytes:
     ws.append([heading])
     ws.append([_filter_summary_text(filters)])
     ws.append([report.get("date_match_rule") or DATE_MATCH_RULE])
+    cutoff_et = report.get("payment_cutoff_et") or filters.get("payment_cutoff_et")
+    if cutoff_et:
+        ws.append([f"Payment cutoff: {cutoff_et} ET", PAYMENT_CUTOFF_NOTE])
     summary = report.get("summary") or {}
     if summary:
         ws.append(
             [f"Actual payment dates (ET): {summary.get('actual_payment_date_count', 0)}",
-             f"Workers: {summary.get('unique_employees', 0)}",
-             f"Paid in range: {round(_money(summary.get('amount_paid')), 2)}"]
+             f"Recorded workers in range: {summary.get('recorded_worker_count', 0)}",
+             f"Effective paid in range: {round(_money(summary.get('effective_paid')), 2)}",
+             f"Future recorded in range: {round(_money(summary.get('future_recorded')), 2)}"]
             if actual_paid else [
                 f"Periods: {summary.get('payroll_period_count', 0)}",
                 f"Official pay dates: {summary.get('official_pay_date_count', 0)}",
@@ -1035,6 +1147,10 @@ def build_payroll_report_xlsx(report: dict) -> bytes:
                 f"Net: {round(_money(summary.get('net_pay')), 2)}",
                 f"ER taxes: {round(_money(summary.get('employer_taxes')), 2)}",
                 f"Total cost: {round(_money(summary.get('total_payroll_cost')), 2)}",
+                f"Recorded paid: {round(_money(summary.get('recorded_paid')), 2)}",
+                f"Effective paid: {round(_money(summary.get('effective_paid')), 2)}",
+                f"Future recorded: {round(_money(summary.get('future_recorded')), 2)}",
+                f"Remaining to record: {round(_money(summary.get('remaining_to_record')), 2)}",
             ]
         )
     else:
@@ -1101,7 +1217,7 @@ def build_payroll_report_xlsx(report: dict) -> bytes:
     total_row = []
     first_label_done = False
     for key, _lab in export_columns:
-        if key in totals:
+        if key in totals and totals[key] is not None:
             total_row.append(round(_money(totals[key]), 2))
         elif not first_label_done:
             total_row.append("Totals")
@@ -1373,7 +1489,7 @@ def build_payroll_report_csv(report: dict) -> bytes:
                 d = _parse_ymd(val)
                 out.append(d.isoformat() if d else "")
             elif key in MONEY_TOTAL_KEYS or key in HOUR_TOTAL_KEYS:
-                out.append(round(_money(val), 2))
+                out.append(round(_money(val), 2) if val is not None else "")
             elif val is None:
                 out.append("")
             else:
@@ -1504,8 +1620,12 @@ def build_payroll_report_html(report: dict) -> str:
         if actual_paid:
             return (f'<div class="group-summary"><strong>{title}</strong>'
                     f'<span>Actual payment dates (ET): {data.get("actual_payment_date_count", 0)}</span>'
-                    f'<span>Workers: {data.get("unique_employees", 0)}</span>'
-                    f'<span>Paid in range: {fmt_money(data.get("amount_paid"))}</span></div>')
+                    f'<span>Recorded workers in range: {data.get("recorded_worker_count", 0)}</span>'
+                    f'<span>Effective entries: {data.get("effective_payment_entry_count", 0)}</span>'
+                    f'<span>Future entries: {data.get("future_payment_entry_count", 0)}</span>'
+                    f'<span>Effective paid in range: {fmt_money(data.get("effective_paid"))}</span>'
+                    f'<span>Future recorded in range: {fmt_money(data.get("future_recorded"))}</span>'
+                    f'<span>Recorded in range: {fmt_money(data.get("recorded_in_range"))}</span></div>')
         return f"""
 <div class="group-summary">
   <strong>{title}</strong>
@@ -1515,8 +1635,11 @@ def build_payroll_report_html(report: dict) -> str:
   <span>Gross: {fmt_money(data.get('gross_pay'))}</span>
   <span>EE taxes: {fmt_money(data.get('employee_tax_deductions'))}</span>
   <span>Net: {fmt_money(data.get('net_pay'))}</span>
-  <span>Paid: {fmt_money(data.get('amount_paid'))}</span>
-  <span>Outstanding: {fmt_money(data.get('outstanding_balance'))}</span>
+  <span>Recorded paid: {fmt_money(data.get('recorded_paid'))}</span>
+  <span>Effective paid: {fmt_money(data.get('effective_paid'))}</span>
+  <span>Future recorded: {fmt_money(data.get('future_recorded'))}</span>
+  <span>Recorded without payment date: {fmt_money(data.get('unknown_date_recorded'))}</span>
+  <span>Remaining to record: {fmt_money(data.get('remaining_to_record'))}</span>
   <span>ER taxes: {fmt_money(data.get('employer_taxes'))}</span>
   <span>Total cost: {fmt_money(data.get('total_payroll_cost'))}</span>
 </div>"""
@@ -1798,6 +1921,9 @@ def build_payroll_report_html(report: dict) -> str:
             f"<p class='warn'>{int(report['excluded_missing_pay_date_count'])} "
             "line(s) excluded — Pay Date Missing.</p>"
         )
+    cutoff_et = report.get("payment_cutoff_et") or filters.get("payment_cutoff_et")
+    cutoff_note = (f"<p class='meta'>Payment cutoff: {escape(str(cutoff_et))} ET. {PAYMENT_CUTOFF_NOTE}</p>"
+                   if cutoff_et else "")
     analysis_heading = "" if actual_paid else (
         f"<div>Comparison: {analytics.get('comparison_mode') or 'period'} · "
         f"{analytics.get('compare_with') or ''} · show trend last "
@@ -1853,7 +1979,7 @@ def build_payroll_report_html(report: dict) -> str:
   table.cmp {{ font-size: 8.5px; }}
   thead {{ display: table-header-group; }}
   th, td {{ padding: 4px 5px; border-bottom: 1px solid #e2e8f0; text-align: left; vertical-align: top; }}
-  th {{ background: #f8fafc; color: #007a91; white-space: nowrap; }}
+  th {{ background: #f8fafc; color: #007a91; }}
   td.num, th.num {{ text-align: right; font-variant-numeric: tabular-nums; }}
   tr.data-row, tr.subtotal, tr.total {{ page-break-inside: avoid; break-inside: avoid; }}
   tr.subtotal {{ background: #f1f5f9; }}
@@ -1868,6 +1994,7 @@ def build_payroll_report_html(report: dict) -> str:
       <h1>{heading}</h1>
       <p class="meta">{_filter_summary_text(filters)}</p>
       <p class="meta">{report.get("date_match_rule") or DATE_MATCH_RULE}</p>
+      {cutoff_note}
       {excluded}
     </div>
     <div class="meta" style="text-align:right">

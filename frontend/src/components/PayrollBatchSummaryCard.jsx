@@ -8,7 +8,7 @@ import {
   primaryAction,
 } from "../payroll/payrollBatchStatus";
 import { formatPayrollWeekLabel } from "../payroll/payPeriodOptions";
-import { canReviewAllPayrollPayments } from "../payroll/payrollPaymentReview";
+import { canReviewAllPayrollPayments, payrollPaymentAmounts } from "../payroll/payrollPaymentReview";
 import { canonicalInclusiveYmd } from "../utils/businessTime";
 
 export default function PayrollBatchSummaryCard({
@@ -23,6 +23,7 @@ export default function PayrollBatchSummaryCard({
   if (!batch) return null;
   const summary = payrollSummary(batch);
   const payment = batch.payment_summary;
+  const amounts = payrollPaymentAmounts(payment);
   const payableWorkers = payment ? payment.total_workers - (payment.nonpayable_workers || 0) : 0;
   const fmt = (val) => {
     if (val == null || val === "") return moneyEmpty;
@@ -38,8 +39,9 @@ export default function PayrollBatchSummaryCard({
     : primary;
   const showMarkAllPaid = onMarkAllPaid && canReviewAllPayrollPayments(batch);
   const paymentStatus = batch.payment_status;
-  const statusLabel = paymentStatus === "partially_paid" ? "Partially Paid" : displayStatusLabel(batch);
-  const statusColor = paymentStatus === "partially_paid" ? "warning" : displayStatusColor(batch);
+  const future = batch.effective_payment_status === "recorded_future" || Number(amounts.future) > 0;
+  const statusLabel = future ? "Future-dated payment recorded" : paymentStatus === "partially_paid" ? "Partially Paid" : displayStatusLabel(batch);
+  const statusColor = future || paymentStatus === "partially_paid" ? "warning" : displayStatusColor(batch);
   const period =
     batch.pay_period_start && batch.pay_period_end
       ? formatPayrollWeekLabel(batch.pay_period_start, batch.pay_period_end)
@@ -103,15 +105,27 @@ export default function PayrollBatchSummaryCard({
               </Typography>
             </Box>
             <Box>
-              <Typography variant="caption" color="text.secondary">Actual paid</Typography>
+              <Typography variant="caption" color="text.secondary">{amounts.split ? "Total recorded" : "Actual paid"}</Typography>
               <Typography variant="body2" fontWeight={600}>
-                {fmt(payment ? payment.actual_paid : summary.paid_amount)}
+                {fmt(payment ? amounts.recorded : summary.paid_amount)}
               </Typography>
             </Box>
+            {amounts.split ? (
+              <>
+                <Box>
+                  <Typography variant="caption" color="text.secondary">Effective paid</Typography>
+                  <Typography variant="body2" fontWeight={600}>{fmt(amounts.effective)}</Typography>
+                </Box>
+                <Box>
+                  <Typography variant="caption" color="text.secondary">Future-dated recorded</Typography>
+                  <Typography variant="body2" fontWeight={600}>{fmt(amounts.future)}</Typography>
+                </Box>
+              </>
+            ) : null}
             <Box>
-              <Typography variant="caption" color="text.secondary">Outstanding</Typography>
+              <Typography variant="caption" color="text.secondary">{amounts.split ? "Remaining to record" : "Outstanding"}</Typography>
               <Typography variant="body2" fontWeight={600}>
-                {fmt(payment ? payment.outstanding : summary.outstanding_amount)}
+                {fmt(payment ? amounts.remaining : summary.outstanding_amount)}
               </Typography>
             </Box>
             {Number(summary.overpayment_amount) > 0 ? (
@@ -126,14 +140,14 @@ export default function PayrollBatchSummaryCard({
           {payment && payment.total_workers > 0 ? (
             <Stack spacing={0.5} sx={{ mt: 1.25, maxWidth: 420 }}>
               <Typography variant="caption" color="text.secondary">
-                {payment.fully_paid_workers} of {payment.total_workers} fully paid ·{" "}
-                {payment.partially_paid_workers} partially paid · {payment.unpaid_workers} unpaid
+                {payment.fully_paid_workers} of {payment.total_workers} {amounts.split ? "fully recorded" : "fully paid"} ·{" "}
+                {payment.partially_paid_workers} {amounts.split ? "partially recorded" : "partially paid"} · {payment.unpaid_workers} {amounts.split ? "unrecorded" : "unpaid"}
                 {payment.nonpayable_workers > 0 ? ` · ${payment.nonpayable_workers} no payment due` : ""}
               </Typography>
               <LinearProgress
                 variant="determinate"
                 value={payableWorkers > 0 ? (payment.fully_paid_workers / payableWorkers) * 100 : 100}
-                aria-label="Payment completion for workers with a payable amount"
+                aria-label={amounts.split ? "Payment recording progress for workers with a payable amount" : "Payment completion for workers with a payable amount"}
               />
             </Stack>
           ) : null}
