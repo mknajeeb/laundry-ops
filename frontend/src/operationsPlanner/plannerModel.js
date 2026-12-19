@@ -93,8 +93,26 @@ export function hourCoverage(entries, hour) {
   const end = begin + 60;
   const scheduled = [];
   const onBreak = [];
+  const flexible = [];
+  const flexibleStarting = [];
+  const flexibleOnBreak = [];
   for (const entry of entries || []) {
-    if (entry?.flexible_end) continue;
+    if (entryIsFlexible(entry)) {
+      const start = clockMinutes(entry?.start_time);
+      if (start == null || start >= end) continue;
+      flexible.push(entry);
+      if (start >= begin && start < end) flexibleStarting.push(entry);
+      const timed = (entry.break_slots || []).some((slot) => {
+        if (slot?.timed === false) return false;
+        const slotStart = clockMinutes(slot.start_time);
+        const slotEnd = clockMinutes(slot.end_time);
+        if (slotStart == null || slotEnd == null) return false;
+        const [placedStart, placedEnd] = placeOnShift(slotStart, slotEnd, start);
+        return placedStart < end && begin < placedEnd;
+      });
+      if (timed) flexibleOnBreak.push(entry);
+      continue;
+    }
     const start = clockMinutes(entry.start_time);
     let finish = clockMinutes(entry.end_time);
     if (start == null || finish == null || finish === start) continue;
@@ -117,6 +135,9 @@ export function hourCoverage(entries, hour) {
     scheduled,
     onBreak,
     available: scheduled.filter((entry) => !breakIds.has(entry.user_id)),
+    flexible,
+    flexibleStarting,
+    flexibleOnBreak,
   };
 }
 
@@ -252,7 +273,7 @@ function roleKey(role) {
   return key;
 }
 
-function rolesMatch(left, right) {
+export function rolesMatch(left, right) {
   return roleKey(left) === roleKey(right);
 }
 
@@ -285,8 +306,17 @@ function intervalMinutes(ranges) {
   return mergeIntervals(ranges).reduce((sum, [start, end]) => sum + (end - start), 0);
 }
 
+function entryIsFlexible(entry) {
+  return Boolean(entry?.flexible_end) || (clockMinutes(entry?.start_time) != null && clockMinutes(entry?.end_time) == null);
+}
+
+function segmentIsFlexible(segment, entry) {
+  if (segment?.flexible_end != null) return Boolean(segment.flexible_end);
+  return entryIsFlexible(entry) && !segment?.end_time;
+}
+
 function shiftWindow(entry) {
-  if (entry?.flexible_end) return null;
+  if (entryIsFlexible(entry)) return null;
   const start = clockMinutes(entry?.start_time);
   let end = clockMinutes(entry?.end_time);
   if (start == null || end == null || start === end) return null;
@@ -308,29 +338,110 @@ function clipToShift(start, end, shift) {
   return right > left ? [left, right] : null;
 }
 
-function roleSegments(entry, shift) {
-  const stored = (entry?.role_assignments || []).filter((item) => item?.role && item.start_time && item.end_time);
-  if (stored.length) {
-    return stored.map((item) => {
-      const start = clockMinutes(item.start_time);
-      const end = clockMinutes(item.end_time);
-      if (start == null || end == null || start === end) return null;
-      const clipped = clipToShift(start, end, shift);
-      return clipped ? { role: item.role, start: clipped[0], end: clipped[1] } : null;
-    }).filter(Boolean);
+/**
+ * Resolve every role assignment on one shift into confirmed intervals (known start + end)
+ * and flexible/open-ended assignments (known start, undetermined end).
+ * Never fabricates an end time or assumes a shift length.
+ */
+export function resolvedShiftRoles(entry) {
+  const start = clockMinutes(entry?.start_time);
+  if (start == null) return [];
+  const flexibleShift = entryIsFlexible(entry);
+  const fixedWindow = flexibleShift ? null : shiftWindow(entry);
+  const shiftEnd = fixedWindow ? fixedWindow.end : null;
+  const rawSegments = (Array.isArray(entry?.role_assignments) ? entry.role_assignments : [])
+    .filter((item) => item && item.full_shift !== true && item.role && clockMinutes(item.start_time) != null);
+
+  if (rawSegments.length) {
+    const ordered = rawSegments.map((item, index) => {
+      const segStartClock = clockMinutes(item.start_time);
+      const begin = segStartClock < start ? segStartClock + 24 * 60 : segStartClock;
+      const open = segmentIsFlexible(item, entry);
+      const fixedEnd = !open ? clockMinutes(item.end_time) : null;
+      const effectiveEnd = open ? clockMinutes(item.effective_end_time) : null;
+      return { item, index, segStartClock, begin, open, fixedEnd, effectiveEnd };
+    }).sort((a, b) => a.begin - b.begin || a.index - b.index);
+
+    return ordered.map((row, position) => {
+      let openAt = row.begin;
+      let finish = null;
+      if (row.open) {
+        const next = ordered.slice(position + 1).find((other) => other.open || other.fixedEnd != null);
+        if (next && next.begin > row.begin) {
+          finish = next.begin;
+        } else if (row.effectiveEnd != null) {
+          const placed = row.effectiveEnd <= row.begin ? row.effectiveEnd + 24 * 60 : row.effectiveEnd;
+          finish = placed > row.begin ? placed : null;
+        } else if (shiftEnd != null && shiftEnd > row.begin) {
+          finish = shiftEnd;
+        }
+      } else if (row.fixedEnd != null) {
+        const [placedStart, placedEnd] = placeOnShift(row.segStartClock, row.fixedEnd, start);
+        openAt = placedStart;
+        finish = shiftEnd != null ? Math.min(placedEnd, shiftEnd) : placedEnd;
+        if (finish <= openAt) finish = null;
+      }
+      if (shiftEnd != null) {
+        openAt = Math.max(openAt, start);
+        if (finish != null) finish = Math.min(finish, shiftEnd);
+      }
+      const hasConfirmedEnd = finish != null && finish > openAt;
+      return {
+        role: String(row.item.role).trim(),
+        start: openAt,
+        end: hasConfirmedEnd ? finish : null,
+        startClock: wallClock(openAt),
+        endClock: hasConfirmedEnd ? wallClock(finish) : "",
+        flexible: !hasConfirmedEnd,
+        flexibleShift,
+        unsplit: false,
+      };
+    });
   }
+
   const names = String(entry?.role || "").split(",").map((item) => item.trim()).filter(Boolean);
-  return names.map((role) => ({ role, start: shift.start, end: shift.end }));
+  return names.map((role) => ({
+    role,
+    start,
+    end: shiftEnd,
+    startClock: wallClock(start),
+    endClock: shiftEnd != null ? wallClock(shiftEnd) : "",
+    flexible: shiftEnd == null,
+    flexibleShift,
+    unsplit: names.length > 1 || (shiftEnd != null && !(entry?.role_assignments || []).length),
+  }));
+}
+
+function roleSegments(entry, shift) {
+  return resolvedShiftRoles(entry)
+    .filter((item) => !item.flexible && item.end != null && item.end > item.start)
+    .map((item) => {
+      const left = Math.max(item.start, shift.start);
+      const right = Math.min(item.end, shift.end);
+      return right > left ? { role: item.role, start: left, end: right } : null;
+    })
+    .filter(Boolean);
 }
 
 function timedBreakIntervals(entry, shift) {
   const slots = Array.isArray(entry?.break_slots) ? entry.break_slots : [];
   return slots.map((slot) => {
-    if (!slot?.start_time || !slot?.end_time) return null;
+    if (slot?.timed === false || !slot?.start_time || !slot?.end_time) return null;
     const start = clockMinutes(slot.start_time);
     const end = clockMinutes(slot.end_time);
     if (start == null || end == null || start === end) return null;
     return clipToShift(start, end, shift);
+  }).filter(Boolean);
+}
+
+function flexibleTimedBreakIntervals(entry, shiftStart) {
+  const slots = Array.isArray(entry?.break_slots) ? entry.break_slots : [];
+  return slots.map((slot) => {
+    if (slot?.timed === false || !slot?.start_time || !slot?.end_time) return null;
+    const start = clockMinutes(slot.start_time);
+    const end = clockMinutes(slot.end_time);
+    if (start == null || end == null || start === end) return null;
+    return placeOnShift(start, end, shiftStart);
   }).filter(Boolean);
 }
 
@@ -353,19 +464,80 @@ function coverageTimelines(entries, day = null) {
   }
   const timelines = [];
   for (const [key, group] of groups) {
-    const shifts = group.map((entry) => ({ entry, ...shiftWindow(entry) })).filter((shift) => shift.start != null);
+    const fixedShifts = group.map((entry) => ({ entry, ...shiftWindow(entry) })).filter((shift) => shift.start != null);
+    const flexibleEntries = group.filter((entry) => entryIsFlexible(entry) && clockMinutes(entry?.start_time) != null);
+    const flexibleConfirmedSpans = [];
+    const flexibleSegments = [];
+    const assignedRoleSet = new Set();
+    const fixedShiftRoleSet = new Set();
+    const flexibleShiftRoleSet = new Set();
+    const undeterminedRoleSet = new Set();
+
+    const segments = fixedShifts.flatMap((shift) => {
+      const list = roleSegments(shift.entry, shift);
+      list.forEach((seg) => {
+        assignedRoleSet.add(seg.role);
+        fixedShiftRoleSet.add(seg.role);
+      });
+      return list;
+    });
+
+    const breakRanges = [];
+    const untimed = [];
+    const flexUntimedByRole = new Map();
+
+    for (const entry of flexibleEntries) {
+      const shiftStart = clockMinutes(entry.start_time);
+      const resolved = resolvedShiftRoles(entry);
+      const flexBreaks = mergeIntervals(flexibleTimedBreakIntervals(entry, shiftStart));
+      const confirmedForEntry = [];
+      for (const seg of resolved) {
+        assignedRoleSet.add(seg.role);
+        flexibleShiftRoleSet.add(seg.role);
+        if (!seg.flexible && seg.end != null && seg.end > seg.start) {
+          confirmedForEntry.push(seg);
+          flexibleConfirmedSpans.push({ entry, start: seg.start, end: seg.end, fromFlexibleShift: true });
+          segments.push({ role: seg.role, start: seg.start, end: seg.end });
+          flexBreaks.forEach(([bStart, bEnd]) => {
+            const left = Math.max(bStart, seg.start);
+            const right = Math.min(bEnd, seg.end);
+            if (right > left) breakRanges.push([left, right]);
+          });
+        } else {
+          undeterminedRoleSet.add(seg.role);
+          flexibleSegments.push({
+            role: seg.role,
+            start: seg.start,
+            startClock: seg.startClock,
+            entry,
+            timedBreaks: flexBreaks.filter(([, bEnd]) => bEnd > seg.start),
+          });
+        }
+      }
+      if (confirmedForEntry.length) {
+        const timedMin = intervalMinutes(flexBreaks);
+        const declared = declaredBreakMinutes(entry, timedMin);
+        if (declared > timedMin) {
+          const extraHours = (declared - timedMin) / 60;
+          const rolesOnEntry = [...new Set(confirmedForEntry.map((seg) => seg.role))];
+          rolesOnEntry.forEach((role) => {
+            flexUntimedByRole.set(role, (flexUntimedByRole.get(role) || 0) + extraHours);
+          });
+        }
+      }
+    }
+
+    const shifts = [...fixedShifts, ...flexibleConfirmedSpans];
     shifts.sort((a, b) => a.start - b.start || a.end - b.end);
-    const segments = shifts.flatMap((shift) => roleSegments(shift.entry, shift));
+    fixedShifts.sort((a, b) => a.start - b.start || a.end - b.end);
     const clusters = [];
-    for (const shift of shifts) {
+    for (const shift of fixedShifts) {
       const last = clusters[clusters.length - 1];
       if (last && shift.start < last.end) {
         last.end = Math.max(last.end, shift.end);
         last.shifts.push(shift);
       } else clusters.push({ start: shift.start, end: shift.end, shifts: [shift] });
     }
-    const breakRanges = [];
-    const untimed = [];
     for (const cluster of clusters) {
       const perShift = cluster.shifts.map((shift) => ({ shift, ranges: timedBreakIntervals(shift.entry, shift) }));
       const ranges = mergeIntervals(perShift.flatMap((item) => item.ranges));
@@ -444,6 +616,11 @@ function coverageTimelines(entries, day = null) {
         partFor("").untimedBreak += hours;
       }
     }
+    for (const [role, hours] of flexUntimedByRole) {
+      const row = partFor(role);
+      row.unallocatedBreak += hours;
+      row.openTimeUntimed = (row.openTimeUntimed || 0) + hours;
+    }
     for (const row of parts.values()) row.net = row.worked - row.untimedBreak;
     timelines.push({
       userId: Number(key.split("|")[0]),
@@ -451,7 +628,11 @@ function coverageTimelines(entries, day = null) {
       parts,
       shiftHours: shiftMinutes / 60,
       unallocatedUntimedOnce,
-      assignedRoles: [...new Set(segments.map((segment) => segment.role))],
+      assignedRoles: [...assignedRoleSet],
+      fixedShiftRoles: [...fixedShiftRoleSet],
+      flexibleShiftRoles: [...flexibleShiftRoleSet],
+      undeterminedRoles: [...undeterminedRoleSet],
+      flexibleSegments,
     });
   }
   return timelines;
@@ -619,6 +800,9 @@ export function roleAvailability(entries, role, { day = null, start = 0, end = 2
  */
 export function roleDayCoverage(entries, role, day) {
   const people = new Set();
+  const fixedShiftPeople = new Set();
+  const flexibleShiftPeople = new Set();
+  const undeterminedPeople = new Set();
   let gross = 0;
   let net = 0;
   let timedBreak = 0;
@@ -627,12 +811,18 @@ export function roleDayCoverage(entries, role, day) {
   let openTime = 0;
   let severalRoles = 0;
   let shared = false;
+  let hasConfirmedHours = false;
   for (const timeline of coverageTimelines(entries, day)) {
-    const matched = timeline.assignedRoles.find((item) => rolesMatch(item, role));
-    if (!matched) continue;
+    const matchedRoles = timeline.assignedRoles.filter((item) => rolesMatch(item, role));
+    if (!matchedRoles.length) continue;
     people.add(timeline.userId);
-    const parts = timeline.parts.get(matched);
-    if (parts) {
+    if (timeline.fixedShiftRoles.some((item) => rolesMatch(item, role))) fixedShiftPeople.add(timeline.userId);
+    if (timeline.flexibleShiftRoles.some((item) => rolesMatch(item, role))) flexibleShiftPeople.add(timeline.userId);
+    if (timeline.undeterminedRoles.some((item) => rolesMatch(item, role))) undeterminedPeople.add(timeline.userId);
+    for (const matched of matchedRoles) {
+      const parts = timeline.parts.get(matched);
+      if (!parts) continue;
+      if (parts.gross > 0) hasConfirmedHours = true;
       gross += parts.gross;
       net += parts.net;
       timedBreak += parts.timedBreak;
@@ -643,11 +833,24 @@ export function roleDayCoverage(entries, role, day) {
     }
     if (timeline.pieces.some((piece) => piece.roles.length > 1 && piece.roles.some((item) => rolesMatch(item, role)))) shared = true;
   }
+  const hasUndeterminedHours = undeterminedPeople.size > 0;
+  const mixedPeople = [...fixedShiftPeople].filter((id) => flexibleShiftPeople.has(id)).length;
+  const undeterminedOnly = people.size > 0 && !hasConfirmedHours && hasUndeterminedHours;
+  const confirmedGross = undeterminedOnly ? null : roundHours(gross);
+  const confirmedNet = undeterminedOnly ? null : roundHours(net);
   return {
     people: people.size,
-    hours: roundHours(gross),
-    grossHours: roundHours(gross),
-    netHours: roundHours(net),
+    fixedPeople: fixedShiftPeople.size,
+    flexiblePeople: flexibleShiftPeople.size,
+    mixedPeople,
+    undeterminedPeople: undeterminedPeople.size,
+    hasConfirmedHours,
+    hasUndeterminedHours,
+    hours: confirmedGross,
+    grossHours: confirmedGross,
+    netHours: confirmedNet,
+    confirmedGrossHours: confirmedGross,
+    confirmedNetHours: confirmedNet,
     timedBreakHours: roundHours(timedBreak),
     untimedHours: roundHours(untimed),
     unallocatedUntimedHours: roundHours(unallocated),
@@ -707,11 +910,12 @@ function attributedRole(task, roles) {
  */
 export function productiveRoleHours(entries, tasks, role, day) {
   const coverage = roleDayCoverage(entries, role, day);
-  let productive = 0;
   let timedTask = 0;
   let durationOnly = 0;
+  let flexibleDurationOnly = 0;
   let unattributedDuration = 0;
   const rolesByUser = new Map();
+  const confirmedByUser = new Map();
   const seen = new Set();
   const dayTasks = [];
   for (const task of tasks || []) {
@@ -725,24 +929,34 @@ export function productiveRoleHours(entries, tasks, role, day) {
   }
   for (const timeline of coverageTimelines(entries, day)) {
     rolesByUser.set(timeline.userId, (timeline.assignedRoles || []).filter(Boolean));
-    const matched = (timeline.assignedRoles || []).find((item) => rolesMatch(item, role));
-    if (!matched) continue;
+    const matchedRoles = (timeline.assignedRoles || []).filter((item) => rolesMatch(item, role));
+    if (!matchedRoles.length) continue;
+    let userWorked = 0;
+    let userHasConfirmed = false;
+    for (const matched of matchedRoles) {
+      const parts = timeline.parts.get(matched);
+      if (!parts) continue;
+      if (parts.gross > 0) userHasConfirmed = true;
+      userWorked += parts.worked;
+    }
+    if (!userHasConfirmed) continue;
     const busy = taskIntervalsForUser(dayTasks, timeline.userId, day);
-    const parts = timeline.parts.get(matched);
-    if (parts) productive += parts.worked;
+    let userProductive = userWorked;
     for (const piece of timeline.pieces) {
       if (piece.onBreak || !piece.roles.some((item) => rolesMatch(item, role))) continue;
       const share = piece.roles.length || 1;
       const lost = overlapMinutes(piece.start, piece.end, busy) / 60 / share;
       timedTask += lost;
-      productive -= lost;
+      userProductive -= lost;
     }
+    confirmedByUser.set(timeline.userId, userProductive);
   }
   for (const task of dayTasks) {
     if (task.timing_mode === "specific_time") continue;
     const minutes = allocatedMinutes(task);
     if (!minutes) continue;
-    const roles = rolesByUser.get(Number(task.user_id)) || [];
+    const uid = Number(task.user_id);
+    const roles = rolesByUser.get(uid) || [];
     if (!roles.length) continue;
     const assigned = attributedRole(task, roles);
     if (!assigned) {
@@ -750,14 +964,24 @@ export function productiveRoleHours(entries, tasks, role, day) {
       continue;
     }
     if (!rolesMatch(assigned, role)) continue;
+    if (!confirmedByUser.has(uid)) {
+      flexibleDurationOnly += minutes;
+      continue;
+    }
     durationOnly += minutes;
-    productive -= minutes / 60;
+    confirmedByUser.set(uid, confirmedByUser.get(uid) - (minutes / 60));
   }
+  let productive = 0;
+  for (const value of confirmedByUser.values()) productive += Math.max(0, value);
+  const undeterminedOnly = coverage.people > 0 && !coverage.hasConfirmedHours && coverage.hasUndeterminedHours;
+  const confirmedProductive = undeterminedOnly ? null : roundHours(Math.max(0, productive));
   return {
     ...coverage,
-    productiveHours: roundHours(Math.max(0, productive)),
+    productiveHours: confirmedProductive,
+    confirmedProductiveHours: confirmedProductive,
     timedTaskHours: roundHours(timedTask),
     durationOnlyMinutes: Math.round(durationOnly),
+    flexibleDurationOnlyMinutes: Math.round(flexibleDurationOnly),
     unattributedDurationMinutes: Math.round(unattributedDuration),
   };
 }
@@ -796,14 +1020,13 @@ export function coverageShiftLedger(entries, day) {
 }
 
 function coversRoleInWindow(entry, role, begin, end) {
-  if (entry?.flexible_end) return false;
-  const segments = (entry?.role_assignments || []).filter((item) => item?.role && item.start_time && item.end_time);
-  const named = segments.filter((item) => rolesMatch(item.role, role));
-  if (named.length) return named.some((item) => intervalOverlaps(item.start_time, item.end_time, begin, end));
-  if (segments.length) return false;
-  const names = String(entry?.role || "").split(",").map((item) => item.trim()).filter(Boolean);
-  if (!names.some((item) => rolesMatch(item, role))) return false;
-  return intervalOverlaps(entry?.start_time, entry?.end_time, begin, end);
+  return resolvedShiftRoles(entry).some((item) => (
+    !item.flexible
+    && item.end != null
+    && rolesMatch(item.role, role)
+    && item.start < end
+    && begin < item.end
+  ));
 }
 
 /** Required, scheduled, and available counts for one role during one hour. Availability can change inside the hour. */
@@ -822,6 +1045,35 @@ export function roleCoverage(entries, role, hour, required, day = null, tasks = 
     scheduled.push(entry);
     if (breaking.has(Number(entry.user_id))) onBreak.push(entry);
   }
+  const flexible = [];
+  const flexibleStarting = [];
+  const flexibleOnBreak = [];
+  const flexibleIdSet = new Set();
+  const flexibleStartingIdSet = new Set();
+  const flexibleOnBreakIdSet = new Set();
+  const seenFlexEntry = new Set();
+  for (const timeline of coverageTimelines(entries, day)) {
+    for (const seg of timeline.flexibleSegments || []) {
+      if (!rolesMatch(seg.role, role) || seg.start >= end) continue;
+      flexibleIdSet.add(timeline.userId);
+      if (!seenFlexEntry.has(seg.entry)) {
+        seenFlexEntry.add(seg.entry);
+        flexible.push(seg.entry);
+      }
+      if (seg.start >= begin && seg.start < end) {
+        flexibleStartingIdSet.add(timeline.userId);
+        if (!flexibleStarting.includes(seg.entry)) flexibleStarting.push(seg.entry);
+      }
+      const onTimedBreak = (seg.timedBreaks || []).some(([bStart, bEnd]) => bStart < end && begin < bEnd);
+      if (onTimedBreak) {
+        flexibleOnBreakIdSet.add(timeline.userId);
+        if (!flexibleOnBreak.includes(seg.entry)) flexibleOnBreak.push(seg.entry);
+      }
+    }
+  }
+  const flexibleIds = [...flexibleIdSet].sort((a, b) => a - b);
+  const flexibleStartingIds = [...flexibleStartingIdSet].sort((a, b) => a - b);
+  const flexibleOnBreakIds = [...flexibleOnBreakIdSet].sort((a, b) => a - b);
   const available = scheduled.filter((entry) => !breaking.has(Number(entry.user_id)) && !onTask.has(Number(entry.user_id)));
   const low = slices.length ? Math.min(...slices.map((slice) => slice.available)) : 0;
   const high = slices.length ? Math.max(...slices.map((slice) => slice.available)) : 0;
@@ -839,6 +1091,15 @@ export function roleCoverage(entries, role, hour, required, day = null, tasks = 
     required: finite ? need : null,
     shortage: finite ? Math.max(0, need - low) : 0,
     surplus: finite ? Math.max(0, low - need) : 0,
+    flexible,
+    flexibleStarting,
+    flexibleOnBreak,
+    flexibleIds,
+    flexibleStartingIds,
+    flexibleOnBreakIds,
+    flexibleCount: flexibleIds.length,
+    flexibleStartingCount: flexibleStartingIds.length,
+    flexibleOnBreakCount: flexibleOnBreakIds.length,
   };
 }
 
@@ -938,11 +1199,11 @@ export function periodLabel(mode, weekLabel, dayName) {
   return mode === "day" ? dayName : weekLabel;
 }
 
-/** Scheduled and available employees for a role through the day. A short hour is one where the fewest available people fall below the target. */
+/** Scheduled and available employees for a role through the day. A short hour is one where the fewest confirmed available people fall below the target. */
 export function staffingHours(entries, requirements, role, day, tasks = null) {
   const dayEntries = (entries || []).filter((entry) => Number(entry.day_of_week) === Number(day));
   const rows = [];
-  for (let hour = 5; hour <= 22; hour += 1) {
+  for (let hour = 0; hour <= 23; hour += 1) {
     const required = requirementFor(requirements, role, day, hour);
     const coverage = roleCoverage(dayEntries, role, hour, required, day, tasks);
     const scheduledIds = [...new Set(coverage.scheduled.map((entry) => Number(entry.user_id)))];
@@ -956,17 +1217,27 @@ export function staffingHours(entries, requirements, role, day, tasks = null) {
       else if (low > need) status = "extra";
       else status = "ok";
     }
-    if (!scheduledIds.length && need == null) continue;
+    const flexible = coverage.flexibleCount;
+    const flexibleStarting = coverage.flexibleStartingCount;
+    const flexibleOnBreak = coverage.flexibleOnBreakCount;
+    if (!scheduledIds.length && !flexibleStarting && !flexibleOnBreak && need == null) continue;
     rows.push({
       hour,
       required: need,
       scheduled: scheduledIds.length,
+      confirmed: scheduledIds.length,
       available: low,
       lowAvailable: low,
       highAvailable: coverage.highAvailable,
       slices: coverage.slices,
       assignments: scheduledIds.length,
       onBreak: scheduledIds.filter((id) => breakIds.has(id)).length,
+      flexible,
+      flexibleStarting,
+      flexibleOngoing: Math.max(0, flexible - flexibleStarting),
+      flexibleOnBreak,
+      flexibleUserIds: coverage.flexibleIds,
+      flexibleStartingUserIds: coverage.flexibleStartingIds,
       status,
       userIds: working,
     });

@@ -1923,9 +1923,10 @@ function RoleBoard({ entries, employees, settings, onAssign, onHeadcount }) {
                   <div key={hour} className="ops-hour-card">
                     <strong>{hour}:00</strong>
                     <div>Required {cell.required ?? "—"}</div>
-                    <div>Scheduled {cell.scheduled.length}</div>
+                    <div>Confirmed {cell.scheduled.length}</div>
                     <div>Active {cell.available.length}</div>
                     <div>On break {cell.onBreak.length}</div>
+                    {cell.flexibleCount ? <div>Flexible (end ?) {cell.flexibleCount}</div> : null}
                     <div>{cell.shortage ? `Short ${cell.shortage}` : cell.surplus ? `Extra ${cell.surplus}` : "Covered"}</div>
                     <input
                       aria-label={`${role} required at ${hour}`}
@@ -1947,7 +1948,7 @@ function RoleBoard({ entries, employees, settings, onAssign, onHeadcount }) {
                 draggable
                 onDragStart={(event) => event.dataTransfer.setData("text/plain", JSON.stringify(entry))}
               >
-                {names(employees, entry.user_id)} {entry.start_time}–{entry.end_time}
+                {names(employees, entry.user_id)} {entry.flexible_end || !entry.end_time ? startsAtLabel(entry.start_time) : `${entry.start_time}–${entry.end_time}`}
               </button>
             ))}
           </div>

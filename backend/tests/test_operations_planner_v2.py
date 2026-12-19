@@ -1184,3 +1184,44 @@ def test_new_approval_and_publish_record_the_actor_without_filling_older_rows():
         {ANCHOR.isoformat(): {"entries": [{"user_id": 7}]}},
     )
     assert "published_by" not in untouched["state"]["weeks"][ANCHOR.isoformat()]
+
+
+def test_hour_coverage_tracks_flexible_shifts_separately_from_confirmed_staffing():
+    fixed = _shift(
+        start_time="08:00",
+        end_time="16:00",
+        break_minutes=30,
+        break_slots=[{"start_time": "12:00", "end_time": "12:30", "timed": True}],
+    )
+    flexible = {
+        "flexible_end": True,
+        "start_time": "05:00",
+        "end_time": None,
+        "role": "fold",
+        "break_minutes": 30,
+        "break_slots": [{"start_time": "09:00", "end_time": "09:30", "timed": True}],
+        "role_assignments": [{"role": "fold", "start_time": "05:00", "end_time": None, "flexible_end": True}],
+    }
+    before_start = hour_coverage([(1, fixed), (2, flexible)], hour=4)
+    assert before_start["scheduled_count"] == 0
+    assert before_start["flexible_count"] == 0
+    assert before_start["total_scheduled_count"] == 0
+
+    start_hour = hour_coverage([(1, fixed), (2, flexible)], hour=5)
+    assert start_hour["scheduled_count"] == 0
+    assert start_hour["available_count"] == 0
+    assert start_hour["flexible"] == [2]
+    assert start_hour["flexible_starting"] == [2]
+    assert start_hour["flexible_on_break"] == []
+    assert start_hour["flexible_count"] == 1
+    assert start_hour["total_scheduled_count"] == 1
+
+    mixed_break_hour = hour_coverage([(1, fixed), (2, flexible)], hour=9)
+    assert mixed_break_hour["scheduled"] == [1]
+    assert mixed_break_hour["available"] == [1]
+    assert mixed_break_hour["scheduled_count"] == 1
+    assert mixed_break_hour["flexible"] == [2]
+    assert mixed_break_hour["flexible_starting"] == []
+    assert mixed_break_hour["flexible_on_break"] == [2]
+    assert mixed_break_hour["flexible_count"] == 1
+    assert mixed_break_hour["total_scheduled_count"] == 2

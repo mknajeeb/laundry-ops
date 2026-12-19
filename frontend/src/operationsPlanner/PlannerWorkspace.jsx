@@ -1361,6 +1361,7 @@ export default function PlannerWorkspace({
                 tasks={tasks}
                 requirements={requirements}
                 employees={employees}
+                roleChoices={roleDisplay}
                 day={day}
                 days={mode === "day" ? [day] : DAY_ORDER}
                 onOpenShift={(entry) => onEdit?.(entry)}

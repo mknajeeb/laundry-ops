@@ -664,4 +664,153 @@ describe("planner period and coverage", () => {
     expect(autoScrollDelta(10, { top: 0, bottom: 800 })).toBeLessThan(0);
     expect(autoScrollDelta(400, { top: 0, bottom: 800 })).toBe(0);
   });
+
+  it("counts flexible-only shifts in role headcount with undetermined null hours rather than zero", () => {
+    const washFlexA = {
+      id: 101,
+      user_id: 11,
+      day_of_week: 1,
+      start_time: "05:00",
+      end_time: null,
+      flexible_end: true,
+      role: "wash_dry",
+      break_slots: [],
+      role_assignments: [{ role: "wash_dry", start_time: "05:00", end_time: null, flexible_end: true }],
+    };
+    const washFlexB = {
+      id: 102,
+      user_id: 12,
+      day_of_week: 1,
+      start_time: "06:30",
+      end_time: null,
+      flexible_end: true,
+      role: "wash_dry",
+      break_slots: [{ start_time: "09:00", end_time: "09:15", timed: true }],
+      role_assignments: [],
+    };
+    const dayCov = productiveRoleHours([washFlexA, washFlexB], [], "wash_dry", 1);
+    expect(dayCov).toMatchObject({
+      people: 2,
+      fixedPeople: 0,
+      flexiblePeople: 2,
+      undeterminedPeople: 2,
+      hasConfirmedHours: false,
+      hasUndeterminedHours: true,
+      grossHours: null,
+      netHours: null,
+      productiveHours: null,
+      confirmedGrossHours: null,
+      confirmedNetHours: null,
+      confirmedProductiveHours: null,
+    });
+    const hours = staffingHours([washFlexA, washFlexB], [], "wash_dry", 1);
+    expect(hours.map((row) => row.hour)).toEqual([5, 6, 9]);
+    expect(hours[0]).toMatchObject({ hour: 5, confirmed: 0, available: 0, flexible: 1, flexibleStarting: 1, flexibleOngoing: 0 });
+    expect(hours[1]).toMatchObject({ hour: 6, confirmed: 0, available: 0, flexible: 2, flexibleStarting: 1, flexibleOngoing: 1 });
+    expect(hours[2]).toMatchObject({ hour: 9, confirmed: 0, available: 0, flexible: 2, flexibleStarting: 0, flexibleOnBreak: 1 });
+  });
+
+  it("supports mixed fixed and flexible shifts on the same role and day without leaking flexible task deductions", () => {
+    const fixedShift = {
+      id: 201,
+      user_id: 21,
+      day_of_week: 2,
+      start_time: "08:00",
+      end_time: "16:00",
+      role: "fold",
+      break_minutes: 30,
+      break_slots: [{ start_time: "12:00", end_time: "12:30", timed: true }],
+      role_assignments: [{ role: "fold", start_time: "08:00", end_time: "16:00" }],
+    };
+    const flexShift = {
+      id: 202,
+      user_id: 22,
+      day_of_week: 2,
+      start_time: "05:00",
+      end_time: null,
+      flexible_end: true,
+      role: "fold",
+      break_minutes: 15,
+      break_slots: [{ minutes: 15 }],
+      role_assignments: [{ role: "fold", start_time: "05:00", end_time: null, flexible_end: true }],
+    };
+    const tasks = [
+      { id: 1, user_id: 21, day_of_week: 2, timing_mode: "specific_time", start_time: "10:00", end_time: "11:00", role: "fold" },
+      { id: 2, user_id: 22, day_of_week: 2, timing_mode: "duration_only", estimated_minutes: 60, role: "fold" },
+    ];
+    const mixed = productiveRoleHours([fixedShift, flexShift], tasks, "fold", 2);
+    expect(mixed).toMatchObject({
+      people: 2,
+      fixedPeople: 1,
+      flexiblePeople: 1,
+      undeterminedPeople: 1,
+      hasConfirmedHours: true,
+      hasUndeterminedHours: true,
+      confirmedGrossHours: 8,
+      confirmedNetHours: 7.5,
+      confirmedProductiveHours: 6.5,
+      timedTaskHours: 1,
+      durationOnlyMinutes: 0,
+      flexibleDurationOnlyMinutes: 60,
+    });
+    const reqs = [{ role: "fold", day_of_week: 2, start_time: "05:00", end_time: "16:00", required_headcount: 2 }];
+    const nine = roleCoverage([fixedShift, flexShift], "fold", 9, 2, 2, tasks);
+    expect(nine).toMatchObject({
+      lowAvailable: 1,
+      required: 2,
+      shortage: 1,
+      flexibleCount: 1,
+      flexibleStartingCount: 0,
+    });
+    const five = roleCoverage([fixedShift, flexShift], "fold", 5, 2, 2, tasks);
+    expect(five).toMatchObject({
+      lowAvailable: 0,
+      required: 2,
+      shortage: 2,
+      flexibleCount: 1,
+      flexibleStartingCount: 1,
+    });
+    const rows = staffingHours([fixedShift, flexShift], reqs, "fold", 2, tasks);
+    expect(rows.find((row) => row.hour === 5)).toMatchObject({ confirmed: 0, flexible: 1, flexibleStarting: 1, status: "short" });
+    expect(rows.find((row) => row.hour === 9)).toMatchObject({ confirmed: 1, flexible: 1, flexibleStarting: 0, flexibleOngoing: 1, status: "short" });
+  });
+
+  it("handles a flexible shift with a confirmed initial role segment followed by an open-ended role segment", () => {
+    const splitFlex = {
+      id: 301,
+      user_id: 31,
+      day_of_week: 3,
+      start_time: "05:00",
+      end_time: null,
+      flexible_end: true,
+      role: "sort,fold",
+      break_slots: [],
+      role_assignments: [
+        { role: "sort", start_time: "05:00", end_time: "07:00", flexible_end: false },
+        { role: "fold", start_time: "07:00", end_time: null, flexible_end: true },
+      ],
+    };
+    const sortCov = roleDayCoverage([splitFlex], "sort", 3);
+    expect(sortCov).toMatchObject({
+      people: 1,
+      fixedPeople: 0,
+      flexiblePeople: 1,
+      undeterminedPeople: 0,
+      hasConfirmedHours: true,
+      hasUndeterminedHours: false,
+      confirmedGrossHours: 2,
+      confirmedNetHours: 2,
+    });
+    const foldCov = roleDayCoverage([splitFlex], "fold", 3);
+    expect(foldCov).toMatchObject({
+      people: 1,
+      fixedPeople: 0,
+      flexiblePeople: 1,
+      undeterminedPeople: 1,
+      hasConfirmedHours: false,
+      hasUndeterminedHours: true,
+      confirmedGrossHours: null,
+      confirmedNetHours: null,
+    });
+  });
 });
