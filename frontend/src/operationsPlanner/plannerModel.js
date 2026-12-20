@@ -1199,11 +1199,15 @@ export function periodLabel(mode, weekLabel, dayName) {
   return mode === "day" ? dayName : weekLabel;
 }
 
-/** Scheduled and available employees for a role through the day. A short hour is one where the fewest confirmed available people fall below the target. */
+/** Inclusive Eastern clock hours on the Coverage hourly board. */
+export const COVERAGE_DISPLAY_FIRST_HOUR = 0;
+export const COVERAGE_DISPLAY_LAST_HOUR = 23;
+
+/** Scheduled and available employees for a role through the day. A short hour is one where the fewest confirmed available people fall below the target. Flexible continuing hours stay on the calendar-day display window through 23:00. That window is not a scheduled shift end. */
 export function staffingHours(entries, requirements, role, day, tasks = null) {
   const dayEntries = (entries || []).filter((entry) => Number(entry.day_of_week) === Number(day));
   const rows = [];
-  for (let hour = 0; hour <= 23; hour += 1) {
+  for (let hour = COVERAGE_DISPLAY_FIRST_HOUR; hour <= COVERAGE_DISPLAY_LAST_HOUR; hour += 1) {
     const required = requirementFor(requirements, role, day, hour);
     const coverage = roleCoverage(dayEntries, role, hour, required, day, tasks);
     const scheduledIds = [...new Set(coverage.scheduled.map((entry) => Number(entry.user_id)))];
@@ -1220,7 +1224,7 @@ export function staffingHours(entries, requirements, role, day, tasks = null) {
     const flexible = coverage.flexibleCount;
     const flexibleStarting = coverage.flexibleStartingCount;
     const flexibleOnBreak = coverage.flexibleOnBreakCount;
-    if (!scheduledIds.length && !flexibleStarting && !flexibleOnBreak && need == null) continue;
+    if (!scheduledIds.length && !flexible && need == null) continue;
     rows.push({
       hour,
       required: need,

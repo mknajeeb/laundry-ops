@@ -324,7 +324,7 @@ export function CoverageBoard({ entries, tasks = [], requirements, employees, ro
           {Number(pickedCell.openTimeUntimedHours) > 0 ? <p>{hoursLabel(pickedCell.openTimeUntimedHours)} of untimed break is not placed on the clock. It stays off {roleTitle(activePicked.role, roleChoices)} because part of the shift has no role.</p> : null}
           <h4>Hourly coverage</h4>
           {hasFlexibleHourly ? (
-            <p className="quiet">Confirmed counts include fixed-end staffing only and are compared against targets. Flexible counts show shifts with an undetermined end time starting in or continuing from an earlier hour.</p>
+            <p className="quiet">Confirmed counts include fixed-end staffing only and are compared against targets. Flexible counts show potential staffing with an undetermined end time starting in or continuing from an earlier hour. Continuing flexible hours stay on the Eastern calendar-day Coverage window through 23:00. That window is a display boundary, not a scheduled end time.</p>
           ) : null}
           <div className="cov-hours">
             {pickedHours.map((row) => {

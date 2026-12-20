@@ -67,6 +67,13 @@ describe("CoverageBoard flexible shift coverage", () => {
     expect(html).toContain("Starts at 5:30 AM");
     expect(html).toContain("Flexible end (undetermined)");
     expect(html).toContain("2 flex starts");
+    expect(html).toContain("05:00–06:00");
+    expect(html).toContain("06:00–07:00");
+    expect(html).toContain("08:00–09:00");
+    expect(html).toContain("2 flex (end ?)");
+    expect(html).toContain("0 conf");
+    expect(html).toContain("Coverage for the week");
+    expect(html).toContain("display boundary, not a scheduled end time");
   });
 
   it("renders mixed fixed and flexible shifts in daily view with separate confirmed and undetermined hours", () => {
@@ -132,6 +139,10 @@ describe("CoverageBoard flexible shift coverage", () => {
     expect(html).toContain("Flexible end (undetermined)");
     expect(html).toContain("1 conf / 2");
     expect(html).toContain("+1 flex (end ?)");
+    expect(html).toContain("06:00–07:00");
+    expect(html).toContain("07:00–08:00");
+    expect(html).toContain("08:00–09:00");
+    expect(html).toContain("0 conf / 2");
   });
 
   it("shows flexible shifts with no role in unallocated staffing instead of dropping them", () => {
@@ -164,5 +175,202 @@ describe("CoverageBoard flexible shift coverage", () => {
     expect(html).toContain("0 fixed · 1 flexible");
     expect(html).toContain("Hours undetermined");
     expect(html).not.toContain("0.0h");
+    expect(html).not.toContain("Hourly coverage");
+  });
+
+  it("keeps Washpro production-shaped flexible wash starts continuous on daily Coverage with zero targets", () => {
+    const entries = [
+      {
+        id: 41,
+        user_id: 41,
+        day_of_week: 1,
+        start_time: "05:00",
+        end_time: null,
+        flexible_end: true,
+        role: "wash",
+        break_slots: [],
+        role_assignments: [{ role: "wash", start_time: "05:00", end_time: null, flexible_end: true }],
+      },
+    ];
+    const html = renderToStaticMarkup(
+      <CoverageBoard
+        entries={entries}
+        tasks={[]}
+        requirements={[]}
+        employees={[{ user_id: 41, display_name: "Washpro Wash" }]}
+        roleChoices={[{ code: "wash", name: "Wash", short_code: "WSH" }]}
+        day={1}
+        days={[1]}
+        initialPicked={{ day: 1, role: "wash" }}
+      />
+    );
+    expect(html).toContain('aria-label="Coverage for Monday"');
+    expect(html).toContain("coverage-grid week-board is-day");
+    expect(html).toContain("Wash");
+    expect(html).toContain("1 scheduled");
+    expect(html).toContain("0 fixed · 1 flexible");
+    expect(html).toContain("Hours undetermined");
+    expect(html).not.toContain("0.0h");
+    expect(html).toContain("05:00–06:00");
+    expect(html).toContain("06:00–07:00");
+    expect(html).toContain("08:00–09:00");
+    expect(html).toContain("23:00–24:00");
+    expect(html).toContain("1 flex starts");
+    expect(html).toContain("1 flex (end ?)");
+    expect(html).not.toContain("04:00–05:00");
+  });
+
+  it("renders Washpro daily Coverage for 05:00, 06:00 and 08:00 flexible starts with zero stored targets", () => {
+    const entries = [
+      {
+        id: 61,
+        user_id: 61,
+        day_of_week: 1,
+        start_time: "05:00",
+        end_time: null,
+        flexible_end: true,
+        role: "wash",
+        break_slots: [],
+        role_assignments: [{ role: "wash", start_time: "05:00", end_time: null, flexible_end: true }],
+      },
+      {
+        id: 62,
+        user_id: 62,
+        day_of_week: 1,
+        start_time: "06:00",
+        end_time: null,
+        flexible_end: true,
+        role: "wash",
+        break_slots: [{ start_time: "09:00", end_time: "09:15", timed: true }],
+        role_assignments: [{ role: "wash", start_time: "06:00", end_time: null, flexible_end: true }],
+      },
+      {
+        id: 63,
+        user_id: 63,
+        day_of_week: 1,
+        start_time: "08:00",
+        end_time: null,
+        flexible_end: true,
+        role: "wash",
+        break_minutes: 15,
+        break_slots: [{ minutes: 15 }],
+        role_assignments: [{ role: "wash", start_time: "08:00", end_time: null, flexible_end: true }],
+      },
+    ];
+    const html = renderToStaticMarkup(
+      <CoverageBoard
+        entries={entries}
+        tasks={[]}
+        requirements={[{ role: "wash", day_of_week: 1, start_time: "05:00", end_time: "13:00", required_headcount: 0 }]}
+        employees={[
+          { user_id: 61, display_name: "Early Wash" },
+          { user_id: 62, display_name: "Mid Wash" },
+          { user_id: 63, display_name: "Late Wash" },
+        ]}
+        roleChoices={[{ code: "wash", name: "Wash", short_code: "WSH" }]}
+        day={1}
+        days={[1]}
+        initialPicked={{ day: 1, role: "wash" }}
+      />
+    );
+    expect(html).toContain('aria-label="Coverage for Monday"');
+    expect(html).toContain("3 scheduled");
+    expect(html).toContain("0 fixed · 3 flexible");
+    expect(html).toContain("Hours undetermined");
+    expect(html).not.toContain("0.0h");
+    expect(html).toContain("Early Wash");
+    expect(html).toContain("Starts at 5:00 AM");
+    expect(html).toContain("Starts at 6:00 AM");
+    expect(html).toContain("Starts at 8:00 AM");
+    expect(html).toContain("05:00–06:00");
+    expect(html).toContain("06:00–07:00");
+    expect(html).toContain("07:00–08:00");
+    expect(html).toContain("08:00–09:00");
+    expect(html).toContain("12:00–13:00");
+    expect(html).toContain("13:00–14:00");
+    expect(html).toContain("23:00–24:00");
+    expect(html).toContain("3 flex (end ?)");
+    expect(html).toContain("0 conf");
+    expect(html).toContain("1 flex break");
+    expect(html).not.toContain("04:00–05:00");
+  });
+
+  it("leaves VeeWash weekly Coverage on confirmed hours only", () => {
+    const entries = [
+      {
+        id: 71,
+        user_id: 71,
+        day_of_week: 4,
+        start_time: "08:00",
+        end_time: "16:00",
+        flexible_end: false,
+        role: "attendant",
+        break_minutes: 30,
+        break_slots: [{ start_time: "12:00", end_time: "12:30", timed: true }],
+        role_assignments: [{ role: "attendant", start_time: "08:00", end_time: "16:00" }],
+      },
+    ];
+    const html = renderToStaticMarkup(
+      <CoverageBoard
+        entries={entries}
+        tasks={[]}
+        requirements={[]}
+        employees={[{ user_id: 71, display_name: "VeeWash Attendant" }]}
+        roleChoices={VEEWASH_ROLES}
+        day={4}
+        days={DAY_ORDER}
+        initialPicked={{ day: 4, role: "attendant" }}
+      />
+    );
+    expect(html).toContain("Coverage for the week");
+    expect(html).toContain("1 scheduled");
+    expect(html).toContain("1 fixed · 0 flexible");
+    expect(html).toContain("8.0h gross");
+    expect(html).toContain("08:00–09:00");
+    expect(html).toContain("15:00–16:00");
+    expect(html).not.toContain("07:00–08:00");
+    expect(html).not.toContain("16:00–17:00");
+    expect(html).not.toContain("flex (end ?)");
+    expect(html).not.toContain("Hours undetermined");
+  });
+
+  it("leaves VeeWash fixed-shift daily Coverage on confirmed hours only", () => {
+    const entries = [
+      {
+        id: 51,
+        user_id: 51,
+        day_of_week: 4,
+        start_time: "08:00",
+        end_time: "16:00",
+        flexible_end: false,
+        role: "attendant",
+        break_minutes: 30,
+        break_slots: [{ start_time: "12:00", end_time: "12:30", timed: true }],
+        role_assignments: [{ role: "attendant", start_time: "08:00", end_time: "16:00" }],
+      },
+    ];
+    const html = renderToStaticMarkup(
+      <CoverageBoard
+        entries={entries}
+        tasks={[]}
+        requirements={[]}
+        employees={[{ user_id: 51, display_name: "VeeWash Attendant" }]}
+        roleChoices={VEEWASH_ROLES}
+        day={4}
+        days={[4]}
+        initialPicked={{ day: 4, role: "attendant" }}
+      />
+    );
+    expect(html).toContain("Attendant");
+    expect(html).toContain("1 scheduled");
+    expect(html).toContain("1 fixed · 0 flexible");
+    expect(html).toContain("8.0h gross");
+    expect(html).toContain("7.5h net");
+    expect(html).toContain("08:00–09:00");
+    expect(html).toContain("15:00–16:00");
+    expect(html).not.toContain("07:00–08:00");
+    expect(html).not.toContain("16:00–17:00");
+    expect(html).not.toContain("flex (end ?)");
+    expect(html).not.toContain("Hours undetermined");
   });
 });

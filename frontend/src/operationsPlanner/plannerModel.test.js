@@ -704,10 +704,16 @@ describe("planner period and coverage", () => {
       confirmedProductiveHours: null,
     });
     const hours = staffingHours([washFlexA, washFlexB], [], "wash_dry", 1);
-    expect(hours.map((row) => row.hour)).toEqual([5, 6, 9]);
-    expect(hours[0]).toMatchObject({ hour: 5, confirmed: 0, available: 0, flexible: 1, flexibleStarting: 1, flexibleOngoing: 0 });
-    expect(hours[1]).toMatchObject({ hour: 6, confirmed: 0, available: 0, flexible: 2, flexibleStarting: 1, flexibleOngoing: 1 });
-    expect(hours[2]).toMatchObject({ hour: 9, confirmed: 0, available: 0, flexible: 2, flexibleStarting: 0, flexibleOnBreak: 1 });
+    expect(hours.map((row) => row.hour)).toEqual([5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
+    expect(hours.find((row) => row.hour === 4)).toBeUndefined();
+    expect(hours.find((row) => row.hour === 5)).toMatchObject({ hour: 5, confirmed: 0, available: 0, flexible: 1, flexibleStarting: 1, flexibleOngoing: 0 });
+    expect(hours.find((row) => row.hour === 6)).toMatchObject({ hour: 6, confirmed: 0, available: 0, flexible: 2, flexibleStarting: 1, flexibleOngoing: 1 });
+    expect(hours.find((row) => row.hour === 7)).toMatchObject({ hour: 7, confirmed: 0, available: 0, flexible: 2, flexibleStarting: 0, flexibleOngoing: 2, flexibleOnBreak: 0 });
+    expect(hours.find((row) => row.hour === 8)).toMatchObject({ hour: 8, confirmed: 0, available: 0, flexible: 2, flexibleStarting: 0, flexibleOngoing: 2 });
+    expect(hours.find((row) => row.hour === 9)).toMatchObject({ hour: 9, confirmed: 0, available: 0, flexible: 2, flexibleStarting: 0, flexibleOnBreak: 1 });
+    expect(hours.find((row) => row.hour === 10)).toMatchObject({ hour: 10, confirmed: 0, available: 0, flexible: 2, flexibleOngoing: 2 });
+    expect(hours.find((row) => row.hour === 23)).toMatchObject({ hour: 23, confirmed: 0, available: 0, flexible: 2, flexibleOngoing: 2 });
+    expect(hours.every((row) => row.confirmed === 0 && row.available === 0 && row.lowAvailable === 0)).toBe(true);
   });
 
   it("supports mixed fixed and flexible shifts on the same role and day without leaking flexible task deductions", () => {
@@ -811,6 +817,170 @@ describe("planner period and coverage", () => {
       hasUndeterminedHours: true,
       confirmedGrossHours: null,
       confirmedNetHours: null,
+    });
+    const foldHours = staffingHours([splitFlex], [], "fold", 3);
+    expect(foldHours.map((row) => row.hour)).toEqual([7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
+    expect(foldHours.every((row) => row.confirmed === 0 && row.available === 0 && row.flexible === 1)).toBe(true);
+    const sortHours = staffingHours([splitFlex], [], "sort", 3);
+    expect(sortHours.map((row) => row.hour)).toEqual([5, 6]);
+    expect(sortHours.every((row) => row.confirmed === 1 && row.flexible === 0)).toBe(true);
+  });
+});
+
+describe("hourly flexible coverage continuity", () => {
+  const washFlex = (user_id, start_time, extras = {}) => ({
+    id: user_id,
+    user_id,
+    day_of_week: 1,
+    start_time,
+    end_time: null,
+    flexible_end: true,
+    role: "wash",
+    break_slots: extras.break_slots || [],
+    break_minutes: extras.break_minutes || 0,
+    role_assignments: extras.role_assignments === undefined
+      ? [{ role: "wash", start_time, end_time: null, flexible_end: true }]
+      : extras.role_assignments,
+  });
+
+  it("keeps a single 05:00 flexible shift on every later Coverage hour without targets", () => {
+    const hours = staffingHours([washFlex(1, "05:00")], [], "wash", 1);
+    expect(hours.map((row) => row.hour)).toEqual([5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
+    expect(hours[0]).toMatchObject({ confirmed: 0, available: 0, flexible: 1, flexibleStarting: 1, flexibleOngoing: 0 });
+    expect(hours.slice(1).every((row) => row.confirmed === 0 && row.available === 0 && row.flexible === 1 && row.flexibleOngoing === 1)).toBe(true);
+  });
+
+  it("keeps multiple flexible employees with different start times on every later hour", () => {
+    const hours = staffingHours([
+      washFlex(5, "05:00"),
+      washFlex(6, "06:00"),
+      washFlex(8, "08:00"),
+    ], [], "wash", 1);
+    expect(hours.map((row) => row.hour)).toEqual([5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
+    expect(hours.find((row) => row.hour === 5)).toMatchObject({ confirmed: 0, available: 0, flexible: 1, flexibleStarting: 1, flexibleOngoing: 0 });
+    expect(hours.find((row) => row.hour === 6)).toMatchObject({ confirmed: 0, available: 0, flexible: 2, flexibleStarting: 1, flexibleOngoing: 1 });
+    expect(hours.find((row) => row.hour === 7)).toMatchObject({ confirmed: 0, available: 0, flexible: 2, flexibleStarting: 0, flexibleOngoing: 2 });
+    expect(hours.find((row) => row.hour === 8)).toMatchObject({ confirmed: 0, available: 0, flexible: 3, flexibleStarting: 1, flexibleOngoing: 2 });
+    expect(hours.find((row) => row.hour === 23)).toMatchObject({ confirmed: 0, available: 0, flexible: 3, flexibleOngoing: 3 });
+    expect(hours.every((row) => row.confirmed === 0 && row.available === 0 && row.lowAvailable === 0)).toBe(true);
+  });
+
+  it("keeps ongoing flexible hours when a stored staffing target is zero", () => {
+    const zeroTarget = [{ role: "wash", day_of_week: 1, start_time: "05:00", end_time: "13:00", required_headcount: 0 }];
+    const hours = staffingHours([washFlex(1, "05:00")], zeroTarget, "wash", 1);
+    expect(hours.map((row) => row.hour)).toEqual([5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
+    expect(hours.find((row) => row.hour === 5)).toMatchObject({ confirmed: 0, available: 0, flexible: 1, required: 0, status: "ok" });
+    expect(hours.find((row) => row.hour === 8)).toMatchObject({ confirmed: 0, available: 0, flexible: 1, flexibleOngoing: 1, required: 0 });
+    expect(hours.find((row) => row.hour === 13)).toMatchObject({ confirmed: 0, available: 0, flexible: 1, flexibleOngoing: 1, required: null });
+    expect(hours.find((row) => row.hour === 23)).toMatchObject({ confirmed: 0, available: 0, flexible: 1, flexibleOngoing: 1 });
+    expect(hours.every((row) => row.confirmed === 0 && row.available === 0 && row.flexible === 1)).toBe(true);
+  });
+
+  it("shows Washpro production start shapes at 05:00, 06:00 and 08:00 without inflating confirmed coverage", () => {
+    for (const start of ["05:00", "06:00", "08:00"]) {
+      const startHour = Number(start.slice(0, 2));
+      const hours = staffingHours([washFlex(startHour, start)], [], "wash", 1);
+      expect(hours[0].hour).toBe(startHour);
+      expect(hours.at(-1).hour).toBe(23);
+      expect(hours.every((row) => row.confirmed === 0 && row.lowAvailable === 0 && row.flexible === 1)).toBe(true);
+      expect(roleCoverage([washFlex(startHour, start)], "wash", startHour, null, 1)).toMatchObject({
+        lowAvailable: 0,
+        flexibleCount: 1,
+        flexibleStartingCount: 1,
+      });
+    }
+  });
+
+  it("keeps mixed fixed and flexible hours distinct and does not count flexible people as confirmed available", () => {
+    const fixed = {
+      id: 21,
+      user_id: 21,
+      day_of_week: 2,
+      start_time: "08:00",
+      end_time: "16:00",
+      role: "fold",
+      break_minutes: 30,
+      break_slots: [{ start_time: "12:00", end_time: "12:30", timed: true }],
+      role_assignments: [{ role: "fold", start_time: "08:00", end_time: "16:00" }],
+    };
+    const flexible = {
+      id: 22,
+      user_id: 22,
+      day_of_week: 2,
+      start_time: "05:00",
+      end_time: null,
+      flexible_end: true,
+      role: "fold",
+      break_minutes: 15,
+      break_slots: [{ minutes: 15 }],
+      role_assignments: [{ role: "fold", start_time: "05:00", end_time: null, flexible_end: true }],
+    };
+    const hours = staffingHours([fixed, flexible], [], "fold", 2);
+    expect(hours.find((row) => row.hour === 5)).toMatchObject({ confirmed: 0, available: 0, flexible: 1, flexibleStarting: 1 });
+    expect(hours.find((row) => row.hour === 7)).toMatchObject({ confirmed: 0, available: 0, flexible: 1, flexibleOngoing: 1 });
+    expect(hours.find((row) => row.hour === 8)).toMatchObject({ confirmed: 1, available: 1, flexible: 1, flexibleOngoing: 1 });
+    expect(hours.find((row) => row.hour === 12)).toMatchObject({ confirmed: 1, available: 0, onBreak: 1, flexible: 1 });
+    expect(hours.find((row) => row.hour === 15)).toMatchObject({ confirmed: 1, available: 1, flexible: 1 });
+    expect(hours.find((row) => row.hour === 16)).toMatchObject({ confirmed: 0, available: 0, flexible: 1, flexibleOngoing: 1 });
+    expect(hours.find((row) => row.hour === 23)).toMatchObject({ confirmed: 0, flexible: 1 });
+    expect(hours.filter((row) => row.hour >= 8 && row.hour <= 15).every((row) => row.confirmed === 1)).toBe(true);
+  });
+
+  it("keeps timed flexible breaks off confirmed availability and leaves untimed breaks off the clock", () => {
+    const timed = washFlex(31, "06:00", { break_slots: [{ start_time: "09:00", end_time: "09:15", timed: true }] });
+    const untimed = washFlex(32, "06:00", { break_minutes: 15, break_slots: [{ minutes: 15 }] });
+    const timedHours = staffingHours([timed], [], "wash", 1);
+    expect(timedHours.find((row) => row.hour === 9)).toMatchObject({ confirmed: 0, available: 0, flexible: 1, flexibleOnBreak: 1 });
+    expect(timedHours.find((row) => row.hour === 10)).toMatchObject({ confirmed: 0, flexible: 1, flexibleOnBreak: 0, flexibleOngoing: 1 });
+    const untimedHours = staffingHours([untimed], [], "wash", 1);
+    expect(untimedHours.find((row) => row.hour === 9)).toMatchObject({ confirmed: 0, available: 0, flexible: 1, flexibleOnBreak: 0 });
+    expect(untimedHours.every((row) => row.confirmed === 0 && row.available === 0)).toBe(true);
+  });
+
+  it("does not invent a role hour for a roleless flexible shift", () => {
+    const roleless = {
+      id: 40,
+      user_id: 40,
+      day_of_week: 3,
+      start_time: "07:00",
+      end_time: null,
+      flexible_end: true,
+      role: "",
+      break_slots: [],
+      role_assignments: [],
+    };
+    expect(staffingHours([roleless], [], "wash", 3)).toEqual([]);
+    expect(roleDayCoverage([roleless], "wash", 3).people).toBe(0);
+    expect(productiveRoleHours([roleless], [], "wash", 3)).toMatchObject({
+      people: 0,
+      confirmedGrossHours: 0,
+      confirmedProductiveHours: 0,
+    });
+  });
+
+  it("leaves VeeWash fixed-only Coverage hours unchanged", () => {
+    const attendant = {
+      id: 51,
+      user_id: 51,
+      day_of_week: 4,
+      start_time: "08:00",
+      end_time: "16:00",
+      role: "attendant",
+      break_minutes: 30,
+      break_slots: [{ start_time: "12:00", end_time: "12:30", timed: true }],
+      role_assignments: [{ role: "attendant", start_time: "08:00", end_time: "16:00" }],
+    };
+    const hours = staffingHours([attendant], [], "attendant", 4);
+    expect(hours.map((row) => row.hour)).toEqual([8, 9, 10, 11, 12, 13, 14, 15]);
+    expect(hours.every((row) => row.flexible === 0 && row.confirmed === 1)).toBe(true);
+    expect(hours.find((row) => row.hour === 12)).toMatchObject({ available: 0, onBreak: 1 });
+    expect(productiveRoleHours([attendant], [], "attendant", 4)).toMatchObject({
+      people: 1,
+      fixedPeople: 1,
+      flexiblePeople: 0,
+      confirmedGrossHours: 8,
+      confirmedNetHours: 7.5,
+      confirmedProductiveHours: 7.5,
     });
   });
 });
