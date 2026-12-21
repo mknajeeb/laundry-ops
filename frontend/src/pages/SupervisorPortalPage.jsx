@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   Alert,
@@ -44,6 +44,7 @@ import {
   saveSupervisorTrainingTemplate,
   updateSupervisorTrainingProgress,
 } from "../api";
+import { createLatestRequest, describeRequest, describeResult, isStale } from "../supervisor/performanceRequests";
 import { CATEGORIES, etToday, formatBagsRate, formatNumber, formatRate, reconciliationCheck } from "../supervisor/supervisorFormat";
 
 const NAVY = "#16192b";
@@ -251,32 +252,38 @@ function PerformanceView({ date }) {
   const [period, setPeriod] = useState("day");
   const [selected, setSelected] = useState(null);
   const [loading, setLoading] = useState(false);
-  const inFlight = useRef(null);
-  // The last answer stays on screen while a newer one loads. A request that a newer
-  // one replaced is cancelled, so it cannot overwrite the screen when it finishes late.
+  // The date and period the data on screen was requested with. It is what the drawer and
+  // the target form act on, never the controls, which may already point somewhere else.
+  const [shown, setShown] = useState(null);
+  const [latest] = useState(createLatestRequest);
+  // The last answer stays on screen, dimmed and locked, while a newer one loads. A request
+  // that a newer one replaced is cancelled and can never paint over the newer result.
   const load = useCallback(() => {
-    inFlight.current?.abort();
-    const controller = new AbortController();
-    inFlight.current = controller;
     setError("");
     setLoading(true);
-    return getSupervisorDay({ date, period }, { signal: controller.signal })
-      .then((res) => {
-        if (!controller.signal.aborted) setData(res.data);
-      })
-      .catch((err) => {
-        if (controller.signal.aborted || wasCancelled(err)) return;
+    return latest.run((signal) => getSupervisorDay({ date, period }, { signal }), {
+      onResult: (res) => {
+        setData(res.data);
+        setShown({ date, period });
+      },
+      onError: (err) => {
         setData(null);
+        setShown(null);
         setError(errorText(err, "Could not load performance"));
-      })
-      .finally(() => {
-        if (inFlight.current === controller) setLoading(false);
-      });
-  }, [date, period]);
+      },
+      onSettled: () => setLoading(false),
+    });
+  }, [date, period, latest]);
   useEffect(() => {
     load();
-    return () => inFlight.current?.abort();
-  }, [load]);
+    return () => latest.abort();
+  }, [load, latest]);
+  const stale = isStale(shown, date, period);
+  const dataDate = shown?.date ?? date;
+  // An employee opened from one result is only valid for that result. The key ties the
+  // selection to the date and period it was opened from, so it cannot show over another.
+  const resultKey = shown ? `${shown.date}|${shown.period}` : "";
+  const openEmployee = selected && selected.key === resultKey && !stale ? selected.employee : null;
   const bags = useMemo(() => {
     const rows = data?.reconciliation?.bags || [];
     if (category === "all") return rows;
@@ -286,7 +293,7 @@ function PerformanceView({ date }) {
   if (!data) return <Typography color="text.secondary">Loading {period === "day" ? "the day" : `the ${period}`}…</Typography>;
   const check = reconciliationCheck(data.reconciliation);
   const counts = data.reconciliation.categories || {};
-  const range = data.period_start && data.period_end && data.period !== "day" ? `${data.period_start} to ${data.period_end}` : date;
+  const resultLabel = describeResult(data);
   return (
     <Stack spacing={1.5}>
       {loading ? <LinearProgress aria-label="Loading performance" /> : null}
@@ -296,8 +303,19 @@ function PerformanceView({ date }) {
             {label}
           </Button>
         ))}
-        <Typography sx={{ alignSelf: "center", fontSize: 13, color: "#64748b" }}>{range} · Eastern</Typography>
+        <Typography data-testid="result-label" sx={{ alignSelf: "center", fontSize: 13, fontWeight: 700, color: "#334155" }}>{resultLabel} · Eastern</Typography>
       </Stack>
+      {stale ? (
+        <Alert severity="warning" role="status">
+          Showing {resultLabel}. Loading {describeRequest(date, period)}…
+        </Alert>
+      ) : null}
+      <Stack
+        spacing={1.5}
+        aria-busy={stale}
+        inert={stale}
+        sx={stale ? { opacity: 0.4, pointerEvents: "none", userSelect: "none" } : undefined}
+      >
       <Alert severity={check.holds ? "success" : "warning"}>
         {check.completed} completed bags, {check.accounted} accounted, {check.unaccounted} unaccounted.
         {data.period !== "day" ? " Each business date keeps its own bag count, including a bag that was completed on more than one date." : ""}
@@ -326,7 +344,7 @@ function PerformanceView({ date }) {
           {category === "all" ? "Employees" : `${CATEGORIES.find(([key]) => key === category)?.[1] || category} bags`}
         </Typography>
         {category === "all" ? (
-          <EmployeeTable employees={data.employees || []} onOpen={setSelected} />
+          <EmployeeTable employees={data.employees || []} onOpen={(employee) => setSelected({ employee, key: resultKey })} />
         ) : bags.length ? (
           <BagTable bags={bags} />
         ) : (
@@ -367,12 +385,13 @@ function PerformanceView({ date }) {
       <Typography sx={{ fontSize: 13 }}>
         <a href="/management/performance">Hang Dry performance and bag moves stay on the existing performance screen.</a>
       </Typography>
-      {data.access?.configure ? <TargetForm date={date} onSaved={load} /> : null}
-      <Drawer anchor="right" open={Boolean(selected)} onClose={() => setSelected(null)}>
-        {selected ? (
-          <EmployeeDrawer employee={selected} date={date} onChanged={load} onClose={() => setSelected(null)} />
+      {data.access?.configure ? <TargetForm date={dataDate} onSaved={load} /> : null}
+      <Drawer anchor="right" open={Boolean(openEmployee)} onClose={() => setSelected(null)}>
+        {openEmployee ? (
+          <EmployeeDrawer employee={openEmployee} date={dataDate} onChanged={load} onClose={() => setSelected(null)} />
         ) : null}
       </Drawer>
+      </Stack>
     </Stack>
   );
 }
