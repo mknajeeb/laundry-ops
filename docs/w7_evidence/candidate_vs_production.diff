@@ -1,0 +1,1155 @@
+diff --git a/backend/management_wf_folder_performance.py b/backend/management_wf_folder_performance.py
+index 38dc6c71..4a6b8f9a 100644
+--- a/backend/management_wf_folder_performance.py
++++ b/backend/management_wf_folder_performance.py
+@@ -897,6 +897,7 @@ def build_day_folder_performance(
+     now_et: datetime | None = None,
+     attach_customers: bool = False,
+     preloaded_completed_bags: Sequence[Mapping[str, Any]] | None = None,
++    read_plan: Any | None = None,
+ ) -> dict[str, Any]:
+     """Build Folder Performance for one ET day (canonical unit).
+ 
+@@ -929,13 +930,19 @@ def build_day_folder_performance(
+     from backend.management_wf_folder_fold_attribution import prepare_folder_scan_windows
+     from backend.management_wf_lifecycle_bulk import load_shared_bag_timelines
+ 
+-    windows = prepare_folder_scan_windows(cursor, org, selected_date_et, bags)
+-    shared_timelines = load_shared_bag_timelines(
+-        cursor,
+-        org,
+-        [normalize_bag_id(b.get("bag_id")) for b in bags],
+-        not_after_by_bag=windows["ceilings"],
+-    )
++    if read_plan is None:
++        windows = prepare_folder_scan_windows(cursor, org, selected_date_et, bags)
++        shared_timelines = load_shared_bag_timelines(
++            cursor,
++            org,
++            [normalize_bag_id(b.get("bag_id")) for b in bags],
++            not_after_by_bag=windows["ceilings"],
++        )
++    else:
++        # Same two inputs, read through the Supervisor read plan
++        # (backend/supervisor_portal/perf_reads.py). The canonical PRE and fold
++        # attribution code below is unchanged.
++        windows, shared_timelines = read_plan.read_day(cursor, org, selected_date_et, bags)
+     bags = apply_canonical_pre_to_folder_performance_bags(
+         cursor, org, selected_date_et, bags, preloaded_timelines=shared_timelines
+     )
+diff --git a/backend/supervisor_portal/perf_reads.py b/backend/supervisor_portal/perf_reads.py
+new file mode 100644
+index 00000000..0abb73f3
+--- /dev/null
++++ b/backend/supervisor_portal/perf_reads.py
+@@ -0,0 +1,503 @@
++"""Read-path speedups for the Supervisor Performance module.
++
++Performance only. Every business rule stays where it was: day membership comes from
++the persisted day snapshot, PRE and POST come from the canonical current-cycle
++resolver, and the folder employee comes from the order-instance fold window. This
++module changes how much of ``rinse_bag_scan_events`` is read for those unchanged
++functions, and how many round trips it takes. It never decides who or what is
++credited, and it writes nothing.
++
++Three changes, each exact by construction:
++
++1. Next order-instance anchors are derived from the order instances that were
++   already read for the same bags. Production ran a second SELECT on the same table
++   with the same filters.
++2. The scan timeline read is one statement per 200 bags. It selects the columns the
++   consumers read and skips ``source_filename``, which no consumer reads.
++3. Bounded history. For each bag the timeline starts at the anchor of the order
++   instance before the one that owns the day, instead of the start of the WF epoch.
++   The canonical resolver only looks back as far as the previous sent-to-vendor
++   scan. After the read, a certificate proves the bounded rows contain that scan.
++   Any bag that fails the certificate is read again over its full production range.
++   Rows older than the bound are therefore never inputs to a result.
++
++Kill switches (read on every request, no restart):
++
++* ``SUPERVISOR_PERF_READS=off``           use the deployed read path unchanged.
++* ``SUPERVISOR_BOUNDED_TIMELINE_READ=off`` keep 1 and 2, read full history.
++"""
++
++from __future__ import annotations
++
++import logging
++import os
++import threading
++from datetime import date, datetime
++from typing import Any, Mapping, Sequence
++
++LOGGER = logging.getLogger(__name__)
++
++PERF_READS_ENV = "SUPERVISOR_PERF_READS"
++BOUNDED_HISTORY_ENV = "SUPERVISOR_BOUNDED_TIMELINE_READ"
++_OFF = {"0", "off", "false", "no", "disabled"}
++
++# Same chunk size the deployed loader uses.
++_CHUNK = 200
++
++# Columns the timeline consumers read. ``source_filename`` is deliberately absent.
++TIMELINE_COLUMNS = (
++    "id, bag_id, purpose, rack, user_name, scanned_at_parsed, "
++    "weight_lbs, weight_role, weight_source, weight_observed_at, "
++    "weight_attach_reason, weight_presence_run_id, weight_presence_run_row_id"
++)
++
++
++def perf_reads_enabled() -> bool:
++    return str(os.environ.get(PERF_READS_ENV, "on")).strip().lower() not in _OFF
++
++
++def bounded_history_enabled() -> bool:
++    return str(os.environ.get(BOUNDED_HISTORY_ENV, "on")).strip().lower() not in _OFF
++
++
++def make_read_plan() -> "SupervisorDayReadPlan | None":
++    """A fresh plan for one request, or ``None`` to use the deployed read path."""
++    if not perf_reads_enabled():
++        return None
++    return SupervisorDayReadPlan(bounded_history=bounded_history_enabled())
++
++
++def _naive(raw: Any) -> datetime | None:
++    if isinstance(raw, datetime):
++        return raw.replace(tzinfo=None) if raw.tzinfo else raw
++    return None
++
++
++def derive_next_oi_anchors(
++    oi_keys: Sequence[tuple[str, datetime]],
++    ois_by_bag: Mapping[str, Sequence[Mapping[str, Any]]],
++) -> dict[tuple[str, datetime], datetime | None]:
++    """Same answer as ``bulk_load_next_oi_anchors`` without a second SELECT.
++
++    That loader reads ``(bag_id, cycle_anchor_at)`` from the order-instance table
++    for the same organization, bags and ``service_type = 'WF'`` that
++    ``bulk_load_wf_order_instances_for_bags`` already read, then returns the first
++    anchor greater than the key's anchor in ascending order.
++    """
++    from backend.rinse_bag_completion import normalize_bag_id
++
++    out: dict[tuple[str, datetime], datetime | None] = {}
++    keys: list[tuple[str, datetime]] = []
++    for bid_raw, anchor in oi_keys:
++        bid = normalize_bag_id(bid_raw)
++        anc = _naive(anchor)
++        if not bid or anc is None:
++            continue
++        keys.append((bid, anc))
++        out[(bid, anc)] = None
++    if not keys:
++        return out
++    anchors_by_bag: dict[str, list[datetime]] = {}
++    for bid in {b for b, _ in keys}:
++        found: list[datetime] = []
++        for row in ois_by_bag.get(bid) or []:
++            if not isinstance(row, Mapping):
++                continue
++            anc = _naive(row.get("cycle_anchor_at"))
++            if anc is not None:
++                found.append(anc)
++        found.sort()
++        anchors_by_bag[bid] = found
++    for bid, anc in keys:
++        nxt = None
++        for cand in anchors_by_bag.get(bid) or []:
++            if cand > anc:
++                nxt = cand
++                break
++        out[(bid, anc)] = nxt
++    return out
++
++
++class SupervisorDayReadPlan:
++    """Reads the two shared inputs of ``build_day_folder_performance`` for one day.
++
++    One plan serves one request. ``stats`` counts what was read so the numbers can
++    be logged and tested. It holds no employee data.
++    """
++
++    def __init__(self, *, bounded_history: bool = True):
++        self.bounded_history = bool(bounded_history)
++        self._lock = threading.Lock()
++        self.stats: dict[str, int] = {
++            "days": 0,
++            "bags": 0,
++            "bounded_bags": 0,
++            "certificate_fallback_bags": 0,
++            "timeline_rows": 0,
++            "timeline_statements": 0,
++        }
++
++    # -- public entry point used by the day builder --------------------------
++    def read_day(
++        self,
++        cursor,
++        organization_id: int,
++        selected_date_et: date,
++        bags: Sequence[Mapping[str, Any]],
++    ) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]]]:
++        windows, lower_bounds = self._windows(cursor, organization_id, selected_date_et, bags)
++        timelines = self._timelines(
++            cursor,
++            organization_id,
++            selected_date_et,
++            [self._bag_id(b) for b in bags],
++            ceilings=windows["ceilings"],
++            lower_bounds=lower_bounds if self.bounded_history else {},
++        )
++        return windows, timelines
++
++    @staticmethod
++    def _bag_id(bag: Mapping[str, Any]) -> str:
++        from backend.rinse_bag_completion import normalize_bag_id
++
++        return normalize_bag_id(bag.get("bag_id"))
++
++    # -- order-instance windows ----------------------------------------------
++    def _windows(self, cursor, organization_id, selected_date_et, bags):
++        """Equivalent of ``prepare_folder_scan_windows`` (see its docstring).
++
++        Differences: the next-anchor map is derived from the order instances already
++        in memory, and the anchor of the order instance before the owning one is
++        returned per bag as the bounded-history start.
++        """
++        from backend.management_wf_folder_fold_attribution import (
++            _parse_dt,
++            resolve_day_bag_folder_oi,
++        )
++        from backend.management_wf_lifecycle_bulk import bulk_load_wf_order_instances_for_bags
++        from backend.rinse_bag_completion import normalize_bag_id
++
++        bag_ids = [
++            normalize_bag_id(b.get("bag_id"))
++            for b in (bags or [])
++            if normalize_bag_id((b or {}).get("bag_id"))
++        ]
++        ois_by_bag = bulk_load_wf_order_instances_for_bags(cursor, organization_id, bag_ids)
++        oi_keys: list[tuple[str, datetime]] = []
++        lower_bounds: dict[str, datetime] = {}
++        unbounded: set[str] = set()
++        for raw in bags or []:
++            bid = normalize_bag_id(raw.get("bag_id"))
++            if not bid:
++                continue
++            hint = _parse_dt(
++                raw.get("completion_time")
++                or raw.get("completion_timestamp")
++                or raw.get("productivity_completed_at")
++                or raw.get("canonical_completion_timestamp")
++            )
++            oi = resolve_day_bag_folder_oi(
++                cursor,
++                organization_id,
++                bag_id=bid,
++                selected_date_et=selected_date_et,
++                completion_hint=hint,
++                preloaded_ois=ois_by_bag.get(bid) or [],
++            )
++            anchor = (oi or {}).get("cycle_anchor_at")
++            if isinstance(anchor, datetime):
++                oi_keys.append((bid, anchor))
++                prior = self._prior_anchor(ois_by_bag.get(bid) or [], anchor)
++                if prior is None:
++                    unbounded.add(bid)
++                else:
++                    current = lower_bounds.get(bid)
++                    lower_bounds[bid] = prior if current is None else min(current, prior)
++            else:
++                unbounded.add(bid)
++        for bid in unbounded:
++            lower_bounds.pop(bid, None)
++        next_anchors = derive_next_oi_anchors(oi_keys, ois_by_bag)
++        ceilings: dict[str, datetime | None] = {}
++        for (bid, _anchor), end in next_anchors.items():
++            if isinstance(end, datetime):
++                ceilings[bid] = end
++        return (
++            {"ois_by_bag": ois_by_bag, "next_anchors": next_anchors, "ceilings": ceilings},
++            lower_bounds,
++        )
++
++    @staticmethod
++    def _prior_anchor(ois: Sequence[Mapping[str, Any]], anchor: datetime) -> datetime | None:
++        """Anchor of the latest order instance that starts before ``anchor``."""
++        best = None
++        target = _naive(anchor)
++        for row in ois:
++            if not isinstance(row, Mapping):
++                continue
++            cand = _naive(row.get("cycle_anchor_at"))
++            if cand is None or target is None or cand >= target:
++                continue
++            if best is None or cand > best:
++                best = cand
++        return best
++
++    # -- scan timelines --------------------------------------------------------
++    def _timelines(
++        self,
++        cursor,
++        organization_id: int,
++        selected_date_et: date,
++        bag_ids: Sequence[str],
++        *,
++        ceilings: Mapping[str, datetime | None],
++        lower_bounds: Mapping[str, datetime],
++    ) -> dict[str, list[dict[str, Any]]]:
++        """Equivalent of ``load_shared_bag_timelines`` with the unneeded history left out."""
++        from backend.rinse_bag_completion import normalize_bag_id
++        from backend.ta_helpers import table_exists
++        from backend.wf_ops_reset_epoch import epoch_sql_predicate
++
++        bags = sorted({normalize_bag_id(b) for b in bag_ids if normalize_bag_id(b)})
++        out: dict[str, list[dict[str, Any]]] = {b: [] for b in bags}
++        with self._lock:
++            self.stats["days"] += 1
++            self.stats["bags"] += len(bags)
++        if not bags or not table_exists(cursor, "rinse_bag_scan_events"):
++            return out
++        org = int(organization_id)
++        epoch_sql, epoch_params = epoch_sql_predicate(cursor, org)
++        bounds: dict[str, datetime] = {}
++        for key, raw in (ceilings or {}).items():
++            bid = normalize_bag_id(key)
++            end = _naive(raw)
++            if bid and end is not None:
++                bounds[bid] = end
++        floors = {normalize_bag_id(k): v for k, v in (lower_bounds or {}).items() if _naive(v) is not None}
++
++        self._read(cursor, org, bags, out, bounds, floors, epoch_sql, epoch_params)
++        if floors:
++            self._certify(cursor, org, selected_date_et, bags, out, bounds, floors, epoch_sql, epoch_params)
++        return out
++
++    def _read(self, cursor, org, bags, out, bounds, floors, epoch_sql, epoch_params):
++        from backend.rinse_bag_completion import normalize_bag_id
++
++        rows_read = 0
++        statements = 0
++        for i in range(0, len(bags), _CHUNK):
++            part = bags[i : i + _CHUNK]
++            clauses: list[str] = []
++            params: list[Any] = []
++            for bid in part:
++                bag_clause = "bag_id = %s"
++                bag_params: list[Any] = [bid]
++                if bid in floors:
++                    bag_clause += " AND scanned_at_parsed >= %s"
++                    bag_params.append(floors[bid])
++                if bid in bounds:
++                    bag_clause += " AND scanned_at_parsed <= %s"
++                    bag_params.append(bounds[bid])
++                clauses.append(f"({bag_clause})")
++                params.extend(bag_params)
++            cursor.execute(
++                f"""
++                SELECT {TIMELINE_COLUMNS}
++                FROM rinse_bag_scan_events
++                WHERE organization_id = %s
++                  AND scanned_at_parsed IS NOT NULL{epoch_sql}
++                  AND ({' OR '.join(clauses)})
++                ORDER BY bag_id ASC, scanned_at_parsed ASC, id ASC
++                """,
++                (org, *epoch_params, *params),
++            )
++            statements += 1
++            for row in cursor.fetchall() or []:
++                if not isinstance(row, dict):
++                    continue
++                bid = normalize_bag_id(row.get("bag_id"))
++                if not bid or bid not in out:
++                    continue
++                limit = bounds.get(bid)
++                ts = row.get("scanned_at_parsed")
++                if limit is not None and isinstance(ts, datetime) and ts > limit:
++                    continue
++                out[bid].append(dict(row))
++                rows_read += 1
++        with self._lock:
++            self.stats["timeline_rows"] += rows_read
++            self.stats["timeline_statements"] += statements
++
++    def _certify(self, cursor, org, selected_date_et, bags, out, bounds, floors, epoch_sql, epoch_params):
++        """Re-read, over the full production range, every bounded bag that fails the certificate."""
++        fallback: list[str] = []
++        bounded = 0
++        for bid in bags:
++            if bid not in floors:
++                continue
++            bounded += 1
++            if not bounded_rows_are_sufficient(out.get(bid) or [], selected_date_et):
++                fallback.append(bid)
++        with self._lock:
++            self.stats["bounded_bags"] += bounded
++            self.stats["certificate_fallback_bags"] += len(fallback)
++        if not fallback:
++            return
++        for bid in fallback:
++            out[bid] = []
++        self._read(cursor, org, fallback, out, bounds, {}, epoch_sql, epoch_params)
++
++
++def bounded_rows_are_sufficient(rows: Sequence[Mapping[str, Any]], selected_date_et: date) -> bool:
++    """True when ``rows`` hold every scan the canonical resolver can read for this day.
++
++    ``resolve_current_cycle`` anchors on the latest valid sent-to-vendor on or before
++    the selected ET day, and reads back only as far as the valid sent-to-vendor
++    before that anchor (``prev_stv``). Entry candidates must come after ``prev_stv``,
++    the cycle-boundary check for a candidate only looks between the candidate and the
++    anchor, and every other rule looks forward from the anchor. So a start-bounded
++    list of the bag's rows gives the same answer as the full history when it holds the
++    anchor and one valid sent-to-vendor strictly before it.
++    """
++    from backend.rinse_cycle_boundary import (
++        _entry_rack_keys,
++        _event_ts,
++        _is_cycle_boundary_sent_to_vendor,
++        resolve_cycle_anchor,
++    )
++
++    anchor = resolve_cycle_anchor(rows, selected_date_et=selected_date_et)
++    if anchor is None:
++        return False
++    rack_keys = _entry_rack_keys(None)
++    for ev in rows:
++        if not _is_cycle_boundary_sent_to_vendor(ev, rack_keys):
++            continue
++        ts = _event_ts(ev)
++        if ts is not None and ts < anchor:
++            return True
++    return False
++
++
++# ---------------------------------------------------------------------------
++# Request memo for statements whose answer cannot change between the days of one
++# period request.
++# ---------------------------------------------------------------------------
++
++_MEMO_TABLES = (
++    "FROM rinse_folding_user_map",
++    "FROM supervisor_feature_flags",
++    "FROM supervisor_quality_incidents",
++    "FROM system_settings",
++    "FROM supervisor_training_assignments",
++)
++
++
++class RequestMemo:
++    """Shared by every cursor of one period request. Holds small read results only."""
++
++    def __init__(self, max_rows: int = 2000):
++        self._lock = threading.Lock()
++        self._store: dict[tuple[str, str], tuple[list[dict[str, Any]], Any]] = {}
++        self._max_rows = max_rows
++        self.hits = 0
++        self.misses = 0
++
++    def get(self, key):
++        with self._lock:
++            found = self._store.get(key)
++            if found is not None:
++                self.hits += 1
++            return found
++
++    def put(self, key, rows, description):
++        with self._lock:
++            self.misses += 1
++            if len(rows) <= self._max_rows:
++                self._store[key] = (rows, description)
++
++
++class MemoCursor:
++    """Cursor wrapper that answers repeated allow-listed reads from ``RequestMemo``.
++
++    Only plain SELECTs on the tables in ``_MEMO_TABLES`` are memoized. Everything else
++    goes to the real cursor untouched. Rows are copied on the way out so callers cannot
++    change the memo.
++    """
++
++    def __init__(self, cursor, memo: RequestMemo):
++        self._cursor = cursor
++        self._memo = memo
++        self._rows: list[Any] | None = None
++        self._pos = 0
++        self._description = None
++
++    @staticmethod
++    def _memoizable(text: str) -> bool:
++        upper = text.upper()
++        if not upper.startswith("SELECT") or "FOR UPDATE" in upper or "GET_LOCK" in upper:
++            return False
++        return any(table.upper() in upper for table in _MEMO_TABLES)
++
++    def execute(self, sql, params=None, *args, **kwargs):
++        text = " ".join(str(sql).split())
++        if args or kwargs or not self._memoizable(text):
++            self._rows = None
++            if params is not None:
++                return self._cursor.execute(sql, params, *args, **kwargs)
++            return self._cursor.execute(sql, *args, **kwargs)
++        key = (text, repr(params))
++        found = self._memo.get(key)
++        if found is None:
++            if params is not None:
++                self._cursor.execute(sql, params)
++            else:
++                self._cursor.execute(sql)
++            rows = [dict(r) if isinstance(r, dict) else r for r in (self._cursor.fetchall() or [])]
++            description = getattr(self._cursor, "description", None)
++            self._memo.put(key, rows, description)
++        else:
++            rows, description = found
++        self._rows = [dict(r) if isinstance(r, dict) else r for r in rows]
++        self._pos = 0
++        self._description = description
++        return None
++
++    def fetchall(self):
++        if self._rows is None:
++            return self._cursor.fetchall()
++        rows = self._rows[self._pos :]
++        self._pos = len(self._rows)
++        return rows
++
++    def fetchone(self):
++        if self._rows is None:
++            return self._cursor.fetchone()
++        if self._pos >= len(self._rows):
++            return None
++        row = self._rows[self._pos]
++        self._pos += 1
++        return row
++
++    def fetchmany(self, size=1):
++        if self._rows is None:
++            return self._cursor.fetchmany(size)
++        rows = self._rows[self._pos : self._pos + size]
++        self._pos += len(rows)
++        return rows
++
++    def __iter__(self):
++        if self._rows is None:
++            return iter(self._cursor)
++        return iter(self.fetchall())
++
++    @property
++    def description(self):
++        return self._description if self._rows is not None else self._cursor.description
++
++    @property
++    def rowcount(self):
++        return len(self._rows) if self._rows is not None else self._cursor.rowcount
++
++    def __getattr__(self, name):
++        return getattr(self._cursor, name)
+diff --git a/backend/supervisor_portal/routes.py b/backend/supervisor_portal/routes.py
+index ff7c4d13..c1baba26 100644
+--- a/backend/supervisor_portal/routes.py
++++ b/backend/supervisor_portal/routes.py
+@@ -103,7 +103,7 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
+             "name": me.get("name") or me.get("display_name") or me.get("email") or me.get("username"),
+         }
+ 
+-    def _portal_day(cursor, org: int, selected: date) -> dict:
++    def _portal_day(cursor, org: int, selected: date, read_plan=None) -> dict:
+         from backend.management_wf_folder_performance import build_day_folder_performance
+         from backend.rinse_performance_auto_approve import auto_approve_enabled
+         from backend.rinse_performance_folder_publisher import (
+@@ -111,7 +111,10 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
+             get_folder_benchmark,
+         )
+         from backend.rinse_step1_productivity_fast import load_completed_productivity_day_bags
++        from backend.supervisor_portal.perf_reads import make_read_plan
+ 
++        if read_plan is None:
++            read_plan = make_read_plan()
+         completed = load_completed_productivity_day_bags(
+             cursor, org, selected, include_hd=False, rush_filter="all"
+         )
+@@ -126,6 +129,7 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
+             selected_date_et=selected,
+             attach_customers=False,
+             preloaded_completed_bags=completed,
++            read_plan=read_plan,
+         )
+         attach_publication_status_to_day(cursor, org, day)
+         stamp_approval_sources(cursor, org, day)
+@@ -185,9 +189,15 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
+             payload["period_end"] = selected.isoformat()
+             return payload
+ 
++        from backend.supervisor_portal.perf_reads import RequestMemo, MemoCursor, perf_reads_enabled
++
++        memo = RequestMemo() if perf_reads_enabled() else None
++
+         def _one(day: date) -> dict:
+             conn = get_db()
+             cursor = conn.cursor(dictionary=True)
++            if memo is not None:
++                cursor = MemoCursor(cursor, memo)
+             try:
+                 built = _portal_day(cursor, org, day)
+                 built["employees"] = [
+diff --git a/backend/tests/test_supervisor_perf_reads.py b/backend/tests/test_supervisor_perf_reads.py
+new file mode 100644
+index 00000000..35156002
+--- /dev/null
++++ b/backend/tests/test_supervisor_perf_reads.py
+@@ -0,0 +1,434 @@
++"""Supervisor performance read plan: exactness tests.
++
++The read plan reads less of ``rinse_bag_scan_events`` and makes fewer round trips. It
++must never change a result. These tests pin the three exactness claims:
++
++* the bounded-history certificate only passes when the canonical resolver returns the
++  same answer for the bounded rows as for the full history (randomized, many timelines);
++* the fold window ignores rows before the order-instance anchor;
++* the derived next-anchor map equals the one the deployed loader builds.
++"""
++
++from __future__ import annotations
++
++import random
++import re
++from datetime import date, datetime, timedelta
++from unittest.mock import patch
++
++import pytest
++
++from backend.management_wf_folder_fold_attribution import extract_oi_window_folder_fold_evidence
++from backend.rinse_current_cycle_weight import resolve_current_cycle_weights
++from backend.rinse_cycle_boundary import resolve_current_cycle
++from backend.supervisor_portal import perf_reads
++from backend.supervisor_portal.perf_reads import (
++    MemoCursor,
++    RequestMemo,
++    SupervisorDayReadPlan,
++    bounded_rows_are_sufficient,
++    derive_next_oi_anchors,
++    make_read_plan,
++)
++
++PURPOSES = [
++    "Sent-To-Vendor",
++    "Sent-To-Vendor",
++    "Move Bag",
++    "Weight Entry",
++    "Weight Entry",
++    "Garments Reviewed",
++    "Received From Vendor",
++    "Processed By Vendor",
++    "Start Cleaning",
++]
++RACKS = ["VeeWash Dirty", "Rinse Zipvan", "D10-50-VW", "W45-60-VW", "FOLDING 1", "", "Truck 1", "Clean 4"]
++SOURCES = [None, None, "rinse_preclean_info", "rinse_postclean_info", "rinse_workitem_wf_lbs"]
++ROLES = [None, None, "PRE", "POST"]
++USERS = ["Ana", "Bo", "Cy", ""]
++
++
++def _random_timeline(rng: random.Random) -> list[dict]:
++    rows = []
++    clock = datetime(2026, 11, 1, 6, 0) + timedelta(minutes=rng.randint(0, 600))
++    next_id = rng.randint(1, 1000)
++    for _ in range(rng.randint(4, 60)):
++        clock += timedelta(minutes=rng.choice([0, 0, 1, 3, 17, 90, 400, 1500]))
++        purpose = rng.choice(PURPOSES)
++        rows.append(
++            {
++                "id": next_id,
++                "bag_id": "BAG1",
++                "purpose": purpose,
++                "rack": rng.choice(RACKS),
++                "user_name": rng.choice(USERS),
++                "scanned_at_parsed": clock + timedelta(seconds=rng.choice([0, 0, 15, 45])),
++                "weight_lbs": round(rng.uniform(5, 40), 1) if purpose == "Weight Entry" and rng.random() < 0.85 else None,
++                "weight_role": rng.choice(ROLES),
++                "weight_source": rng.choice(SOURCES),
++                "weight_observed_at": None,
++                "weight_attach_reason": None,
++                "weight_presence_run_id": None,
++                "weight_presence_run_row_id": None,
++            }
++        )
++        next_id += rng.randint(1, 3)
++    rows.sort(key=lambda r: (r["scanned_at_parsed"], r["id"]))
++    return rows
++
++
++def _resolver_view(rows, day):
++    cycle = resolve_current_cycle(rows, selected_date_et=day)
++    weights = resolve_current_cycle_weights(
++        rows, selected_date_et=day, observations=[], allow_portal_weight_fallback=False
++    )
++    return cycle.as_dict(), weights.as_dict()
++
++
++def test_certificate_implies_resolver_equivalence_on_random_timelines():
++    rng = random.Random(20261220)
++    certified = 0
++    rejected = 0
++    for _ in range(4000):
++        full = _random_timeline(rng)
++        days = sorted({r["scanned_at_parsed"].date() for r in full})
++        day = rng.choice(days)
++        start = rng.choice([r["scanned_at_parsed"] for r in full]) - timedelta(seconds=rng.choice([0, 0, 1, 40]))
++        window = [r for r in full if r["scanned_at_parsed"] >= start]
++        if bounded_rows_are_sufficient(window, day):
++            certified += 1
++            assert _resolver_view(window, day) == _resolver_view(full, day), (day, start)
++        else:
++            rejected += 1
++    # The test must exercise both outcomes, or it proves nothing.
++    assert certified > 300
++    assert rejected > 300
++
++
++def test_certificate_with_upper_bound_matches_the_deployed_ceiling():
++    """Production also trims rows after the next order-instance anchor. Bounding adds only a start."""
++    rng = random.Random(7)
++    checked = 0
++    for _ in range(2000):
++        full = _random_timeline(rng)
++        day = rng.choice(sorted({r["scanned_at_parsed"].date() for r in full}))
++        ceiling = rng.choice([r["scanned_at_parsed"] for r in full])
++        capped = [r for r in full if r["scanned_at_parsed"] <= ceiling]
++        start = rng.choice([r["scanned_at_parsed"] for r in capped]) if capped else None
++        if start is None:
++            continue
++        window = [r for r in capped if r["scanned_at_parsed"] >= start]
++        if bounded_rows_are_sufficient(window, day):
++            checked += 1
++            assert _resolver_view(window, day) == _resolver_view(capped, day)
++    assert checked > 200
++
++
++def test_certificate_rejects_a_window_without_an_earlier_sent_to_vendor():
++    day = date(2026, 11, 3)
++    rows = [
++        {"id": 1, "purpose": "Sent-To-Vendor", "rack": "VeeWash Dirty", "scanned_at_parsed": datetime(2026, 11, 3, 8, 0)},
++        {"id": 2, "purpose": "Weight Entry", "rack": "", "scanned_at_parsed": datetime(2026, 11, 3, 9, 0), "weight_lbs": 12.0},
++    ]
++    assert bounded_rows_are_sufficient(rows, day) is False
++    assert bounded_rows_are_sufficient([], day) is False
++    earlier = {"id": 0, "purpose": "Sent-To-Vendor", "rack": "VeeWash Dirty", "scanned_at_parsed": datetime(2026, 11, 2, 8, 0)}
++    assert bounded_rows_are_sufficient([earlier, *rows], day) is True
++
++
++def test_machine_rack_sent_to_vendor_is_not_a_boundary_for_the_certificate():
++    day = date(2026, 11, 3)
++    rows = [
++        {"id": 0, "purpose": "Sent-To-Vendor", "rack": "D10-50-VW", "scanned_at_parsed": datetime(2026, 11, 2, 8, 0)},
++        {"id": 1, "purpose": "Sent-To-Vendor", "rack": "VeeWash Dirty", "scanned_at_parsed": datetime(2026, 11, 3, 8, 0)},
++    ]
++    assert bounded_rows_are_sufficient(rows, day) is False
++
++
++def test_fold_window_ignores_rows_before_the_order_instance_anchor():
++    rng = random.Random(11)
++    compared = 0
++    for _ in range(1500):
++        full = _random_timeline(rng)
++        anchor = rng.choice([r["scanned_at_parsed"] for r in full])
++        end = rng.choice([None, anchor + timedelta(hours=rng.randint(1, 60))])
++        floor = anchor - timedelta(minutes=rng.choice([0, 5, 600, 4000]))
++        window = [r for r in full if r["scanned_at_parsed"] >= floor]
++        assert extract_oi_window_folder_fold_evidence(
++            window, cycle_anchor_at=anchor, lifecycle_end_exclusive=end
++        ) == extract_oi_window_folder_fold_evidence(full, cycle_anchor_at=anchor, lifecycle_end_exclusive=end)
++        compared += 1
++    assert compared == 1500
++
++
++# ---------------------------------------------------------------------------
++# Next anchors
++# ---------------------------------------------------------------------------
++
++
++class _OiCursor:
++    """Serves the two order-instance statements from an in-memory table."""
++
++    def __init__(self, rows):
++        self.rows = rows
++        self._result = []
++        self.statements = []
++
++    def execute(self, sql, params=None):
++        text = " ".join(sql.split())
++        self.statements.append(text)
++        org, *bags = params
++        bags = set(bags)
++        selected = [r for r in self.rows if r["organization_id"] == org and r["bag_id"] in bags and r["service_type"] == "WF"]
++        if text.startswith("SELECT bag_id, cycle_anchor_at"):
++            selected.sort(key=lambda r: (r["bag_id"], r["cycle_anchor_at"] is None, r["cycle_anchor_at"] or datetime.min))
++            self._result = [{"bag_id": r["bag_id"], "cycle_anchor_at": r["cycle_anchor_at"]} for r in selected]
++        else:
++            selected.sort(key=lambda r: (r["bag_id"], r["order_instance_id"]))
++            self._result = [
++                {k: r[k] for k in ("order_instance_id", "bag_id", "cycle_anchor_at", "completed_at", "completion_source")}
++                for r in selected
++            ]
++
++    def fetchall(self):
++        return list(self._result)
++
++
++def test_derived_next_anchors_equal_the_deployed_loader():
++    from backend.management_wf_lifecycle_bulk import (
++        bulk_load_next_oi_anchors,
++        bulk_load_wf_order_instances_for_bags,
++    )
++
++    rng = random.Random(3)
++    rows = []
++    oi_id = 1
++    for bag in ("AAA", "BBB", "CCC", "DDD"):
++        for _ in range(rng.randint(0, 6)):
++            anchor = datetime(2026, 10, 1) + timedelta(hours=rng.randint(0, 900))
++            rows.append(
++                {
++                    "organization_id": 3,
++                    "bag_id": bag,
++                    "service_type": rng.choice(["WF", "WF", "HD"]),
++                    "order_instance_id": oi_id,
++                    "cycle_anchor_at": rng.choice([anchor, anchor, None]),
++                    "completed_at": None,
++                    "completion_source": None,
++                }
++            )
++            oi_id += 1
++    cursor = _OiCursor(rows)
++    with patch("backend.management_wf_lifecycle_bulk.table_exists", return_value=True):
++        ois = bulk_load_wf_order_instances_for_bags(cursor, 3, ["AAA", "BBB", "CCC", "DDD", "EEE"])
++        keys = [
++            (r["bag_id"], r["cycle_anchor_at"])
++            for r in rows
++            if r["service_type"] == "WF" and r["cycle_anchor_at"] is not None
++        ]
++        keys += [("EEE", datetime(2026, 10, 2)), ("", datetime(2026, 10, 2)), ("AAA", None)]
++        deployed = bulk_load_next_oi_anchors(cursor, 3, keys)
++    assert derive_next_oi_anchors(keys, ois) == deployed
++
++
++def test_prior_anchor_is_the_latest_earlier_order_instance():
++    ois = [
++        {"cycle_anchor_at": datetime(2026, 11, 1, 8)},
++        {"cycle_anchor_at": datetime(2026, 11, 5, 8)},
++        {"cycle_anchor_at": None},
++        {"cycle_anchor_at": datetime(2026, 11, 9, 8)},
++    ]
++    prior = SupervisorDayReadPlan._prior_anchor
++    assert prior(ois, datetime(2026, 11, 9, 8)) == datetime(2026, 11, 5, 8)
++    assert prior(ois, datetime(2026, 11, 5, 8)) == datetime(2026, 11, 1, 8)
++    assert prior(ois, datetime(2026, 11, 1, 8)) is None
++
++
++# ---------------------------------------------------------------------------
++# Timeline read
++# ---------------------------------------------------------------------------
++
++
++class _ScanCursor:
++    """Interprets the plan's one timeline statement over an in-memory event table."""
++
++    _CLAUSE = re.compile(r"\(bag_id = %s((?: AND scanned_at_parsed [<>]= %s)*)\)")
++
++    def __init__(self, events):
++        self.events = events
++        self._result = []
++        self.statements = []
++
++    def execute(self, sql, params=None):
++        text = " ".join(sql.split())
++        self.statements.append(text)
++        params = list(params)
++        org = params.pop(0)
++        wanted: list[tuple[str, datetime | None, datetime | None]] = []
++        for match in self._CLAUSE.finditer(text):
++            bag = params.pop(0)
++            lower = upper = None
++            for op in re.findall(r"scanned_at_parsed ([<>])= %s", match.group(1)):
++                value = params.pop(0)
++                if op == ">":
++                    lower = value
++                else:
++                    upper = value
++            wanted.append((bag, lower, upper))
++        assert not params
++        rows = []
++        for bag, lower, upper in wanted:
++            for ev in self.events:
++                if ev["organization_id"] != org or ev["bag_id"] != bag:
++                    continue
++                ts = ev["scanned_at_parsed"]
++                if lower is not None and ts < lower:
++                    continue
++                if upper is not None and ts > upper:
++                    continue
++                rows.append({k: v for k, v in ev.items() if k != "organization_id"})
++        rows.sort(key=lambda r: (r["bag_id"], r["scanned_at_parsed"], r["id"]))
++        self._result = rows
++
++    def fetchall(self):
++        return list(self._result)
++
++
++def _events_for(bag: str, org: int = 3):
++    return [{**r, "bag_id": bag, "organization_id": org} for r in _random_timeline(random.Random(sum(map(ord, bag))))]
++
++
++def _plan_read(events, bag, day, *, lower, ceiling=None, org=3):
++    plan = SupervisorDayReadPlan(bounded_history=True)
++    cursor = _ScanCursor(events)
++    with patch("backend.ta_helpers.table_exists", return_value=True), patch(
++        "backend.wf_ops_reset_epoch.epoch_sql_predicate", return_value=("", ())
++    ):
++        out = plan._timelines(
++            cursor,
++            org,
++            day,
++            [bag],
++            ceilings={bag: ceiling} if ceiling else {},
++            lower_bounds={bag: lower} if lower else {},
++        )
++    return plan, cursor, out
++
++
++def test_timeline_read_is_one_statement_and_drops_source_filename():
++    events = _events_for("AAAA")
++    day = events[-1]["scanned_at_parsed"].date()
++    plan, cursor, out = _plan_read(events, "AAAA", day, lower=None)
++    assert len(cursor.statements) == 1
++    assert "source_filename" not in cursor.statements[0]
++    assert len(out["AAAA"]) == len(events)
++    assert plan.stats["timeline_statements"] == 1
++
++
++def test_bounded_read_equals_full_read_when_certified_and_falls_back_otherwise():
++    rng = random.Random(99)
++    saw_bounded = saw_fallback = 0
++    for index in range(400):
++        bag = f"B{index:04d}"
++        events = _events_for(bag + "X")
++        bag = bag + "X"
++        day = rng.choice(sorted({e["scanned_at_parsed"].date() for e in events}))
++        lower = rng.choice([e["scanned_at_parsed"] for e in events])
++        plan, _cursor, out = _plan_read(events, bag, day, lower=lower)
++        full = [e for e in events]
++        expected_full = _resolver_view(full, day)
++        assert _resolver_view(out[bag], day) == expected_full
++        if plan.stats["certificate_fallback_bags"]:
++            saw_fallback += 1
++            assert len(out[bag]) == len(full)
++        else:
++            saw_bounded += 1
++            assert all(r["scanned_at_parsed"] >= lower for r in out[bag])
++    assert saw_bounded > 30 and saw_fallback > 30
++
++
++def test_ceiling_is_applied_per_bag():
++    events = _events_for("CEIL")
++    ceiling = events[len(events) // 2]["scanned_at_parsed"]
++    day = ceiling.date()
++    _plan, _cursor, out = _plan_read(events, "CEIL", day, lower=None, ceiling=ceiling)
++    assert out["CEIL"] and all(r["scanned_at_parsed"] <= ceiling for r in out["CEIL"])
++    assert len(out["CEIL"]) == sum(1 for e in events if e["scanned_at_parsed"] <= ceiling)
++
++
++# ---------------------------------------------------------------------------
++# Kill switches and the request memo
++# ---------------------------------------------------------------------------
++
++
++def test_kill_switches(monkeypatch):
++    monkeypatch.delenv(perf_reads.PERF_READS_ENV, raising=False)
++    monkeypatch.delenv(perf_reads.BOUNDED_HISTORY_ENV, raising=False)
++    plan = make_read_plan()
++    assert plan is not None and plan.bounded_history is True
++    monkeypatch.setenv(perf_reads.BOUNDED_HISTORY_ENV, "off")
++    assert make_read_plan().bounded_history is False
++    monkeypatch.setenv(perf_reads.PERF_READS_ENV, "off")
++    assert make_read_plan() is None
++
++
++class _CountingCursor:
++    def __init__(self):
++        self.calls = []
++        self._rows = []
++        self.description = (("flag_key",),)
++        self.rowcount = 0
++
++    def execute(self, sql, params=None, *a, **k):
++        self.calls.append((" ".join(sql.split()), params))
++        self._rows = [{"flag_key": "x", "n": len(self.calls)}]
++        self.rowcount = 1
++
++    def fetchall(self):
++        return list(self._rows)
++
++    def fetchone(self):
++        return self._rows[0] if self._rows else None
++
++
++def test_memo_serves_repeats_of_allow_listed_reads_and_copies_rows():
++    memo = RequestMemo()
++    base = _CountingCursor()
++    cursor = MemoCursor(base, memo)
++    sql = "SELECT flag_key FROM supervisor_feature_flags WHERE organization_id=%s"
++    cursor.execute(sql, (3,))
++    first = cursor.fetchall()
++    first[0]["flag_key"] = "mutated"
++    cursor.execute(sql, (3,))
++    second = cursor.fetchall()
++    assert len(base.calls) == 1
++    assert second[0]["flag_key"] == "x"
++    cursor.execute(sql, (1,))
++    assert len(base.calls) == 2  # different parameters
++    assert memo.hits == 1
++
++
++def test_memo_passes_everything_else_through():
++    memo = RequestMemo()
++    base = _CountingCursor()
++    cursor = MemoCursor(base, memo)
++    cursor.execute("SELECT * FROM rinse_bag_scan_events WHERE organization_id=%s", (3,))
++    cursor.execute("SELECT * FROM rinse_bag_scan_events WHERE organization_id=%s", (3,))
++    cursor.execute("UPDATE supervisor_feature_flags SET enabled=1", None)
++    cursor.execute("SELECT flag_key FROM supervisor_feature_flags FOR UPDATE", None)
++    cursor.execute("SELECT flag_key FROM supervisor_feature_flags FOR UPDATE", None)
++    assert len(base.calls) == 5
++    assert memo.hits == 0
++
++
++def test_timeline_read_stays_inside_the_requesting_company():
++    """Washpro (1) and VeeWash (3) can hold the same bag id; neither may see the other's scans."""
++    washpro = _events_for("SAME", org=1)
++    veewash = [dict(e, id=e["id"] + 10_000) for e in _events_for("SAME", org=3)[:-2]]
++    events = washpro + veewash
++    day = max(e["scanned_at_parsed"] for e in events).date()
++    for org, mine in ((1, washpro), (3, veewash)):
++        _plan, cursor, out = _plan_read(events, "SAME", day, lower=None, org=org)
++        assert {r["id"] for r in out["SAME"]} == {e["id"] for e in mine}
++        assert len(out["SAME"]) == len(mine)
++        assert len(cursor.statements) == 1
+diff --git a/frontend/src/api.js b/frontend/src/api.js
+index 821ef71c..9dc78052 100644
+--- a/frontend/src/api.js
++++ b/frontend/src/api.js
+@@ -3831,11 +3831,11 @@ export const undoDailyOperationsHdProduction = (opsDate, bagId, body) =>
+ export const exportDailyOperationsHdProductionUrl = (opsDate) =>
+   `${API_BASE}/api/daily-operations/days/${opsDate}/hd-production/export`;
+ 
+-export const getSupervisorDay = (params = {}) =>
+-  axios.get(`${API_BASE}/api/supervisor/day`, { params, timeout: 60000 });
++export const getSupervisorDay = (params = {}, config = {}) =>
++  axios.get(`${API_BASE}/api/supervisor/day`, { params, timeout: 60000, ...config });
+ 
+-export const getSupervisorOverview = (params = {}) =>
+-  axios.get(`${API_BASE}/api/supervisor/overview`, { params, timeout: 60000 });
++export const getSupervisorOverview = (params = {}, config = {}) =>
++  axios.get(`${API_BASE}/api/supervisor/overview`, { params, timeout: 60000, ...config });
+ 
+ export const createSupervisorAdjustment = (body) =>
+   axios.post(`${API_BASE}/api/supervisor/adjustments`, body);
+diff --git a/frontend/src/pages/SupervisorPortalPage.jsx b/frontend/src/pages/SupervisorPortalPage.jsx
+index 8d0a8c6d..5d996dd4 100644
+--- a/frontend/src/pages/SupervisorPortalPage.jsx
++++ b/frontend/src/pages/SupervisorPortalPage.jsx
+@@ -1,10 +1,11 @@
+-import { useCallback, useEffect, useMemo, useState } from "react";
++import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+ import { useSearchParams } from "react-router-dom";
+ import {
+   Alert,
+   Box,
+   Button,
+   Drawer,
++  LinearProgress,
+   MenuItem,
+   Stack,
+   Table,
+@@ -66,6 +67,11 @@ function errorText(err, fallback) {
+   return err?.response?.data?.error || err?.message || fallback;
+ }
+ 
++// A request that was replaced by a newer one is not an error and must not paint over it.
++function wasCancelled(err) {
++  return err?.code === "ERR_CANCELED" || err?.name === "CanceledError" || err?.name === "AbortError";
++}
++
+ function configuredWeight(weights, issueType, date) {
+   const published = (weights?.versions || []).filter((row) => row.status === "published" && String(row.effective_from || "") <= date);
+   const current = published[published.length - 1];
+@@ -184,18 +190,17 @@ function OverviewView({ date, onOpen }) {
+   const [data, setData] = useState(null);
+   const [error, setError] = useState("");
+   useEffect(() => {
+-    let cancel = false;
++    const controller = new AbortController();
+     setError("");
+-    getSupervisorOverview({ date })
++    getSupervisorOverview({ date }, { signal: controller.signal })
+       .then((res) => {
+-        if (!cancel) setData(res.data);
++        if (!controller.signal.aborted) setData(res.data);
+       })
+       .catch((err) => {
+-        if (!cancel) setError(errorText(err, "Could not load the overview"));
++        if (controller.signal.aborted || wasCancelled(err)) return;
++        setError(errorText(err, "Could not load the overview"));
+       });
+-    return () => {
+-      cancel = true;
+-    };
++    return () => controller.abort();
+   }, [date]);
+   if (error) return <Alert severity="error">{error}</Alert>;
+   if (!data) return <Typography color="text.secondary">Loading today’s picture…</Typography>;
+@@ -245,15 +250,32 @@ function PerformanceView({ date }) {
+   const [category, setCategory] = useState("all");
+   const [period, setPeriod] = useState("day");
+   const [selected, setSelected] = useState(null);
++  const [loading, setLoading] = useState(false);
++  const inFlight = useRef(null);
++  // The last answer stays on screen while a newer one loads. A request that a newer
++  // one replaced is cancelled, so it cannot overwrite the screen when it finishes late.
+   const load = useCallback(() => {
++    inFlight.current?.abort();
++    const controller = new AbortController();
++    inFlight.current = controller;
+     setError("");
+-    setData(null);
+-    return getSupervisorDay({ date, period })
+-      .then((res) => setData(res.data))
+-      .catch((err) => setError(errorText(err, "Could not load performance")));
++    setLoading(true);
++    return getSupervisorDay({ date, period }, { signal: controller.signal })
++      .then((res) => {
++        if (!controller.signal.aborted) setData(res.data);
++      })
++      .catch((err) => {
++        if (controller.signal.aborted || wasCancelled(err)) return;
++        setData(null);
++        setError(errorText(err, "Could not load performance"));
++      })
++      .finally(() => {
++        if (inFlight.current === controller) setLoading(false);
++      });
+   }, [date, period]);
+   useEffect(() => {
+     load();
++    return () => inFlight.current?.abort();
+   }, [load]);
+   const bags = useMemo(() => {
+     const rows = data?.reconciliation?.bags || [];
+@@ -267,6 +289,7 @@ function PerformanceView({ date }) {
+   const range = data.period_start && data.period_end && data.period !== "day" ? `${data.period_start} to ${data.period_end}` : date;
+   return (
+     <Stack spacing={1.5}>
++      {loading ? <LinearProgress aria-label="Loading performance" /> : null}
+       <Stack direction="row" spacing={0.75}>
+         {[["day", "Day"], ["week", "Week"], ["month", "Month"]].map(([id, label]) => (
+           <Button key={id} size="small" variant={period === id ? "contained" : "outlined"} onClick={() => setPeriod(id)} sx={{ textTransform: "none", bgcolor: period === id ? NAVY : "#fff", color: period === id ? "#fff" : NAVY }}>
