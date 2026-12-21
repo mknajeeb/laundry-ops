@@ -3831,11 +3831,11 @@ export const undoDailyOperationsHdProduction = (opsDate, bagId, body) =>
 export const exportDailyOperationsHdProductionUrl = (opsDate) =>
   `${API_BASE}/api/daily-operations/days/${opsDate}/hd-production/export`;
 
-export const getSupervisorDay = (params = {}) =>
-  axios.get(`${API_BASE}/api/supervisor/day`, { params, timeout: 60000 });
+export const getSupervisorDay = (params = {}, config = {}) =>
+  axios.get(`${API_BASE}/api/supervisor/day`, { params, timeout: 60000, ...config });
 
-export const getSupervisorOverview = (params = {}) =>
-  axios.get(`${API_BASE}/api/supervisor/overview`, { params, timeout: 60000 });
+export const getSupervisorOverview = (params = {}, config = {}) =>
+  axios.get(`${API_BASE}/api/supervisor/overview`, { params, timeout: 60000, ...config });
 
 export const createSupervisorAdjustment = (body) =>
   axios.post(`${API_BASE}/api/supervisor/adjustments`, body);

@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   Alert,
   Box,
   Button,
   Drawer,
+  LinearProgress,
   MenuItem,
   Stack,
   Table,
@@ -64,6 +65,11 @@ const cardSx = {
 
 function errorText(err, fallback) {
   return err?.response?.data?.error || err?.message || fallback;
+}
+
+// A request that was replaced by a newer one is not an error and must not paint over it.
+function wasCancelled(err) {
+  return err?.code === "ERR_CANCELED" || err?.name === "CanceledError" || err?.name === "AbortError";
 }
 
 function configuredWeight(weights, issueType, date) {
@@ -184,18 +190,17 @@ function OverviewView({ date, onOpen }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   useEffect(() => {
-    let cancel = false;
+    const controller = new AbortController();
     setError("");
-    getSupervisorOverview({ date })
+    getSupervisorOverview({ date }, { signal: controller.signal })
       .then((res) => {
-        if (!cancel) setData(res.data);
+        if (!controller.signal.aborted) setData(res.data);
       })
       .catch((err) => {
-        if (!cancel) setError(errorText(err, "Could not load the overview"));
+        if (controller.signal.aborted || wasCancelled(err)) return;
+        setError(errorText(err, "Could not load the overview"));
       });
-    return () => {
-      cancel = true;
-    };
+    return () => controller.abort();
   }, [date]);
   if (error) return <Alert severity="error">{error}</Alert>;
   if (!data) return <Typography color="text.secondary">Loading today’s picture…</Typography>;
@@ -245,15 +250,32 @@ function PerformanceView({ date }) {
   const [category, setCategory] = useState("all");
   const [period, setPeriod] = useState("day");
   const [selected, setSelected] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const inFlight = useRef(null);
+  // The last answer stays on screen while a newer one loads. A request that a newer
+  // one replaced is cancelled, so it cannot overwrite the screen when it finishes late.
   const load = useCallback(() => {
+    inFlight.current?.abort();
+    const controller = new AbortController();
+    inFlight.current = controller;
     setError("");
-    setData(null);
-    return getSupervisorDay({ date, period })
-      .then((res) => setData(res.data))
-      .catch((err) => setError(errorText(err, "Could not load performance")));
+    setLoading(true);
+    return getSupervisorDay({ date, period }, { signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted) setData(res.data);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted || wasCancelled(err)) return;
+        setData(null);
+        setError(errorText(err, "Could not load performance"));
+      })
+      .finally(() => {
+        if (inFlight.current === controller) setLoading(false);
+      });
   }, [date, period]);
   useEffect(() => {
     load();
+    return () => inFlight.current?.abort();
   }, [load]);
   const bags = useMemo(() => {
     const rows = data?.reconciliation?.bags || [];
@@ -267,6 +289,7 @@ function PerformanceView({ date }) {
   const range = data.period_start && data.period_end && data.period !== "day" ? `${data.period_start} to ${data.period_end}` : date;
   return (
     <Stack spacing={1.5}>
+      {loading ? <LinearProgress aria-label="Loading performance" /> : null}
       <Stack direction="row" spacing={0.75}>
         {[["day", "Day"], ["week", "Week"], ["month", "Month"]].map(([id, label]) => (
           <Button key={id} size="small" variant={period === id ? "contained" : "outlined"} onClick={() => setPeriod(id)} sx={{ textTransform: "none", bgcolor: period === id ? NAVY : "#fff", color: period === id ? "#fff" : NAVY }}>
