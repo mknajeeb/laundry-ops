@@ -104,9 +104,51 @@ def add_paths(optimized_root: Path, reference_root: Path = DEFAULT_REFERENCE_ROO
 
 READ_PREFIXES = ("SELECT", "SHOW", "WITH", "EXPLAIN", "(")
 
+# Every harness connection is bounded: no statement may run longer than this, and the
+# value cannot be raised above the hard cap by an environment variable.
+DEFAULT_MAX_STATEMENT_MS = 30_000
+HARD_CAP_STATEMENT_MS = 60_000
+
 
 class ReadOnlyViolation(RuntimeError):
     pass
+
+
+def max_statement_ms() -> int:
+    try:
+        requested = int(os.environ.get("W7_MAX_STATEMENT_MS", DEFAULT_MAX_STATEMENT_MS))
+    except ValueError:
+        requested = DEFAULT_MAX_STATEMENT_MS
+    return max(1_000, min(requested, HARD_CAP_STATEMENT_MS))
+
+
+def _first_two(row) -> tuple[int, int]:
+    if isinstance(row, dict):
+        values = list(row.values())
+    else:
+        values = list(row)
+    return int(values[0]), int(values[1])
+
+
+def apply_session_safeguards(raw_cursor, statement_ms: int | None = None) -> dict[str, int]:
+    """Make the SERVER refuse writes on this connection and bound every statement.
+
+    The client-side ``Tracer`` guard is a second line. This is the first: a session in
+    ``TRANSACTION READ ONLY`` mode cannot change data even if a bug bypassed the client
+    guard. The settings are read back from the server and the harness aborts if either
+    is not in force.
+    """
+    limit = int(statement_ms) if statement_ms is not None else max_statement_ms()
+    limit = max(1_000, min(limit, HARD_CAP_STATEMENT_MS))
+    raw_cursor.execute("SET SESSION TRANSACTION READ ONLY")
+    raw_cursor.execute(f"SET SESSION MAX_EXECUTION_TIME={limit}")
+    raw_cursor.execute("SELECT @@session.transaction_read_only AS ro, @@session.max_execution_time AS met")
+    read_only, bound = _first_two(raw_cursor.fetchone())
+    if read_only != 1 or bound != limit:
+        raise ReadOnlyViolation(
+            f"server did not apply the session safeguards (read_only={read_only}, max_execution_time={bound})"
+        )
+    return {"transaction_read_only": read_only, "max_execution_time_ms": bound}
 
 
 class Tracer:
@@ -187,7 +229,7 @@ class SharedSnapshot:
     def __init__(self, conn):
         self.conn = conn
         self.raw = conn.cursor(dictionary=True, buffered=True)
-        self.raw.execute("SET SESSION MAX_EXECUTION_TIME=120000")
+        self.safeguards = apply_session_safeguards(self.raw)
         self.tracer = Tracer(self.raw)
         self.begin()
 

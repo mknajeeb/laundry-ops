@@ -1,7 +1,15 @@
 #!/usr/bin/env python3
 """Supervisor Performance timing, deployed production code versus the optimized code.
 
-READ ONLY. Both code bases run through the real Flask routes and the real
+READ ONLY. Every connection is put in ``SET SESSION TRANSACTION READ ONLY`` so the SERVER
+rejects writes (verified by reading the setting back), every statement is bounded by
+``MAX_EXECUTION_TIME`` (30 s, hard cap 60 s), each request starts after a rollback, repeats
+are capped at 3 and new runs stop after ``--max-seconds``. The client-side SELECT/SHOW/WITH/
+EXPLAIN guard stays as a second line. Run it only against the intended database: the
+connection helper refuses any host that is not ``*.mysql.database.azure.com``, and the
+harness sets ``PYTHON_DOTENV_DISABLED=1`` so ``backend/db.py`` cannot fall back to its default.
+
+Both code bases run through the real Flask routes and the real
 ``ThreadPoolExecutor`` (3 workers per period request), each worker on its own pooled
 production connection, exactly as the deployed route does. Every statement goes
 through the read-only guard.
@@ -49,7 +57,8 @@ class GuardedPool:
         for index in range(size):
             conn = connect(PROD_ENV)
             raw = conn.cursor(dictionary=True, buffered=True)
-            raw.execute("SET SESSION MAX_EXECUTION_TIME=120000")
+            # Server-enforced READ ONLY and a bounded statement time, read back and verified.
+            self.safeguards = H.apply_session_safeguards(raw)
             tracer = H.Tracer(raw)
             self.tracers.append(tracer)
             self.queue.put((conn, tracer))
@@ -77,6 +86,9 @@ class GuardedPool:
         return _Conn()
 
     def reset(self):
+        # End any implicit read view before each request so no connection holds an old snapshot.
+        for conn in self._conns:
+            conn.rollback()
         for t in self.tracers:
             t.reset()
 
@@ -195,7 +207,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--org", type=int, required=True)
     ap.add_argument("--jobs", required=True, help="comma list of period:date, e.g. day:2026-11-16,week:2026-11-15,month:2026-11-30")
-    ap.add_argument("--repeats", type=int, default=2, help="warm repeats per side after the first pair")
+    ap.add_argument("--repeats", type=int, default=2, choices=[1, 2, 3], help="warm repeats per side after the first pair (max 3)")
+    ap.add_argument("--max-seconds", type=int, default=240, help="stop starting new runs after this many seconds (default 240)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--pure-memo", action="store_true", help="experiment: memoize normalize_scan_purpose in the optimized code only")
     args = ap.parse_args()
@@ -212,8 +225,13 @@ def main() -> int:
         for name in ("rinse_cycle_boundary", "rinse_current_cycle_weight", "management_wf_folder_fold_attribution", "rinse_veewash_workload", "rinse_wf_current_workload"):
             importlib.import_module(f"backend.{name}")
         print("pure memo patched modules:", apply_pure_memo(), flush=True)
+    print("session safeguards enforced by the server:", pool.safeguards, flush=True)
     results = []
+    budget_started = time.monotonic()
     for index, job in enumerate(args.jobs.split(",")):
+        if time.monotonic() - budget_started > args.max_seconds:
+            print(f"time budget of {args.max_seconds}s reached; not starting {job} or later jobs", flush=True)
+            break
         period, raw = job.split(":")
         day = date.fromisoformat(raw)
         first, second = ("ref", "opt") if index % 2 == 0 else ("opt", "ref")
