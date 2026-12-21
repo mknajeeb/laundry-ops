@@ -103,7 +103,7 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
             "name": me.get("name") or me.get("display_name") or me.get("email") or me.get("username"),
         }
 
-    def _portal_day(cursor, org: int, selected: date) -> dict:
+    def _portal_day(cursor, org: int, selected: date, read_plan=None) -> dict:
         from backend.management_wf_folder_performance import build_day_folder_performance
         from backend.rinse_performance_auto_approve import auto_approve_enabled
         from backend.rinse_performance_folder_publisher import (
@@ -111,7 +111,10 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
             get_folder_benchmark,
         )
         from backend.rinse_step1_productivity_fast import load_completed_productivity_day_bags
+        from backend.supervisor_portal.perf_reads import make_read_plan
 
+        if read_plan is None:
+            read_plan = make_read_plan()
         completed = load_completed_productivity_day_bags(
             cursor, org, selected, include_hd=False, rush_filter="all"
         )
@@ -126,6 +129,7 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
             selected_date_et=selected,
             attach_customers=False,
             preloaded_completed_bags=completed,
+            read_plan=read_plan,
         )
         attach_publication_status_to_day(cursor, org, day)
         stamp_approval_sources(cursor, org, day)
@@ -185,9 +189,15 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
             payload["period_end"] = selected.isoformat()
             return payload
 
+        from backend.supervisor_portal.perf_reads import RequestMemo, MemoCursor, perf_reads_enabled
+
+        memo = RequestMemo() if perf_reads_enabled() else None
+
         def _one(day: date) -> dict:
             conn = get_db()
             cursor = conn.cursor(dictionary=True)
+            if memo is not None:
+                cursor = MemoCursor(cursor, memo)
             try:
                 built = _portal_day(cursor, org, day)
                 built["employees"] = [

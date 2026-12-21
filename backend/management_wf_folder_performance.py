@@ -897,6 +897,7 @@ def build_day_folder_performance(
     now_et: datetime | None = None,
     attach_customers: bool = False,
     preloaded_completed_bags: Sequence[Mapping[str, Any]] | None = None,
+    read_plan: Any | None = None,
 ) -> dict[str, Any]:
     """Build Folder Performance for one ET day (canonical unit).
 
@@ -929,13 +930,19 @@ def build_day_folder_performance(
     from backend.management_wf_folder_fold_attribution import prepare_folder_scan_windows
     from backend.management_wf_lifecycle_bulk import load_shared_bag_timelines
 
-    windows = prepare_folder_scan_windows(cursor, org, selected_date_et, bags)
-    shared_timelines = load_shared_bag_timelines(
-        cursor,
-        org,
-        [normalize_bag_id(b.get("bag_id")) for b in bags],
-        not_after_by_bag=windows["ceilings"],
-    )
+    if read_plan is None:
+        windows = prepare_folder_scan_windows(cursor, org, selected_date_et, bags)
+        shared_timelines = load_shared_bag_timelines(
+            cursor,
+            org,
+            [normalize_bag_id(b.get("bag_id")) for b in bags],
+            not_after_by_bag=windows["ceilings"],
+        )
+    else:
+        # Same two inputs, read through the Supervisor read plan
+        # (backend/supervisor_portal/perf_reads.py). The canonical PRE and fold
+        # attribution code below is unchanged.
+        windows, shared_timelines = read_plan.read_day(cursor, org, selected_date_et, bags)
     bags = apply_canonical_pre_to_folder_performance_bags(
         cursor, org, selected_date_et, bags, preloaded_timelines=shared_timelines
     )
