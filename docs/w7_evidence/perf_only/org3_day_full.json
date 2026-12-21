@@ -1,0 +1,3696 @@
+{
+ "summary": {
+  "organization_id": 3,
+  "compared": 93,
+  "equal": 93,
+  "different": 0,
+  "totals": {
+   "ref": {
+    "statements": 1947,
+    "rows": 1879943,
+    "sql_ms": 151083.7,
+    "wall_ms": 174464.1
+   },
+   "opt": {
+    "statements": 1775,
+    "rows": 801735,
+    "sql_ms": 105284.5,
+    "wall_ms": 122091.7
+   }
+  },
+  "reference_unstable": 0,
+  "coverage": {
+   "approval_source=AUTO": 493,
+   "approval_source=None": 1460,
+   "approved_bags": 4240,
+   "completed_bags": 14544,
+   "counts_toward_approved": 581,
+   "employees": 1121,
+   "employees_excluded": 1,
+   "excluded_bags": 6,
+   "not_counted_toward_approved": 1372,
+   "pending_bags": 8495,
+   "publication=APPROVED": 581,
+   "publication=EXCLUDED": 11,
+   "publication=UNAPPROVED": 1361,
+   "rate_overrides": 9,
+   "sessions": 1953,
+   "sessions_excluded": 11,
+   "sessions_with_adjustments": 6
+  },
+  "violations": []
+ },
+ "results": [
+  {
+   "endpoint": "day",
+   "date": "2026-09-18",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "0772b1cb89093151",
+    "0772b1cb89093151"
+   ],
+   "coverage": {
+    "employees": 9,
+    "sessions": 17,
+    "publication=UNAPPROVED": 17,
+    "approval_source=None": 17,
+    "not_counted_toward_approved": 17,
+    "approved_bags": 0,
+    "pending_bags": 129,
+    "excluded_bags": 0,
+    "completed_bags": 132
+   },
+   "ref": {
+    "statements": 32,
+    "rows": 16825,
+    "sql_ms": 2511.7,
+    "wall_ms": 2698.5
+   },
+   "opt": {
+    "statements": 29,
+    "rows": 5611,
+    "sql_ms": 1421.3,
+    "wall_ms": 1553.3
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-09-19",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "51fe8962f579cb31",
+    "51fe8962f579cb31"
+   ],
+   "coverage": {
+    "employees": 11,
+    "sessions": 9,
+    "publication=APPROVED": 6,
+    "approval_source=None": 9,
+    "counts_toward_approved": 6,
+    "publication=UNAPPROVED": 3,
+    "not_counted_toward_approved": 3,
+    "approved_bags": 103,
+    "pending_bags": 1,
+    "excluded_bags": 0,
+    "completed_bags": 131
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 17361,
+    "sql_ms": 1843.5,
+    "wall_ms": 1988.9
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 5515,
+    "sql_ms": 967.0,
+    "wall_ms": 1085.8
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-09-20",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "a17a786afde0f9f5",
+    "a17a786afde0f9f5"
+   ],
+   "coverage": {
+    "employees": 11,
+    "sessions": 10,
+    "publication=UNAPPROVED": 10,
+    "approval_source=None": 10,
+    "not_counted_toward_approved": 10,
+    "approved_bags": 0,
+    "pending_bags": 86,
+    "excluded_bags": 0,
+    "completed_bags": 111
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 15828,
+    "sql_ms": 1571.9,
+    "wall_ms": 1705.3
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 4746,
+    "sql_ms": 953.6,
+    "wall_ms": 1052.8
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-09-21",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "9f1a1a09bf191590",
+    "9f1a1a09bf191590"
+   ],
+   "coverage": {
+    "employees": 10,
+    "sessions": 13,
+    "publication=UNAPPROVED": 3,
+    "approval_source=None": 13,
+    "not_counted_toward_approved": 4,
+    "publication=APPROVED": 9,
+    "counts_toward_approved": 9,
+    "rate_overrides": 1,
+    "employees_excluded": 1,
+    "publication=EXCLUDED": 1,
+    "sessions_excluded": 1,
+    "approved_bags": 103,
+    "pending_bags": 28,
+    "excluded_bags": 0,
+    "completed_bags": 131
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 17803,
+    "sql_ms": 1474.7,
+    "wall_ms": 1629.7
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 5614,
+    "sql_ms": 974.3,
+    "wall_ms": 1147.4
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-09-22",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "3b994a561915947c",
+    "3b994a561915947c"
+   ],
+   "coverage": {
+    "employees": 8,
+    "sessions": 14,
+    "publication=UNAPPROVED": 14,
+    "approval_source=None": 14,
+    "not_counted_toward_approved": 14,
+    "approved_bags": 0,
+    "pending_bags": 128,
+    "excluded_bags": 0,
+    "completed_bags": 132
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 17093,
+    "sql_ms": 1446.2,
+    "wall_ms": 1589.2
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 5706,
+    "sql_ms": 951.2,
+    "wall_ms": 1070.0
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-09-23",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "b32738a2c0a4a5f0",
+    "b32738a2c0a4a5f0"
+   ],
+   "coverage": {
+    "employees": 9,
+    "sessions": 11,
+    "publication=APPROVED": 9,
+    "approval_source=None": 11,
+    "counts_toward_approved": 9,
+    "publication=EXCLUDED": 1,
+    "not_counted_toward_approved": 2,
+    "sessions_excluded": 1,
+    "publication=UNAPPROVED": 1,
+    "approved_bags": 108,
+    "pending_bags": 10,
+    "excluded_bags": 2,
+    "completed_bags": 142
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 18155,
+    "sql_ms": 1465.1,
+    "wall_ms": 1616.4
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 5669,
+    "sql_ms": 943.0,
+    "wall_ms": 1056.9
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-09-24",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "8099dae96f30f0d8",
+    "8099dae96f30f0d8"
+   ],
+   "coverage": {
+    "employees": 10,
+    "sessions": 15,
+    "publication=APPROVED": 14,
+    "approval_source=None": 15,
+    "counts_toward_approved": 14,
+    "publication=UNAPPROVED": 1,
+    "not_counted_toward_approved": 1,
+    "approved_bags": 113,
+    "pending_bags": 20,
+    "excluded_bags": 0,
+    "completed_bags": 133
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 16432,
+    "sql_ms": 1406.5,
+    "wall_ms": 1545.2
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 5542,
+    "sql_ms": 953.8,
+    "wall_ms": 1108.9
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-09-25",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "ae3f615b647e60c3",
+    "ae3f615b647e60c3"
+   ],
+   "coverage": {
+    "employees": 9,
+    "sessions": 9,
+    "publication=UNAPPROVED": 9,
+    "approval_source=None": 9,
+    "not_counted_toward_approved": 9,
+    "approved_bags": 0,
+    "pending_bags": 115,
+    "excluded_bags": 0,
+    "completed_bags": 136
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 16458,
+    "sql_ms": 1433.3,
+    "wall_ms": 1592.1
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 5997,
+    "sql_ms": 993.4,
+    "wall_ms": 1120.4
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-09-26",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "02cd374543d85fd6",
+    "02cd374543d85fd6"
+   ],
+   "coverage": {
+    "employees": 10,
+    "sessions": 10,
+    "publication=UNAPPROVED": 10,
+    "approval_source=None": 10,
+    "not_counted_toward_approved": 10,
+    "approved_bags": 0,
+    "pending_bags": 106,
+    "excluded_bags": 0,
+    "completed_bags": 134
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 14961,
+    "sql_ms": 1336.7,
+    "wall_ms": 1486.7
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 6179,
+    "sql_ms": 1067.1,
+    "wall_ms": 1198.7
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-09-27",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "b7e31e0714b7e5fa",
+    "b7e31e0714b7e5fa"
+   ],
+   "coverage": {
+    "employees": 8,
+    "sessions": 10,
+    "publication=UNAPPROVED": 10,
+    "approval_source=None": 10,
+    "not_counted_toward_approved": 10,
+    "approved_bags": 0,
+    "pending_bags": 115,
+    "excluded_bags": 0,
+    "completed_bags": 115
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 14769,
+    "sql_ms": 1360.9,
+    "wall_ms": 1504.5
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 5017,
+    "sql_ms": 952.0,
+    "wall_ms": 1058.4
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-09-28",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "794635fe71fb2de8",
+    "794635fe71fb2de8"
+   ],
+   "coverage": {
+    "employees": 12,
+    "sessions": 18,
+    "publication=UNAPPROVED": 18,
+    "approval_source=None": 18,
+    "not_counted_toward_approved": 18,
+    "approved_bags": 0,
+    "pending_bags": 126,
+    "excluded_bags": 0,
+    "completed_bags": 146
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 18996,
+    "sql_ms": 1562.2,
+    "wall_ms": 1745.1
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 6712,
+    "sql_ms": 1008.8,
+    "wall_ms": 1147.4
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-09-29",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "14abcf3b76bcda45",
+    "14abcf3b76bcda45"
+   ],
+   "coverage": {
+    "employees": 15,
+    "sessions": 17,
+    "publication=UNAPPROVED": 17,
+    "approval_source=None": 17,
+    "not_counted_toward_approved": 17,
+    "approved_bags": 0,
+    "pending_bags": 121,
+    "excluded_bags": 0,
+    "completed_bags": 154
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 19860,
+    "sql_ms": 1537.0,
+    "wall_ms": 1722.0
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 7324,
+    "sql_ms": 1052.2,
+    "wall_ms": 1203.9
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-09-30",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "18373d9d8b2e4588",
+    "18373d9d8b2e4588"
+   ],
+   "coverage": {
+    "employees": 13,
+    "sessions": 16,
+    "publication=UNAPPROVED": 16,
+    "approval_source=None": 16,
+    "not_counted_toward_approved": 16,
+    "approved_bags": 0,
+    "pending_bags": 90,
+    "excluded_bags": 0,
+    "completed_bags": 150
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 17254,
+    "sql_ms": 1426.2,
+    "wall_ms": 1597.3
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 6951,
+    "sql_ms": 1030.3,
+    "wall_ms": 1172.6
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-01",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "a07cd78546dab42d",
+    "a07cd78546dab42d"
+   ],
+   "coverage": {
+    "employees": 13,
+    "sessions": 17,
+    "publication=UNAPPROVED": 17,
+    "approval_source=None": 17,
+    "not_counted_toward_approved": 17,
+    "approved_bags": 0,
+    "pending_bags": 106,
+    "excluded_bags": 0,
+    "completed_bags": 156
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 18596,
+    "sql_ms": 1447.3,
+    "wall_ms": 1631.4
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 7290,
+    "sql_ms": 1047.1,
+    "wall_ms": 1199.4
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-02",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "5e3dec2f5a6da421",
+    "5e3dec2f5a6da421"
+   ],
+   "coverage": {
+    "employees": 14,
+    "sessions": 11,
+    "publication=UNAPPROVED": 10,
+    "approval_source=None": 11,
+    "not_counted_toward_approved": 10,
+    "publication=APPROVED": 1,
+    "counts_toward_approved": 1,
+    "approved_bags": 0,
+    "pending_bags": 119,
+    "excluded_bags": 0,
+    "completed_bags": 153
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 19419,
+    "sql_ms": 1509.0,
+    "wall_ms": 1704.6
+   },
+   "opt": {
+    "statements": 20,
+    "rows": 7605,
+    "sql_ms": 1067.2,
+    "wall_ms": 1220.3
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-03",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "15960aaba9aed923",
+    "15960aaba9aed923"
+   ],
+   "coverage": {
+    "employees": 11,
+    "sessions": 13,
+    "publication=UNAPPROVED": 13,
+    "approval_source=None": 13,
+    "not_counted_toward_approved": 13,
+    "approved_bags": 0,
+    "pending_bags": 150,
+    "excluded_bags": 0,
+    "completed_bags": 152
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 18957,
+    "sql_ms": 1472.3,
+    "wall_ms": 1661.3
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 7239,
+    "sql_ms": 1053.4,
+    "wall_ms": 1200.4
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-04",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "96c9403f9f5d4bc8",
+    "96c9403f9f5d4bc8"
+   ],
+   "coverage": {
+    "employees": 9,
+    "sessions": 10,
+    "publication=UNAPPROVED": 10,
+    "approval_source=None": 10,
+    "not_counted_toward_approved": 10,
+    "approved_bags": 0,
+    "pending_bags": 117,
+    "excluded_bags": 0,
+    "completed_bags": 133
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 17247,
+    "sql_ms": 1440.1,
+    "wall_ms": 1606.6
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 6665,
+    "sql_ms": 987.1,
+    "wall_ms": 1117.5
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-05",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "81749e8de7f325f4",
+    "81749e8de7f325f4"
+   ],
+   "coverage": {
+    "employees": 11,
+    "sessions": 15,
+    "publication=UNAPPROVED": 15,
+    "approval_source=None": 15,
+    "not_counted_toward_approved": 15,
+    "approved_bags": 0,
+    "pending_bags": 146,
+    "excluded_bags": 0,
+    "completed_bags": 157
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 20289,
+    "sql_ms": 1528.0,
+    "wall_ms": 1812.0
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 7917,
+    "sql_ms": 1114.1,
+    "wall_ms": 1275.1
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-06",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "fb252c6dc9d216a2",
+    "fb252c6dc9d216a2"
+   ],
+   "coverage": {
+    "employees": 13,
+    "sessions": 21,
+    "publication=UNAPPROVED": 21,
+    "approval_source=None": 21,
+    "not_counted_toward_approved": 21,
+    "approved_bags": 0,
+    "pending_bags": 149,
+    "excluded_bags": 0,
+    "completed_bags": 155
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 19041,
+    "sql_ms": 1498.0,
+    "wall_ms": 1688.7
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 7466,
+    "sql_ms": 1087.9,
+    "wall_ms": 1244.5
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-07",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "40fa1376f60f4004",
+    "40fa1376f60f4004"
+   ],
+   "coverage": {
+    "employees": 11,
+    "sessions": 24,
+    "publication=UNAPPROVED": 24,
+    "approval_source=None": 24,
+    "not_counted_toward_approved": 24,
+    "approved_bags": 0,
+    "pending_bags": 134,
+    "excluded_bags": 0,
+    "completed_bags": 151
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 21006,
+    "sql_ms": 1568.8,
+    "wall_ms": 1807.9
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 8033,
+    "sql_ms": 1101.5,
+    "wall_ms": 1264.9
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-08",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "58e16cd851ed3e83",
+    "58e16cd851ed3e83"
+   ],
+   "coverage": {
+    "employees": 12,
+    "sessions": 25,
+    "publication=UNAPPROVED": 25,
+    "approval_source=None": 25,
+    "not_counted_toward_approved": 25,
+    "approved_bags": 0,
+    "pending_bags": 129,
+    "excluded_bags": 0,
+    "completed_bags": 153
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 18262,
+    "sql_ms": 1472.7,
+    "wall_ms": 1656.3
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 7534,
+    "sql_ms": 1085.0,
+    "wall_ms": 1237.9
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-09",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "9fd353efa27f6893",
+    "9fd353efa27f6893"
+   ],
+   "coverage": {
+    "employees": 13,
+    "sessions": 20,
+    "publication=UNAPPROVED": 20,
+    "approval_source=None": 20,
+    "not_counted_toward_approved": 20,
+    "approved_bags": 0,
+    "pending_bags": 147,
+    "excluded_bags": 0,
+    "completed_bags": 154
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 20917,
+    "sql_ms": 1514.4,
+    "wall_ms": 1717.6
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 8012,
+    "sql_ms": 1120.5,
+    "wall_ms": 1280.2
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-10",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "7120e50645ba0709",
+    "7120e50645ba0709"
+   ],
+   "coverage": {
+    "employees": 10,
+    "sessions": 12,
+    "publication=UNAPPROVED": 12,
+    "approval_source=None": 12,
+    "not_counted_toward_approved": 12,
+    "approved_bags": 0,
+    "pending_bags": 137,
+    "excluded_bags": 0,
+    "completed_bags": 154
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 18106,
+    "sql_ms": 1456.5,
+    "wall_ms": 1651.4
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 7608,
+    "sql_ms": 1056.0,
+    "wall_ms": 1205.8
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-11",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "c00b39a48a514cd3",
+    "c00b39a48a514cd3"
+   ],
+   "coverage": {
+    "employees": 11,
+    "sessions": 16,
+    "publication=UNAPPROVED": 16,
+    "approval_source=None": 16,
+    "not_counted_toward_approved": 16,
+    "approved_bags": 0,
+    "pending_bags": 132,
+    "excluded_bags": 0,
+    "completed_bags": 134
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 18345,
+    "sql_ms": 1523.7,
+    "wall_ms": 1705.2
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 7200,
+    "sql_ms": 1061.6,
+    "wall_ms": 1200.9
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-12",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "1e178910b8065860",
+    "1e178910b8065860"
+   ],
+   "coverage": {
+    "employees": 12,
+    "sessions": 20,
+    "publication=UNAPPROVED": 20,
+    "approval_source=None": 20,
+    "not_counted_toward_approved": 20,
+    "approved_bags": 0,
+    "pending_bags": 127,
+    "excluded_bags": 0,
+    "completed_bags": 155
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 21025,
+    "sql_ms": 1614.7,
+    "wall_ms": 1825.3
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 8336,
+    "sql_ms": 1126.5,
+    "wall_ms": 1290.9
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-13",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "69d21c59ccd77663",
+    "69d21c59ccd77663"
+   ],
+   "coverage": {
+    "employees": 11,
+    "sessions": 20,
+    "publication=UNAPPROVED": 20,
+    "approval_source=None": 20,
+    "not_counted_toward_approved": 20,
+    "approved_bags": 0,
+    "pending_bags": 123,
+    "excluded_bags": 0,
+    "completed_bags": 156
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 20871,
+    "sql_ms": 1529.1,
+    "wall_ms": 1744.3
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 8522,
+    "sql_ms": 1127.8,
+    "wall_ms": 1301.5
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-14",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "c85e1ef4f738ff8d",
+    "c85e1ef4f738ff8d"
+   ],
+   "coverage": {
+    "employees": 11,
+    "sessions": 17,
+    "publication=UNAPPROVED": 17,
+    "approval_source=None": 17,
+    "not_counted_toward_approved": 17,
+    "approved_bags": 0,
+    "pending_bags": 134,
+    "excluded_bags": 0,
+    "completed_bags": 154
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 23392,
+    "sql_ms": 1682.9,
+    "wall_ms": 1914.5
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 8369,
+    "sql_ms": 1057.1,
+    "wall_ms": 1220.5
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-15",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "87dd9e44a2e46d54",
+    "87dd9e44a2e46d54"
+   ],
+   "coverage": {
+    "employees": 12,
+    "sessions": 22,
+    "publication=UNAPPROVED": 22,
+    "approval_source=None": 22,
+    "not_counted_toward_approved": 22,
+    "approved_bags": 0,
+    "pending_bags": 131,
+    "excluded_bags": 0,
+    "completed_bags": 153
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 18716,
+    "sql_ms": 1484.0,
+    "wall_ms": 1682.8
+   },
+   "opt": {
+    "statements": 20,
+    "rows": 8100,
+    "sql_ms": 1084.8,
+    "wall_ms": 1250.0
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-16",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "34a15b500d2e8cbb",
+    "34a15b500d2e8cbb"
+   ],
+   "coverage": {
+    "employees": 11,
+    "sessions": 27,
+    "publication=UNAPPROVED": 27,
+    "approval_source=None": 27,
+    "not_counted_toward_approved": 27,
+    "approved_bags": 0,
+    "pending_bags": 128,
+    "excluded_bags": 0,
+    "completed_bags": 150
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 18514,
+    "sql_ms": 1532.0,
+    "wall_ms": 1734.1
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 7933,
+    "sql_ms": 1051.2,
+    "wall_ms": 1213.2
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-17",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "e21c2948424bb282",
+    "e21c2948424bb282"
+   ],
+   "coverage": {
+    "employees": 10,
+    "sessions": 15,
+    "publication=UNAPPROVED": 15,
+    "approval_source=None": 15,
+    "not_counted_toward_approved": 15,
+    "approved_bags": 0,
+    "pending_bags": 122,
+    "excluded_bags": 0,
+    "completed_bags": 153
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 19288,
+    "sql_ms": 1569.0,
+    "wall_ms": 1782.7
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 8749,
+    "sql_ms": 1146.2,
+    "wall_ms": 1320.8
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-18",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "38275111fc21ff17",
+    "38275111fc21ff17"
+   ],
+   "coverage": {
+    "employees": 10,
+    "sessions": 16,
+    "publication=UNAPPROVED": 16,
+    "approval_source=None": 16,
+    "not_counted_toward_approved": 16,
+    "approved_bags": 0,
+    "pending_bags": 117,
+    "excluded_bags": 0,
+    "completed_bags": 132
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 18304,
+    "sql_ms": 1449.8,
+    "wall_ms": 1638.2
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 7697,
+    "sql_ms": 1028.2,
+    "wall_ms": 1184.1
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-19",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "38c32d4b9df85f4a",
+    "38c32d4b9df85f4a"
+   ],
+   "coverage": {
+    "employees": 11,
+    "sessions": 24,
+    "publication=UNAPPROVED": 24,
+    "approval_source=None": 24,
+    "not_counted_toward_approved": 24,
+    "approved_bags": 0,
+    "pending_bags": 154,
+    "excluded_bags": 0,
+    "completed_bags": 155
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 19141,
+    "sql_ms": 1484.9,
+    "wall_ms": 1699.8
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 8592,
+    "sql_ms": 1059.6,
+    "wall_ms": 1230.5
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-20",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "1354c6b09f8c1371",
+    "1354c6b09f8c1371"
+   ],
+   "coverage": {
+    "employees": 13,
+    "sessions": 20,
+    "publication=UNAPPROVED": 20,
+    "approval_source=None": 20,
+    "not_counted_toward_approved": 20,
+    "approved_bags": 0,
+    "pending_bags": 129,
+    "excluded_bags": 0,
+    "completed_bags": 156
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 22948,
+    "sql_ms": 1709.0,
+    "wall_ms": 1950.5
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 9012,
+    "sql_ms": 1128.7,
+    "wall_ms": 1309.7
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-21",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "f704ebce6611f56b",
+    "f704ebce6611f56b"
+   ],
+   "coverage": {
+    "employees": 11,
+    "sessions": 17,
+    "publication=UNAPPROVED": 17,
+    "approval_source=None": 17,
+    "not_counted_toward_approved": 17,
+    "approved_bags": 0,
+    "pending_bags": 117,
+    "excluded_bags": 0,
+    "completed_bags": 141
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 19365,
+    "sql_ms": 1544.6,
+    "wall_ms": 1761.1
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 8123,
+    "sql_ms": 1039.9,
+    "wall_ms": 1198.7
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-22",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "cbf5f110a3009e2a",
+    "cbf5f110a3009e2a"
+   ],
+   "coverage": {
+    "employees": 13,
+    "sessions": 20,
+    "publication=UNAPPROVED": 20,
+    "approval_source=None": 20,
+    "not_counted_toward_approved": 20,
+    "approved_bags": 0,
+    "pending_bags": 127,
+    "excluded_bags": 0,
+    "completed_bags": 153
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 19537,
+    "sql_ms": 1548.2,
+    "wall_ms": 1759.7
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 8320,
+    "sql_ms": 1073.0,
+    "wall_ms": 1244.9
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-23",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "c91238ebf60444c4",
+    "c91238ebf60444c4"
+   ],
+   "coverage": {
+    "employees": 12,
+    "sessions": 19,
+    "publication=UNAPPROVED": 19,
+    "approval_source=None": 19,
+    "not_counted_toward_approved": 19,
+    "approved_bags": 0,
+    "pending_bags": 147,
+    "excluded_bags": 0,
+    "completed_bags": 164
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 19987,
+    "sql_ms": 1498.5,
+    "wall_ms": 1713.5
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 8579,
+    "sql_ms": 1071.1,
+    "wall_ms": 1243.6
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-24",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "95bb4407fd71f8a2",
+    "95bb4407fd71f8a2"
+   ],
+   "coverage": {
+    "employees": 11,
+    "sessions": 19,
+    "publication=UNAPPROVED": 19,
+    "approval_source=None": 19,
+    "not_counted_toward_approved": 19,
+    "approved_bags": 0,
+    "pending_bags": 132,
+    "excluded_bags": 0,
+    "completed_bags": 153
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 21694,
+    "sql_ms": 1692.9,
+    "wall_ms": 1933.8
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 8709,
+    "sql_ms": 1115.6,
+    "wall_ms": 1286.2
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-25",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "aa78ef2472f44bb7",
+    "aa78ef2472f44bb7"
+   ],
+   "coverage": {
+    "employees": 10,
+    "sessions": 18,
+    "publication=UNAPPROVED": 18,
+    "approval_source=None": 18,
+    "not_counted_toward_approved": 18,
+    "approved_bags": 0,
+    "pending_bags": 130,
+    "excluded_bags": 0,
+    "completed_bags": 134
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 19435,
+    "sql_ms": 1555.8,
+    "wall_ms": 1788.1
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 7996,
+    "sql_ms": 1037.6,
+    "wall_ms": 1252.3
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-26",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "ec5d01366dc42e71",
+    "ec5d01366dc42e71"
+   ],
+   "coverage": {
+    "employees": 10,
+    "sessions": 18,
+    "publication=UNAPPROVED": 18,
+    "approval_source=None": 18,
+    "not_counted_toward_approved": 18,
+    "approved_bags": 0,
+    "pending_bags": 169,
+    "excluded_bags": 0,
+    "completed_bags": 173
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 22640,
+    "sql_ms": 1675.5,
+    "wall_ms": 1925.6
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 9503,
+    "sql_ms": 1091.5,
+    "wall_ms": 1284.5
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-27",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "063c5b0176553c22",
+    "063c5b0176553c22"
+   ],
+   "coverage": {
+    "employees": 11,
+    "sessions": 20,
+    "publication=APPROVED": 20,
+    "approval_source=None": 20,
+    "counts_toward_approved": 20,
+    "rate_overrides": 2,
+    "approved_bags": 159,
+    "pending_bags": 0,
+    "excluded_bags": 0,
+    "completed_bags": 176
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 21054,
+    "sql_ms": 1540.2,
+    "wall_ms": 1780.8
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 9717,
+    "sql_ms": 1078.4,
+    "wall_ms": 1264.4
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-28",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "6a0b91d932bb11bd",
+    "6a0b91d932bb11bd"
+   ],
+   "coverage": {
+    "employees": 14,
+    "sessions": 24,
+    "publication=APPROVED": 19,
+    "approval_source=None": 24,
+    "counts_toward_approved": 19,
+    "publication=EXCLUDED": 4,
+    "not_counted_toward_approved": 5,
+    "sessions_excluded": 4,
+    "rate_overrides": 2,
+    "publication=UNAPPROVED": 1,
+    "approved_bags": 167,
+    "pending_bags": 0,
+    "excluded_bags": 1,
+    "completed_bags": 172
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 27626,
+    "sql_ms": 2097.7,
+    "wall_ms": 2404.4
+   },
+   "opt": {
+    "statements": 20,
+    "rows": 10840,
+    "sql_ms": 1152.3,
+    "wall_ms": 1361.6
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-29",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "b3ba217cf3a97b4c",
+    "b3ba217cf3a97b4c"
+   ],
+   "coverage": {
+    "employees": 13,
+    "sessions": 23,
+    "publication=UNAPPROVED": 23,
+    "approval_source=None": 23,
+    "not_counted_toward_approved": 23,
+    "approved_bags": 0,
+    "pending_bags": 163,
+    "excluded_bags": 0,
+    "completed_bags": 170
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 22751,
+    "sql_ms": 1633.8,
+    "wall_ms": 1893.6
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 9635,
+    "sql_ms": 1110.3,
+    "wall_ms": 1307.4
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-30",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "6720d83d722099a1",
+    "6720d83d722099a1"
+   ],
+   "coverage": {
+    "employees": 13,
+    "sessions": 19,
+    "publication=UNAPPROVED": 19,
+    "approval_source=None": 19,
+    "not_counted_toward_approved": 19,
+    "approved_bags": 0,
+    "pending_bags": 149,
+    "excluded_bags": 0,
+    "completed_bags": 175
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 21499,
+    "sql_ms": 1615.3,
+    "wall_ms": 1874.9
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 9414,
+    "sql_ms": 1094.3,
+    "wall_ms": 1312.3
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-10-31",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "a3e121f99d590092",
+    "a3e121f99d590092"
+   ],
+   "coverage": {
+    "employees": 13,
+    "sessions": 28,
+    "publication=UNAPPROVED": 28,
+    "approval_source=None": 28,
+    "not_counted_toward_approved": 28,
+    "approved_bags": 0,
+    "pending_bags": 165,
+    "excluded_bags": 0,
+    "completed_bags": 172
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 23494,
+    "sql_ms": 1673.7,
+    "wall_ms": 1939.7
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 9715,
+    "sql_ms": 1100.1,
+    "wall_ms": 1296.1
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-01",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "34544ab7d37c4e21",
+    "34544ab7d37c4e21"
+   ],
+   "coverage": {
+    "employees": 12,
+    "sessions": 23,
+    "publication=UNAPPROVED": 23,
+    "approval_source=None": 23,
+    "not_counted_toward_approved": 23,
+    "approved_bags": 0,
+    "pending_bags": 140,
+    "excluded_bags": 0,
+    "completed_bags": 146
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 17405,
+    "sql_ms": 1461.2,
+    "wall_ms": 1678.0
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 8102,
+    "sql_ms": 1053.2,
+    "wall_ms": 1218.2
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-02",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "8a3c359a4fc15c34",
+    "8a3c359a4fc15c34"
+   ],
+   "coverage": {
+    "employees": 12,
+    "sessions": 27,
+    "publication=UNAPPROVED": 27,
+    "approval_source=None": 27,
+    "not_counted_toward_approved": 27,
+    "approved_bags": 0,
+    "pending_bags": 166,
+    "excluded_bags": 0,
+    "completed_bags": 177
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 22863,
+    "sql_ms": 1616.4,
+    "wall_ms": 1879.1
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 9776,
+    "sql_ms": 1173.8,
+    "wall_ms": 1364.7
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-03",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "0623bce92ea82894",
+    "0623bce92ea82894"
+   ],
+   "coverage": {
+    "employees": 13,
+    "sessions": 25,
+    "publication=UNAPPROVED": 25,
+    "approval_source=None": 25,
+    "not_counted_toward_approved": 25,
+    "approved_bags": 0,
+    "pending_bags": 146,
+    "excluded_bags": 0,
+    "completed_bags": 173
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 23956,
+    "sql_ms": 1641.9,
+    "wall_ms": 1936.3
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 10191,
+    "sql_ms": 1080.5,
+    "wall_ms": 1287.1
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-04",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "3bedfb76709baac8",
+    "3bedfb76709baac8"
+   ],
+   "coverage": {
+    "employees": 13,
+    "sessions": 23,
+    "publication=UNAPPROVED": 23,
+    "approval_source=None": 23,
+    "not_counted_toward_approved": 23,
+    "approved_bags": 0,
+    "pending_bags": 125,
+    "excluded_bags": 0,
+    "completed_bags": 164
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 20650,
+    "sql_ms": 1776.4,
+    "wall_ms": 2027.8
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 9263,
+    "sql_ms": 1065.1,
+    "wall_ms": 1252.4
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-05",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "fa4c85848449e4a0",
+    "fa4c85848449e4a0"
+   ],
+   "coverage": {
+    "employees": 12,
+    "sessions": 20,
+    "publication=UNAPPROVED": 20,
+    "approval_source=None": 20,
+    "not_counted_toward_approved": 20,
+    "approved_bags": 0,
+    "pending_bags": 140,
+    "excluded_bags": 0,
+    "completed_bags": 172
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 22263,
+    "sql_ms": 1653.7,
+    "wall_ms": 1929.8
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 9649,
+    "sql_ms": 1127.3,
+    "wall_ms": 1328.1
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-06",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "28b56e82a7c3c557",
+    "28b56e82a7c3c557"
+   ],
+   "coverage": {
+    "employees": 12,
+    "sessions": 24,
+    "publication=UNAPPROVED": 24,
+    "approval_source=None": 24,
+    "not_counted_toward_approved": 24,
+    "approved_bags": 0,
+    "pending_bags": 154,
+    "excluded_bags": 0,
+    "completed_bags": 177
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 21122,
+    "sql_ms": 1561.5,
+    "wall_ms": 1828.0
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 10056,
+    "sql_ms": 1149.7,
+    "wall_ms": 1353.6
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-07",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "a89d1791d8ded0a4",
+    "a89d1791d8ded0a4"
+   ],
+   "coverage": {
+    "employees": 14,
+    "sessions": 25,
+    "publication=UNAPPROVED": 25,
+    "approval_source=None": 25,
+    "not_counted_toward_approved": 25,
+    "approved_bags": 0,
+    "pending_bags": 152,
+    "excluded_bags": 0,
+    "completed_bags": 173
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 24689,
+    "sql_ms": 1685.6,
+    "wall_ms": 1979.9
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 10213,
+    "sql_ms": 1171.2,
+    "wall_ms": 1385.0
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-08",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "b9f8ce54118917af",
+    "b9f8ce54118917af"
+   ],
+   "coverage": {
+    "employees": 9,
+    "sessions": 17,
+    "publication=UNAPPROVED": 17,
+    "approval_source=None": 17,
+    "not_counted_toward_approved": 17,
+    "approved_bags": 0,
+    "pending_bags": 138,
+    "excluded_bags": 0,
+    "completed_bags": 146
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 19856,
+    "sql_ms": 1521.1,
+    "wall_ms": 1762.4
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 8884,
+    "sql_ms": 1074.6,
+    "wall_ms": 1243.1
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-09",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "9a6b0dc1dfbd8cab",
+    "9a6b0dc1dfbd8cab"
+   ],
+   "coverage": {
+    "employees": 11,
+    "sessions": 28,
+    "publication=UNAPPROVED": 28,
+    "approval_source=None": 28,
+    "not_counted_toward_approved": 28,
+    "approved_bags": 0,
+    "pending_bags": 170,
+    "excluded_bags": 0,
+    "completed_bags": 177
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 23681,
+    "sql_ms": 1676.4,
+    "wall_ms": 1974.8
+   },
+   "opt": {
+    "statements": 20,
+    "rows": 10654,
+    "sql_ms": 1273.2,
+    "wall_ms": 1475.0
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-10",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "117120c7327778e8",
+    "117120c7327778e8"
+   ],
+   "coverage": {
+    "employees": 15,
+    "sessions": 26,
+    "publication=UNAPPROVED": 26,
+    "approval_source=None": 26,
+    "not_counted_toward_approved": 26,
+    "approved_bags": 0,
+    "pending_bags": 161,
+    "excluded_bags": 0,
+    "completed_bags": 170
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 21573,
+    "sql_ms": 1647.6,
+    "wall_ms": 1921.0
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 10060,
+    "sql_ms": 1173.3,
+    "wall_ms": 1370.1
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-11",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "a6385500ae4a8ecf",
+    "a6385500ae4a8ecf"
+   ],
+   "coverage": {
+    "employees": 13,
+    "sessions": 26,
+    "publication=UNAPPROVED": 26,
+    "approval_source=None": 26,
+    "not_counted_toward_approved": 26,
+    "approved_bags": 0,
+    "pending_bags": 135,
+    "excluded_bags": 0,
+    "completed_bags": 165
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 20949,
+    "sql_ms": 1576.4,
+    "wall_ms": 1846.4
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 9537,
+    "sql_ms": 1190.1,
+    "wall_ms": 1381.8
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-12",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "d3fb95f5dfff65e3",
+    "d3fb95f5dfff65e3"
+   ],
+   "coverage": {
+    "employees": 13,
+    "sessions": 26,
+    "publication=UNAPPROVED": 26,
+    "approval_source=None": 26,
+    "not_counted_toward_approved": 26,
+    "approved_bags": 0,
+    "pending_bags": 157,
+    "excluded_bags": 0,
+    "completed_bags": 175
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 22705,
+    "sql_ms": 1623.9,
+    "wall_ms": 1913.0
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 10363,
+    "sql_ms": 1129.0,
+    "wall_ms": 1333.2
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-13",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "58e2d45e5ad91c9f",
+    "58e2d45e5ad91c9f"
+   ],
+   "coverage": {
+    "employees": 13,
+    "sessions": 26,
+    "publication=UNAPPROVED": 26,
+    "approval_source=None": 26,
+    "not_counted_toward_approved": 26,
+    "approved_bags": 0,
+    "pending_bags": 158,
+    "excluded_bags": 0,
+    "completed_bags": 174
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 21855,
+    "sql_ms": 1653.6,
+    "wall_ms": 1930.6
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 10288,
+    "sql_ms": 1160.6,
+    "wall_ms": 1368.1
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-14",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "148629067a35dfc6",
+    "148629067a35dfc6"
+   ],
+   "coverage": {
+    "employees": 12,
+    "sessions": 26,
+    "publication=APPROVED": 21,
+    "approval_source=AUTO": 15,
+    "counts_toward_approved": 21,
+    "publication=EXCLUDED": 4,
+    "approval_source=None": 11,
+    "not_counted_toward_approved": 5,
+    "sessions_excluded": 4,
+    "publication=UNAPPROVED": 1,
+    "approved_bags": 156,
+    "pending_bags": 3,
+    "excluded_bags": 3,
+    "completed_bags": 175
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 22540,
+    "sql_ms": 1598.8,
+    "wall_ms": 1889.9
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 10147,
+    "sql_ms": 1161.5,
+    "wall_ms": 1371.4
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-15",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "af0968b4e7bed95e",
+    "af0968b4e7bed95e"
+   ],
+   "coverage": {
+    "employees": 11,
+    "sessions": 23,
+    "publication=APPROVED": 16,
+    "approval_source=AUTO": 16,
+    "counts_toward_approved": 16,
+    "publication=UNAPPROVED": 7,
+    "approval_source=None": 7,
+    "not_counted_toward_approved": 7,
+    "approved_bags": 102,
+    "pending_bags": 31,
+    "excluded_bags": 0,
+    "completed_bags": 149
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 23223,
+    "sql_ms": 1710.1,
+    "wall_ms": 2011.3
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 9276,
+    "sql_ms": 1101.0,
+    "wall_ms": 1291.3
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-16",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "ccb5bb27ad5ca23b",
+    "ccb5bb27ad5ca23b"
+   ],
+   "coverage": {
+    "employees": 12,
+    "sessions": 24,
+    "publication=APPROVED": 19,
+    "approval_source=AUTO": 19,
+    "counts_toward_approved": 19,
+    "publication=UNAPPROVED": 5,
+    "approval_source=None": 5,
+    "not_counted_toward_approved": 5,
+    "approved_bags": 135,
+    "pending_bags": 21,
+    "excluded_bags": 0,
+    "completed_bags": 173
+   },
+   "ref": {
+    "statements": 22,
+    "rows": 22483,
+    "sql_ms": 1676.0,
+    "wall_ms": 1979.1
+   },
+   "opt": {
+    "statements": 20,
+    "rows": 10546,
+    "sql_ms": 1240.8,
+    "wall_ms": 1445.8
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-17",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "2463dd964b90228f",
+    "2463dd964b90228f"
+   ],
+   "coverage": {
+    "employees": 12,
+    "sessions": 26,
+    "publication=APPROVED": 18,
+    "approval_source=AUTO": 18,
+    "counts_toward_approved": 18,
+    "publication=UNAPPROVED": 8,
+    "approval_source=None": 8,
+    "not_counted_toward_approved": 8,
+    "approved_bags": 139,
+    "pending_bags": 27,
+    "excluded_bags": 0,
+    "completed_bags": 175
+   },
+   "ref": {
+    "statements": 22,
+    "rows": 22653,
+    "sql_ms": 1818.2,
+    "wall_ms": 2118.4
+   },
+   "opt": {
+    "statements": 20,
+    "rows": 10304,
+    "sql_ms": 1218.9,
+    "wall_ms": 1429.7
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-18",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "c82c7ec84e1afb9e",
+    "c82c7ec84e1afb9e"
+   ],
+   "coverage": {
+    "employees": 14,
+    "sessions": 27,
+    "publication=UNAPPROVED": 14,
+    "approval_source=None": 14,
+    "not_counted_toward_approved": 14,
+    "publication=APPROVED": 13,
+    "approval_source=AUTO": 13,
+    "counts_toward_approved": 13,
+    "approved_bags": 84,
+    "pending_bags": 41,
+    "excluded_bags": 0,
+    "completed_bags": 137
+   },
+   "ref": {
+    "statements": 22,
+    "rows": 17581,
+    "sql_ms": 1510.1,
+    "wall_ms": 1744.9
+   },
+   "opt": {
+    "statements": 21,
+    "rows": 7771,
+    "sql_ms": 1211.2,
+    "wall_ms": 1369.8
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-19",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "0781b02404e0ed5c",
+    "0781b02404e0ed5c"
+   ],
+   "coverage": {
+    "employees": 15,
+    "sessions": 22,
+    "publication=APPROVED": 17,
+    "approval_source=AUTO": 17,
+    "counts_toward_approved": 17,
+    "publication=UNAPPROVED": 5,
+    "approval_source=None": 5,
+    "not_counted_toward_approved": 5,
+    "approved_bags": 118,
+    "pending_bags": 20,
+    "excluded_bags": 0,
+    "completed_bags": 176
+   },
+   "ref": {
+    "statements": 23,
+    "rows": 22521,
+    "sql_ms": 1754.1,
+    "wall_ms": 2068.8
+   },
+   "opt": {
+    "statements": 20,
+    "rows": 10117,
+    "sql_ms": 1177.8,
+    "wall_ms": 1388.0
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-20",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "a07926a58dab3d72",
+    "a07926a58dab3d72"
+   ],
+   "coverage": {
+    "employees": 15,
+    "sessions": 20,
+    "publication=APPROVED": 13,
+    "approval_source=AUTO": 13,
+    "counts_toward_approved": 13,
+    "publication=UNAPPROVED": 7,
+    "approval_source=None": 7,
+    "not_counted_toward_approved": 7,
+    "approved_bags": 83,
+    "pending_bags": 23,
+    "excluded_bags": 0,
+    "completed_bags": 178
+   },
+   "ref": {
+    "statements": 22,
+    "rows": 21943,
+    "sql_ms": 1653.1,
+    "wall_ms": 1979.7
+   },
+   "opt": {
+    "statements": 20,
+    "rows": 10284,
+    "sql_ms": 1206.5,
+    "wall_ms": 1419.8
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-21",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "21df57f5f1152f7b",
+    "21df57f5f1152f7b"
+   ],
+   "coverage": {
+    "employees": 13,
+    "sessions": 22,
+    "publication=APPROVED": 15,
+    "approval_source=AUTO": 15,
+    "counts_toward_approved": 15,
+    "publication=UNAPPROVED": 7,
+    "approval_source=None": 7,
+    "not_counted_toward_approved": 7,
+    "approved_bags": 102,
+    "pending_bags": 25,
+    "excluded_bags": 0,
+    "completed_bags": 169
+   },
+   "ref": {
+    "statements": 22,
+    "rows": 25121,
+    "sql_ms": 1750.7,
+    "wall_ms": 2084.6
+   },
+   "opt": {
+    "statements": 21,
+    "rows": 10393,
+    "sql_ms": 1261.9,
+    "wall_ms": 1472.0
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-22",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "d94d1447ed41f97e",
+    "d94d1447ed41f97e"
+   ],
+   "coverage": {
+    "employees": 11,
+    "sessions": 25,
+    "publication=APPROVED": 18,
+    "approval_source=AUTO": 18,
+    "counts_toward_approved": 18,
+    "publication=UNAPPROVED": 7,
+    "approval_source=None": 7,
+    "not_counted_toward_approved": 7,
+    "approved_bags": 96,
+    "pending_bags": 44,
+    "excluded_bags": 0,
+    "completed_bags": 150
+   },
+   "ref": {
+    "statements": 22,
+    "rows": 19204,
+    "sql_ms": 1614.2,
+    "wall_ms": 1884.0
+   },
+   "opt": {
+    "statements": 20,
+    "rows": 9048,
+    "sql_ms": 1129.1,
+    "wall_ms": 1313.5
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-23",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "419c8aa1e664a37a",
+    "419c8aa1e664a37a"
+   ],
+   "coverage": {
+    "employees": 13,
+    "sessions": 23,
+    "publication=APPROVED": 17,
+    "approval_source=AUTO": 17,
+    "counts_toward_approved": 17,
+    "publication=UNAPPROVED": 6,
+    "approval_source=None": 6,
+    "not_counted_toward_approved": 6,
+    "approved_bags": 120,
+    "pending_bags": 30,
+    "excluded_bags": 0,
+    "completed_bags": 172
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 23949,
+    "sql_ms": 1714.7,
+    "wall_ms": 2037.7
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 10712,
+    "sql_ms": 1141.7,
+    "wall_ms": 1357.4
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-24",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "1a6de0d28fac3b34",
+    "1a6de0d28fac3b34"
+   ],
+   "coverage": {
+    "employees": 18,
+    "sessions": 29,
+    "publication=APPROVED": 20,
+    "approval_source=AUTO": 20,
+    "counts_toward_approved": 20,
+    "publication=UNAPPROVED": 9,
+    "approval_source=None": 9,
+    "not_counted_toward_approved": 9,
+    "approved_bags": 134,
+    "pending_bags": 24,
+    "excluded_bags": 0,
+    "completed_bags": 172
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 22077,
+    "sql_ms": 1640.4,
+    "wall_ms": 1951.9
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 10153,
+    "sql_ms": 1144.5,
+    "wall_ms": 1349.4
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-25",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "e55a5c77c0114bd1",
+    "e55a5c77c0114bd1"
+   ],
+   "coverage": {
+    "employees": 13,
+    "sessions": 24,
+    "publication=APPROVED": 16,
+    "approval_source=AUTO": 16,
+    "counts_toward_approved": 16,
+    "publication=UNAPPROVED": 8,
+    "approval_source=None": 8,
+    "not_counted_toward_approved": 8,
+    "approved_bags": 92,
+    "pending_bags": 48,
+    "excluded_bags": 0,
+    "completed_bags": 161
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 21484,
+    "sql_ms": 1579.3,
+    "wall_ms": 1869.0
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 9278,
+    "sql_ms": 1083.7,
+    "wall_ms": 1264.9
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-26",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "20c874caf157b8ed",
+    "20c874caf157b8ed"
+   ],
+   "coverage": {
+    "approved_bags": 0,
+    "pending_bags": 0,
+    "excluded_bags": 0,
+    "completed_bags": 0
+   },
+   "ref": {
+    "statements": 12,
+    "rows": 34,
+    "sql_ms": 518.5,
+    "wall_ms": 519.9
+   },
+   "opt": {
+    "statements": 12,
+    "rows": 34,
+    "sql_ms": 493.7,
+    "wall_ms": 495.3
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-27",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "673acc81220e3cb9",
+    "673acc81220e3cb9"
+   ],
+   "coverage": {
+    "approved_bags": 0,
+    "pending_bags": 0,
+    "excluded_bags": 0,
+    "completed_bags": 0
+   },
+   "ref": {
+    "statements": 12,
+    "rows": 34,
+    "sql_ms": 508.7,
+    "wall_ms": 510.5
+   },
+   "opt": {
+    "statements": 12,
+    "rows": 34,
+    "sql_ms": 499.5,
+    "wall_ms": 502.6
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-28",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "93dde0867462bb93",
+    "93dde0867462bb93"
+   ],
+   "coverage": {
+    "employees": 13,
+    "sessions": 29,
+    "publication=UNAPPROVED": 29,
+    "approval_source=None": 29,
+    "not_counted_toward_approved": 29,
+    "approved_bags": 0,
+    "pending_bags": 0,
+    "excluded_bags": 0,
+    "completed_bags": 0
+   },
+   "ref": {
+    "statements": 15,
+    "rows": 88,
+    "sql_ms": 618.4,
+    "wall_ms": 627.0
+   },
+   "opt": {
+    "statements": 15,
+    "rows": 88,
+    "sql_ms": 629.8,
+    "wall_ms": 637.8
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-29",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "668d44a7d5b26c4c",
+    "668d44a7d5b26c4c"
+   ],
+   "coverage": {
+    "employees": 13,
+    "sessions": 22,
+    "publication=APPROVED": 7,
+    "approval_source=AUTO": 7,
+    "counts_toward_approved": 7,
+    "publication=UNAPPROVED": 15,
+    "approval_source=None": 15,
+    "not_counted_toward_approved": 15,
+    "approved_bags": 55,
+    "pending_bags": 91,
+    "excluded_bags": 0,
+    "completed_bags": 180
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 23518,
+    "sql_ms": 1740.1,
+    "wall_ms": 2066.6
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 10639,
+    "sql_ms": 1155.6,
+    "wall_ms": 1378.4
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-30",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "54cd9d8ce4396b22",
+    "54cd9d8ce4396b22"
+   ],
+   "coverage": {
+    "employees": 13,
+    "sessions": 23,
+    "publication=APPROVED": 18,
+    "approval_source=AUTO": 18,
+    "counts_toward_approved": 18,
+    "publication=UNAPPROVED": 5,
+    "approval_source=None": 5,
+    "not_counted_toward_approved": 5,
+    "approved_bags": 126,
+    "pending_bags": 29,
+    "excluded_bags": 0,
+    "completed_bags": 173
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 22284,
+    "sql_ms": 1595.9,
+    "wall_ms": 1912.6
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 10526,
+    "sql_ms": 1129.8,
+    "wall_ms": 1340.2
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-12-01",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "8fa2d6f52c6d60cd",
+    "8fa2d6f52c6d60cd"
+   ],
+   "coverage": {
+    "employees": 14,
+    "sessions": 26,
+    "publication=APPROVED": 16,
+    "approval_source=AUTO": 16,
+    "counts_toward_approved": 16,
+    "publication=UNAPPROVED": 10,
+    "approval_source=None": 10,
+    "not_counted_toward_approved": 10,
+    "approved_bags": 101,
+    "pending_bags": 47,
+    "excluded_bags": 0,
+    "completed_bags": 167
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 22538,
+    "sql_ms": 1601.5,
+    "wall_ms": 1922.1
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 10078,
+    "sql_ms": 1123.8,
+    "wall_ms": 1323.9
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-12-02",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "fe24f690fe71a664",
+    "fe24f690fe71a664"
+   ],
+   "coverage": {
+    "employees": 15,
+    "sessions": 31,
+    "publication=APPROVED": 19,
+    "approval_source=AUTO": 19,
+    "counts_toward_approved": 19,
+    "publication=UNAPPROVED": 12,
+    "approval_source=None": 12,
+    "not_counted_toward_approved": 12,
+    "approved_bags": 113,
+    "pending_bags": 44,
+    "excluded_bags": 0,
+    "completed_bags": 178
+   },
+   "ref": {
+    "statements": 22,
+    "rows": 18703,
+    "sql_ms": 1598.6,
+    "wall_ms": 1893.1
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 9892,
+    "sql_ms": 1145.2,
+    "wall_ms": 1356.7
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-12-03",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "d3263dec9ab76e88",
+    "d3263dec9ab76e88"
+   ],
+   "coverage": {
+    "employees": 14,
+    "sessions": 25,
+    "publication=APPROVED": 15,
+    "approval_source=AUTO": 15,
+    "counts_toward_approved": 15,
+    "publication=UNAPPROVED": 10,
+    "approval_source=None": 10,
+    "not_counted_toward_approved": 10,
+    "approved_bags": 109,
+    "pending_bags": 46,
+    "excluded_bags": 0,
+    "completed_bags": 172
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 21809,
+    "sql_ms": 1614.0,
+    "wall_ms": 1946.4
+   },
+   "opt": {
+    "statements": 20,
+    "rows": 10167,
+    "sql_ms": 1136.3,
+    "wall_ms": 1347.9
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-12-04",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "cd2df048ba67e739",
+    "cd2df048ba67e739"
+   ],
+   "coverage": {
+    "employees": 15,
+    "sessions": 27,
+    "publication=APPROVED": 13,
+    "approval_source=AUTO": 13,
+    "counts_toward_approved": 13,
+    "publication=UNAPPROVED": 14,
+    "approval_source=None": 14,
+    "not_counted_toward_approved": 14,
+    "approved_bags": 92,
+    "pending_bags": 66,
+    "excluded_bags": 0,
+    "completed_bags": 171
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 22962,
+    "sql_ms": 1714.9,
+    "wall_ms": 2047.8
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 10202,
+    "sql_ms": 1144.8,
+    "wall_ms": 1355.5
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-12-05",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "e7bc26ae07c97fef",
+    "e7bc26ae07c97fef"
+   ],
+   "coverage": {
+    "employees": 13,
+    "sessions": 26,
+    "publication=APPROVED": 10,
+    "approval_source=AUTO": 10,
+    "counts_toward_approved": 10,
+    "publication=UNAPPROVED": 16,
+    "approval_source=None": 16,
+    "not_counted_toward_approved": 16,
+    "approved_bags": 76,
+    "pending_bags": 68,
+    "excluded_bags": 0,
+    "completed_bags": 173
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 22123,
+    "sql_ms": 1592.0,
+    "wall_ms": 1928.2
+   },
+   "opt": {
+    "statements": 20,
+    "rows": 10168,
+    "sql_ms": 1173.1,
+    "wall_ms": 1409.1
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-12-06",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "29bf558b88bcc684",
+    "29bf558b88bcc684"
+   ],
+   "coverage": {
+    "employees": 11,
+    "sessions": 20,
+    "publication=APPROVED": 11,
+    "approval_source=AUTO": 11,
+    "counts_toward_approved": 11,
+    "publication=UNAPPROVED": 9,
+    "approval_source=None": 9,
+    "not_counted_toward_approved": 9,
+    "approved_bags": 90,
+    "pending_bags": 46,
+    "excluded_bags": 0,
+    "completed_bags": 153
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 22315,
+    "sql_ms": 1748.2,
+    "wall_ms": 2089.6
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 9226,
+    "sql_ms": 2163.6,
+    "wall_ms": 2654.6
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-12-07",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "272fe08f3c01d6b9",
+    "272fe08f3c01d6b9"
+   ],
+   "coverage": {
+    "employees": 12,
+    "sessions": 21,
+    "publication=APPROVED": 16,
+    "approval_source=AUTO": 16,
+    "counts_toward_approved": 16,
+    "publication=UNAPPROVED": 5,
+    "approval_source=None": 5,
+    "not_counted_toward_approved": 5,
+    "approved_bags": 144,
+    "pending_bags": 31,
+    "excluded_bags": 0,
+    "completed_bags": 191
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 27617,
+    "sql_ms": 3407.0,
+    "wall_ms": 3826.7
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 11811,
+    "sql_ms": 1555.1,
+    "wall_ms": 1803.1
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-12-08",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "4b332aa5ae6d600a",
+    "4b332aa5ae6d600a"
+   ],
+   "coverage": {
+    "employees": 14,
+    "sessions": 27,
+    "publication=UNAPPROVED": 8,
+    "approval_source=None": 8,
+    "not_counted_toward_approved": 8,
+    "publication=APPROVED": 19,
+    "approval_source=AUTO": 19,
+    "counts_toward_approved": 19,
+    "approved_bags": 137,
+    "pending_bags": 18,
+    "excluded_bags": 0,
+    "completed_bags": 190
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 22365,
+    "sql_ms": 2145.0,
+    "wall_ms": 2494.3
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 10398,
+    "sql_ms": 1297.5,
+    "wall_ms": 1516.1
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-12-09",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "b0dd8b9f9b450db8",
+    "b0dd8b9f9b450db8"
+   ],
+   "coverage": {
+    "employees": 17,
+    "sessions": 33,
+    "publication=APPROVED": 19,
+    "approval_source=AUTO": 15,
+    "counts_toward_approved": 19,
+    "publication=UNAPPROVED": 13,
+    "approval_source=None": 18,
+    "not_counted_toward_approved": 14,
+    "sessions_with_adjustments": 6,
+    "rate_overrides": 4,
+    "publication=EXCLUDED": 1,
+    "sessions_excluded": 1,
+    "approved_bags": 112,
+    "pending_bags": 76,
+    "excluded_bags": 0,
+    "completed_bags": 195
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 22376,
+    "sql_ms": 1733.4,
+    "wall_ms": 2072.3
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 11167,
+    "sql_ms": 2724.3,
+    "wall_ms": 2954.4
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-12-10",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "d6ce8b2d88f92364",
+    "d6ce8b2d88f92364"
+   ],
+   "coverage": {
+    "employees": 15,
+    "sessions": 26,
+    "publication=APPROVED": 13,
+    "approval_source=AUTO": 13,
+    "counts_toward_approved": 13,
+    "publication=UNAPPROVED": 13,
+    "approval_source=None": 13,
+    "not_counted_toward_approved": 13,
+    "approved_bags": 111,
+    "pending_bags": 49,
+    "excluded_bags": 0,
+    "completed_bags": 183
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 21949,
+    "sql_ms": 3447.0,
+    "wall_ms": 3805.5
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 10610,
+    "sql_ms": 1169.0,
+    "wall_ms": 1380.0
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-12-11",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "ed7d844e7126a674",
+    "ed7d844e7126a674"
+   ],
+   "coverage": {
+    "employees": 16,
+    "sessions": 29,
+    "publication=APPROVED": 19,
+    "approval_source=AUTO": 19,
+    "counts_toward_approved": 19,
+    "publication=UNAPPROVED": 10,
+    "approval_source=None": 10,
+    "not_counted_toward_approved": 10,
+    "approved_bags": 120,
+    "pending_bags": 43,
+    "excluded_bags": 0,
+    "completed_bags": 191
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 21639,
+    "sql_ms": 1615.3,
+    "wall_ms": 1956.4
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 10387,
+    "sql_ms": 1196.8,
+    "wall_ms": 1400.5
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-12-12",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "6a9bcc961451d82b",
+    "6a9bcc961451d82b"
+   ],
+   "coverage": {
+    "employees": 12,
+    "sessions": 28,
+    "publication=APPROVED": 12,
+    "approval_source=AUTO": 12,
+    "counts_toward_approved": 12,
+    "publication=UNAPPROVED": 16,
+    "approval_source=None": 16,
+    "not_counted_toward_approved": 16,
+    "approved_bags": 109,
+    "pending_bags": 83,
+    "excluded_bags": 0,
+    "completed_bags": 192
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 23235,
+    "sql_ms": 1746.2,
+    "wall_ms": 2110.8
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 10844,
+    "sql_ms": 1172.5,
+    "wall_ms": 1385.3
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-12-13",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "6a0417e8c63b4940",
+    "6a0417e8c63b4940"
+   ],
+   "coverage": {
+    "employees": 12,
+    "sessions": 23,
+    "publication=APPROVED": 17,
+    "approval_source=AUTO": 17,
+    "counts_toward_approved": 17,
+    "publication=UNAPPROVED": 6,
+    "approval_source=None": 6,
+    "not_counted_toward_approved": 6,
+    "approved_bags": 111,
+    "pending_bags": 39,
+    "excluded_bags": 0,
+    "completed_bags": 164
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 21555,
+    "sql_ms": 1692.0,
+    "wall_ms": 2016.1
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 9467,
+    "sql_ms": 1189.1,
+    "wall_ms": 1385.5
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-12-14",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "2808ca2c0ffc9abe",
+    "2808ca2c0ffc9abe"
+   ],
+   "coverage": {
+    "employees": 13,
+    "sessions": 25,
+    "publication=APPROVED": 15,
+    "approval_source=AUTO": 15,
+    "counts_toward_approved": 15,
+    "publication=UNAPPROVED": 10,
+    "approval_source=None": 10,
+    "not_counted_toward_approved": 10,
+    "approved_bags": 107,
+    "pending_bags": 61,
+    "excluded_bags": 0,
+    "completed_bags": 195
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 23044,
+    "sql_ms": 1758.6,
+    "wall_ms": 2120.7
+   },
+   "opt": {
+    "statements": 20,
+    "rows": 11453,
+    "sql_ms": 1276.6,
+    "wall_ms": 1519.7
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-12-15",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "56ab3aff40858fb1",
+    "56ab3aff40858fb1"
+   ],
+   "coverage": {
+    "employees": 15,
+    "sessions": 33,
+    "publication=UNAPPROVED": 25,
+    "approval_source=None": 25,
+    "not_counted_toward_approved": 25,
+    "publication=APPROVED": 8,
+    "approval_source=AUTO": 8,
+    "counts_toward_approved": 8,
+    "approved_bags": 44,
+    "pending_bags": 106,
+    "excluded_bags": 0,
+    "completed_bags": 190
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 24830,
+    "sql_ms": 1747.1,
+    "wall_ms": 2145.1
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 11004,
+    "sql_ms": 1340.7,
+    "wall_ms": 1570.9
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-12-16",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "752f60437e7feccf",
+    "752f60437e7feccf"
+   ],
+   "coverage": {
+    "employees": 14,
+    "sessions": 23,
+    "publication=APPROVED": 10,
+    "approval_source=AUTO": 10,
+    "counts_toward_approved": 10,
+    "publication=UNAPPROVED": 13,
+    "approval_source=None": 13,
+    "not_counted_toward_approved": 13,
+    "approved_bags": 69,
+    "pending_bags": 65,
+    "excluded_bags": 0,
+    "completed_bags": 190
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 21602,
+    "sql_ms": 1681.7,
+    "wall_ms": 2063.6
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 10828,
+    "sql_ms": 1260.3,
+    "wall_ms": 1492.0
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-12-17",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "ab9f9473a1af9609",
+    "ab9f9473a1af9609"
+   ],
+   "coverage": {
+    "employees": 15,
+    "sessions": 30,
+    "publication=UNAPPROVED": 20,
+    "approval_source=None": 20,
+    "not_counted_toward_approved": 20,
+    "publication=APPROVED": 10,
+    "approval_source=AUTO": 10,
+    "counts_toward_approved": 10,
+    "approved_bags": 57,
+    "pending_bags": 92,
+    "excluded_bags": 0,
+    "completed_bags": 190
+   },
+   "ref": {
+    "statements": 21,
+    "rows": 23933,
+    "sql_ms": 1720.4,
+    "wall_ms": 2104.4
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 11078,
+    "sql_ms": 1179.2,
+    "wall_ms": 1410.8
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-12-18",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "ca6ee9a7ca06e725",
+    "ca6ee9a7ca06e725"
+   ],
+   "coverage": {
+    "employees": 15,
+    "sessions": 35,
+    "publication=APPROVED": 19,
+    "approval_source=AUTO": 19,
+    "counts_toward_approved": 19,
+    "publication=UNAPPROVED": 16,
+    "approval_source=None": 16,
+    "not_counted_toward_approved": 16,
+    "approved_bags": 118,
+    "pending_bags": 64,
+    "excluded_bags": 0,
+    "completed_bags": 189
+   },
+   "ref": {
+    "statements": 20,
+    "rows": 22765,
+    "sql_ms": 1610.0,
+    "wall_ms": 1973.6
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 10692,
+    "sql_ms": 1194.2,
+    "wall_ms": 1409.9
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-12-19",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "3ee7ba64ce0e3736",
+    "3ee7ba64ce0e3736"
+   ],
+   "coverage": {
+    "employees": 14,
+    "sessions": 25,
+    "publication=APPROVED": 14,
+    "approval_source=AUTO": 14,
+    "counts_toward_approved": 14,
+    "publication=UNAPPROVED": 11,
+    "approval_source=None": 11,
+    "not_counted_toward_approved": 11,
+    "approved_bags": 125,
+    "pending_bags": 47,
+    "excluded_bags": 0,
+    "completed_bags": 195
+   },
+   "ref": {
+    "statements": 20,
+    "rows": 25018,
+    "sql_ms": 1875.5,
+    "wall_ms": 2273.0
+   },
+   "opt": {
+    "statements": 19,
+    "rows": 10864,
+    "sql_ms": 1210.2,
+    "wall_ms": 1431.0
+   }
+  }
+ ]
+}

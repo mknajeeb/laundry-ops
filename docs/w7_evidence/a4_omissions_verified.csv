@@ -1,0 +1,28 @@
+day_et,bag_id,order_instance_id,oi_completed_at_et,oi_completion_source,lifecycle_pre_scan_et,lifecycle_pre_scan_lbs,day_snapshot_rows_on_that_day_verified_now,day_snapshot_rows_nearby_days,later_order_instances,later_pickups,production_counts_bag_elsewhere_within_3_days
+2026-11-02,32WJGSJ68H,12969,2026-11-02 09:35:00,post_garments_reviewed_weight_entry,,,0,0,2,2,False
+2026-11-03,6283TUTHW1,13096,2026-11-03 15:42:00,CLEAN_RACK_SCANNED,2026-11-03 02:10:00,6.6,0,0,0,0,False
+2026-11-03,DP4G6SFL24,13199,2026-11-03 14:03:00,post_garments_reviewed_weight_entry,2026-11-03 04:19:00,26.4,0,1,2,2,False
+2026-11-04,1UKZ9TV3TW,13236,2026-11-04 04:48:00,post_garments_reviewed_weight_entry,2026-11-04 01:58:00,16.8,0,1,3,2,True
+2026-11-04,DETAILS,13568,2026-11-04 08:58:00,post_garments_reviewed_weight_entry,2026-11-04 04:53:00,16.6,0,0,3,2,False
+2026-11-05,8Y1PCXF5ID,13520,2026-11-05 09:57:00,post_garments_reviewed_weight_entry,2026-11-05 02:16:00,6.4,0,0,1,2,False
+2026-11-05,DV75DWJN4W,13555,2026-11-15 06:28:00,post_garments_reviewed_weight_entry,2026-11-05 02:05:00,9.6,0,0,3,2,False
+2026-11-07,3FWWZ8W98J,13757,2026-11-07 07:28:00,CLEAN_RACK_SCANNED,2026-11-07 02:02:00,2.7,0,0,2,2,False
+2026-11-07,9BKYXJBO9Z,13885,2026-11-07 09:49:00,post_garments_reviewed_weight_entry,2026-11-07 01:59:00,7.0,0,0,2,2,False
+2026-11-08,203X9YTMPW,13978,2026-11-25 11:02:00,post_garments_reviewed_weight_entry,,,0,0,3,2,False
+2026-11-08,2C8NLYRV3X,13933,2026-11-08 12:32:00,STRONG_COMPLETION_EVIDENCE,2026-11-08 04:22:00,14.4,0,0,1,0,False
+2026-11-08,6JNVAKOOLP,14013,2026-11-08 13:47:00,post_garments_reviewed_weight_entry,2026-11-08 04:42:00,10.3,0,0,2,2,False
+2026-11-08,9NOOAMKX5N,16821,2026-11-08 06:31:00,post_garments_reviewed_weight_entry,2026-11-08 02:24:00,9.2,0,0,2,2,False
+2026-11-09,AU3XIQYAPC,14114,2026-11-09 04:38:00,STRONG_COMPLETION_EVIDENCE,2026-11-09 04:38:00,12.2,0,0,0,0,False
+2026-11-10,9VXIPM1ZDD,14293,2026-11-10 13:19:00,CLEAN_RACK_SCANNED,2026-11-10 04:14:00,5.5,0,0,1,0,False
+2026-11-11,DKMAN17TBP,14580,2026-11-11 04:39:00,post_garments_reviewed_weight_entry,2026-11-11 01:58:00,17.0,0,0,1,2,False
+2026-11-14,5PGOA1KTZ0,15039,2026-11-14 14:54:00,post_garments_reviewed_weight_entry,2026-11-14 05:10:00,17.5,0,0,1,0,False
+2026-11-15,2HY1H3LD75,15167,2026-11-15 11:33:00,post_garments_reviewed_weight_entry,2026-11-15 04:24:00,7.3,0,0,1,2,False
+2026-11-15,4TN1GEJZQF,17281,2026-11-15 05:30:00,post_garments_reviewed_weight_entry,2026-11-15 02:09:00,12.9,0,0,3,2,False
+2026-11-15,DV75DWJN4W,16469,2026-11-15 06:28:00,post_garments_reviewed_weight_entry,2026-11-15 02:07:00,7.0,0,0,2,2,False
+2026-11-18,6XVLDPG7LT,15704,2026-11-18 04:57:00,post_garments_reviewed_weight_entry,2026-11-18 02:25:00,10.7,0,0,0,0,False
+2026-11-18,B4O9TTK1KU,15654,2026-11-18 13:50:00,CLEAN_RACK_SCANNED,2026-11-18 11:16:00,8.4,0,0,0,0,False
+2026-11-19,89ZCDKMEGD,15826,2026-11-19 01:52:00,STRONG_COMPLETION_EVIDENCE,2026-11-19 01:52:00,24.5,0,0,0,0,False
+2026-11-22,1B0IY1LJPZ,16375,2026-11-22 10:01:00,post_garments_reviewed_weight_entry,2026-11-22 04:25:00,10.6,0,0,1,0,False
+2026-11-23,3G78Y0W3EN,16479,2026-11-23 02:32:00,STRONG_COMPLETION_EVIDENCE,2026-11-23 02:32:00,29.9,0,0,1,0,False
+2026-11-23,7FEMZQ8GX4,16567,2026-11-23 11:40:00,post_garments_reviewed_weight_entry,2026-11-23 04:44:00,7.2,0,0,1,2,False
+2026-11-25,203X9YTMPW,16892,2026-11-25 11:02:00,post_garments_reviewed_weight_entry,2026-11-25 04:23:00,12.6,0,0,2,2,False

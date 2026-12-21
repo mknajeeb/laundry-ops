@@ -1,0 +1,164 @@
+{
+ "summary": {
+  "organization_id": 1,
+  "compared": 4,
+  "equal": 4,
+  "different": 0,
+  "totals": {
+   "ref": {
+    "statements": 5,
+    "rows": 337,
+    "sql_ms": 261.2,
+    "wall_ms": 269.1
+   },
+   "opt": {
+    "statements": 5,
+    "rows": 337,
+    "sql_ms": 257.4,
+    "wall_ms": 262.9
+   }
+  },
+  "reference_unstable": 0,
+  "coverage": {
+   "approved_bags": 0,
+   "completed_bags": 0,
+   "excluded_bags": 0,
+   "pending_bags": 0
+  },
+  "violations": []
+ },
+ "results": [
+  {
+   "endpoint": "day",
+   "date": "2026-11-15",
+   "period": "week",
+   "equal": true,
+   "reference_stable": null,
+   "status": [
+    403,
+    403
+   ],
+   "digest": [
+    "8e22ab5f643fd0cc",
+    "8e22ab5f643fd0cc"
+   ],
+   "coverage": {
+    "approved_bags": 0,
+    "pending_bags": 0,
+    "excluded_bags": 0,
+    "completed_bags": 0
+   },
+   "ref": {
+    "statements": 2,
+    "rows": 337,
+    "sql_ms": 110.1,
+    "wall_ms": 113.0
+   },
+   "opt": {
+    "statements": 2,
+    "rows": 337,
+    "sql_ms": 110.5,
+    "wall_ms": 112.8
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-15",
+   "period": "month",
+   "equal": true,
+   "reference_stable": null,
+   "status": [
+    403,
+    403
+   ],
+   "digest": [
+    "8e22ab5f643fd0cc",
+    "8e22ab5f643fd0cc"
+   ],
+   "coverage": {
+    "approved_bags": 0,
+    "pending_bags": 0,
+    "excluded_bags": 0,
+    "completed_bags": 0
+   },
+   "ref": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 49.9,
+    "wall_ms": 52.0
+   },
+   "opt": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 50.7,
+    "wall_ms": 51.6
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-30",
+   "period": "week",
+   "equal": true,
+   "reference_stable": null,
+   "status": [
+    403,
+    403
+   ],
+   "digest": [
+    "8e22ab5f643fd0cc",
+    "8e22ab5f643fd0cc"
+   ],
+   "coverage": {
+    "approved_bags": 0,
+    "pending_bags": 0,
+    "excluded_bags": 0,
+    "completed_bags": 0
+   },
+   "ref": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 50.7,
+    "wall_ms": 52.6
+   },
+   "opt": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 47.8,
+    "wall_ms": 48.9
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-30",
+   "period": "month",
+   "equal": true,
+   "reference_stable": null,
+   "status": [
+    403,
+    403
+   ],
+   "digest": [
+    "8e22ab5f643fd0cc",
+    "8e22ab5f643fd0cc"
+   ],
+   "coverage": {
+    "approved_bags": 0,
+    "pending_bags": 0,
+    "excluded_bags": 0,
+    "completed_bags": 0
+   },
+   "ref": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 50.5,
+    "wall_ms": 51.4
+   },
+   "opt": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 48.4,
+    "wall_ms": 49.6
+   }
+  }
+ ]
+}

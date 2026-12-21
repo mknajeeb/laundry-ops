@@ -1,0 +1,135 @@
+{
+ "summary": {
+  "organization_id": 3,
+  "compared": 3,
+  "equal": 3,
+  "different": 0,
+  "totals": {
+   "ref": {
+    "statements": 1761,
+    "rows": 1682331,
+    "sql_ms": 155887.4,
+    "wall_ms": 178297.1
+   },
+   "opt": {
+    "statements": 1265,
+    "rows": 732871,
+    "sql_ms": 86595.8,
+    "wall_ms": 102495.3
+   }
+  },
+  "reference_unstable": 0,
+  "coverage": {
+   "approved_bags": 3889,
+   "completed_bags": 12967,
+   "employees": 79,
+   "excluded_bags": 0,
+   "pending_bags": 7494
+  },
+  "violations": []
+ },
+ "results": [
+  {
+   "endpoint": "day",
+   "date": "2026-10-31",
+   "period": "month",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "13f227d4717a3b8c",
+    "13f227d4717a3b8c"
+   ],
+   "coverage": {
+    "employees": 26,
+    "approved_bags": 326,
+    "pending_bags": 3930,
+    "excluded_bags": 0,
+    "completed_bags": 4799
+   },
+   "ref": {
+    "statements": 640,
+    "rows": 631904,
+    "sql_ms": 57411.3,
+    "wall_ms": 64481.7
+   },
+   "opt": {
+    "statements": 460,
+    "rows": 257933,
+    "sql_ms": 31348.4,
+    "wall_ms": 36928.2
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-30",
+   "period": "month",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "9722d737a591261b",
+    "9722d737a591261b"
+   ],
+   "coverage": {
+    "employees": 29,
+    "approved_bags": 1542,
+    "pending_bags": 2399,
+    "excluded_bags": 0,
+    "completed_bags": 4529
+   },
+   "ref": {
+    "statements": 594,
+    "rows": 594279,
+    "sql_ms": 52682.8,
+    "wall_ms": 60845.3
+   },
+   "opt": {
+    "statements": 430,
+    "rows": 265455,
+    "sql_ms": 29873.3,
+    "wall_ms": 35703.1
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-12-19",
+   "period": "month",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "fd80e5fda7d3c0f5",
+    "fd80e5fda7d3c0f5"
+   ],
+   "coverage": {
+    "employees": 24,
+    "approved_bags": 2021,
+    "pending_bags": 1165,
+    "excluded_bags": 0,
+    "completed_bags": 3639
+   },
+   "ref": {
+    "statements": 527,
+    "rows": 456148,
+    "sql_ms": 45793.3,
+    "wall_ms": 52970.1
+   },
+   "opt": {
+    "statements": 375,
+    "rows": 209483,
+    "sql_ms": 25374.1,
+    "wall_ms": 29864.0
+   }
+  }
+ ]
+}

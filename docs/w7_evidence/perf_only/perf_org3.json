@@ -1,0 +1,2237 @@
+{
+ "org": 3,
+ "summary": {
+  "day/ref": {
+   "first_wall_ms_median": 2369.8,
+   "first_runs": 3,
+   "warm_wall_ms_median": 2383.4,
+   "warm_wall_ms_max": 3199.7,
+   "warm_runs": 12,
+   "statements_median": 22.0,
+   "rows_median": 22538.0,
+   "python_cpu_ms_median_warm": 423.6
+  },
+  "day/opt": {
+   "first_wall_ms_median": 1731.9,
+   "first_runs": 3,
+   "warm_wall_ms_median": 1748.5,
+   "warm_wall_ms_max": 1843.1,
+   "warm_runs": 12,
+   "statements_median": 20.0,
+   "rows_median": 10425.0,
+   "python_cpu_ms_median_warm": 274.9
+  },
+  "week/ref": {
+   "first_wall_ms_median": 7385.9,
+   "first_runs": 1,
+   "warm_wall_ms_median": 7267.4,
+   "warm_wall_ms_max": 7726.4,
+   "warm_runs": 4,
+   "statements_median": 144.0,
+   "rows_median": 158627.0,
+   "python_cpu_ms_median_warm": 2893.1
+  },
+  "week/opt": {
+   "first_wall_ms_median": 5208.5,
+   "first_runs": 1,
+   "warm_wall_ms_median": 4843.0,
+   "warm_wall_ms_max": 5047.2,
+   "warm_runs": 4,
+   "statements_median": 107.0,
+   "rows_median": 72315.0,
+   "python_cpu_ms_median_warm": 1801.3
+  },
+  "month/ref": {
+   "first_wall_ms_median": 25195.6,
+   "first_runs": 1,
+   "warm_wall_ms_median": 24234.5,
+   "warm_wall_ms_max": 24624.8,
+   "warm_runs": 2,
+   "statements_median": 594,
+   "rows_median": 594279,
+   "python_cpu_ms_median_warm": 10165.5
+  },
+  "month/opt": {
+   "first_wall_ms_median": null,
+   "first_runs": 0,
+   "warm_wall_ms_median": 16042.2,
+   "warm_wall_ms_max": 16179.1,
+   "warm_runs": 2,
+   "statements_median": 431,
+   "rows_median": 265456,
+   "python_cpu_ms_median_warm": 6628.4
+  }
+ },
+ "jobs": [
+  {
+   "job": "day:2026-11-16",
+   "first_side": "ref",
+   "digests_equal_across_all_runs": true,
+   "runs": [
+    {
+     "side": "ref",
+     "kind": "first",
+     "status": 200,
+     "wall_ms": 2655.4,
+     "python_cpu_ms": 450.3,
+     "physical_page_reads_during": 23,
+     "digest": "4b3565597ff98129",
+     "statements": 33,
+     "rows": 22948,
+     "sql_ms_summed_over_threads": 2283.7,
+     "slowest": [
+      {
+       "ms": 668.7,
+       "rows": 17389,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 247.2,
+       "rows": 3238,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 96.1,
+       "rows": 692,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 77.9,
+       "rows": 173,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 58.4,
+       "rows": 1,
+       "sql": "SELECT flag_key, enabled FROM supervisor_feature_flags WHERE organization_id=%s"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "second",
+     "status": 200,
+     "wall_ms": 2546.4,
+     "python_cpu_ms": 320.7,
+     "physical_page_reads_during": 0,
+     "digest": "4b3565597ff98129",
+     "statements": 31,
+     "rows": 11011,
+     "sql_ms_summed_over_threads": 2274.9,
+     "slowest": [
+      {
+       "ms": 494.4,
+       "rows": 9382,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 112.0,
+       "rows": 692,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 107.2,
+       "rows": 173,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 70.2,
+       "rows": 9,
+       "sql": "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s"
+      },
+      {
+       "ms": 69.6,
+       "rows": 22,
+       "sql": "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 3199.7,
+     "python_cpu_ms": 435.7,
+     "physical_page_reads_during": 0,
+     "digest": "4b3565597ff98129",
+     "statements": 23,
+     "rows": 22484,
+     "sql_ms_summed_over_threads": 2872.2,
+     "slowest": [
+      {
+       "ms": 1451.9,
+       "rows": 17389,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 245.2,
+       "rows": 3238,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 111.7,
+       "rows": 692,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 106.4,
+       "rows": 173,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 59.4,
+       "rows": 692,
+       "sql": "SELECT bag_id, cycle_anchor_at FROM rinse_order_instances WHERE organization_id = %s AND bag_id IN (%s,%s,%s,%s,%s,%s,%s"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 1843.1,
+     "python_cpu_ms": 283.3,
+     "physical_page_reads_during": 0,
+     "digest": "4b3565597ff98129",
+     "statements": 21,
+     "rows": 10547,
+     "sql_ms_summed_over_threads": 1609.8,
+     "slowest": [
+      {
+       "ms": 506.1,
+       "rows": 9382,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 106.0,
+       "rows": 692,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 105.7,
+       "rows": 173,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 56.5,
+       "rows": 19,
+       "sql": "SELECT session_id, approval_source, is_rate_override FROM rinse_performance_session_approvals WHERE organization_id=%s A"
+      },
+      {
+       "ms": 54.3,
+       "rows": 37,
+       "sql": "SELECT sjs.id, sjs.shift_session_id, sjs.user_id, sjs.category_id, sjs.role_id, sjs.category_role_id, sjs.category_code,"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 2425.3,
+     "python_cpu_ms": 413.2,
+     "physical_page_reads_during": 0,
+     "digest": "4b3565597ff98129",
+     "statements": 23,
+     "rows": 22484,
+     "sql_ms_summed_over_threads": 2109.3,
+     "slowest": [
+      {
+       "ms": 653.4,
+       "rows": 17389,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 238.3,
+       "rows": 3238,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 114.1,
+       "rows": 692,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 104.8,
+       "rows": 173,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 64.9,
+       "rows": 692,
+       "sql": "SELECT bag_id, cycle_anchor_at FROM rinse_order_instances WHERE organization_id = %s AND bag_id IN (%s,%s,%s,%s,%s,%s,%s"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 1471.6,
+     "python_cpu_ms": 275.6,
+     "physical_page_reads_during": 1,
+     "digest": "4b3565597ff98129",
+     "statements": 20,
+     "rows": 10546,
+     "sql_ms_summed_over_threads": 1246.9,
+     "slowest": [
+      {
+       "ms": 409.7,
+       "rows": 9382,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 82.5,
+       "rows": 692,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 78.9,
+       "rows": 173,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 50.3,
+       "rows": 1,
+       "sql": "SELECT flag_key, enabled FROM supervisor_feature_flags WHERE organization_id=%s"
+      },
+      {
+       "ms": 45.1,
+       "rows": 1,
+       "sql": "SELECT target_value FROM supervisor_role_targets WHERE organization_id=%s AND role_key=%s AND status='published' AND eff"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "job": "day:2026-11-17",
+   "first_side": "opt",
+   "digests_equal_across_all_runs": true,
+   "runs": [
+    {
+     "side": "opt",
+     "kind": "first",
+     "status": 200,
+     "wall_ms": 1880.1,
+     "python_cpu_ms": 269.5,
+     "physical_page_reads_during": 21,
+     "digest": "e6f39508eeca30f8",
+     "statements": 20,
+     "rows": 10304,
+     "sql_ms_summed_over_threads": 1660.3,
+     "slowest": [
+      {
+       "ms": 529.2,
+       "rows": 9129,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 114.4,
+       "rows": 701,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 109.5,
+       "rows": 175,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 58.6,
+       "rows": 39,
+       "sql": "SELECT sjs.id, sjs.shift_session_id, sjs.user_id, sjs.category_id, sjs.role_id, sjs.category_role_id, sjs.category_code,"
+      },
+      {
+       "ms": 57.0,
+       "rows": 1,
+       "sql": "SELECT flag_key, enabled FROM supervisor_feature_flags WHERE organization_id=%s"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "second",
+     "status": 200,
+     "wall_ms": 2323.2,
+     "python_cpu_ms": 414.6,
+     "physical_page_reads_during": 12,
+     "digest": "e6f39508eeca30f8",
+     "statements": 22,
+     "rows": 22653,
+     "sql_ms_summed_over_threads": 2006.3,
+     "slowest": [
+      {
+       "ms": 577.2,
+       "rows": 15972,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 321.1,
+       "rows": 4805,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 109.7,
+       "rows": 701,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 103.2,
+       "rows": 175,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 56.6,
+       "rows": 701,
+       "sql": "SELECT bag_id, cycle_anchor_at FROM rinse_order_instances WHERE organization_id = %s AND bag_id IN (%s,%s,%s,%s,%s,%s,%s"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 1737.1,
+     "python_cpu_ms": 274.3,
+     "physical_page_reads_during": 0,
+     "digest": "e6f39508eeca30f8",
+     "statements": 20,
+     "rows": 10304,
+     "sql_ms_summed_over_threads": 1512.9,
+     "slowest": [
+      {
+       "ms": 435.8,
+       "rows": 9129,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 110.0,
+       "rows": 701,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 108.3,
+       "rows": 175,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 61.8,
+       "rows": 174,
+       "sql": "SELECT oi.order_instance_id, cyc.estimated_delivery_date FROM rinse_order_instances oi LEFT JOIN rinse_wf_service_cycles"
+      },
+      {
+       "ms": 55.6,
+       "rows": 39,
+       "sql": "SELECT sjs.id, sjs.shift_session_id, sjs.user_id, sjs.category_id, sjs.role_id, sjs.category_role_id, sjs.category_code,"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 2379.3,
+     "python_cpu_ms": 424.3,
+     "physical_page_reads_during": 0,
+     "digest": "e6f39508eeca30f8",
+     "statements": 22,
+     "rows": 22653,
+     "sql_ms_summed_over_threads": 2049.9,
+     "slowest": [
+      {
+       "ms": 632.4,
+       "rows": 15972,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 283.1,
+       "rows": 4805,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 109.8,
+       "rows": 701,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 105.7,
+       "rows": 175,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 59.8,
+       "rows": 39,
+       "sql": "SELECT sjs.id, sjs.shift_session_id, sjs.user_id, sjs.category_id, sjs.role_id, sjs.category_role_id, sjs.category_code,"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 1469.3,
+     "python_cpu_ms": 272.4,
+     "physical_page_reads_during": 0,
+     "digest": "e6f39508eeca30f8",
+     "statements": 20,
+     "rows": 10304,
+     "sql_ms_summed_over_threads": 1246.0,
+     "slowest": [
+      {
+       "ms": 421.5,
+       "rows": 9129,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 82.6,
+       "rows": 701,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 79.2,
+       "rows": 175,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 48.0,
+       "rows": 1,
+       "sql": "SELECT flag_key, enabled FROM supervisor_feature_flags WHERE organization_id=%s"
+      },
+      {
+       "ms": 43.3,
+       "rows": 39,
+       "sql": "SELECT sjs.id, sjs.shift_session_id, sjs.user_id, sjs.category_id, sjs.role_id, sjs.category_role_id, sjs.category_code,"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 2389.3,
+     "python_cpu_ms": 404.6,
+     "physical_page_reads_during": 0,
+     "digest": "e6f39508eeca30f8",
+     "statements": 22,
+     "rows": 22653,
+     "sql_ms_summed_over_threads": 2075.7,
+     "slowest": [
+      {
+       "ms": 586.9,
+       "rows": 15972,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 286.9,
+       "rows": 4805,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 118.5,
+       "rows": 701,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 106.6,
+       "rows": 175,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 62.4,
+       "rows": 1,
+       "sql": "SELECT COUNT(*) AS n FROM supervisor_training_assignments WHERE organization_id=%s AND due_on IS NOT NULL AND due_on<%s "
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "job": "day:2026-11-18",
+   "first_side": "ref",
+   "digests_equal_across_all_runs": true,
+   "runs": [
+    {
+     "side": "ref",
+     "kind": "first",
+     "status": 200,
+     "wall_ms": 2369.8,
+     "python_cpu_ms": 339.7,
+     "physical_page_reads_during": 32,
+     "digest": "8aaf1b5c831c0771",
+     "statements": 22,
+     "rows": 17581,
+     "sql_ms_summed_over_threads": 2115.1,
+     "slowest": [
+      {
+       "ms": 691.1,
+       "rows": 13225,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 313.4,
+       "rows": 2880,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 105.5,
+       "rows": 542,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 101.0,
+       "rows": 137,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 60.4,
+       "rows": 43,
+       "sql": "SELECT sjs.id, sjs.shift_session_id, sjs.user_id, sjs.category_id, sjs.role_id, sjs.category_role_id, sjs.category_code,"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "second",
+     "status": 200,
+     "wall_ms": 1674.0,
+     "python_cpu_ms": 223.5,
+     "physical_page_reads_during": 0,
+     "digest": "8aaf1b5c831c0771",
+     "statements": 21,
+     "rows": 7771,
+     "sql_ms_summed_over_threads": 1497.3,
+     "slowest": [
+      {
+       "ms": 388.4,
+       "rows": 6811,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 107.6,
+       "rows": 542,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 103.6,
+       "rows": 137,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 55.5,
+       "rows": 43,
+       "sql": "SELECT sjs.id, sjs.shift_session_id, sjs.user_id, sjs.category_id, sjs.role_id, sjs.category_role_id, sjs.category_code,"
+      },
+      {
+       "ms": 53.5,
+       "rows": 1,
+       "sql": "SELECT target_value FROM supervisor_role_targets WHERE organization_id=%s AND role_key=%s AND status='published' AND eff"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 2080.0,
+     "python_cpu_ms": 317.5,
+     "physical_page_reads_during": 0,
+     "digest": "8aaf1b5c831c0771",
+     "statements": 22,
+     "rows": 17581,
+     "sql_ms_summed_over_threads": 1830.4,
+     "slowest": [
+      {
+       "ms": 475.2,
+       "rows": 13225,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 245.5,
+       "rows": 2880,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 104.8,
+       "rows": 542,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 103.2,
+       "rows": 137,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 56.9,
+       "rows": 542,
+       "sql": "SELECT bag_id, cycle_anchor_at FROM rinse_order_instances WHERE organization_id = %s AND bag_id IN (%s,%s,%s,%s,%s,%s,%s"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 1380.4,
+     "python_cpu_ms": 213.4,
+     "physical_page_reads_during": 0,
+     "digest": "8aaf1b5c831c0771",
+     "statements": 21,
+     "rows": 7771,
+     "sql_ms_summed_over_threads": 1210.3,
+     "slowest": [
+      {
+       "ms": 345.8,
+       "rows": 6811,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 83.1,
+       "rows": 542,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 75.2,
+       "rows": 137,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 49.1,
+       "rows": 1,
+       "sql": "SELECT flag_key, enabled FROM supervisor_feature_flags WHERE organization_id=%s"
+      },
+      {
+       "ms": 44.9,
+       "rows": 43,
+       "sql": "SELECT sjs.id, sjs.shift_session_id, sjs.user_id, sjs.category_id, sjs.role_id, sjs.category_role_id, sjs.category_code,"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 2209.1,
+     "python_cpu_ms": 330.2,
+     "physical_page_reads_during": 0,
+     "digest": "8aaf1b5c831c0771",
+     "statements": 22,
+     "rows": 17581,
+     "sql_ms_summed_over_threads": 1961.4,
+     "slowest": [
+      {
+       "ms": 562.2,
+       "rows": 13225,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 246.8,
+       "rows": 2880,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 111.6,
+       "rows": 542,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 108.6,
+       "rows": 137,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 57.2,
+       "rows": 542,
+       "sql": "SELECT bag_id, cycle_anchor_at FROM rinse_order_instances WHERE organization_id = %s AND bag_id IN (%s,%s,%s,%s,%s,%s,%s"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 1843.1,
+     "python_cpu_ms": 216.3,
+     "physical_page_reads_during": 0,
+     "digest": "8aaf1b5c831c0771",
+     "statements": 21,
+     "rows": 7771,
+     "sql_ms_summed_over_threads": 1668.4,
+     "slowest": [
+      {
+       "ms": 555.1,
+       "rows": 6811,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 107.8,
+       "rows": 542,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 101.8,
+       "rows": 137,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 59.9,
+       "rows": 17,
+       "sql": "SELECT id, user_id, clock_in_at, clock_out_at, status FROM shift_sessions WHERE organization_id = %s AND id IN (%s,%s,%s"
+      },
+      {
+       "ms": 53.8,
+       "rows": 43,
+       "sql": "SELECT sjs.id, sjs.shift_session_id, sjs.user_id, sjs.category_id, sjs.role_id, sjs.category_role_id, sjs.category_code,"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "job": "day:2026-12-01",
+   "first_side": "opt",
+   "digests_equal_across_all_runs": true,
+   "runs": [
+    {
+     "side": "opt",
+     "kind": "first",
+     "status": 200,
+     "wall_ms": 1731.9,
+     "python_cpu_ms": 269.8,
+     "physical_page_reads_during": 0,
+     "digest": "0f0bb261c73084bc",
+     "statements": 19,
+     "rows": 10078,
+     "sql_ms_summed_over_threads": 1516.2,
+     "slowest": [
+      {
+       "ms": 502.9,
+       "rows": 8932,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 108.8,
+       "rows": 689,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 104.8,
+       "rows": 167,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 59.7,
+       "rows": 42,
+       "sql": "SELECT sjs.id, sjs.shift_session_id, sjs.user_id, sjs.category_id, sjs.role_id, sjs.category_role_id, sjs.category_code,"
+      },
+      {
+       "ms": 55.1,
+       "rows": 0,
+       "sql": "SELECT * FROM supervisor_session_adjustments WHERE organization_id=%s AND business_date_et=%s ORDER BY id"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "second",
+     "status": 200,
+     "wall_ms": 2247.5,
+     "python_cpu_ms": 398.1,
+     "physical_page_reads_during": 0,
+     "digest": "0f0bb261c73084bc",
+     "statements": 21,
+     "rows": 22538,
+     "sql_ms_summed_over_threads": 1921.5,
+     "slowest": [
+      {
+       "ms": 472.5,
+       "rows": 13083,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 377.1,
+       "rows": 7620,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 112.4,
+       "rows": 689,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 105.5,
+       "rows": 167,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 58.0,
+       "rows": 689,
+       "sql": "SELECT bag_id, cycle_anchor_at FROM rinse_order_instances WHERE organization_id = %s AND bag_id IN (%s,%s,%s,%s,%s,%s,%s"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 1364.5,
+     "python_cpu_ms": 239.9,
+     "physical_page_reads_during": 2,
+     "digest": "0f0bb261c73084bc",
+     "statements": 19,
+     "rows": 10078,
+     "sql_ms_summed_over_threads": 1160.6,
+     "slowest": [
+      {
+       "ms": 384.3,
+       "rows": 8932,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 81.6,
+       "rows": 689,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 77.0,
+       "rows": 167,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 47.8,
+       "rows": 1,
+       "sql": "SELECT flag_key, enabled FROM supervisor_feature_flags WHERE organization_id=%s"
+      },
+      {
+       "ms": 42.3,
+       "rows": 166,
+       "sql": "SELECT oi.order_instance_id, cyc.estimated_delivery_date FROM rinse_order_instances oi LEFT JOIN rinse_wf_service_cycles"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 2387.4,
+     "python_cpu_ms": 410.0,
+     "physical_page_reads_during": 0,
+     "digest": "0f0bb261c73084bc",
+     "statements": 21,
+     "rows": 22538,
+     "sql_ms_summed_over_threads": 2054.8,
+     "slowest": [
+      {
+       "ms": 482.1,
+       "rows": 7620,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 439.8,
+       "rows": 13083,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 111.1,
+       "rows": 689,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 103.6,
+       "rows": 167,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 61.7,
+       "rows": 1,
+       "sql": "SELECT target_value FROM supervisor_role_targets WHERE organization_id=%s AND role_key=%s AND status='published' AND eff"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 1723.7,
+     "python_cpu_ms": 262.4,
+     "physical_page_reads_during": 0,
+     "digest": "0f0bb261c73084bc",
+     "statements": 19,
+     "rows": 10078,
+     "sql_ms_summed_over_threads": 1508.0,
+     "slowest": [
+      {
+       "ms": 496.9,
+       "rows": 8932,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 108.3,
+       "rows": 689,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 103.2,
+       "rows": 167,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 55.5,
+       "rows": 16,
+       "sql": "SELECT id, user_id, clock_in_at, clock_out_at, status FROM shift_sessions WHERE organization_id = %s AND id IN (%s,%s,%s"
+      },
+      {
+       "ms": 54.4,
+       "rows": 42,
+       "sql": "SELECT sjs.id, sjs.shift_session_id, sjs.user_id, sjs.category_id, sjs.role_id, sjs.category_role_id, sjs.category_code,"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 2345.1,
+     "python_cpu_ms": 422.8,
+     "physical_page_reads_during": 0,
+     "digest": "0f0bb261c73084bc",
+     "statements": 21,
+     "rows": 22538,
+     "sql_ms_summed_over_threads": 2012.5,
+     "slowest": [
+      {
+       "ms": 548.0,
+       "rows": 13083,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 373.4,
+       "rows": 7620,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 107.3,
+       "rows": 689,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 102.1,
+       "rows": 167,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 61.0,
+       "rows": 16,
+       "sql": "SELECT session_id, approval_source, is_rate_override FROM rinse_performance_session_approvals WHERE organization_id=%s A"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "job": "day:2026-12-10",
+   "first_side": "ref",
+   "digests_equal_across_all_runs": true,
+   "runs": [
+    {
+     "side": "ref",
+     "kind": "first",
+     "status": 200,
+     "wall_ms": 2283.6,
+     "python_cpu_ms": 433.8,
+     "physical_page_reads_during": 0,
+     "digest": "239fb67aed747577",
+     "statements": 21,
+     "rows": 21949,
+     "sql_ms_summed_over_threads": 1936.0,
+     "slowest": [
+      {
+       "ms": 587.4,
+       "rows": 12784,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 238.3,
+       "rows": 7337,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 113.7,
+       "rows": 667,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 110.7,
+       "rows": 183,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 63.2,
+       "rows": 0,
+       "sql": "SELECT * FROM supervisor_quality_incidents WHERE organization_id=%s AND week_start=%s ORDER BY id"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "second",
+     "status": 200,
+     "wall_ms": 1443.2,
+     "python_cpu_ms": 246.1,
+     "physical_page_reads_during": 0,
+     "digest": "239fb67aed747577",
+     "statements": 19,
+     "rows": 10610,
+     "sql_ms_summed_over_threads": 1229.7,
+     "slowest": [
+      {
+       "ms": 424.7,
+       "rows": 9449,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 86.6,
+       "rows": 667,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 77.3,
+       "rows": 183,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 51.1,
+       "rows": 49,
+       "sql": "SELECT sjs.id, sjs.shift_session_id, sjs.user_id, sjs.category_id, sjs.role_id, sjs.category_role_id, sjs.category_code,"
+      },
+      {
+       "ms": 50.8,
+       "rows": 1,
+       "sql": "SELECT flag_key, enabled FROM supervisor_feature_flags WHERE organization_id=%s"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 2437.3,
+     "python_cpu_ms": 463.5,
+     "physical_page_reads_during": 0,
+     "digest": "239fb67aed747577",
+     "statements": 21,
+     "rows": 21949,
+     "sql_ms_summed_over_threads": 2062.2,
+     "slowest": [
+      {
+       "ms": 630.0,
+       "rows": 12784,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 276.1,
+       "rows": 7337,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 128.6,
+       "rows": 667,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 112.8,
+       "rows": 183,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 60.7,
+       "rows": 667,
+       "sql": "SELECT bag_id, cycle_anchor_at FROM rinse_order_instances WHERE organization_id = %s AND bag_id IN (%s,%s,%s,%s,%s,%s,%s"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 1795.6,
+     "python_cpu_ms": 278.5,
+     "physical_page_reads_during": 0,
+     "digest": "239fb67aed747577",
+     "statements": 19,
+     "rows": 10610,
+     "sql_ms_summed_over_threads": 1565.3,
+     "slowest": [
+      {
+       "ms": 556.9,
+       "rows": 9449,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 106.9,
+       "rows": 667,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 101.9,
+       "rows": 183,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 55.9,
+       "rows": 49,
+       "sql": "SELECT sjs.id, sjs.shift_session_id, sjs.user_id, sjs.category_id, sjs.role_id, sjs.category_role_id, sjs.category_code,"
+      },
+      {
+       "ms": 54.6,
+       "rows": 1,
+       "sql": "SELECT flag_key, enabled FROM supervisor_feature_flags WHERE organization_id=%s"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 2300.0,
+     "python_cpu_ms": 425.5,
+     "physical_page_reads_during": 0,
+     "digest": "239fb67aed747577",
+     "statements": 22,
+     "rows": 21950,
+     "sql_ms_summed_over_threads": 1958.7,
+     "slowest": [
+      {
+       "ms": 619.9,
+       "rows": 12784,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 238.0,
+       "rows": 7337,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 107.9,
+       "rows": 667,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 103.5,
+       "rows": 183,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 53.6,
+       "rows": 49,
+       "sql": "SELECT sjs.id, sjs.shift_session_id, sjs.user_id, sjs.category_id, sjs.role_id, sjs.category_role_id, sjs.category_code,"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 1801.9,
+     "python_cpu_ms": 275.4,
+     "physical_page_reads_during": 0,
+     "digest": "239fb67aed747577",
+     "statements": 20,
+     "rows": 10611,
+     "sql_ms_summed_over_threads": 1576.0,
+     "slowest": [
+      {
+       "ms": 503.2,
+       "rows": 9449,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 112.5,
+       "rows": 667,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 105.4,
+       "rows": 183,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 60.0,
+       "rows": 49,
+       "sql": "SELECT sjs.id, sjs.shift_session_id, sjs.user_id, sjs.category_id, sjs.role_id, sjs.category_role_id, sjs.category_code,"
+      },
+      {
+       "ms": 53.2,
+       "rows": 1,
+       "sql": "SELECT flag_key, enabled FROM supervisor_feature_flags WHERE organization_id=%s"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "job": "day:2026-12-15",
+   "first_side": "opt",
+   "digests_equal_across_all_runs": true,
+   "runs": [
+    {
+     "side": "opt",
+     "kind": "first",
+     "status": 200,
+     "wall_ms": 1510.0,
+     "python_cpu_ms": 276.9,
+     "physical_page_reads_during": 0,
+     "digest": "36b37120f5f58894",
+     "statements": 19,
+     "rows": 11004,
+     "sql_ms_summed_over_threads": 1279.7,
+     "slowest": [
+      {
+       "ms": 488.4,
+       "rows": 9748,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 82.2,
+       "rows": 190,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 81.8,
+       "rows": 755,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 45.6,
+       "rows": 1,
+       "sql": "SELECT flag_key, enabled FROM supervisor_feature_flags WHERE organization_id=%s"
+      },
+      {
+       "ms": 44.4,
+       "rows": 56,
+       "sql": "SELECT sjs.id, sjs.shift_session_id, sjs.user_id, sjs.category_id, sjs.role_id, sjs.category_role_id, sjs.category_code,"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "second",
+     "status": 200,
+     "wall_ms": 2474.1,
+     "python_cpu_ms": 476.5,
+     "physical_page_reads_during": 0,
+     "digest": "36b37120f5f58894",
+     "statements": 21,
+     "rows": 24830,
+     "sql_ms_summed_over_threads": 2089.5,
+     "slowest": [
+      {
+       "ms": 830.0,
+       "rows": 20816,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 133.9,
+       "rows": 2003,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 121.7,
+       "rows": 190,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 114.4,
+       "rows": 755,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 60.4,
+       "rows": 755,
+       "sql": "SELECT bag_id, cycle_anchor_at FROM rinse_order_instances WHERE organization_id = %s AND bag_id IN (%s,%s,%s,%s,%s,%s,%s"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 1760.0,
+     "python_cpu_ms": 277.4,
+     "physical_page_reads_during": 0,
+     "digest": "36b37120f5f58894",
+     "statements": 19,
+     "rows": 11004,
+     "sql_ms_summed_over_threads": 1527.9,
+     "slowest": [
+      {
+       "ms": 513.9,
+       "rows": 9748,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 111.4,
+       "rows": 755,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 104.3,
+       "rows": 190,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 55.3,
+       "rows": 56,
+       "sql": "SELECT sjs.id, sjs.shift_session_id, sjs.user_id, sjs.category_id, sjs.role_id, sjs.category_role_id, sjs.category_code,"
+      },
+      {
+       "ms": 53.0,
+       "rows": 29,
+       "sql": "SELECT m.rinse_user_name, m.user_id, u.display_name AS display_name FROM rinse_folding_user_map m LEFT JOIN users u ON u"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 2498.3,
+     "python_cpu_ms": 484.2,
+     "physical_page_reads_during": 0,
+     "digest": "36b37120f5f58894",
+     "statements": 21,
+     "rows": 24830,
+     "sql_ms_summed_over_threads": 2104.2,
+     "slowest": [
+      {
+       "ms": 886.3,
+       "rows": 20816,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 155.2,
+       "rows": 2003,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 109.1,
+       "rows": 755,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 103.4,
+       "rows": 190,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 56.5,
+       "rows": 755,
+       "sql": "SELECT bag_id, cycle_anchor_at FROM rinse_order_instances WHERE organization_id = %s AND bag_id IN (%s,%s,%s,%s,%s,%s,%s"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 1803.4,
+     "python_cpu_ms": 286.4,
+     "physical_page_reads_during": 1,
+     "digest": "36b37120f5f58894",
+     "statements": 19,
+     "rows": 11004,
+     "sql_ms_summed_over_threads": 1568.3,
+     "slowest": [
+      {
+       "ms": 520.9,
+       "rows": 9748,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 112.4,
+       "rows": 755,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 104.3,
+       "rows": 190,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 57.8,
+       "rows": 56,
+       "sql": "SELECT sjs.id, sjs.shift_session_id, sjs.user_id, sjs.category_id, sjs.role_id, sjs.category_role_id, sjs.category_code,"
+      },
+      {
+       "ms": 55.3,
+       "rows": 8,
+       "sql": "SELECT session_id, approval_source, is_rate_override FROM rinse_performance_session_approvals WHERE organization_id=%s A"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 2167.4,
+     "python_cpu_ms": 488.1,
+     "physical_page_reads_during": 0,
+     "digest": "36b37120f5f58894",
+     "statements": 21,
+     "rows": 24830,
+     "sql_ms_summed_over_threads": 1773.1,
+     "slowest": [
+      {
+       "ms": 803.4,
+       "rows": 20816,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 118.9,
+       "rows": 2003,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 92.8,
+       "rows": 755,
+       "sql": "SELECT order_instance_id, bag_id, cycle_anchor_at, completed_at, completion_source FROM rinse_order_instances WHERE orga"
+      },
+      {
+       "ms": 80.4,
+       "rows": 190,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 50.1,
+       "rows": 1,
+       "sql": "SELECT flag_key, enabled FROM supervisor_feature_flags WHERE organization_id=%s"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "job": "week:2026-11-15",
+   "first_side": "ref",
+   "digests_equal_across_all_runs": true,
+   "runs": [
+    {
+     "side": "ref",
+     "kind": "first",
+     "status": 200,
+     "wall_ms": 7385.9,
+     "python_cpu_ms": 2545.8,
+     "physical_page_reads_during": 520,
+     "digest": "68ace4c01c201d7c",
+     "statements": 144,
+     "rows": 156522,
+     "sql_ms_summed_over_threads": 16002.5,
+     "slowest": [
+      {
+       "ms": 1164.6,
+       "rows": 19379,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 784.6,
+       "rows": 16638,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 755.2,
+       "rows": 17315,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 665.8,
+       "rows": 17029,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 637.6,
+       "rows": 4029,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "second",
+     "status": 200,
+     "wall_ms": 4861.3,
+     "python_cpu_ms": 1772.2,
+     "physical_page_reads_during": 0,
+     "digest": "68ace4c01c201d7c",
+     "statements": 106,
+     "rows": 70134,
+     "sql_ms_summed_over_threads": 9977.9,
+     "slowest": [
+      {
+       "ms": 807.0,
+       "rows": 9180,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 785.8,
+       "rows": 9217,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 645.3,
+       "rows": 8954,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 596.3,
+       "rows": 9472,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 480.9,
+       "rows": 8963,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 7116.3,
+     "python_cpu_ms": 2660.1,
+     "physical_page_reads_during": 0,
+     "digest": "68ace4c01c201d7c",
+     "statements": 144,
+     "rows": 156522,
+     "sql_ms_summed_over_threads": 14879.0,
+     "slowest": [
+      {
+       "ms": 1064.1,
+       "rows": 17315,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 1007.2,
+       "rows": 19379,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 988.0,
+       "rows": 16638,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 863.0,
+       "rows": 17029,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 769.7,
+       "rows": 17682,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 4690.2,
+     "python_cpu_ms": 1702.5,
+     "physical_page_reads_during": 0,
+     "digest": "68ace4c01c201d7c",
+     "statements": 106,
+     "rows": 70134,
+     "sql_ms_summed_over_threads": 9379.9,
+     "slowest": [
+      {
+       "ms": 622.9,
+       "rows": 9472,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 590.9,
+       "rows": 9180,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 569.8,
+       "rows": 8954,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 565.9,
+       "rows": 8963,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 522.1,
+       "rows": 9217,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 7050.6,
+     "python_cpu_ms": 2730.0,
+     "physical_page_reads_during": 1,
+     "digest": "68ace4c01c201d7c",
+     "statements": 144,
+     "rows": 156522,
+     "sql_ms_summed_over_threads": 14875.3,
+     "slowest": [
+      {
+       "ms": 1125.3,
+       "rows": 17315,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 995.8,
+       "rows": 19379,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 943.3,
+       "rows": 16638,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 903.1,
+       "rows": 17029,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 797.2,
+       "rows": 17682,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 4524.9,
+     "python_cpu_ms": 1702.3,
+     "physical_page_reads_during": 0,
+     "digest": "68ace4c01c201d7c",
+     "statements": 106,
+     "rows": 70134,
+     "sql_ms_summed_over_threads": 9132.6,
+     "slowest": [
+      {
+       "ms": 626.5,
+       "rows": 9180,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 626.4,
+       "rows": 8954,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 572.0,
+       "rows": 9472,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 480.1,
+       "rows": 8154,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 446.7,
+       "rows": 9217,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "job": "week:2026-12-13",
+   "first_side": "opt",
+   "digests_equal_across_all_runs": true,
+   "runs": [
+    {
+     "side": "opt",
+     "kind": "first",
+     "status": 200,
+     "wall_ms": 5208.5,
+     "python_cpu_ms": 1871.2,
+     "physical_page_reads_during": 0,
+     "digest": "3c62d7a62e5c984f",
+     "statements": 108,
+     "rows": 74496,
+     "sql_ms_summed_over_threads": 10885.5,
+     "slowest": [
+      {
+       "ms": 1041.5,
+       "rows": 9449,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 857.6,
+       "rows": 9190,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 847.2,
+       "rows": 10466,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 696.2,
+       "rows": 9212,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 607.9,
+       "rows": 9632,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "second",
+     "status": 200,
+     "wall_ms": 7777.8,
+     "python_cpu_ms": 3117.5,
+     "physical_page_reads_during": 0,
+     "digest": "3c62d7a62e5c984f",
+     "statements": 146,
+     "rows": 160734,
+     "sql_ms_summed_over_threads": 15259.5,
+     "slowest": [
+      {
+       "ms": 735.0,
+       "rows": 14767,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 729.8,
+       "rows": 15553,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 717.1,
+       "rows": 11480,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 690.4,
+       "rows": 12130,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 640.1,
+       "rows": 13299,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 4995.8,
+     "python_cpu_ms": 1902.7,
+     "physical_page_reads_during": 0,
+     "digest": "3c62d7a62e5c984f",
+     "statements": 112,
+     "rows": 74499,
+     "sql_ms_summed_over_threads": 10824.3,
+     "slowest": [
+      {
+       "ms": 1075.1,
+       "rows": 10466,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 762.8,
+       "rows": 9212,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 738.6,
+       "rows": 9190,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 706.5,
+       "rows": 9449,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 684.0,
+       "rows": 9947,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 7726.4,
+     "python_cpu_ms": 3197.9,
+     "physical_page_reads_during": 1,
+     "digest": "3c62d7a62e5c984f",
+     "statements": 144,
+     "rows": 160732,
+     "sql_ms_summed_over_threads": 15950.4,
+     "slowest": [
+      {
+       "ms": 954.5,
+       "rows": 14767,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 803.7,
+       "rows": 12130,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 756.1,
+       "rows": 11480,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 746.7,
+       "rows": 13299,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 712.5,
+       "rows": 15553,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 5047.2,
+     "python_cpu_ms": 1900.2,
+     "physical_page_reads_during": 0,
+     "digest": "3c62d7a62e5c984f",
+     "statements": 108,
+     "rows": 74496,
+     "sql_ms_summed_over_threads": 10742.2,
+     "slowest": [
+      {
+       "ms": 848.3,
+       "rows": 9212,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 846.6,
+       "rows": 9190,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 824.8,
+       "rows": 10466,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 814.7,
+       "rows": 9449,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 598.2,
+       "rows": 9947,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 7418.5,
+     "python_cpu_ms": 3056.1,
+     "physical_page_reads_during": 0,
+     "digest": "3c62d7a62e5c984f",
+     "statements": 144,
+     "rows": 160732,
+     "sql_ms_summed_over_threads": 15471.5,
+     "slowest": [
+      {
+       "ms": 891.5,
+       "rows": 14767,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 819.3,
+       "rows": 13299,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 751.8,
+       "rows": 12130,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 720.0,
+       "rows": 15553,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 703.7,
+       "rows": 11480,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "job": "month:2026-11-30",
+   "first_side": "ref",
+   "digests_equal_across_all_runs": true,
+   "runs": [
+    {
+     "side": "ref",
+     "kind": "first",
+     "status": 200,
+     "wall_ms": 25195.6,
+     "python_cpu_ms": 10415.9,
+     "physical_page_reads_during": 1348,
+     "digest": "aa4ca1b93592fd19",
+     "statements": 593,
+     "rows": 594278,
+     "sql_ms_summed_over_threads": 63142.9,
+     "slowest": [
+      {
+       "ms": 1299.2,
+       "rows": 19445,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 1135.0,
+       "rows": 19379,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 1104.2,
+       "rows": 18663,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 1073.2,
+       "rows": 19346,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 1028.4,
+       "rows": 17682,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "second",
+     "status": 200,
+     "wall_ms": 16584.4,
+     "python_cpu_ms": 6798.4,
+     "physical_page_reads_during": 5,
+     "digest": "aa4ca1b93592fd19",
+     "statements": 431,
+     "rows": 265456,
+     "sql_ms_summed_over_threads": 40325.4,
+     "slowest": [
+      {
+       "ms": 924.0,
+       "rows": 8212,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 914.5,
+       "rows": 9512,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 894.1,
+       "rows": 8475,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 889.2,
+       "rows": 7905,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 886.4,
+       "rows": 8963,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 23844.2,
+     "python_cpu_ms": 9992.4,
+     "physical_page_reads_during": 0,
+     "digest": "aa4ca1b93592fd19",
+     "statements": 595,
+     "rows": 594280,
+     "sql_ms_summed_over_threads": 59204.9,
+     "slowest": [
+      {
+       "ms": 1310.1,
+       "rows": 18663,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 1070.8,
+       "rows": 19678,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 1070.4,
+       "rows": 19346,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 958.5,
+       "rows": 18198,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 849.7,
+       "rows": 15846,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 15905.2,
+     "python_cpu_ms": 6617.9,
+     "physical_page_reads_during": 1,
+     "digest": "aa4ca1b93592fd19",
+     "statements": 430,
+     "rows": 265455,
+     "sql_ms_summed_over_threads": 38998.6,
+     "slowest": [
+      {
+       "ms": 872.8,
+       "rows": 9472,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 797.3,
+       "rows": 8624,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 710.0,
+       "rows": 9151,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 700.9,
+       "rows": 9168,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 691.4,
+       "rows": 9034,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 24624.8,
+     "python_cpu_ms": 10338.5,
+     "physical_page_reads_during": 1,
+     "digest": "aa4ca1b93592fd19",
+     "statements": 594,
+     "rows": 594279,
+     "sql_ms_summed_over_threads": 60561.6,
+     "slowest": [
+      {
+       "ms": 1342.4,
+       "rows": 18663,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 1208.6,
+       "rows": 19678,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 1072.0,
+       "rows": 16788,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 976.8,
+       "rows": 15807,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 956.3,
+       "rows": 16268,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 16179.1,
+     "python_cpu_ms": 6638.8,
+     "physical_page_reads_during": 1,
+     "digest": "aa4ca1b93592fd19",
+     "statements": 433,
+     "rows": 265486,
+     "sql_ms_summed_over_threads": 39296.0,
+     "slowest": [
+      {
+       "ms": 865.7,
+       "rows": 8545,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 854.0,
+       "rows": 8624,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 802.3,
+       "rows": 8992,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 660.5,
+       "rows": 8475,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      },
+      {
+       "ms": 654.6,
+       "rows": 9512,
+       "sql": "SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed, weight_lbs, weight_role, weight_source, weight_observed_"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "network": "WAN (about 36 ms RTT)"
+}

@@ -1,0 +1,203 @@
+{
+ "summary": {
+  "organization_id": 3,
+  "compared": 5,
+  "equal": 5,
+  "different": 0,
+  "totals": {
+   "ref": {
+    "statements": 728,
+    "rows": 773688,
+    "sql_ms": 59654.7,
+    "wall_ms": 70661.7
+   },
+   "opt": {
+    "statements": 542,
+    "rows": 341976,
+    "sql_ms": 33510.0,
+    "wall_ms": 40729.2
+   }
+  },
+  "reference_unstable": 0,
+  "coverage": {
+   "approved_bags": 1698,
+   "completed_bags": 6050,
+   "employees": 109,
+   "excluded_bags": 0,
+   "pending_bags": 3658
+  },
+  "violations": []
+ },
+ "results": [
+  {
+   "endpoint": "day",
+   "date": "2026-10-11",
+   "period": "week",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "3c39a7b9442f75e4",
+    "3c39a7b9442f75e4"
+   ],
+   "coverage": {
+    "employees": 22,
+    "approved_bags": 0,
+    "pending_bags": 974,
+    "excluded_bags": 0,
+    "completed_bags": 1058
+   },
+   "ref": {
+    "statements": 155,
+    "rows": 136427,
+    "sql_ms": 12943.2,
+    "wall_ms": 14394.2
+   },
+   "opt": {
+    "statements": 116,
+    "rows": 54044,
+    "sql_ms": 6420.8,
+    "wall_ms": 7586.9
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-08",
+   "period": "week",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "82ac0765aff10f1d",
+    "82ac0765aff10f1d"
+   ],
+   "coverage": {
+    "employees": 23,
+    "approved_bags": 0,
+    "pending_bags": 1021,
+    "excluded_bags": 0,
+    "completed_bags": 1182
+   },
+   "ref": {
+    "statements": 144,
+    "rows": 155395,
+    "sql_ms": 10935.6,
+    "wall_ms": 13091.3
+   },
+   "opt": {
+    "statements": 106,
+    "rows": 67842,
+    "sql_ms": 6430.7,
+    "wall_ms": 7859.5
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-15",
+   "period": "week",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "5ad5b74f3b209dc7",
+    "5ad5b74f3b209dc7"
+   ],
+   "coverage": {
+    "employees": 20,
+    "approved_bags": 258,
+    "pending_bags": 815,
+    "excluded_bags": 0,
+    "completed_bags": 1185
+   },
+   "ref": {
+    "statements": 144,
+    "rows": 156522,
+    "sql_ms": 11429.4,
+    "wall_ms": 13626.7
+   },
+   "opt": {
+    "statements": 107,
+    "rows": 70135,
+    "sql_ms": 6886.5,
+    "wall_ms": 8362.2
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-12-13",
+   "period": "week",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "c261e9459d6d5552",
+    "c261e9459d6d5552"
+   ],
+   "coverage": {
+    "employees": 23,
+    "approved_bags": 844,
+    "pending_bags": 339,
+    "excluded_bags": 0,
+    "completed_bags": 1306
+   },
+   "ref": {
+    "statements": 144,
+    "rows": 160732,
+    "sql_ms": 11672.4,
+    "wall_ms": 14221.6
+   },
+   "opt": {
+    "statements": 106,
+    "rows": 74494,
+    "sql_ms": 6813.1,
+    "wall_ms": 8377.5
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-12-19",
+   "period": "week",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    200,
+    200
+   ],
+   "digest": [
+    "32cc8de71517d630",
+    "32cc8de71517d630"
+   ],
+   "coverage": {
+    "employees": 21,
+    "approved_bags": 596,
+    "pending_bags": 509,
+    "excluded_bags": 0,
+    "completed_bags": 1319
+   },
+   "ref": {
+    "statements": 141,
+    "rows": 164612,
+    "sql_ms": 12674.1,
+    "wall_ms": 15327.9
+   },
+   "opt": {
+    "statements": 107,
+    "rows": 75461,
+    "sql_ms": 6958.9,
+    "wall_ms": 8543.0
+   }
+  }
+ ]
+}

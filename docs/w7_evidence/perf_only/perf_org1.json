@@ -1,0 +1,1032 @@
+{
+ "org": 1,
+ "summary": {
+  "day/ref": {
+   "first_wall_ms_median": 1047.5,
+   "first_runs": 1,
+   "warm_wall_ms_median": 488.3,
+   "warm_wall_ms_max": 629.0,
+   "warm_runs": 4,
+   "statements_median": 11.5,
+   "rows_median": 1.0,
+   "python_cpu_ms_median_warm": 7.8
+  },
+  "day/opt": {
+   "first_wall_ms_median": 481.6,
+   "first_runs": 1,
+   "warm_wall_ms_median": 526.3,
+   "warm_wall_ms_max": 537.7,
+   "warm_runs": 4,
+   "statements_median": 11.0,
+   "rows_median": 1.0,
+   "python_cpu_ms_median_warm": 8.9
+  },
+  "week/ref": {
+   "first_wall_ms_median": 1523.1,
+   "first_runs": 1,
+   "warm_wall_ms_median": 1511.8,
+   "warm_wall_ms_max": 1512.4,
+   "warm_runs": 2,
+   "statements_median": 74,
+   "rows_median": 8,
+   "python_cpu_ms_median_warm": 42.2
+  },
+  "week/opt": {
+   "first_wall_ms_median": null,
+   "first_runs": 0,
+   "warm_wall_ms_median": 1101.8,
+   "warm_wall_ms_max": 1119.7,
+   "warm_runs": 2,
+   "statements_median": 57,
+   "rows_median": 8,
+   "python_cpu_ms_median_warm": 30.1
+  },
+  "month/ref": {
+   "first_wall_ms_median": null,
+   "first_runs": 0,
+   "warm_wall_ms_median": 5011.9,
+   "warm_wall_ms_max": 5040.1,
+   "warm_runs": 2,
+   "statements_median": 309,
+   "rows_median": 31,
+   "python_cpu_ms_median_warm": 165.5
+  },
+  "month/opt": {
+   "first_wall_ms_median": 3333.5,
+   "first_runs": 1,
+   "warm_wall_ms_median": 3454.1,
+   "warm_wall_ms_max": 3470.4,
+   "warm_runs": 2,
+   "statements_median": 205,
+   "rows_median": 31,
+   "python_cpu_ms_median_warm": 147.1
+  }
+ },
+ "jobs": [
+  {
+   "job": "day:2026-11-16",
+   "first_side": "ref",
+   "digests_equal_across_all_runs": true,
+   "runs": [
+    {
+     "side": "ref",
+     "kind": "first",
+     "status": 200,
+     "wall_ms": 1047.5,
+     "python_cpu_ms": 39.1,
+     "physical_page_reads_during": 3,
+     "digest": "b2b6206c83f2dcba",
+     "statements": 21,
+     "rows": 442,
+     "sql_ms_summed_over_threads": 1010.2,
+     "slowest": [
+      {
+       "ms": 59.8,
+       "rows": 337,
+       "sql": "SHOW FULL TABLES"
+      },
+      {
+       "ms": 55.2,
+       "rows": 0,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 52.5,
+       "rows": 0,
+       "sql": "SELECT flag_key, enabled FROM supervisor_feature_flags WHERE organization_id=%s"
+      },
+      {
+       "ms": 49.4,
+       "rows": 35,
+       "sql": "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s"
+      },
+      {
+       "ms": 48.8,
+       "rows": 0,
+       "sql": "SELECT skey, svalue FROM system_settings WHERE organization_id=%s AND skey IN (%s)"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "second",
+     "status": 200,
+     "wall_ms": 960.9,
+     "python_cpu_ms": 42.2,
+     "physical_page_reads_during": 0,
+     "digest": "b2b6206c83f2dcba",
+     "statements": 21,
+     "rows": 442,
+     "sql_ms_summed_over_threads": 918.4,
+     "slowest": [
+      {
+       "ms": 46.3,
+       "rows": 13,
+       "sql": "SHOW COLUMNS FROM rinse_performance_employee_day_overrides"
+      },
+      {
+       "ms": 45.7,
+       "rows": 35,
+       "sql": "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s"
+      },
+      {
+       "ms": 45.6,
+       "rows": 1,
+       "sql": "SELECT COUNT(*) AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'rinse_shift_monit"
+      },
+      {
+       "ms": 45.5,
+       "rows": 0,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 45.4,
+       "rows": 9,
+       "sql": "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 629.0,
+     "python_cpu_ms": 7.1,
+     "physical_page_reads_during": 0,
+     "digest": "b2b6206c83f2dcba",
+     "statements": 12,
+     "rows": 1,
+     "sql_ms_summed_over_threads": 626.1,
+     "slowest": [
+      {
+       "ms": 58.0,
+       "rows": 0,
+       "sql": "SELECT m.rinse_user_name, m.user_id, u.display_name AS display_name FROM rinse_folding_user_map m LEFT JOIN users u ON u"
+      },
+      {
+       "ms": 55.9,
+       "rows": 0,
+       "sql": "SELECT skey, svalue FROM system_settings WHERE organization_id=%s AND skey IN (%s,%s,%s,%s,%s)"
+      },
+      {
+       "ms": 55.6,
+       "rows": 0,
+       "sql": "SELECT employee_key, employee_name, employee_user_id, average_weight_lbs FROM rinse_performance_employee_day_overrides W"
+      },
+      {
+       "ms": 54.9,
+       "rows": 1,
+       "sql": "SELECT COUNT(*) AS n FROM supervisor_training_assignments WHERE organization_id=%s AND due_on IS NOT NULL AND due_on<%s "
+      },
+      {
+       "ms": 54.9,
+       "rows": 0,
+       "sql": "SELECT skey, svalue FROM system_settings WHERE organization_id=%s AND skey IN (%s)"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 537.7,
+     "python_cpu_ms": 9.1,
+     "physical_page_reads_during": 0,
+     "digest": "b2b6206c83f2dcba",
+     "statements": 12,
+     "rows": 1,
+     "sql_ms_summed_over_threads": 532.2,
+     "slowest": [
+      {
+       "ms": 76.1,
+       "rows": 0,
+       "sql": "SELECT target_value FROM supervisor_role_targets WHERE organization_id=%s AND role_key=%s AND status='published' AND eff"
+      },
+      {
+       "ms": 48.3,
+       "rows": 0,
+       "sql": "SELECT m.rinse_user_name, m.user_id, u.display_name AS display_name FROM rinse_folding_user_map m LEFT JOIN users u ON u"
+      },
+      {
+       "ms": 44.9,
+       "rows": 0,
+       "sql": "SELECT flag_key, enabled FROM supervisor_feature_flags WHERE organization_id=%s"
+      },
+      {
+       "ms": 42.3,
+       "rows": 0,
+       "sql": "SELECT bag_id, selected_date_et, original_employee_name, original_scanner_name, original_completion_et, effective_employ"
+      },
+      {
+       "ms": 41.0,
+       "rows": 0,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 493.0,
+     "python_cpu_ms": 8.7,
+     "physical_page_reads_during": 0,
+     "digest": "b2b6206c83f2dcba",
+     "statements": 12,
+     "rows": 1,
+     "sql_ms_summed_over_threads": 490.1,
+     "slowest": [
+      {
+       "ms": 45.0,
+       "rows": 1,
+       "sql": "SELECT COUNT(*) AS n FROM supervisor_training_assignments WHERE organization_id=%s AND due_on IS NOT NULL AND due_on<%s "
+      },
+      {
+       "ms": 44.0,
+       "rows": 0,
+       "sql": "SELECT skey, svalue FROM system_settings WHERE organization_id=%s AND skey IN (%s)"
+      },
+      {
+       "ms": 42.0,
+       "rows": 0,
+       "sql": "SELECT flag_key, enabled FROM supervisor_feature_flags WHERE organization_id=%s"
+      },
+      {
+       "ms": 41.9,
+       "rows": 0,
+       "sql": "SELECT flag_key, enabled FROM supervisor_feature_flags WHERE organization_id=%s"
+      },
+      {
+       "ms": 41.1,
+       "rows": 0,
+       "sql": "SELECT bag_id, selected_date_et, original_employee_name, original_scanner_name, original_completion_et, effective_employ"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 537.2,
+     "python_cpu_ms": 8.5,
+     "physical_page_reads_during": 0,
+     "digest": "b2b6206c83f2dcba",
+     "statements": 11,
+     "rows": 1,
+     "sql_ms_summed_over_threads": 533.8,
+     "slowest": [
+      {
+       "ms": 53.4,
+       "rows": 0,
+       "sql": "SELECT flag_key, enabled FROM supervisor_feature_flags WHERE organization_id=%s"
+      },
+      {
+       "ms": 51.8,
+       "rows": 0,
+       "sql": "SELECT m.rinse_user_name, m.user_id, u.display_name AS display_name FROM rinse_folding_user_map m LEFT JOIN users u ON u"
+      },
+      {
+       "ms": 50.9,
+       "rows": 0,
+       "sql": "SELECT * FROM supervisor_session_adjustments WHERE organization_id=%s AND business_date_et=%s ORDER BY id"
+      },
+      {
+       "ms": 48.8,
+       "rows": 0,
+       "sql": "SELECT employee_key, employee_name, employee_user_id, average_weight_lbs FROM rinse_performance_employee_day_overrides W"
+      },
+      {
+       "ms": 48.4,
+       "rows": 0,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "job": "day:2026-12-10",
+   "first_side": "opt",
+   "digests_equal_across_all_runs": true,
+   "runs": [
+    {
+     "side": "opt",
+     "kind": "first",
+     "status": 200,
+     "wall_ms": 481.6,
+     "python_cpu_ms": 8.3,
+     "physical_page_reads_during": 0,
+     "digest": "2f9daa9441cc467a",
+     "statements": 11,
+     "rows": 1,
+     "sql_ms_summed_over_threads": 477.6,
+     "slowest": [
+      {
+       "ms": 44.8,
+       "rows": 0,
+       "sql": "SELECT target_value FROM supervisor_role_targets WHERE organization_id=%s AND role_key=%s AND status='published' AND eff"
+      },
+      {
+       "ms": 44.7,
+       "rows": 0,
+       "sql": "SELECT flag_key, enabled FROM supervisor_feature_flags WHERE organization_id=%s"
+      },
+      {
+       "ms": 44.6,
+       "rows": 1,
+       "sql": "SELECT COUNT(*) AS n FROM supervisor_training_assignments WHERE organization_id=%s AND due_on IS NOT NULL AND due_on<%s "
+      },
+      {
+       "ms": 44.3,
+       "rows": 0,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 44.1,
+       "rows": 0,
+       "sql": "SELECT * FROM supervisor_session_adjustments WHERE organization_id=%s AND business_date_et=%s ORDER BY id"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "second",
+     "status": 200,
+     "wall_ms": 575.7,
+     "python_cpu_ms": 9.0,
+     "physical_page_reads_during": 0,
+     "digest": "2f9daa9441cc467a",
+     "statements": 11,
+     "rows": 1,
+     "sql_ms_summed_over_threads": 571.4,
+     "slowest": [
+      {
+       "ms": 55.1,
+       "rows": 0,
+       "sql": "SELECT * FROM supervisor_quality_incidents WHERE organization_id=%s AND week_start=%s ORDER BY id"
+      },
+      {
+       "ms": 54.6,
+       "rows": 0,
+       "sql": "SELECT * FROM supervisor_session_adjustments WHERE organization_id=%s AND business_date_et=%s ORDER BY id"
+      },
+      {
+       "ms": 54.4,
+       "rows": 0,
+       "sql": "SELECT m.rinse_user_name, m.user_id, u.display_name AS display_name FROM rinse_folding_user_map m LEFT JOIN users u ON u"
+      },
+      {
+       "ms": 54.0,
+       "rows": 0,
+       "sql": "SELECT target_value FROM supervisor_role_targets WHERE organization_id=%s AND role_key=%s AND status='published' AND eff"
+      },
+      {
+       "ms": 53.2,
+       "rows": 0,
+       "sql": "SELECT flag_key, enabled FROM supervisor_feature_flags WHERE organization_id=%s"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 457.4,
+     "python_cpu_ms": 8.8,
+     "physical_page_reads_during": 0,
+     "digest": "2f9daa9441cc467a",
+     "statements": 11,
+     "rows": 1,
+     "sql_ms_summed_over_threads": 453.7,
+     "slowest": [
+      {
+       "ms": 47.5,
+       "rows": 0,
+       "sql": "SELECT flag_key, enabled FROM supervisor_feature_flags WHERE organization_id=%s"
+      },
+      {
+       "ms": 45.5,
+       "rows": 1,
+       "sql": "SELECT COUNT(*) AS n FROM supervisor_training_assignments WHERE organization_id=%s AND due_on IS NOT NULL AND due_on<%s "
+      },
+      {
+       "ms": 41.7,
+       "rows": 0,
+       "sql": "SELECT flag_key, enabled FROM supervisor_feature_flags WHERE organization_id=%s"
+      },
+      {
+       "ms": 40.3,
+       "rows": 0,
+       "sql": "SELECT target_value FROM supervisor_role_targets WHERE organization_id=%s AND role_key=%s AND status='published' AND eff"
+      },
+      {
+       "ms": 40.3,
+       "rows": 0,
+       "sql": "SELECT employee_key, employee_name, employee_user_id, average_weight_lbs FROM rinse_performance_employee_day_overrides W"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 443.4,
+     "python_cpu_ms": 7.9,
+     "physical_page_reads_during": 0,
+     "digest": "2f9daa9441cc467a",
+     "statements": 11,
+     "rows": 1,
+     "sql_ms_summed_over_threads": 439.9,
+     "slowest": [
+      {
+       "ms": 42.1,
+       "rows": 1,
+       "sql": "SELECT COUNT(*) AS n FROM supervisor_training_assignments WHERE organization_id=%s AND due_on IS NOT NULL AND due_on<%s "
+      },
+      {
+       "ms": 42.1,
+       "rows": 0,
+       "sql": "SELECT * FROM supervisor_session_adjustments WHERE organization_id=%s AND business_date_et=%s ORDER BY id"
+      },
+      {
+       "ms": 41.2,
+       "rows": 0,
+       "sql": "SELECT flag_key, enabled FROM supervisor_feature_flags WHERE organization_id=%s"
+      },
+      {
+       "ms": 41.2,
+       "rows": 0,
+       "sql": "SELECT m.rinse_user_name, m.user_id, u.display_name AS display_name FROM rinse_folding_user_map m LEFT JOIN users u ON u"
+      },
+      {
+       "ms": 40.5,
+       "rows": 0,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 515.4,
+     "python_cpu_ms": 10.5,
+     "physical_page_reads_during": 0,
+     "digest": "2f9daa9441cc467a",
+     "statements": 11,
+     "rows": 1,
+     "sql_ms_summed_over_threads": 511.1,
+     "slowest": [
+      {
+       "ms": 50.0,
+       "rows": 0,
+       "sql": "SELECT flag_key, enabled FROM supervisor_feature_flags WHERE organization_id=%s"
+      },
+      {
+       "ms": 48.5,
+       "rows": 0,
+       "sql": "SELECT * FROM supervisor_quality_incidents WHERE organization_id=%s AND week_start=%s ORDER BY id"
+      },
+      {
+       "ms": 48.1,
+       "rows": 0,
+       "sql": "SELECT flag_key, enabled FROM supervisor_feature_flags WHERE organization_id=%s"
+      },
+      {
+       "ms": 47.9,
+       "rows": 0,
+       "sql": "SELECT skey, svalue FROM system_settings WHERE organization_id=%s AND skey IN (%s)"
+      },
+      {
+       "ms": 47.5,
+       "rows": 0,
+       "sql": "SELECT m.rinse_user_name, m.user_id, u.display_name AS display_name FROM rinse_folding_user_map m LEFT JOIN users u ON u"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 483.6,
+     "python_cpu_ms": 7.8,
+     "physical_page_reads_during": 0,
+     "digest": "2f9daa9441cc467a",
+     "statements": 11,
+     "rows": 1,
+     "sql_ms_summed_over_threads": 480.4,
+     "slowest": [
+      {
+       "ms": 44.9,
+       "rows": 0,
+       "sql": "SELECT employee_key, employee_name, employee_user_id, average_weight_lbs FROM rinse_performance_employee_day_overrides W"
+      },
+      {
+       "ms": 44.3,
+       "rows": 0,
+       "sql": "SELECT bag_id, selected_date_et, original_employee_name, original_scanner_name, original_completion_et, effective_employ"
+      },
+      {
+       "ms": 44.2,
+       "rows": 0,
+       "sql": "SELECT target_value FROM supervisor_role_targets WHERE organization_id=%s AND role_key=%s AND status='published' AND eff"
+      },
+      {
+       "ms": 44.2,
+       "rows": 0,
+       "sql": "SELECT flag_key, enabled FROM supervisor_feature_flags WHERE organization_id=%s"
+      },
+      {
+       "ms": 44.0,
+       "rows": 0,
+       "sql": "SELECT * FROM supervisor_quality_incidents WHERE organization_id=%s AND week_start=%s ORDER BY id"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "job": "week:2026-11-15",
+   "first_side": "ref",
+   "digests_equal_across_all_runs": true,
+   "runs": [
+    {
+     "side": "ref",
+     "kind": "first",
+     "status": 200,
+     "wall_ms": 1523.1,
+     "python_cpu_ms": 41.5,
+     "physical_page_reads_during": 0,
+     "digest": "396333dbb0224db3",
+     "statements": 74,
+     "rows": 8,
+     "sql_ms_summed_over_threads": 3307.3,
+     "slowest": [
+      {
+       "ms": 54.8,
+       "rows": 0,
+       "sql": "SELECT * FROM supervisor_quality_incidents WHERE organization_id=%s AND week_start=%s ORDER BY id"
+      },
+      {
+       "ms": 53.2,
+       "rows": 1,
+       "sql": "SELECT COUNT(*) AS n FROM supervisor_training_assignments WHERE organization_id=%s AND due_on IS NOT NULL AND due_on<%s "
+      },
+      {
+       "ms": 52.6,
+       "rows": 0,
+       "sql": "SELECT * FROM supervisor_session_adjustments WHERE organization_id=%s AND business_date_et=%s ORDER BY id"
+      },
+      {
+       "ms": 52.5,
+       "rows": 1,
+       "sql": "SELECT COUNT(*) AS n FROM supervisor_training_assignments WHERE organization_id=%s AND due_on IS NOT NULL AND due_on<%s "
+      },
+      {
+       "ms": 52.4,
+       "rows": 0,
+       "sql": "SELECT skey, svalue FROM system_settings WHERE organization_id=%s AND skey IN (%s)"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "second",
+     "status": 200,
+     "wall_ms": 1148.7,
+     "python_cpu_ms": 34.1,
+     "physical_page_reads_during": 0,
+     "digest": "396333dbb0224db3",
+     "statements": 57,
+     "rows": 8,
+     "sql_ms_summed_over_threads": 2552.2,
+     "slowest": [
+      {
+       "ms": 63.9,
+       "rows": 1,
+       "sql": "SELECT COUNT(*) AS n FROM supervisor_training_assignments WHERE organization_id=%s AND due_on IS NOT NULL AND due_on<%s "
+      },
+      {
+       "ms": 57.7,
+       "rows": 1,
+       "sql": "SELECT COUNT(*) AS n FROM supervisor_training_assignments WHERE organization_id=%s AND due_on IS NOT NULL AND due_on<%s "
+      },
+      {
+       "ms": 56.1,
+       "rows": 0,
+       "sql": "SELECT * FROM supervisor_session_adjustments WHERE organization_id=%s AND business_date_et=%s ORDER BY id"
+      },
+      {
+       "ms": 53.1,
+       "rows": 0,
+       "sql": "SELECT target_value FROM supervisor_role_targets WHERE organization_id=%s AND role_key=%s AND status='published' AND eff"
+      },
+      {
+       "ms": 52.3,
+       "rows": 0,
+       "sql": "SELECT * FROM supervisor_session_adjustments WHERE organization_id=%s AND business_date_et=%s ORDER BY id"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 1512.4,
+     "python_cpu_ms": 40.6,
+     "physical_page_reads_during": 0,
+     "digest": "396333dbb0224db3",
+     "statements": 74,
+     "rows": 8,
+     "sql_ms_summed_over_threads": 3304.4,
+     "slowest": [
+      {
+       "ms": 56.2,
+       "rows": 0,
+       "sql": "SELECT * FROM supervisor_session_adjustments WHERE organization_id=%s AND business_date_et=%s ORDER BY id"
+      },
+      {
+       "ms": 54.8,
+       "rows": 0,
+       "sql": "SELECT * FROM supervisor_quality_incidents WHERE organization_id=%s AND week_start=%s ORDER BY id"
+      },
+      {
+       "ms": 54.1,
+       "rows": 0,
+       "sql": "SELECT skey, svalue FROM system_settings WHERE organization_id=%s AND skey IN (%s)"
+      },
+      {
+       "ms": 54.0,
+       "rows": 0,
+       "sql": "SELECT * FROM supervisor_quality_incidents WHERE organization_id=%s AND week_start=%s ORDER BY id"
+      },
+      {
+       "ms": 53.6,
+       "rows": 0,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 1084.0,
+     "python_cpu_ms": 38.9,
+     "physical_page_reads_during": 0,
+     "digest": "396333dbb0224db3",
+     "statements": 56,
+     "rows": 8,
+     "sql_ms_summed_over_threads": 2449.3,
+     "slowest": [
+      {
+       "ms": 54.1,
+       "rows": 0,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 53.5,
+       "rows": 0,
+       "sql": "SELECT * FROM supervisor_session_adjustments WHERE organization_id=%s AND business_date_et=%s ORDER BY id"
+      },
+      {
+       "ms": 53.3,
+       "rows": 0,
+       "sql": "SELECT bag_id, selected_date_et, original_employee_name, original_scanner_name, original_completion_et, effective_employ"
+      },
+      {
+       "ms": 53.3,
+       "rows": 1,
+       "sql": "SELECT COUNT(*) AS n FROM supervisor_training_assignments WHERE organization_id=%s AND due_on IS NOT NULL AND due_on<%s "
+      },
+      {
+       "ms": 53.1,
+       "rows": 0,
+       "sql": "SELECT * FROM supervisor_quality_incidents WHERE organization_id=%s AND week_start=%s ORDER BY id"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 1511.2,
+     "python_cpu_ms": 43.8,
+     "physical_page_reads_during": 0,
+     "digest": "396333dbb0224db3",
+     "statements": 74,
+     "rows": 8,
+     "sql_ms_summed_over_threads": 3317.8,
+     "slowest": [
+      {
+       "ms": 70.7,
+       "rows": 0,
+       "sql": "SELECT flag_key, enabled FROM supervisor_feature_flags WHERE organization_id=%s"
+      },
+      {
+       "ms": 60.7,
+       "rows": 0,
+       "sql": "SELECT bag_id, selected_date_et, original_employee_name, original_scanner_name, original_completion_et, effective_employ"
+      },
+      {
+       "ms": 54.1,
+       "rows": 1,
+       "sql": "SELECT COUNT(*) AS n FROM supervisor_training_assignments WHERE organization_id=%s AND due_on IS NOT NULL AND due_on<%s "
+      },
+      {
+       "ms": 53.5,
+       "rows": 0,
+       "sql": "SELECT skey, svalue FROM system_settings WHERE organization_id=%s AND skey IN (%s)"
+      },
+      {
+       "ms": 52.6,
+       "rows": 0,
+       "sql": "SELECT bag_id, selected_date_et, original_employee_name, original_scanner_name, original_completion_et, effective_employ"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 1119.7,
+     "python_cpu_ms": 21.3,
+     "physical_page_reads_during": 0,
+     "digest": "396333dbb0224db3",
+     "statements": 57,
+     "rows": 8,
+     "sql_ms_summed_over_threads": 2515.9,
+     "slowest": [
+      {
+       "ms": 53.2,
+       "rows": 0,
+       "sql": "SELECT * FROM supervisor_session_adjustments WHERE organization_id=%s AND business_date_et=%s ORDER BY id"
+      },
+      {
+       "ms": 53.0,
+       "rows": 0,
+       "sql": "SELECT bag_id, selected_date_et, original_employee_name, original_scanner_name, original_completion_et, effective_employ"
+      },
+      {
+       "ms": 52.2,
+       "rows": 1,
+       "sql": "SELECT COUNT(*) AS n FROM supervisor_training_assignments WHERE organization_id=%s AND due_on IS NOT NULL AND due_on<%s "
+      },
+      {
+       "ms": 52.1,
+       "rows": 0,
+       "sql": "SELECT bag_id, service_type, rush_status, effective_status, pre_weight_lbs, post_weight_lbs, weight_lbs, canonical_compl"
+      },
+      {
+       "ms": 52.0,
+       "rows": 0,
+       "sql": "SELECT target_value FROM supervisor_role_targets WHERE organization_id=%s AND role_key=%s AND status='published' AND eff"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "job": "month:2026-11-30",
+   "first_side": "opt",
+   "digests_equal_across_all_runs": true,
+   "runs": [
+    {
+     "side": "opt",
+     "kind": "first",
+     "status": 200,
+     "wall_ms": 3333.5,
+     "python_cpu_ms": 131.9,
+     "physical_page_reads_during": 0,
+     "digest": "6797a6e30f64b95e",
+     "statements": 203,
+     "rows": 31,
+     "sql_ms_summed_over_threads": 8893.1,
+     "slowest": [
+      {
+       "ms": 56.0,
+       "rows": 1,
+       "sql": "SELECT COUNT(*) AS n FROM supervisor_training_assignments WHERE organization_id=%s AND due_on IS NOT NULL AND due_on<%s "
+      },
+      {
+       "ms": 53.4,
+       "rows": 0,
+       "sql": "SELECT m.rinse_user_name, m.user_id, u.display_name AS display_name FROM rinse_folding_user_map m LEFT JOIN users u ON u"
+      },
+      {
+       "ms": 53.3,
+       "rows": 0,
+       "sql": "SELECT * FROM supervisor_session_adjustments WHERE organization_id=%s AND business_date_et=%s ORDER BY id"
+      },
+      {
+       "ms": 53.1,
+       "rows": 1,
+       "sql": "SELECT COUNT(*) AS n FROM supervisor_training_assignments WHERE organization_id=%s AND due_on IS NOT NULL AND due_on<%s "
+      },
+      {
+       "ms": 53.1,
+       "rows": 1,
+       "sql": "SELECT COUNT(*) AS n FROM supervisor_training_assignments WHERE organization_id=%s AND due_on IS NOT NULL AND due_on<%s "
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "second",
+     "status": 200,
+     "wall_ms": 5009.2,
+     "python_cpu_ms": 172.8,
+     "physical_page_reads_during": 0,
+     "digest": "6797a6e30f64b95e",
+     "statements": 309,
+     "rows": 31,
+     "sql_ms_summed_over_threads": 13987.1,
+     "slowest": [
+      {
+       "ms": 68.6,
+       "rows": 0,
+       "sql": "SELECT * FROM supervisor_session_adjustments WHERE organization_id=%s AND business_date_et=%s ORDER BY id"
+      },
+      {
+       "ms": 62.5,
+       "rows": 0,
+       "sql": "SELECT bag_id, selected_date_et, original_employee_name, original_scanner_name, original_completion_et, effective_employ"
+      },
+      {
+       "ms": 62.3,
+       "rows": 0,
+       "sql": "SELECT * FROM supervisor_session_adjustments WHERE organization_id=%s AND business_date_et=%s ORDER BY id"
+      },
+      {
+       "ms": 61.5,
+       "rows": 0,
+       "sql": "SELECT employee_key, employee_name, employee_user_id, average_weight_lbs FROM rinse_performance_employee_day_overrides W"
+      },
+      {
+       "ms": 60.7,
+       "rows": 0,
+       "sql": "SELECT * FROM supervisor_session_adjustments WHERE organization_id=%s AND business_date_et=%s ORDER BY id"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 3470.4,
+     "python_cpu_ms": 167.9,
+     "physical_page_reads_during": 0,
+     "digest": "6797a6e30f64b95e",
+     "statements": 205,
+     "rows": 31,
+     "sql_ms_summed_over_threads": 9174.0,
+     "slowest": [
+      {
+       "ms": 68.4,
+       "rows": 1,
+       "sql": "SELECT COUNT(*) AS n FROM supervisor_training_assignments WHERE organization_id=%s AND due_on IS NOT NULL AND due_on<%s "
+      },
+      {
+       "ms": 57.2,
+       "rows": 0,
+       "sql": "SELECT employee_key, employee_name, employee_user_id, average_weight_lbs FROM rinse_performance_employee_day_overrides W"
+      },
+      {
+       "ms": 56.4,
+       "rows": 0,
+       "sql": "SELECT bag_id, selected_date_et, original_employee_name, original_scanner_name, original_completion_et, effective_employ"
+      },
+      {
+       "ms": 56.1,
+       "rows": 1,
+       "sql": "SELECT COUNT(*) AS n FROM supervisor_training_assignments WHERE organization_id=%s AND due_on IS NOT NULL AND due_on<%s "
+      },
+      {
+       "ms": 55.3,
+       "rows": 0,
+       "sql": "SELECT * FROM supervisor_quality_incidents WHERE organization_id=%s AND week_start=%s ORDER BY id"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 5040.1,
+     "python_cpu_ms": 160.6,
+     "physical_page_reads_during": 0,
+     "digest": "6797a6e30f64b95e",
+     "statements": 309,
+     "rows": 31,
+     "sql_ms_summed_over_threads": 13982.3,
+     "slowest": [
+      {
+       "ms": 83.0,
+       "rows": 0,
+       "sql": "SELECT flag_key, enabled FROM supervisor_feature_flags WHERE organization_id=%s"
+      },
+      {
+       "ms": 64.9,
+       "rows": 0,
+       "sql": "SELECT skey, svalue FROM system_settings WHERE organization_id=%s AND skey IN (%s)"
+      },
+      {
+       "ms": 63.2,
+       "rows": 0,
+       "sql": "SELECT skey, svalue FROM system_settings WHERE organization_id=%s AND skey IN (%s)"
+      },
+      {
+       "ms": 62.9,
+       "rows": 0,
+       "sql": "SELECT bag_id, selected_date_et, original_employee_name, original_scanner_name, original_completion_et, effective_employ"
+      },
+      {
+       "ms": 60.3,
+       "rows": 0,
+       "sql": "SELECT bag_id, selected_date_et, original_employee_name, original_scanner_name, original_completion_et, effective_employ"
+      }
+     ]
+    },
+    {
+     "side": "opt",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 3437.8,
+     "python_cpu_ms": 126.2,
+     "physical_page_reads_during": 1,
+     "digest": "6797a6e30f64b95e",
+     "statements": 205,
+     "rows": 31,
+     "sql_ms_summed_over_threads": 9205.6,
+     "slowest": [
+      {
+       "ms": 81.8,
+       "rows": 0,
+       "sql": "SELECT bag_id, selected_date_et, original_employee_name, original_scanner_name, original_completion_et, effective_employ"
+      },
+      {
+       "ms": 58.7,
+       "rows": 0,
+       "sql": "SELECT bag_id, selected_date_et, original_employee_name, original_scanner_name, original_completion_et, effective_employ"
+      },
+      {
+       "ms": 57.0,
+       "rows": 0,
+       "sql": "SELECT m.rinse_user_name, m.user_id, u.display_name AS display_name FROM rinse_folding_user_map m LEFT JOIN users u ON u"
+      },
+      {
+       "ms": 55.7,
+       "rows": 0,
+       "sql": "SELECT bag_id, selected_date_et, original_employee_name, original_scanner_name, original_completion_et, effective_employ"
+      },
+      {
+       "ms": 55.1,
+       "rows": 0,
+       "sql": "SELECT employee_key, employee_name, employee_user_id, average_weight_lbs FROM rinse_performance_employee_day_overrides W"
+      }
+     ]
+    },
+    {
+     "side": "ref",
+     "kind": "warm",
+     "status": 200,
+     "wall_ms": 4983.6,
+     "python_cpu_ms": 170.4,
+     "physical_page_reads_during": 0,
+     "digest": "6797a6e30f64b95e",
+     "statements": 309,
+     "rows": 31,
+     "sql_ms_summed_over_threads": 13768.2,
+     "slowest": [
+      {
+       "ms": 71.3,
+       "rows": 0,
+       "sql": "SELECT bag_id, selected_date_et, original_employee_name, original_scanner_name, original_completion_et, effective_employ"
+      },
+      {
+       "ms": 67.7,
+       "rows": 1,
+       "sql": "SELECT COUNT(*) AS n FROM supervisor_training_assignments WHERE organization_id=%s AND due_on IS NOT NULL AND due_on<%s "
+      },
+      {
+       "ms": 57.5,
+       "rows": 0,
+       "sql": "SELECT skey, svalue FROM system_settings WHERE organization_id=%s AND skey IN (%s)"
+      },
+      {
+       "ms": 57.3,
+       "rows": 0,
+       "sql": "SELECT * FROM supervisor_quality_incidents WHERE organization_id=%s AND week_start=%s ORDER BY id"
+      },
+      {
+       "ms": 56.5,
+       "rows": 0,
+       "sql": "SELECT flag_key, enabled FROM supervisor_feature_flags WHERE organization_id=%s"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "network": "WAN (about 36 ms RTT)"
+}

@@ -1,0 +1,494 @@
+{
+ "summary": {
+  "organization_id": 1,
+  "compared": 14,
+  "equal": 14,
+  "different": 0,
+  "totals": {
+   "ref": {
+    "statements": 15,
+    "rows": 337,
+    "sql_ms": 817.3,
+    "wall_ms": 835.9
+   },
+   "opt": {
+    "statements": 15,
+    "rows": 337,
+    "sql_ms": 810.2,
+    "wall_ms": 821.5
+   }
+  },
+  "reference_unstable": 0,
+  "coverage": {
+   "approved_bags": 0,
+   "completed_bags": 0,
+   "excluded_bags": 0,
+   "pending_bags": 0
+  },
+  "violations": []
+ },
+ "results": [
+  {
+   "endpoint": "day",
+   "date": "2026-11-01",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    403,
+    403
+   ],
+   "digest": [
+    "8e22ab5f643fd0cc",
+    "8e22ab5f643fd0cc"
+   ],
+   "coverage": {
+    "approved_bags": 0,
+    "pending_bags": 0,
+    "excluded_bags": 0,
+    "completed_bags": 0
+   },
+   "ref": {
+    "statements": 2,
+    "rows": 337,
+    "sql_ms": 111.7,
+    "wall_ms": 116.6
+   },
+   "opt": {
+    "statements": 2,
+    "rows": 337,
+    "sql_ms": 110.9,
+    "wall_ms": 112.5
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-02",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    403,
+    403
+   ],
+   "digest": [
+    "8e22ab5f643fd0cc",
+    "8e22ab5f643fd0cc"
+   ],
+   "coverage": {
+    "approved_bags": 0,
+    "pending_bags": 0,
+    "excluded_bags": 0,
+    "completed_bags": 0
+   },
+   "ref": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 52.8,
+    "wall_ms": 53.9
+   },
+   "opt": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 53.0,
+    "wall_ms": 53.8
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-03",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    403,
+    403
+   ],
+   "digest": [
+    "8e22ab5f643fd0cc",
+    "8e22ab5f643fd0cc"
+   ],
+   "coverage": {
+    "approved_bags": 0,
+    "pending_bags": 0,
+    "excluded_bags": 0,
+    "completed_bags": 0
+   },
+   "ref": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 55.0,
+    "wall_ms": 55.9
+   },
+   "opt": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 59.7,
+    "wall_ms": 60.7
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-04",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    403,
+    403
+   ],
+   "digest": [
+    "8e22ab5f643fd0cc",
+    "8e22ab5f643fd0cc"
+   ],
+   "coverage": {
+    "approved_bags": 0,
+    "pending_bags": 0,
+    "excluded_bags": 0,
+    "completed_bags": 0
+   },
+   "ref": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 56.0,
+    "wall_ms": 56.9
+   },
+   "opt": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 55.1,
+    "wall_ms": 55.9
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-05",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    403,
+    403
+   ],
+   "digest": [
+    "8e22ab5f643fd0cc",
+    "8e22ab5f643fd0cc"
+   ],
+   "coverage": {
+    "approved_bags": 0,
+    "pending_bags": 0,
+    "excluded_bags": 0,
+    "completed_bags": 0
+   },
+   "ref": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 56.8,
+    "wall_ms": 57.7
+   },
+   "opt": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 54.1,
+    "wall_ms": 54.8
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-06",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    403,
+    403
+   ],
+   "digest": [
+    "8e22ab5f643fd0cc",
+    "8e22ab5f643fd0cc"
+   ],
+   "coverage": {
+    "approved_bags": 0,
+    "pending_bags": 0,
+    "excluded_bags": 0,
+    "completed_bags": 0
+   },
+   "ref": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 53.6,
+    "wall_ms": 54.5
+   },
+   "opt": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 52.1,
+    "wall_ms": 52.8
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-07",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    403,
+    403
+   ],
+   "digest": [
+    "8e22ab5f643fd0cc",
+    "8e22ab5f643fd0cc"
+   ],
+   "coverage": {
+    "approved_bags": 0,
+    "pending_bags": 0,
+    "excluded_bags": 0,
+    "completed_bags": 0
+   },
+   "ref": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 56.4,
+    "wall_ms": 57.5
+   },
+   "opt": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 53.8,
+    "wall_ms": 54.6
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-08",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    403,
+    403
+   ],
+   "digest": [
+    "8e22ab5f643fd0cc",
+    "8e22ab5f643fd0cc"
+   ],
+   "coverage": {
+    "approved_bags": 0,
+    "pending_bags": 0,
+    "excluded_bags": 0,
+    "completed_bags": 0
+   },
+   "ref": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 54.5,
+    "wall_ms": 55.3
+   },
+   "opt": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 52.8,
+    "wall_ms": 53.5
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-09",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    403,
+    403
+   ],
+   "digest": [
+    "8e22ab5f643fd0cc",
+    "8e22ab5f643fd0cc"
+   ],
+   "coverage": {
+    "approved_bags": 0,
+    "pending_bags": 0,
+    "excluded_bags": 0,
+    "completed_bags": 0
+   },
+   "ref": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 54.0,
+    "wall_ms": 55.0
+   },
+   "opt": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 54.3,
+    "wall_ms": 54.9
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-10",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    403,
+    403
+   ],
+   "digest": [
+    "8e22ab5f643fd0cc",
+    "8e22ab5f643fd0cc"
+   ],
+   "coverage": {
+    "approved_bags": 0,
+    "pending_bags": 0,
+    "excluded_bags": 0,
+    "completed_bags": 0
+   },
+   "ref": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 51.6,
+    "wall_ms": 53.8
+   },
+   "opt": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 54.7,
+    "wall_ms": 55.4
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-11",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    403,
+    403
+   ],
+   "digest": [
+    "8e22ab5f643fd0cc",
+    "8e22ab5f643fd0cc"
+   ],
+   "coverage": {
+    "approved_bags": 0,
+    "pending_bags": 0,
+    "excluded_bags": 0,
+    "completed_bags": 0
+   },
+   "ref": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 53.0,
+    "wall_ms": 54.0
+   },
+   "opt": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 54.7,
+    "wall_ms": 55.5
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-12",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    403,
+    403
+   ],
+   "digest": [
+    "8e22ab5f643fd0cc",
+    "8e22ab5f643fd0cc"
+   ],
+   "coverage": {
+    "approved_bags": 0,
+    "pending_bags": 0,
+    "excluded_bags": 0,
+    "completed_bags": 0
+   },
+   "ref": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 54.6,
+    "wall_ms": 55.5
+   },
+   "opt": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 52.4,
+    "wall_ms": 53.2
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-13",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    403,
+    403
+   ],
+   "digest": [
+    "8e22ab5f643fd0cc",
+    "8e22ab5f643fd0cc"
+   ],
+   "coverage": {
+    "approved_bags": 0,
+    "pending_bags": 0,
+    "excluded_bags": 0,
+    "completed_bags": 0
+   },
+   "ref": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 56.6,
+    "wall_ms": 57.6
+   },
+   "opt": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 50.3,
+    "wall_ms": 51.0
+   }
+  },
+  {
+   "endpoint": "day",
+   "date": "2026-11-14",
+   "period": "day",
+   "equal": true,
+   "reference_stable": true,
+   "status": [
+    403,
+    403
+   ],
+   "digest": [
+    "8e22ab5f643fd0cc",
+    "8e22ab5f643fd0cc"
+   ],
+   "coverage": {
+    "approved_bags": 0,
+    "pending_bags": 0,
+    "excluded_bags": 0,
+    "completed_bags": 0
+   },
+   "ref": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 50.7,
+    "wall_ms": 51.7
+   },
+   "opt": {
+    "statements": 1,
+    "rows": 0,
+    "sql_ms": 52.3,
+    "wall_ms": 53.0
+   }
+  }
+ ]
+}
