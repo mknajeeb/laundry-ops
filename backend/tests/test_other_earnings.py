@@ -145,6 +145,28 @@ def test_paystub_shows_other_earnings_without_overtime_and_hides_zero():
     assert "Other Earnings" not in zero_html
 
 
+def test_pending_paystub_ytd_uses_projected_payment_date_when_unassigned():
+    from backend.business_time import business_today
+    from backend.payroll_payout_details import (
+        paystub_ytd_as_of_date,
+        paystub_ytd_is_projected,
+    )
+
+    batch = {"official_pay_date": None, "payout_details_finalized_at": None, "status": "sent_to_accountant"}
+    line = {"payment_date": None, "payment_status": "approved_unpaid"}
+    assert paystub_ytd_as_of_date(batch, line, {}) == business_today().isoformat()
+    assert paystub_ytd_is_projected(batch, line, {}, preview=True) is True
+    paid = {
+        "official_pay_date": "2026-12-16",
+        "payout_details_finalized_at": "2026-12-16 12:00:00",
+        "status": "paid",
+    }
+    paid_line = {"payment_date": "2026-12-16", "payment_status": "paid"}
+    paid_details = {"settlement": {"payment_recorded": "paid"}, "payment": {"date": "2026-12-16"}}
+    assert paystub_ytd_as_of_date(paid, paid_line, paid_details["payment"]) == "2026-12-16"
+    assert paystub_ytd_is_projected(paid, paid_line, paid_details, preview=False) is False
+
+
 def test_terminated_final_paystub_keeps_wages_overtime_and_other_earnings():
     line = {
         "approved_hours": 40,

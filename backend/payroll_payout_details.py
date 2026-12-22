@@ -3440,6 +3440,31 @@ def _paystub_year_from_batch(batch: dict, line: dict, payment: dict) -> Optional
     return int(paid_on[:4])
 
 
+def paystub_ytd_as_of_date(batch: dict, line: dict, payment: Optional[dict] = None) -> str:
+    """Payment date used for YTD. Pending payroll without a date projects from today ET."""
+    paid_on = paystub_actual_payment_date(batch, line, payment or {})
+    if paid_on:
+        return paid_on
+    from backend.business_time import business_today
+
+    return business_today().isoformat()
+
+
+def paystub_ytd_is_projected(
+    batch: dict,
+    line: dict,
+    details: Optional[dict] = None,
+    *,
+    preview: bool = False,
+) -> bool:
+    """Preview YTD is projected until payroll is finalized and paid."""
+    if preview or not batch.get("payout_details_finalized_at"):
+        return True
+    from backend.payroll_worker_categories import PAYMENT_RECORDED_PAID, line_payment_recorded
+
+    return line_payment_recorded(line, details or {}, batch) != PAYMENT_RECORDED_PAID
+
+
 # A voided, cancelled, replaced, or abandoned batch is not historical pay.
 # An unpaid draft is excluded separately because it has not been paid.
 PAYSTUB_YTD_EXCLUDED_BATCH_STATUSES = (
@@ -3599,7 +3624,8 @@ def compute_paystub_ytd(
     totals: dict,
 ) -> dict[str, float]:
     payment = details.get("payment") or {}
-    year = _paystub_year_from_batch(batch, line, payment)
+    as_of = paystub_ytd_as_of_date(batch, line, payment)
+    year = int(as_of[:4]) if as_of else None
     uid = line.get("user_id")
     if not uid or not conn or year is None:
         return _add_paystub_ytd(
@@ -3614,7 +3640,7 @@ def compute_paystub_ytd(
         str(batch.get("pay_period_end") or "")[:10],
         current_batch_id=int(batch.get("id") or 0),
         exclude_line_id=int(line.get("id") or 0) or None,
-        payment_date=paystub_actual_payment_date(batch, line, payment),
+        payment_date=as_of,
     )
     return _add_paystub_ytd(
         ytd,
@@ -3644,8 +3670,11 @@ def audit_w2_paystub_ytd(
                pb.worker_category, pb.pay_period_start, pb.pay_period_end,
                pb.official_pay_date,
                pbl.id AS line_id, pbl.user_id, pbl.worker_name_snapshot,
-               pbl.gross_amount, pbl.total_amount, pbl.payout_details_json,
-               pbl.payment_date, pbl.payment_status, pbl.approved_hours, pbl.rate
+               pbl.gross_amount, pbl.total_amount,
+               {"pbl.bonus_tip_amount," if table_has_column(c, "payout_batch_lines", "bonus_tip_amount") else "0 AS bonus_tip_amount,"}
+               pbl.payout_details_json,
+               pbl.payment_date, pbl.payment_status, pbl.approved_hours, pbl.rate,
+               pb.payout_details_finalized_at
         FROM payout_batch_lines pbl
         JOIN payout_batches pb ON pb.id = pbl.batch_id
         WHERE pb.worker_category = 'w2'
@@ -3674,12 +3703,14 @@ def audit_w2_paystub_ytd(
                 "organization_id": org_id,
                 "status": row.get("status"),
                 "official_pay_date": row.get("official_pay_date"),
+                "payout_details_finalized_at": row.get("payout_details_finalized_at"),
             }
             line = {
                 "id": int(row["line_id"]),
                 "user_id": user_id,
                 "gross_amount": row.get("gross_amount"),
                 "total_amount": row.get("total_amount"),
+                "bonus_tip_amount": row.get("bonus_tip_amount"),
                 "payout_details_json": row.get("payout_details_json"),
                 "payment_date": row.get("payment_date"),
                 "payment_status": row.get("payment_status"),
@@ -3689,8 +3720,8 @@ def audit_w2_paystub_ytd(
             details = parse_line_payout_details(line)
             totals = compute_line_totals(line, details)
             payment = details.get("payment") or {}
-            year = _paystub_year_from_batch(batch, line, payment)
-            paid_on = paystub_actual_payment_date(batch, line, payment)
+            paid_on = paystub_ytd_as_of_date(batch, line, payment)
+            year = int(paid_on[:4]) if paid_on else None
             expected = _empty_paystub_ytd()
             for prior in worker_rows:
                 if paystub_ytd_line_is_preceding(
@@ -3704,6 +3735,7 @@ def audit_w2_paystub_ytd(
                     prior_line = {
                         "gross_amount": prior.get("gross_amount"),
                         "total_amount": prior.get("total_amount"),
+                        "bonus_tip_amount": prior.get("bonus_tip_amount"),
                         "payout_details_json": prior.get("payout_details_json"),
                     }
                     prior_details = parse_line_payout_details(prior_line)
@@ -4154,17 +4186,23 @@ def _render_paystub_html(
         employee_meta = f"""
 <p class="employee-meta"><strong>{worker}</strong><br>
 Pay period: {display_pay_period(batch.get('pay_period_start'), batch.get('pay_period_end'))}</p>"""
-        paid_on = paystub_actual_payment_date(batch, line, payment)
+        paid_on = paystub_ytd_as_of_date(batch, line, payment)
         if paid_on:
             from html import escape
 
+            assigned = paystub_actual_payment_date(batch, line, payment)
             date_basis = (
                 "official pay date"
-                if not any(_paystub_date_text(raw) for raw in (payment.get("date"), line.get("payment_date")))
+                if assigned
+                and not any(_paystub_date_text(raw) for raw in (payment.get("date"), line.get("payment_date")))
                 else "payment date"
             )
+            if not assigned:
+                date_basis = "projected payment date"
+            projected = paystub_ytd_is_projected(batch, line, details, preview=preview)
+            label = "Projected YTD" if projected else "YTD"
             employee_meta += (
-                f'<p class="meta">YTD through {escape(paid_on)} ({date_basis}, not pay period end).</p>'
+                f'<p class="meta">{label} through {escape(paid_on)} ({date_basis}, not pay period end).</p>'
             )
         earnings_html = _employee_earnings_ytd_html(hours, rate, gross, ytd, line=line)
         emp_tax_table = _employee_taxes_ytd_html(details, totals, ytd)

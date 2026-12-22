@@ -182,6 +182,7 @@ def _prepare(conn) -> None:
           line_type VARCHAR(32) NULL,
           payment_date DATE NULL,
           payment_status VARCHAR(32) NULL,
+          bonus_tip_amount DECIMAL(10,2) NOT NULL DEFAULT 0,
           payout_details_json JSON NULL
         )
         """
@@ -560,7 +561,8 @@ def _ytd_for_line(conn, line_id: int) -> dict:
         SELECT pb.organization_id, pb.id AS batch_id, pb.status, pb.worker_category,
                pb.pay_period_start, pb.pay_period_end,
                pbl.id AS line_id, pbl.user_id, pbl.gross_amount, pbl.total_amount,
-               pbl.payout_details_json, pbl.payment_date, pbl.approved_hours, pbl.rate
+               pbl.bonus_tip_amount, pbl.payout_details_json, pbl.payment_date,
+               pbl.payment_status, pbl.approved_hours, pbl.rate
         FROM payout_batch_lines pbl
         JOIN payout_batches pb ON pb.id = pbl.batch_id
         WHERE pbl.id = %s
@@ -583,8 +585,10 @@ def _ytd_for_line(conn, line_id: int) -> dict:
         "user_id": int(row["user_id"]),
         "gross_amount": row["gross_amount"],
         "total_amount": row["total_amount"],
+        "bonus_tip_amount": row.get("bonus_tip_amount") or 0,
         "payout_details_json": row["payout_details_json"],
         "payment_date": row["payment_date"],
+        "payment_status": row.get("payment_status"),
         "approved_hours": row["approved_hours"],
         "rate": row["rate"],
         "worker_name_snapshot": "Casey Tester",
@@ -659,6 +663,105 @@ def test_unpaid_draft_and_abandoned_batches_are_excluded(db):
     assert abandoned["gross_pay"] == 777.00
 
 
+def test_pending_preview_without_payment_date_includes_prior_paid_ytd(db):
+    from backend.business_time import business_today
+    from backend.payroll_payout_details import paystub_ytd_as_of_date
+
+    cur = db.cursor()
+    cur.execute("DELETE FROM payout_batch_lines WHERE id=16")
+    cur.execute("DELETE FROM payout_batches WHERE id=16")
+    cur.execute(
+        """
+        INSERT INTO payout_batches (
+          id, organization_id, batch_name, worker_category,
+          pay_period_start, pay_period_end, status,
+          supplemental_for_user_id, official_pay_date, payout_details_finalized_at
+        ) VALUES (16,%s,'W2-pending-no-pay-date','w2','2026-12-14','2026-12-20',
+                  'sent_to_accountant',NULL,NULL,NULL)
+        """,
+        (ORG,),
+    )
+    details = {
+        "employee_deductions": {key: 0 for key in ("fit", "ss", "medicare", "state", "local", "other1", "other2")},
+        "settlement": {"amount_paid": 778.50, "amount_withheld": 0, "payment_recorded": "unpaid"},
+        "payment": {},
+        "other_earnings_included_amount": 35,
+        "other_earnings_discretionary_confirmed": True,
+    }
+    cur.execute(
+        """
+        INSERT INTO payout_batch_lines (
+          id, batch_id, organization_id, user_id, worker_name_snapshot, worker_category,
+          approved_hours, rate, gross_amount, total_amount, bonus_tip_amount,
+          payment_status, payment_date, payout_details_json
+        ) VALUES (16,16,%s,%s,'Casey Tester','w2',40,17,778.50,778.50,35,
+                  'approved_unpaid',NULL,%s)
+        """,
+        (ORG, USER, json.dumps(details)),
+    )
+    db.commit()
+    cur.close()
+
+    pending = _ytd_for_line(db, 16)
+    prior_paid = _ytd_for_line(db, 8)
+    assert pending["gross_pay"] == round(prior_paid["gross_pay"] + 778.50, 2)
+    assert pending["other_earnings"] == 35.00
+    assert pending["gross_pay"] > 778.50
+    draft = _ytd_for_line(db, 12)
+    assert draft["gross_pay"] == 999.00
+    as_of = paystub_ytd_as_of_date(
+        {"official_pay_date": None, "pay_period_end": "2026-12-20"},
+        {"payment_date": None},
+        {},
+    )
+    assert as_of == business_today().isoformat()
+
+    batch = {
+        "id": 16,
+        "pay_period_start": "2026-12-14",
+        "pay_period_end": "2026-12-20",
+        "worker_category": "w2",
+        "organization_id": ORG,
+        "status": "sent_to_accountant",
+        "send_to_accountant": 1,
+        "payout_details_finalized_at": None,
+    }
+    line = {
+        "id": 16,
+        "user_id": USER,
+        "worker_name_snapshot": "Casey Tester",
+        "gross_amount": 778.50,
+        "total_amount": 778.50,
+        "bonus_tip_amount": 35,
+        "approved_hours": 40,
+        "ot_hours": 2.49,
+        "rate": 17,
+        "ot_rate": 25.50,
+        "payment_status": "approved_unpaid",
+        "payout_details_json": details,
+    }
+    parsed = parse_line_payout_details(line)
+    totals = compute_line_totals(line, parsed)
+    with patch(
+        "backend.payroll_payout_details._organization_print_branding",
+        return_value={"company_name": "VeeWash", "logo_html": "", "address_line": "", "address_line2": "", "phone_display": "", "website": ""},
+    ):
+        preview = _render_paystub_html(
+            batch, line, parsed, totals, preview=True, copy_mode="employee", conn=db, organization_id=ORG
+        )
+    assert "Projected YTD through" in preview
+    assert "projected payment date" in preview
+    assert "Other Earnings" in preview
+    assert "$35.00" in preview
+    assert f"${pending['gross_pay']:,.2f}" in preview
+
+    cur = db.cursor()
+    cur.execute("DELETE FROM payout_batch_lines WHERE id=16")
+    cur.execute("DELETE FROM payout_batches WHERE id=16")
+    db.commit()
+    cur.close()
+
+
 def test_fixture_audit_matches_sql_to_running_total(db):
     mismatches = audit_w2_paystub_ytd(db, organization_id=ORG)
     assert mismatches == []
@@ -727,8 +830,10 @@ def test_preview_final_and_employee_copy_share_ytd(db):
             organization_id=ORG,
         )
     assert "PREVIEW" in preview
+    assert "Projected YTD through" in preview
     assert "EMPLOYEE COPY" in preview
     assert "EMPLOYEE COPY" in final
+    assert "Projected YTD through" not in final
     assert "$205.00" in preview
     assert "$205.00" in final
     preview_ytd = re.findall(r"col-ytd amount'>(\$[0-9,]+\.\d{2}|—)", preview)
