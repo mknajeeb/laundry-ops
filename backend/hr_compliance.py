@@ -2077,8 +2077,22 @@ def get_merged_hr_profile(conn, user_id: int, payroll_row: dict) -> dict:
         if k in payroll_row or k == "user_id"
     }
     mask_tax_id_for_api_response(pay_pub)
+    # Authoritative pay rate for generated payroll documents. Resolved from the
+    # employee's own organization; never taken from a stale work_json default.
+    pay_pub["hourly_rate"] = None
+    org_id = int(payroll_row.get("organization_id") or 0)
+    if org_id:
+        try:
+            from backend.payroll_workflow import resolve_worker_hourly_rate
+
+            rate_info = resolve_worker_hourly_rate(conn, int(user_id), org_id)
+            rate = rate_info.get("hourly_rate")
+            if rate is not None and float(rate) > 0:
+                pay_pub["hourly_rate"] = float(rate)
+        except Exception:
+            pay_pub["hourly_rate"] = None
     return {
         "payroll": json_safe(pay_pub),
         "hr": json_safe(_normalize_hr_row(hr)),
-        "org_settings": json_safe(fetch_hr_org_settings(conn, int(payroll_row.get("organization_id") or 1))),
+        "org_settings": json_safe(fetch_hr_org_settings(conn, org_id or 1)),
     }

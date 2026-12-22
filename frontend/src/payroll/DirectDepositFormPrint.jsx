@@ -41,8 +41,8 @@ export default function DirectDepositFormPrint({ prefill = {} }) {
   const contact = resolveCompanyContact(p);
   const dd = p.direct_deposit || {};
   const payType = String(p.pay_type || "hourly").toLowerCase();
-  const payFreq = String(p.pay_frequency || "weekly").toLowerCase();
-  const filing = String(p.federal_filing_status || "single").toLowerCase();
+  const payFreq = String(p.pay_frequency || "").toLowerCase();
+  const filing = String(p.federal_filing_status || "").toLowerCase();
   const acctType = String(dd.account_type || "checking").toLowerCase();
   const stateDisplay = String(p.state || "").trim().toUpperCase();
 
@@ -345,12 +345,12 @@ export default function DirectDepositFormPrint({ prefill = {} }) {
         </div>
         <div className="vw-sub-label">Federal filing status</div>
         <div className="vw-pills">
-          <CheckPill label="Single" checked={filing === "single"} />
-          <CheckPill label="Married" checked={filing === "married"} />
+          <CheckPill label="Single or Married filing separately" checked={filing === "single_or_mfs"} />
           <CheckPill
-            label="Married – Higher single rate"
-            checked={filing === "married_higher_single" || filing === "married_higher"}
+            label="Married filing jointly or Qualifying surviving spouse"
+            checked={filing === "mfj_or_qss"}
           />
+          <CheckPill label="Head of household" checked={filing === "hoh"} />
         </div>
       </Section>
 
@@ -392,20 +392,95 @@ export function resolveDirectDepositSsnDisplay(payroll, work) {
   return "";
 }
 
+function dateOnly(value) {
+  const text = String(value || "").trim();
+  return text ? text.slice(0, 10) : "";
+}
+
+function formatPayRate(value) {
+  if (value == null || value === "") return "";
+  const amount = Number(String(value).replace(/[$,\s]/g, ""));
+  if (!Number.isFinite(amount) || amount <= 0) return "";
+  return amount.toFixed(2);
+}
+
+/**
+ * Map a saved federal filing status onto the W-4 Step 1(c) choices.
+ * A saved value is never replaced with Single. Unknown or blank stays blank.
+ */
+export function normalizeDirectDepositFilingStatus(raw) {
+  const status = String(raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_");
+  if (!status) return "";
+  if (status === "single_or_mfs" || status === "mfj_or_qss" || status === "hoh") return status;
+  const legacy = {
+    single: "single_or_mfs",
+    s: "single_or_mfs",
+    mfs: "single_or_mfs",
+    married_separate: "single_or_mfs",
+    married_filing_separately: "single_or_mfs",
+    married_joint: "mfj_or_qss",
+    married_filing_jointly: "mfj_or_qss",
+    mfj: "mfj_or_qss",
+    married: "mfj_or_qss",
+    qualifying_surviving_spouse: "mfj_or_qss",
+    qss: "mfj_or_qss",
+    head: "hoh",
+    head_of_household: "hoh",
+  };
+  if (legacy[status]) return legacy[status];
+  if (status.includes("head")) return "hoh";
+  if (status.includes("married") && (status.includes("joint") || status.includes("jointly") || status.includes("surviving"))) {
+    return "mfj_or_qss";
+  }
+  if (status.includes("separate")) return "single_or_mfs";
+  if (status.includes("single")) return "single_or_mfs";
+  return "";
+}
+
+function savedFilingStatus(work) {
+  const w4 = work?.w4 && typeof work.w4 === "object" ? work.w4 : {};
+  const compliance = w4.compliance && typeof w4.compliance === "object" ? w4.compliance : {};
+  const payrollTax = work?.payroll_tax && typeof work.payroll_tax === "object" ? work.payroll_tax : {};
+  return (
+    compliance.filing_status ||
+    compliance.step1c_filing_status ||
+    compliance.filingStatus ||
+    w4.filing_status ||
+    w4.federal_filing_status ||
+    payrollTax.filing_status ||
+    ""
+  );
+}
+
+function savedPayFrequency(work) {
+  const w4 = work?.w4 && typeof work.w4 === "object" ? work.w4 : {};
+  const compliance = w4.compliance && typeof w4.compliance === "object" ? w4.compliance : {};
+  const payrollTax = work?.payroll_tax && typeof work.payroll_tax === "object" ? work.payroll_tax : {};
+  return String(
+    compliance.pay_frequency || payrollTax.pay_frequency || work?.pay_frequency || "",
+  )
+    .trim()
+    .toLowerCase();
+}
+
 /** Build prefill object from merged payroll + HR API payloads. */
 export function buildDirectDepositPrefill(payroll, hr, org) {
   const work = hr?.work_json && typeof hr.work_json === "object" ? hr.work_json : {};
   const dd = work.direct_deposit && typeof work.direct_deposit === "object" ? work.direct_deposit : {};
-  const w4 = work.w4 && typeof work.w4 === "object" ? work.w4 : {};
   const addr = work.mailing || work;
   const addrLine =
     String(addr.address_line1 || addr.mailing_address_line1 || payroll?.address || "").trim() ||
     String(payroll?.address || "").split("\n")[0]?.trim();
 
-  let filing = "single";
-  const fs = String(w4.filing_status || w4.federal_filing_status || "").toLowerCase();
-  if (fs.includes("married") && fs.includes("single")) filing = "married_higher_single";
-  else if (fs.includes("married")) filing = "married";
+  const filing = normalizeDirectDepositFilingStatus(savedFilingStatus(work));
+  const payAmount =
+    formatPayRate(payroll?.hourly_rate) ||
+    formatPayRate(work.hourly_rate) ||
+    formatPayRate(work.pay_amount) ||
+    formatPayRate(work.rate_per_hour);
 
   return {
     company_name: org?.employer_name || "VeeWash",
@@ -418,13 +493,13 @@ export function buildDirectDepositPrefill(payroll, hr, org) {
     state: String(addr.state || "").trim().toUpperCase(),
     zip: addr.zip || addr.zip_code || "",
     ssn_display: resolveDirectDepositSsnDisplay(payroll, work),
-    date_of_birth: hr?.date_of_birth || work.date_of_birth || "",
-    hire_date: payroll?.hire_date || "",
+    date_of_birth: dateOnly(hr?.date_of_birth || work.date_of_birth || ""),
+    hire_date: dateOnly(payroll?.hire_date || ""),
     email: payroll?.email || "",
     pay_type: work.pay_type || "hourly",
-    pay_amount: String(work.pay_amount || work.hourly_rate || "").trim() || "Full",
+    pay_amount: payAmount,
     tax_status: "W-2",
-    pay_frequency: work.pay_frequency || "weekly",
+    pay_frequency: savedPayFrequency(work),
     federal_filing_status: filing,
     direct_deposit: {
       bank_routing: dd.bank_routing || dd.routing_number || "",

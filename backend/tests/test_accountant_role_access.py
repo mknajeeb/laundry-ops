@@ -117,13 +117,17 @@ def test_direct_deposit_prefill_resolves_i9_ssn():
     assert "resolveDirectDepositSsnDisplay" in form
     assert "i9.ssn" in form
     assert "resolveDirectDepositSsnDisplay(payroll, work)" in form
-    assert '"Full"' in form
+    assert "normalizeDirectDepositFilingStatus" in form
+    assert "hourly_rate" in form
+    assert '"Full"' not in form
 
 
 def test_direct_deposit_download_uses_pdf():
     panel = _read("frontend/src/components/AccountantW2DocumentsPanel.jsx")
     assert "downloadPrintDocumentPdf" in panel
     assert "direct-deposit-${slug}.pdf" in panel
+    assert "refreshDirectDepositPrefill" in panel
+    assert "await refreshDirectDepositPrefill()" in panel
 
 
 def test_veewash_logo_public_asset_present():

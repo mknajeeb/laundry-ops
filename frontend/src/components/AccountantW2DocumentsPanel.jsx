@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import {
   Alert,
   Box,
@@ -276,8 +277,33 @@ export default function AccountantW2DocumentsPanel({ embedded = false }) {
     loadEmployee(selected?.id);
   }, [selected?.id, loadEmployee]);
 
+  const refreshDirectDepositPrefill = async () => {
+    if (!selected?.id) return null;
+    const [hrRes, orgRes] = await Promise.all([
+      getTaUserHrProfile(selected.id),
+      getTaHrEmployerSettings().catch(() => ({ data: {} })),
+    ]);
+    const data = hrRes.data || {};
+    const next = buildDirectDepositPrefill(
+      data.payroll || {},
+      data.hr || {},
+      data.org_settings || orgRes.data || {},
+    );
+    flushSync(() => setPrefill(next));
+    return next;
+  };
+
+  const openDirectDepositPreview = async () => {
+    setError("");
+    try {
+      await refreshDirectDepositPrefill();
+      setPrintPreviewOpen(true);
+    } catch (e) {
+      setError(e.response?.data?.error || e.message || "Could not refresh the direct deposit form");
+    }
+  };
+
   const downloadDirectDeposit = async () => {
-    if (!printRef.current) return;
     const slug =
       String(selected?.label || "employee")
         .trim()
@@ -286,6 +312,8 @@ export default function AccountantW2DocumentsPanel({ embedded = false }) {
     setBusy("direct_deposit_download");
     setError("");
     try {
+      await refreshDirectDepositPrefill();
+      if (!printRef.current) return;
       const ok = await downloadPrintDocumentPdf(printRef.current, {
         pageSize: "letter portrait",
         filename: `direct-deposit-${slug}.pdf`,
@@ -293,7 +321,7 @@ export default function AccountantW2DocumentsPanel({ embedded = false }) {
       });
       if (!ok) setError("Could not generate direct deposit PDF.");
     } catch (e) {
-      setError(e?.message || "Direct deposit PDF download failed.");
+      setError(e?.response?.data?.error || e?.message || "Direct deposit PDF download failed.");
     } finally {
       setBusy("");
     }
@@ -499,7 +527,7 @@ export default function AccountantW2DocumentsPanel({ embedded = false }) {
                       {doc.kind === "generated" ? (
                         <>
                           <Tooltip title="Print preview">
-                            <IconButton size="small" onClick={() => setPrintPreviewOpen(true)}>
+                            <IconButton size="small" onClick={openDirectDepositPreview}>
                               <PrintIcon fontSize="small" />
                             </IconButton>
                           </Tooltip>

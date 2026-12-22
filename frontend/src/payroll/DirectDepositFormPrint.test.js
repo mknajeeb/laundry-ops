@@ -1,5 +1,7 @@
+import { createElement } from "react";
 import { describe, expect, it } from "vitest";
-import {
+import { renderToStaticMarkup } from "react-dom/server";
+import DirectDepositFormPrint, {
   buildDirectDepositPrefill,
   resolveDirectDepositSsnDisplay,
 } from "./DirectDepositFormPrint";
@@ -51,18 +53,27 @@ describe("buildDirectDepositPrefill", () => {
     expect(prefill.state).toBe("CA");
   });
 
-  it('defaults pay_amount to "Full" when no amount is stored', () => {
+  it("leaves pay amount blank when no numeric rate is stored", () => {
     const prefill = buildDirectDepositPrefill({}, { work_json: {} }, {});
-    expect(prefill.pay_amount).toBe("Full");
+    expect(prefill.pay_amount).toBe("");
   });
 
-  it("uses explicit pay_amount from profile when set", () => {
+  it("uses the payroll hourly rate instead of a Full default", () => {
+    const prefill = buildDirectDepositPrefill(
+      { hourly_rate: 17 },
+      { work_json: { pay_amount: "Full" } },
+      {},
+    );
+    expect(prefill.pay_amount).toBe("17.00");
+  });
+
+  it("uses explicit pay_amount from profile when no payroll rate is present", () => {
     const prefill = buildDirectDepositPrefill(
       {},
       { work_json: { pay_amount: "$500.00" } },
       {},
     );
-    expect(prefill.pay_amount).toBe("$500.00");
+    expect(prefill.pay_amount).toBe("500.00");
   });
 
   it("uses hourly_rate when pay_amount is absent", () => {
@@ -72,5 +83,65 @@ describe("buildDirectDepositPrefill", () => {
       {},
     );
     expect(prefill.pay_amount).toBe("18.50");
+  });
+
+  it("maps saved Married Filing Jointly from W-4 compliance and does not default to Single", () => {
+    const prefill = buildDirectDepositPrefill(
+      {},
+      {
+        work_json: {
+          w4: { compliance: { filing_status: "mfj_or_qss", pay_frequency: "biweekly" } },
+        },
+      },
+      {},
+    );
+    expect(prefill.federal_filing_status).toBe("mfj_or_qss");
+    expect(prefill.pay_frequency).toBe("biweekly");
+  });
+
+  it("maps every supported federal filing status", () => {
+    const cases = [
+      ["single_or_mfs", "single_or_mfs"],
+      ["mfj_or_qss", "mfj_or_qss"],
+      ["hoh", "hoh"],
+      ["married_joint", "mfj_or_qss"],
+      ["Married Filing Jointly", "mfj_or_qss"],
+      ["head_of_household", "hoh"],
+      ["married_separate", "single_or_mfs"],
+    ];
+    for (const [saved, expected] of cases) {
+      const prefill = buildDirectDepositPrefill(
+        {},
+        { work_json: { w4: { compliance: { filing_status: saved } } } },
+        {},
+      );
+      expect(prefill.federal_filing_status).toBe(expected);
+    }
+  });
+
+  it("does not silently default a missing filing status to Single", () => {
+    const prefill = buildDirectDepositPrefill({}, { work_json: { w4: { compliance: {} } } }, {});
+    expect(prefill.federal_filing_status).toBe("");
+  });
+});
+
+describe("DirectDepositFormPrint", () => {
+  it("prints Married filing jointly and the numeric pay rate", () => {
+    const prefill = buildDirectDepositPrefill(
+      { first_name: "Samiya", last_name: "Fawad", hourly_rate: 17, hire_date: "2026-11-23" },
+      {
+        work_json: {
+          w4: { compliance: { filing_status: "mfj_or_qss", pay_frequency: "biweekly" } },
+        },
+      },
+      { employer_name: "VeeWash" },
+    );
+    const html = renderToStaticMarkup(createElement(DirectDepositFormPrint, { prefill }));
+    const filing = html.split("Federal filing status")[1] || "";
+    expect(html).toContain("17.00");
+    expect(html).not.toContain(">Full<");
+    expect(filing).toContain('vw-pill vw-pill--on"><span class="vw-pill-dot" aria-hidden="true"></span>Married filing jointly or Qualifying surviving spouse');
+    expect(filing).toContain('vw-pill"><span class="vw-pill-dot" aria-hidden="true"></span>Single or Married filing separately');
+    expect(html).toContain('vw-pill vw-pill--on"><span class="vw-pill-dot" aria-hidden="true"></span>Bi-weekly');
   });
 });
