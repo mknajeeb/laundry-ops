@@ -55,7 +55,12 @@ import ContractorPrintPreviewDialog from "../contractorForms/ContractorPrintPrev
 import { ContractorPrintLetterhead } from "../contractorForms/ContractorPrintShell";
 import { openPrintWindow } from "../contractorForms/contractorPrint";
 import { WORKER_CATEGORY_OPTIONS } from "../payroll/payrollDocumentChecklists";
-import { computeEarningsBreakdown } from "../payroll/payrollOtDisplay";
+import { computeEarningsBreakdown, lineGrossAmount } from "../payroll/payrollOtDisplay";
+import {
+  DISCRETIONARY_CONFIRMATION_LABEL,
+  otherEarningsDraftFromLine,
+  otherEarningsSaveError,
+} from "../payroll/otherEarningsDraft";
 import { formatPayrollWeekLabel, samePayrollWeek } from "../payroll/payPeriodOptions";
 import { canonicalInclusiveYmd, inclusivePeriodText } from "../utils/businessTime";
 import {
@@ -141,8 +146,7 @@ const BatchWorkerTable = memo(function BatchWorkerTable({
 
   const toggle = (id) => setExpanded((p) => ({ ...p, [id]: !p[id] }));
 
-  const lineGross = (ln) =>
-    Number(ln.gross_wages || ln.gross_amount || ln.total_amount || 0);
+  const lineGross = (ln) => lineGrossAmount(ln);
 
   const linePaidFullGross = (ln) => {
     const settlement = ln.payout_details?.settlement || {};
@@ -714,8 +718,16 @@ export default function PayoutBatchesPanel({
 
   const saveLineEdit = async () => {
     if (!lineEdit?.id) return;
+    const otherError = otherEarningsSaveError(
+      lineEdit.other_earnings_amount,
+      lineEdit.other_earnings_discretionary_confirmed,
+    );
+    if (otherError) {
+      setError(otherError);
+      return;
+    }
     try {
-      const res = await patchPayoutBatch(selectedId, {
+      await patchPayoutBatch(selectedId, {
         action: "update_line",
         line_id: lineEdit.id,
         approved_hours: lineEdit.approved_hours,
@@ -727,9 +739,17 @@ export default function PayoutBatchesPanel({
         sick_override_note: lineEdit.sick_override_note,
         health_credit_amount: lineEdit.health_credit_amount,
         health_credit_note: lineEdit.health_credit_note,
+        other_earnings_amount: lineEdit.other_earnings_amount,
+        other_earnings_description: lineEdit.other_earnings_description || "",
+        other_earnings_discretionary_confirmed: Boolean(
+          lineEdit.other_earnings_discretionary_confirmed,
+        ),
       });
       setLineEdit(null);
-      setDetail(res.data);
+      setError("");
+      const refreshed = await getPayoutBatch(selectedId);
+      setDetail(refreshed.data);
+      await loadList();
     } catch (e) {
       setError(e.response?.data?.error || e.message || "Line save failed");
     }
@@ -1397,7 +1417,7 @@ export default function PayoutBatchesPanel({
                 isEditable={isEditable}
                 batch={detail}
                 showSettlementColumns={showSettlementColumns}
-                onEditLine={(ln) => setLineEdit({ ...ln })}
+                onEditLine={(ln) => setLineEdit({ ...ln, ...otherEarningsDraftFromLine(ln) })}
                 onRemoveLine={removeLine}
                 onMarkPaid={onReviewPayment ? (lineId) => onReviewPayment(detail, lineId) : undefined}
                 onReversePayment={onReversePayment}
@@ -1494,7 +1514,7 @@ export default function PayoutBatchesPanel({
         </DialogActions>
       </Dialog>
 
-      <Dialog open={!!lineEdit} onClose={() => setLineEdit(null)} maxWidth="xs" fullWidth>
+      <Dialog open={!!lineEdit} onClose={() => setLineEdit(null)} maxWidth="sm" fullWidth>
         <DialogTitle>Edit line</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
@@ -1560,6 +1580,38 @@ export default function PayoutBatchesPanel({
               label="Adjustments"
               value={lineEdit?.adjustments ?? ""}
               onChange={(e) => setLineEdit({ ...lineEdit, adjustments: e.target.value })}
+            />
+            <TextField
+              size="small"
+              type="number"
+              label="Other Earnings ($)"
+              value={lineEdit?.other_earnings_amount ?? ""}
+              onChange={(e) => setLineEdit({ ...lineEdit, other_earnings_amount: e.target.value })}
+              inputProps={{ min: 0, step: "0.01" }}
+            />
+            <TextField
+              size="small"
+              label="Internal description (optional)"
+              value={lineEdit?.other_earnings_description ?? ""}
+              onChange={(e) =>
+                setLineEdit({ ...lineEdit, other_earnings_description: e.target.value })
+              }
+            />
+            <FormControlLabel
+              sx={{ alignItems: "flex-start" }}
+              control={
+                <Checkbox
+                  size="small"
+                  checked={Boolean(lineEdit?.other_earnings_discretionary_confirmed)}
+                  onChange={(e) =>
+                    setLineEdit({
+                      ...lineEdit,
+                      other_earnings_discretionary_confirmed: e.target.checked,
+                    })
+                  }
+                />
+              }
+              label={DISCRETIONARY_CONFIRMATION_LABEL}
             />
           </Stack>
         </DialogContent>

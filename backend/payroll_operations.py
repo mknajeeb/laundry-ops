@@ -2746,6 +2746,10 @@ def update_payout_batch_line(
         require_authenticated_actor(actor_id)
     uid = previous.get("user_id")
     body = dict(body or {})
+    from backend.payroll_other_earnings import resolve_other_earnings_line_edit
+
+    other_earnings = resolve_other_earnings_line_edit(body, previous, previous_raw)
+    body["bonus_tip_amount"] = other_earnings["bonus_tip_amount"]
     for key in (
         "bonus_tip_amount",
         "reimbursement_amount",
@@ -2810,6 +2814,14 @@ def update_payout_batch_line(
         ),
     )
     previous_raw["other_earnings_included_amount"] = float(amounts.get("bonus_tip_amount") or 0)
+    if other_earnings["submitting"]:
+        previous_raw["other_earnings_description"] = other_earnings["other_earnings_description"]
+        previous_raw["other_earnings_discretionary_confirmed"] = other_earnings[
+            "other_earnings_discretionary_confirmed"
+        ]
+        previous_raw["other_earnings_tax_review_required"] = other_earnings[
+            "other_earnings_tax_review_required"
+        ]
     _stamp_other_earnings_included(
         conn, organization_id, batch_id, line_id, previous_raw, amounts.get("bonus_tip_amount") or 0
     )

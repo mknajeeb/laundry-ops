@@ -88,6 +88,65 @@ def require_discretionary_confirmation(amount: float, confirmed: Any) -> None:
         raise ValueError(DISCRETIONARY_CONFIRMATION_ERROR)
 
 
+OTHER_EARNINGS_EDIT_KEYS = (
+    "other_earnings_amount",
+    "other_earnings_description",
+    "other_earnings_discretionary_confirmed",
+)
+
+
+def resolve_other_earnings_line_edit(
+    body: Optional[dict],
+    previous_line: Optional[dict],
+    previous_raw: Optional[dict] = None,
+) -> dict[str, Any]:
+    """Resolve a draft line edit onto the existing Other Earnings storage.
+
+    Hours-only edits omit these keys and keep the stored amount, description,
+    and confirmation. A changed amount still requires discretionary confirmation.
+    """
+    request = body if isinstance(body, dict) else {}
+    raw = previous_raw if isinstance(previous_raw, dict) else {}
+    prior_amount = other_earnings_amount(previous_line)
+    prior_confirmed = bool(raw.get("other_earnings_discretionary_confirmed"))
+    prior_description = str(raw.get("other_earnings_description") or "").strip()
+
+    if "other_earnings_amount" in request or "bonus_tip_amount" in request:
+        amount_raw = request.get("other_earnings_amount", request.get("bonus_tip_amount"))
+        new_amount = normalize_other_earnings_amount(amount_raw)
+    else:
+        new_amount = prior_amount
+
+    if "other_earnings_discretionary_confirmed" in request:
+        new_confirmed = bool(request.get("other_earnings_discretionary_confirmed"))
+    else:
+        new_confirmed = prior_confirmed
+
+    if "other_earnings_description" in request:
+        new_description = str(request.get("other_earnings_description") or "").strip()
+    else:
+        new_description = prior_description
+
+    amount_changed = abs(new_amount - prior_amount) > 0.001
+    submitting = any(key in request for key in OTHER_EARNINGS_EDIT_KEYS) or (
+        "bonus_tip_amount" in request and amount_changed
+    )
+    if submitting:
+        require_discretionary_confirmation(new_amount, new_confirmed)
+
+    tax_review = bool(raw.get("other_earnings_tax_review_required"))
+    if amount_changed:
+        tax_review = True
+    return {
+        "bonus_tip_amount": new_amount,
+        "other_earnings_description": new_description,
+        "other_earnings_discretionary_confirmed": bool(new_confirmed and new_amount > 0),
+        "other_earnings_tax_review_required": tax_review,
+        "amount_changed": amount_changed,
+        "submitting": submitting,
+    }
+
+
 def apply_other_earnings_delta(
     line: dict,
     new_amount: Any,

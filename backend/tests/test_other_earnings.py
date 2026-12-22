@@ -5,6 +5,7 @@ from backend.payroll_other_earnings import (
     include_other_earnings_in_wage_gross,
     require_discretionary_confirmation,
     residual_other_earnings_for_display,
+    resolve_other_earnings_line_edit,
 )
 from backend.payroll_payout_details import (
     _employee_earnings_html,
@@ -55,6 +56,57 @@ def test_other_earnings_preserves_unrelated_total_components():
 def test_wage_recompute_adds_other_earnings_once():
     assert include_other_earnings_in_wage_gross(400, 35) == 435
     assert include_other_earnings_in_wage_gross(400, 35) == 435
+
+
+def test_draft_line_edit_requires_confirmation_and_keeps_hours_only_saves():
+    previous = {"bonus_tip_amount": 0}
+    try:
+        resolve_other_earnings_line_edit(
+            {"other_earnings_amount": 35, "other_earnings_discretionary_confirmed": False},
+            previous,
+            {},
+        )
+    except ValueError as exc:
+        assert "discretionary bonus" in str(exc)
+    else:
+        raise AssertionError("expected confirmation error")
+
+    saved = resolve_other_earnings_line_edit(
+        {
+            "other_earnings_amount": "35.00",
+            "other_earnings_description": " Year-end bonus ",
+            "other_earnings_discretionary_confirmed": True,
+        },
+        previous,
+        {},
+    )
+    assert saved["bonus_tip_amount"] == 35
+    assert saved["other_earnings_description"] == "Year-end bonus"
+    assert saved["other_earnings_discretionary_confirmed"] is True
+    assert saved["amount_changed"] is True
+    assert saved["other_earnings_tax_review_required"] is True
+
+    hours_only = resolve_other_earnings_line_edit(
+        {"approved_hours": 32},
+        {"bonus_tip_amount": 35},
+        {
+            "other_earnings_description": "Year-end bonus",
+            "other_earnings_discretionary_confirmed": True,
+            "other_earnings_tax_review_required": True,
+        },
+    )
+    assert hours_only["bonus_tip_amount"] == 35
+    assert hours_only["other_earnings_description"] == "Year-end bonus"
+    assert hours_only["other_earnings_discretionary_confirmed"] is True
+    assert hours_only["submitting"] is False
+
+    refresh = resolve_other_earnings_line_edit(
+        {"bonus_tip_amount": 35, "rate": 18},
+        {"bonus_tip_amount": 35},
+        {"other_earnings_discretionary_confirmed": True},
+    )
+    assert refresh["submitting"] is False
+    assert refresh["bonus_tip_amount"] == 35
 
 
 def test_discretionary_confirmation_required_for_positive_amount():
