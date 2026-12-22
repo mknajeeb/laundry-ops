@@ -334,10 +334,17 @@ export default function PayrollTimeRecordsPanel({
     totalRegularCost,
     totalOtCost,
     summaryHoursLevel,
+    missingRateHours,
+    missingRateWorkers,
   } = useMemo(
     () => enrichTimeRecords(rows, rateMap, { userId }),
     [rows, rateMap, userId],
   );
+  const hourlyCostView = useMemo(() => {
+    if (!hourlyCost) return null;
+    if (!(missingRateHours > 0)) return hourlyCost;
+    return { ...hourlyCost, missing_rate_hours: missingRateHours };
+  }, [hourlyCost, missingRateHours]);
 
   const summaryHoursSx = useMemo(() => {
     if (summaryHoursLevel === "critical") {
@@ -1124,26 +1131,42 @@ export default function PayrollTimeRecordsPanel({
           />
           <SummaryStat
             icon={<AttachMoneyIcon color="success" fontSize="small" />}
-            label={hourlyCost?.total_employer_cost != null ? "Employer cost" : "Total cost"}
+            label={hourlyCostView?.total_employer_cost != null ? "Employer cost" : "Total cost"}
             value={formatPayrollMoney(
-              hourlyCost?.total_employer_cost != null ? hourlyCost.total_employer_cost : totalCost,
+              hourlyCostView?.total_employer_cost != null ? hourlyCostView.total_employer_cost : totalCost,
               { allowZero: true },
             )}
             details={[
               `Wages ${formatPayrollMoney(totalCost, { allowZero: true })}`,
               `Regular/Base ${formatPayrollMoney(totalRegularCost, { allowZero: true })}`,
               `OT Premium ${formatPayrollMoney(totalOtCost, { allowZero: true })}`,
-              hourlyCost?.burden_percent != null
-                ? `Burden ${formatBurdenPercent(hourlyCost.burden_percent)} ${hourlyCost.burden_label || ""}`.trim()
-                : hourlyCost?.burden_label || null,
-              targetComparisonText(hourlyCost) || null,
+              hourlyCostView?.burden_percent != null
+                ? `Burden ${formatBurdenPercent(hourlyCostView.burden_percent)} ${hourlyCostView.burden_label || ""}`.trim()
+                : hourlyCostView?.burden_label || null,
+              missingRateHours > 0
+                ? "Incomplete — approved hours are missing wage rates"
+                : targetComparisonText(hourlyCostView) || null,
             ].filter(Boolean)}
-            gradient={`linear-gradient(135deg, ${alpha(theme.palette.success.main, 0.1)} 0%, ${alpha(theme.palette.success.main, 0.02)} 100%)`}
+            gradient={
+              missingRateHours > 0
+                ? `linear-gradient(135deg, ${alpha(theme.palette.warning.main, 0.16)} 0%, ${alpha(theme.palette.warning.main, 0.04)} 100%)`
+                : `linear-gradient(135deg, ${alpha(theme.palette.success.main, 0.1)} 0%, ${alpha(theme.palette.success.main, 0.02)} 100%)`
+            }
           />
         </Box>
 
+        {missingRateHours > 0 ? (
+          <Alert severity="warning" sx={{ mb: 2 }}>
+            {missingRateHours.toFixed(2)} approved hours have no wage rate
+            {missingRateWorkers?.length
+              ? ` (${missingRateWorkers.map((worker) => worker.worker_name).join(", ")})`
+              : ""}
+            . Those hours stay in the hour total, and the effective hourly cost is incomplete until the stored payroll rate is available. This is not a favorable labor-cost result.
+          </Alert>
+        ) : null}
+
         {fromDate && toDate ? (
-          <HourlyCostPanel analysis={hourlyCost} loading={hourlyLoading} error={hourlyError} />
+          <HourlyCostPanel analysis={hourlyCostView} loading={hourlyLoading} error={hourlyError} />
         ) : null}
 
       <TableContainer sx={{ width: "100%", overflowX: "auto", borderRadius: 1.5 }}>

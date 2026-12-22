@@ -58,6 +58,17 @@ test("configured burden is not described as a historical estimate", () => {
   assert.match(historical, /prior finalized payroll/);
 });
 
+test("missing wage rates suppress a favorable target comparison", () => {
+  const text = targetComparisonText({
+    target_status: "at_or_below",
+    target_delta_per_hour: -1.26,
+    labor_cost_target: 19,
+    effective_cost_per_hour: 17.74,
+    missing_rate_hours: 42.49,
+  });
+  assert.equal(text, "");
+});
+
 test("below-target copy stays compact", () => {
   const text = targetComparisonText({
     target_status: "at_or_below",

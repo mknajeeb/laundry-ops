@@ -93,6 +93,25 @@ def test_paystub_shows_other_earnings_without_overtime_and_hides_zero():
     assert "Other Earnings" not in zero_html
 
 
+def test_terminated_final_paystub_keeps_wages_overtime_and_other_earnings():
+    line = {
+        "approved_hours": 40,
+        "ot_hours": 2.49,
+        "rate": 17,
+        "ot_rate": 25.50,
+        "bonus_tip_amount": 35,
+        "gross_amount": 778.50,
+        "payout_details_json": {"other_earnings_included_amount": 35},
+    }
+    html = _employee_earnings_html(42.49, 17, 778.50, line=line)
+    assert "OT premium" in html
+    assert "$21.17" in html or "$21.16" in html
+    assert "Other Earnings" in html
+    assert "$35.00" in html
+    assert html.index("Other Earnings") < html.index("Gross pay")
+    assert "$778.50" in html
+
+
 def test_paystub_overtime_keeps_premium_and_separates_other_earnings():
     line = {
         "approved_hours": 40,

@@ -134,7 +134,12 @@ def ensure_payout_batch_line_extensions(cursor) -> None:
 def _payroll_schedule_profile_rate(
     conn, user_id: int, organization_id: int
 ) -> Optional[float]:
-    """Hourly rate from Payroll Scheduling worker profile (operational source of truth)."""
+    """Hourly rate from the stored worker profile.
+
+    Termination deactivates scheduling eligibility. It does not erase the rate
+    used to pay hours already worked, so this lookup reads the stored rate
+    whether or not the profile is still active.
+    """
     chk = conn.cursor()
     if not table_exists(chk, "payroll_worker_profiles"):
         return None
@@ -143,7 +148,7 @@ def _payroll_schedule_profile_rate(
         """
         SELECT default_hourly_rate
         FROM payroll_worker_profiles
-        WHERE organization_id=%s AND user_id=%s AND active=1
+        WHERE organization_id=%s AND user_id=%s
         LIMIT 1
         """,
         (int(organization_id), int(user_id)),

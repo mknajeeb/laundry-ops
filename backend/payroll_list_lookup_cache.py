@@ -230,7 +230,7 @@ def _bulk_schedule_rates(
         f"""
         SELECT user_id, default_hourly_rate
         FROM payroll_worker_profiles
-        WHERE organization_id=%s AND user_id IN ({ph}) AND active=1
+        WHERE organization_id=%s AND user_id IN ({ph})
         """,
         (int(organization_id), *user_ids),
     )

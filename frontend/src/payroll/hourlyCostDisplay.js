@@ -40,6 +40,9 @@ export function formatOtImpactPercent(value) {
 }
 
 export function targetComparisonText(analysis) {
+  if (analysis?.missing_rate_hours > 0) {
+    return "";
+  }
   if (!analysis || analysis.target_status === "unavailable" || analysis.target_delta_per_hour == null) {
     return "";
   }
@@ -56,6 +59,7 @@ export function targetComparisonText(analysis) {
 
 export function hourlyTargetColor(analysis) {
   if (!analysis || analysis.effective_cost_per_hour == null) return "text.primary";
+  if (analysis.missing_rate_hours > 0) return "warning.main";
   if (analysis.target_status === "above") return "error.main";
   if (analysis.target_status === "at_or_below") return "success.main";
   return "text.primary";

@@ -118,6 +118,32 @@ def test_resolve_worker_hourly_rate_prefers_payroll_schedule():
     assert out["hourly_rate"] == 22.5
     assert out["rate_source"] == "payroll_schedule"
     assert out["rate_missing"] is False
+    sql = " ".join(str(call.args[0]) for call in c.execute.call_args_list)
+    assert "payroll_worker_profiles" in sql
+    assert "active=1" not in sql.replace(" ", "")
+
+
+def test_terminated_worker_keeps_stored_hourly_rate_for_both_companies():
+    for organization_id in (1, 3):
+        conn = MagicMock()
+        with patch("backend.payroll_workflow.worker_category_for_user", return_value="w2"), patch(
+            "backend.payroll_workflow.table_exists", return_value=True
+        ), patch(
+            "backend.payroll_workflow._contractor_json_from_hr", return_value=({}, None)
+        ), patch("backend.payroll_workflow._latest_hourly_rate", return_value=None), patch(
+            "backend.payroll_workflow.build_contractor_prefill", return_value={}
+        ), patch(
+            "backend.payroll_workflow._latest_payment_method_label", return_value=""
+        ), patch(
+            "backend.payroll_workflow._employee_profile_pay_rate", return_value=None
+        ):
+            c = conn.cursor.return_value
+            c.fetchone.return_value = {"default_hourly_rate": 17.0}
+            out = resolve_worker_hourly_rate(conn, 35, organization_id)
+        assert out["hourly_rate"] == 17.0
+        assert out["rate_missing"] is False
+        sql = " ".join(str(call.args[0]) for call in c.execute.call_args_list)
+        assert "active=1" not in sql.replace(" ", "")
 
 
 def test_accountant_batch_processing_status_pending_and_processed():

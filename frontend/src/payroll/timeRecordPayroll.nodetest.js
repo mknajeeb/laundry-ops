@@ -100,6 +100,35 @@ test("Jasanpreet's disabled week stays straight time at both rates", () => {
   assert.ok(enriched.rows.every((row) => row.ot_premium === 0 && row.ot_week_disabled === true));
 });
 
+test("approved hours without a wage rate stay visible and are flagged", () => {
+  const rows = [
+    {
+      id: 1,
+      user_id: 35,
+      worker_name: "Tarannum Mithila",
+      approved_hours: 42.49,
+      clock_in_at: "2026-12-14 05:34:38",
+      payroll_week_start: "2026-12-14",
+      hourly_rate: 0,
+      resolved_hourly_rate: null,
+    },
+  ];
+  const missing = enrichTimeRecords(rows, {});
+  assert.equal(missing.rows[0].regular_rate, null);
+  assert.equal(missing.rows[0].row_total, 0);
+  assert.equal(missing.missingRateHours, 42.49);
+  assert.equal(missing.missingRateWorkers[0].worker_name, "Tarannum Mithila");
+
+  const restored = enrichTimeRecords(rows, {
+    35: { regular_rate: 17, ot_rate: 25.5, ot_threshold: 40 },
+  });
+  assert.equal(restored.rows[0].regular_rate, 17);
+  assert.equal(restored.rows[0].ot_rate, 25.5);
+  assert.equal(restored.missingRateHours, 0);
+  assert.equal(restored.totalRegularCost, 42.49 * 17);
+  assert.ok(restored.totalOtCost > 0);
+});
+
 test("combined analyses add dollars and hours before dividing", () => {
   const combined = combineHourlyAnalyses([
     {

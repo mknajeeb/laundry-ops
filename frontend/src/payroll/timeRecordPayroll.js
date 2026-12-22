@@ -119,9 +119,9 @@ export function enrichTimeRecords(rows = [], rateMap = {}, { userId = "" } = {})
 
       for (const r of sorted) {
         const hrs = Number(r.approved_hours || 0);
-        const regRate = Number(
-          r.resolved_hourly_rate ?? r.hourly_rate ?? fallback.regular_rate ?? 0,
-        );
+        const regRate = [r.resolved_hourly_rate, r.hourly_rate, fallback.regular_rate]
+          .map((value) => Number(value))
+          .find((value) => value > 0) || 0;
         const multiplier = Number(
           (fallback.ot_rate && fallback.regular_rate
             ? fallback.ot_rate / fallback.regular_rate
@@ -175,6 +175,25 @@ export function enrichTimeRecords(rows = [], rateMap = {}, { userId = "" } = {})
   const totalHours = enriched.reduce((s, r) => s + Number(r.approved_hours || 0), 0);
   const totalCost = totalRegularCost + totalOtCost;
   const summaryHoursLevel = computeSummaryHoursLevel(totalHours, userId, workerTotals);
+  const missingRateWorkers = [];
+  const seenMissing = new Set();
+  let missingRateHours = 0;
+  for (const row of enriched) {
+    const hours = Number(row.approved_hours || 0);
+    const rate = Number(row.regular_rate || 0);
+    if (hours > 0 && !(rate > 0)) {
+      missingRateHours += hours;
+      const uid = String(row.user_id || "");
+      if (uid && !seenMissing.has(uid)) {
+        seenMissing.add(uid);
+        missingRateWorkers.push({
+          user_id: row.user_id,
+          worker_name: row.worker_name || `Worker ${uid}`,
+          hours: workerTotals[uid] || hours,
+        });
+      }
+    }
+  }
 
   return {
     rows: enriched,
@@ -184,6 +203,8 @@ export function enrichTimeRecords(rows = [], rateMap = {}, { userId = "" } = {})
     totalOtCost,
     summaryHoursLevel,
     workerTotals,
+    missingRateHours: Math.round(missingRateHours * 100) / 100,
+    missingRateWorkers,
   };
 }
 
