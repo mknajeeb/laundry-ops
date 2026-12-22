@@ -245,6 +245,39 @@ def test_withholding_profile_keeps_saved_married_filing_status(isolated_conn):
     assert not is_married_filing(washpro)
 
 
+def test_pay_settings_merge_keeps_saved_frequency_and_rate(isolated_conn):
+    from backend.hr_compliance import _deep_merge_work_json
+
+    cur = isolated_conn.cursor(dictionary=True)
+    cur.execute("SELECT work_json FROM hr_extended_profiles WHERE user_id=69 AND organization_id=3")
+    raw = cur.fetchone()["work_json"]
+    if isinstance(raw, (bytes, bytearray)):
+        raw = raw.decode()
+    base = json.loads(raw) if isinstance(raw, str) else raw
+    merged = _deep_merge_work_json(
+        base,
+        {
+            "pay_type": "hourly",
+            "w4": {"compliance": {"pay_frequency": "biweekly", "filing_status": "mfj_or_qss"}},
+            "payroll_tax": {"pay_frequency": "biweekly"},
+        },
+    )
+    assert merged["pay_type"] == "hourly"
+    assert merged["w4"]["compliance"]["pay_frequency"] == "biweekly"
+    assert merged["w4"]["compliance"]["filing_status"] == "mfj_or_qss"
+    profile = _profile(isolated_conn, 69, 3)
+    assert float(profile["payroll"]["hourly_rate"]) == 17.0
+
+    washpro = _deep_merge_work_json(
+        {"w4": {"compliance": {"pay_frequency": "biweekly", "filing_status": "single_or_mfs"}}},
+        {"pay_type": "salary", "w4": {"compliance": {"pay_frequency": "weekly"}}},
+    )
+    assert washpro["pay_type"] == "salary"
+    assert washpro["w4"]["compliance"]["pay_frequency"] == "weekly"
+    assert washpro["w4"]["compliance"]["filing_status"] == "single_or_mfs"
+    cur.close()
+
+
 def test_compliance_update_is_visible_on_the_next_profile_read(isolated_conn):
     cur = isolated_conn.cursor()
     cur.execute("SELECT work_json FROM hr_extended_profiles WHERE user_id=69")

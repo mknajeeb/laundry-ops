@@ -64,7 +64,7 @@ describe("buildDirectDepositPrefill", () => {
       { work_json: { pay_amount: "Full" } },
       {},
     );
-    expect(prefill.pay_amount).toBe("17.00");
+    expect(prefill.pay_amount).toBe("17.00 per hour");
   });
 
   it("uses explicit pay_amount from profile when no payroll rate is present", () => {
@@ -73,7 +73,7 @@ describe("buildDirectDepositPrefill", () => {
       { work_json: { pay_amount: "$500.00" } },
       {},
     );
-    expect(prefill.pay_amount).toBe("500.00");
+    expect(prefill.pay_amount).toBe("500.00 per hour");
   });
 
   it("uses hourly_rate when pay_amount is absent", () => {
@@ -82,7 +82,7 @@ describe("buildDirectDepositPrefill", () => {
       { work_json: { hourly_rate: "18.50" } },
       {},
     );
-    expect(prefill.pay_amount).toBe("18.50");
+    expect(prefill.pay_amount).toBe("18.50 per hour");
   });
 
   it("maps saved Married Filing Jointly from W-4 compliance and does not default to Single", () => {
@@ -119,6 +119,32 @@ describe("buildDirectDepositPrefill", () => {
     }
   });
 
+  it("uses saved pay type and shows the matching pay-amount unit", () => {
+    const hourly = buildDirectDepositPrefill(
+      { hourly_rate: 17 },
+      { work_json: { pay_type: "hourly" } },
+      {},
+    );
+    const salary = buildDirectDepositPrefill(
+      { hourly_rate: 17 },
+      { work_json: { pay_type: "salary" } },
+      {},
+    );
+    expect(hourly.pay_type).toBe("hourly");
+    expect(hourly.pay_amount).toBe("17.00 per hour");
+    expect(salary.pay_type).toBe("salary");
+    expect(salary.pay_amount).toBe("17.00 salary");
+  });
+
+  it("shows a saved weekly pay frequency instead of the old biweekly default", () => {
+    const prefill = buildDirectDepositPrefill(
+      {},
+      { work_json: { w4: { compliance: { pay_frequency: "weekly" } } } },
+      {},
+    );
+    expect(prefill.pay_frequency).toBe("weekly");
+  });
+
   it("does not silently default a missing filing status to Single", () => {
     const prefill = buildDirectDepositPrefill({}, { work_json: { w4: { compliance: {} } } }, {});
     expect(prefill.federal_filing_status).toBe("");
@@ -138,7 +164,7 @@ describe("DirectDepositFormPrint", () => {
     );
     const html = renderToStaticMarkup(createElement(DirectDepositFormPrint, { prefill }));
     const filing = html.split("Federal filing status")[1] || "";
-    expect(html).toContain("17.00");
+    expect(html).toContain("17.00 per hour");
     expect(html).not.toContain(">Full<");
     expect(filing).toContain('vw-pill vw-pill--on"><span class="vw-pill-dot" aria-hidden="true"></span>Married filing jointly or Qualifying surviving spouse');
     expect(filing).toContain('vw-pill"><span class="vw-pill-dot" aria-hidden="true"></span>Single or Married filing separately');

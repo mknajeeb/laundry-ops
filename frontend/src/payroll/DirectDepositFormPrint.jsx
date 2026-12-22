@@ -399,9 +399,21 @@ function dateOnly(value) {
 
 function formatPayRate(value) {
   if (value == null || value === "") return "";
-  const amount = Number(String(value).replace(/[$,\s]/g, ""));
+  const amount = Number(String(value).replace(/[$,\s]/g, "").replace(/perhour|salary/gi, ""));
   if (!Number.isFinite(amount) || amount <= 0) return "";
   return amount.toFixed(2);
+}
+
+function formatPayAmountWithUnit(value, payType) {
+  const amount = formatPayRate(value);
+  if (!amount) return "";
+  return String(payType || "").toLowerCase() === "salary" ? `${amount} salary` : `${amount} per hour`;
+}
+
+function savedPayType(work) {
+  const saved = String(work?.pay_type || "").trim().toLowerCase();
+  if (saved === "salary" || saved === "hourly") return saved;
+  return "hourly";
 }
 
 /**
@@ -476,11 +488,14 @@ export function buildDirectDepositPrefill(payroll, hr, org) {
     String(payroll?.address || "").split("\n")[0]?.trim();
 
   const filing = normalizeDirectDepositFilingStatus(savedFilingStatus(work));
-  const payAmount =
+  const payType = savedPayType(work);
+  const payAmount = formatPayAmountWithUnit(
     formatPayRate(payroll?.hourly_rate) ||
-    formatPayRate(work.hourly_rate) ||
-    formatPayRate(work.pay_amount) ||
-    formatPayRate(work.rate_per_hour);
+      formatPayRate(work.hourly_rate) ||
+      formatPayRate(work.pay_amount) ||
+      formatPayRate(work.rate_per_hour),
+    payType,
+  );
 
   return {
     company_name: org?.employer_name || "VeeWash",
@@ -496,7 +511,7 @@ export function buildDirectDepositPrefill(payroll, hr, org) {
     date_of_birth: dateOnly(hr?.date_of_birth || work.date_of_birth || ""),
     hire_date: dateOnly(payroll?.hire_date || ""),
     email: payroll?.email || "",
-    pay_type: work.pay_type || "hourly",
+    pay_type: payType,
     pay_amount: payAmount,
     tax_status: "W-2",
     pay_frequency: savedPayFrequency(work),

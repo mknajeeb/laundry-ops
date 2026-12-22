@@ -157,7 +157,7 @@ function emptyW4Compliance() {
     other_income: "",
     deductions: "",
     extra_withholding: "",
-    pay_frequency: "biweekly",
+    pay_frequency: "",
     work_state: "NY",
     work_city: "",
     home_city: "",
@@ -507,6 +507,8 @@ export default function UserProfilePage({ user: sessionUser }) {
   const [bankRouting, setBankRouting] = useState("");
   const [bankAccount, setBankAccount] = useState("");
   const [directDepositAccountType, setDirectDepositAccountType] = useState("checking");
+  const [payType, setPayType] = useState("");
+  const [authoritativePayRate, setAuthoritativePayRate] = useState(null);
 
   const [geofenceIds, setGeofenceIds] = useState([]);
   const [catRows, setCatRows] = useState([emptyAssignmentRow()]);
@@ -782,8 +784,9 @@ export default function UserProfilePage({ user: sessionUser }) {
             ? { Status: nyIt2104StatusFromW4Filing(w4Compliance.filing_status) }
             : {}),
         },
+        pay_type: payType || null,
         payroll_tax: {
-          pay_frequency: w4Compliance.pay_frequency || "biweekly",
+          pay_frequency: w4Compliance.pay_frequency || null,
           work_state: addrState.trim() || w4Compliance.work_state || "NY",
           work_city: addrCity.trim() || w4Compliance.work_city || null,
           home_city: addrCity.trim() || w4Compliance.home_city || null,
@@ -824,6 +827,7 @@ export default function UserProfilePage({ user: sessionUser }) {
       bankRouting,
       bankAccount,
       directDepositAccountType,
+      payType,
     ],
   );
 
@@ -888,6 +892,10 @@ export default function UserProfilePage({ user: sessionUser }) {
     setBankAccount(normalizeBankDigits(dd.bank_account || dd.account_number || ""));
     const acctType = String(dd.account_type || "checking").trim().toLowerCase();
     setDirectDepositAccountType(acctType === "saving" || acctType === "savings" ? "savings" : "checking");
+    const savedPayType = String(w.pay_type || "").trim().toLowerCase();
+    setPayType(savedPayType === "salary" || savedPayType === "hourly" ? savedPayType : "");
+    const rate = hrData?.payroll?.hourly_rate;
+    setAuthoritativePayRate(rate != null && rate !== "" && Number(rate) > 0 ? Number(rate) : null);
   }, []);
 
   const load = useCallback(async (opts) => {
@@ -2253,6 +2261,65 @@ export default function UserProfilePage({ user: sessionUser }) {
             )}
             <Divider sx={{ my: 0.5 }} />
             <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+              {t("profile.paySettingsTitle")}
+            </Typography>
+            <Typography variant="caption" color="text.secondary" display="block">
+              {t("profile.paySettingsHint")}
+            </Typography>
+            <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
+              <FormControl fullWidth size="small">
+                <InputLabel id="pay-type">{t("profile.payType")}</InputLabel>
+                <Select
+                  labelId="pay-type"
+                  label={t("profile.payType")}
+                  value={payType}
+                  onChange={(e) => setPayType(e.target.value)}
+                  disabled={!canEditHrExtras}
+                  displayEmpty
+                >
+                  <MenuItem value="">—</MenuItem>
+                  <MenuItem value="hourly">{t("profile.payTypeHourly")}</MenuItem>
+                  <MenuItem value="salary">{t("profile.payTypeSalary")}</MenuItem>
+                </Select>
+              </FormControl>
+              <FormControl fullWidth size="small">
+                <InputLabel id="pay-frequency">{t("profile.payFrequency")}</InputLabel>
+                <Select
+                  labelId="pay-frequency"
+                  label={t("profile.payFrequency")}
+                  value={w4Compliance.pay_frequency || ""}
+                  onChange={(e) => setW4Compliance((s) => ({ ...s, pay_frequency: e.target.value }))}
+                  disabled={!canEditHrExtras}
+                  displayEmpty
+                >
+                  <MenuItem value="">—</MenuItem>
+                  <MenuItem value="weekly">{t("profile.payFrequencyWeekly")}</MenuItem>
+                  <MenuItem value="biweekly">{t("profile.payFrequencyBiweekly")}</MenuItem>
+                  <MenuItem value="semi-monthly">{t("profile.payFrequencySemimonthly")}</MenuItem>
+                  <MenuItem value="monthly">{t("profile.payFrequencyMonthly")}</MenuItem>
+                </Select>
+              </FormControl>
+            </Stack>
+            <TextField
+              label={
+                payType === "salary"
+                  ? t("profile.payAmountSalary")
+                  : t("profile.payAmountHourly")
+              }
+              value={
+                authoritativePayRate != null
+                  ? `${authoritativePayRate.toFixed(2)} ${
+                      payType === "salary" ? t("profile.payUnitSalary") : t("profile.payUnitHourly")
+                    }`
+                  : ""
+              }
+              size="small"
+              fullWidth
+              InputProps={{ readOnly: true }}
+              helperText={t("profile.payAmountHint")}
+            />
+            <Divider sx={{ my: 0.5 }} />
+            <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
               {t("profile.directDepositTitle")}
             </Typography>
             <Typography variant="caption" color="text.secondary" display="block">
@@ -2450,6 +2517,60 @@ export default function UserProfilePage({ user: sessionUser }) {
           <Paper variant="outlined" sx={{ p: 2 }}>
             <ProfileSection title={t("workspace.tabComplianceData")} hint={t("workspace.complianceDataIntro")}>
               <Stack spacing={1}>
+                <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+                  {t("profile.paySettingsTitle")}
+                </Typography>
+                <Typography variant="caption" color="text.secondary" display="block">
+                  {t("profile.paySettingsHint")}
+                </Typography>
+                <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
+                  <FormControl fullWidth size="small">
+                    <InputLabel id="compliance-pay-type">{t("profile.payType")}</InputLabel>
+                    <Select
+                      labelId="compliance-pay-type"
+                      label={t("profile.payType")}
+                      value={payType}
+                      onChange={(e) => setPayType(e.target.value)}
+                      disabled={!canEditHrExtras}
+                      displayEmpty
+                    >
+                      <MenuItem value="">—</MenuItem>
+                      <MenuItem value="hourly">{t("profile.payTypeHourly")}</MenuItem>
+                      <MenuItem value="salary">{t("profile.payTypeSalary")}</MenuItem>
+                    </Select>
+                  </FormControl>
+                  <FormControl fullWidth size="small">
+                    <InputLabel id="compliance-pay-frequency">{t("profile.payFrequency")}</InputLabel>
+                    <Select
+                      labelId="compliance-pay-frequency"
+                      label={t("profile.payFrequency")}
+                      value={w4Compliance.pay_frequency || ""}
+                      onChange={(e) => setW4Compliance((s) => ({ ...s, pay_frequency: e.target.value }))}
+                      disabled={!canEditHrExtras}
+                      displayEmpty
+                    >
+                      <MenuItem value="">—</MenuItem>
+                      <MenuItem value="weekly">{t("profile.payFrequencyWeekly")}</MenuItem>
+                      <MenuItem value="biweekly">{t("profile.payFrequencyBiweekly")}</MenuItem>
+                      <MenuItem value="semi-monthly">{t("profile.payFrequencySemimonthly")}</MenuItem>
+                      <MenuItem value="monthly">{t("profile.payFrequencyMonthly")}</MenuItem>
+                    </Select>
+                  </FormControl>
+                </Stack>
+                <TextField
+                  label={payType === "salary" ? t("profile.payAmountSalary") : t("profile.payAmountHourly")}
+                  value={
+                    authoritativePayRate != null
+                      ? `${authoritativePayRate.toFixed(2)} ${
+                          payType === "salary" ? t("profile.payUnitSalary") : t("profile.payUnitHourly")
+                        }`
+                      : ""
+                  }
+                  size="small"
+                  fullWidth
+                  InputProps={{ readOnly: true }}
+                  helperText={t("profile.payAmountHint")}
+                />
                 <Accordion defaultExpanded disableGutters elevation={0} sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, "&:before": { display: "none" } }}>
                   <AccordionSummary expandIcon={<ExpandMore />}>
                     <Typography sx={{ fontWeight: 600 }}>{t("hr.i9BlockTitle")}</Typography>
