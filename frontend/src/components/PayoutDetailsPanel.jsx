@@ -140,6 +140,10 @@ function emptyLineState(line, batch = null) {
     use_payment_receipt: Boolean(pd.use_payment_receipt),
     show_tax_payment_section: showTax,
     employee_note: pd.employee_note || "",
+    other_earnings_amount: line?.bonus_tip_amount ?? 0,
+    other_earnings_description: pd.other_earnings_description || "",
+    other_earnings_discretionary_confirmed: Boolean(pd.other_earnings_discretionary_confirmed),
+    other_earnings_tax_review_required: Boolean(pd.other_earnings_tax_review_required),
   };
 }
 
@@ -173,7 +177,9 @@ function withheldForCurrentPeriod(settlement, currentTax, paidFullGross) {
 }
 
 function computeLocalTotals(line, draft) {
-  const gross = num(line.gross_amount || line.total_amount);
+  const savedOther = num(line.bonus_tip_amount);
+  const draftOther = draft?.other_earnings_amount == null ? savedOther : num(draft.other_earnings_amount);
+  const gross = num(line.gross_amount || line.total_amount) - savedOther + draftOther;
   const currentTax = sumEmployeeRegisterTaxes(draft.employee_deductions);
   const catchUp = num(draft.settlement?.catch_up_withholding);
   const priorCollected = priorCollectedFromPay(draft.settlement);
@@ -400,6 +406,16 @@ function LineDetailsReadonly({ draft, ln, totals, isReceiptMode }) {
           </Stack>
         </Box>
       ) : null}
+      {num(draft.other_earnings_amount) ? (
+        <Typography variant="body2">
+          Other Earnings: <strong>{formatDraftMoney(draft.other_earnings_amount)}</strong>
+        </Typography>
+      ) : null}
+      {draft.other_earnings_description ? (
+        <Typography variant="body2">
+          Other Earnings description: <strong>{draft.other_earnings_description}</strong>
+        </Typography>
+      ) : null}
       {draft.employee_note ? (
         <Typography variant="body2">
           Employee note: <strong>{draft.employee_note}</strong>
@@ -591,6 +607,9 @@ export default function PayoutDetailsPanel({
     const savedLines = new Map((detail?.lines || []).map((line) => [line.id, line]));
     const lines = Object.values(lineDrafts).map((d) => ({
       line_id: d.line_id,
+      other_earnings_amount: d.other_earnings_amount,
+      other_earnings_description: d.other_earnings_description || "",
+      other_earnings_discretionary_confirmed: Boolean(d.other_earnings_discretionary_confirmed),
       payout_details: buildPayrollDetailsSave(d, savedLines.get(d.line_id)),
     }));
     try {

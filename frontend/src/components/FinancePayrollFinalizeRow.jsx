@@ -43,6 +43,50 @@ export default function FinancePayrollFinalizeRow({
 
   return (
     <Stack spacing={1.5}>
+      <Paper variant="outlined" sx={{ p: 1.5 }}>
+        <Typography variant="subtitle2" fontWeight={700} sx={{ mb: 0.5 }}>
+          Other Earnings
+        </Typography>
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1 }}>
+          Discretionary bonus only. This amount is excluded from the overtime regular rate and does not change hours or rates.
+        </Typography>
+        <Stack direction="row" flexWrap="wrap" gap={1} alignItems="flex-start">
+          <TextField
+            size="small"
+            label="Other Earnings ($)"
+            type="number"
+            value={draft.other_earnings_amount ?? ""}
+            onChange={(e) => onUpdateLineFlag(ln.id, "other_earnings_amount", e.target.value)}
+            sx={{ width: 170 }}
+            inputProps={{ min: 0, step: "0.01" }}
+          />
+          <TextField
+            size="small"
+            label="Internal description (optional)"
+            value={draft.other_earnings_description ?? ""}
+            onChange={(e) => onUpdateLineFlag(ln.id, "other_earnings_description", e.target.value)}
+            sx={{ minWidth: 260, flex: 1 }}
+          />
+        </Stack>
+        <FormControlLabel
+          sx={{ mt: 0.5, alignItems: "flex-start" }}
+          control={
+            <Checkbox
+              size="small"
+              checked={Boolean(draft.other_earnings_discretionary_confirmed)}
+              onChange={(e) =>
+                onUpdateLineFlag(ln.id, "other_earnings_discretionary_confirmed", e.target.checked)
+              }
+            />
+          }
+          label="I confirm this payment is a discretionary bonus excluded from the overtime regular rate. Promised or nondiscretionary incentives cannot use Other Earnings."
+        />
+        {draft.other_earnings_tax_review_required ? (
+          <Typography variant="body2" color="warning.main" sx={{ mt: 0.5 }}>
+            Other Earnings changed. Review the existing tax amounts before finalization.
+          </Typography>
+        ) : null}
+      </Paper>
       {!isReceiptMode ? (
         <Paper
           variant="outlined"

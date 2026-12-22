@@ -2681,6 +2681,28 @@ def _compute_payout_line_amounts(
     return out
 
 
+def _stamp_other_earnings_included(
+    conn,
+    organization_id: int,
+    batch_id: int,
+    line_id: int,
+    previous_raw: dict,
+    amount: Any,
+) -> None:
+    from backend.payroll_other_earnings import normalize_other_earnings_amount
+
+    raw = dict(previous_raw or {})
+    raw["other_earnings_included_amount"] = normalize_other_earnings_amount(amount)
+    c = conn.cursor()
+    c.execute(
+        """
+        UPDATE payout_batch_lines SET payout_details_json=%s
+        WHERE id=%s AND batch_id=%s AND organization_id=%s
+        """,
+        (json.dumps(raw), int(line_id), int(batch_id), int(organization_id)),
+    )
+
+
 def _require_editable_batch_wages(batch: dict, *, allow_correction: bool = False) -> None:
     if batch.get("payout_details_finalized_at"):
         raise PayrollLifecycleConflict("Finalized payroll is locked.")
@@ -2723,6 +2745,16 @@ def update_payout_batch_line(
     ):
         require_authenticated_actor(actor_id)
     uid = previous.get("user_id")
+    body = dict(body or {})
+    for key in (
+        "bonus_tip_amount",
+        "reimbursement_amount",
+        "ot_hours",
+        "ot_rate",
+        "sick_hours_used",
+    ):
+        if key not in body:
+            body[key] = previous.get(key) or 0
     amounts = _compute_payout_line_amounts(
         conn,
         organization_id,
@@ -2732,6 +2764,12 @@ def update_payout_batch_line(
         batch_id=int(batch_id),
         line_id=int(line_id),
         created_by=actor_id,
+    )
+    from backend.payroll_other_earnings import include_other_earnings_in_wage_gross
+
+    wage_gross = amounts["gross_amount"]
+    amounts["gross_amount"] = include_other_earnings_in_wage_gross(
+        wage_gross, amounts.get("bonus_tip_amount") or 0
     )
     hours = amounts["approved_hours"]
     rate = amounts["rate"]
@@ -2770,6 +2808,10 @@ def update_payout_batch_line(
             int(batch_id),
             int(organization_id),
         ),
+    )
+    previous_raw["other_earnings_included_amount"] = float(amounts.get("bonus_tip_amount") or 0)
+    _stamp_other_earnings_included(
+        conn, organization_id, batch_id, line_id, previous_raw, amounts.get("bonus_tip_amount") or 0
     )
     _recompute_batch_totals(conn, batch_id)
     if batch["worker_category"] == "w2" and uid:
@@ -2926,6 +2968,12 @@ def add_payout_batch_line(
         line_id=line_id,
         created_by=actor_id,
     )
+    from backend.payroll_other_earnings import include_other_earnings_in_wage_gross
+
+    wage_gross = amounts["gross_amount"]
+    amounts["gross_amount"] = include_other_earnings_in_wage_gross(
+        wage_gross, amounts.get("bonus_tip_amount") or 0
+    )
     gross = amounts["gross_amount"]
     total = amounts["total_amount"]
     c.execute(
@@ -2951,10 +2999,18 @@ def add_payout_batch_line(
             amounts.get("health_credit_amount") or 0,
             amounts.get("bonus_tip_amount") or 0,
             amounts.get("reimbursement_amount") or 0,
-            gross if batch["worker_category"] == "w2" else None,
+            wage_gross if batch["worker_category"] == "w2" else None,
             line_id,
             int(organization_id),
         ),
+    )
+    _stamp_other_earnings_included(
+        conn,
+        organization_id,
+        batch_id,
+        line_id,
+        {},
+        amounts.get("bonus_tip_amount") or 0,
     )
     _recompute_batch_totals(conn, batch_id)
     if uid and batch["worker_category"] == "w2":

@@ -23,6 +23,7 @@ from backend.pub_15t_withholding import federal_minimum_withholding_pub_15t, fed
 from backend.payroll_tax_messages import ESTIMATE_DISCLAIMER
 from backend.payroll_tax_settings import fetch_payroll_tax_settings
 from backend.payroll_identity import fetch_payroll_profile_row
+from backend.payroll_other_earnings import taxable_w2_gross_sql
 
 PAY_PERIODS = {
     "weekly": 52,
@@ -247,7 +248,7 @@ def get_w2_ytd_gross(
         params.append(str(before_period_start)[:10])
     c.execute(
         f"""
-        SELECT COALESCE(SUM(COALESCE(pbl.gross_wages, pbl.gross_amount, 0)), 0) AS ytd
+        SELECT COALESCE(SUM({taxable_w2_gross_sql()}), 0) AS ytd
         FROM payout_batch_lines pbl
         JOIN payout_batches pb ON pb.id = pbl.batch_id
         WHERE pb.organization_id=%s AND pbl.user_id=%s AND pb.worker_category='w2'
@@ -268,8 +269,8 @@ def get_org_quarterly_w2_gross(
     end_month = start_month + 2
     c = conn.cursor(dictionary=True)
     c.execute(
-        """
-        SELECT COALESCE(SUM(COALESCE(pbl.gross_wages, pbl.gross_amount, 0)), 0) AS qtd
+        f"""
+        SELECT COALESCE(SUM({taxable_w2_gross_sql()}), 0) AS qtd
         FROM payout_batch_lines pbl
         JOIN payout_batches pb ON pb.id = pbl.batch_id
         WHERE pb.organization_id=%s AND pb.worker_category='w2'

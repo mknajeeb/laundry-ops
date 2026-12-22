@@ -312,6 +312,10 @@ def _empty_details() -> dict[str, Any]:
         "use_payment_receipt": False,
         "show_tax_payment_section": True,
         "employee_note": "",
+        "other_earnings_description": "",
+        "other_earnings_discretionary_confirmed": False,
+        "other_earnings_included_amount": 0.0,
+        "other_earnings_tax_review_required": False,
     }
 
 
@@ -341,6 +345,20 @@ def parse_line_payout_details(
         base["show_tax_payment_section"] = bool(raw.get("show_tax_payment_section"))
     if "employee_note" in raw:
         base["employee_note"] = str(raw.get("employee_note") or "").strip()
+    if "other_earnings_description" in raw:
+        base["other_earnings_description"] = str(raw.get("other_earnings_description") or "").strip()
+    if "other_earnings_discretionary_confirmed" in raw:
+        base["other_earnings_discretionary_confirmed"] = bool(
+            raw.get("other_earnings_discretionary_confirmed")
+        )
+    if "other_earnings_included_amount" in raw:
+        base["other_earnings_included_amount"] = float(
+            _money(raw.get("other_earnings_included_amount"))
+        )
+    if "other_earnings_tax_review_required" in raw:
+        base["other_earnings_tax_review_required"] = bool(
+            raw.get("other_earnings_tax_review_required")
+        )
     if isinstance(raw.get("vendor"), dict) and raw["vendor"].get("name"):
         v = raw["vendor"]
         base["vendor"] = {
@@ -2198,6 +2216,10 @@ def estimate_payout_batch_taxes(
             "estimated": True,
         }
         merged = apply_settlement_math(merged, gross)
+        from backend.payroll_other_earnings import copy_other_earnings_fields
+
+        copy_other_earnings_fields(_parse_json_blob(row.get("payout_details_json")), merged)
+        merged["other_earnings_tax_review_required"] = False
         c2 = conn.cursor()
         c2.execute(
             """UPDATE payout_batch_lines SET payout_details_json=%s
@@ -2264,6 +2286,12 @@ def _merge_line_details(existing: dict, patch: dict, *, gross: float = 0) -> dic
         base["show_tax_payment_section"] = bool(patch.get("show_tax_payment_section"))
     if "employee_note" in patch:
         base["employee_note"] = str(patch.get("employee_note") or "").strip()
+    from backend.payroll_other_earnings import copy_other_earnings_fields
+
+    copy_other_earnings_fields(existing if isinstance(existing, dict) else {}, base)
+    copy_other_earnings_fields(patch, base)
+    if "other_earnings_description" in base:
+        base["other_earnings_description"] = str(base.get("other_earnings_description") or "").strip()
     gross_f = float(_money(gross))
     base = reconcile_tax_summary(base)
     if gross_f > 0 or base["settlement"].get("correction_accounting"):
@@ -2290,6 +2318,10 @@ def _persist_line_payment_defaults(
         merged = reconcile_tax_summary(merged)
         if gross > 0:
             merged = apply_settlement_math(merged, gross)
+        from backend.payroll_other_earnings import copy_other_earnings_fields
+
+        copy_other_earnings_fields(_parse_json_blob(ln.get("payout_details_json")), merged)
+        copy_other_earnings_fields(details, merged)
         c.execute(
             """
             UPDATE payout_batch_lines SET payout_details_json=%s, updated_at=CURRENT_TIMESTAMP
@@ -2350,6 +2382,93 @@ def _persist_line_vendor_snapshots(
 
 
 @rollback_on_failure
+def _other_earnings_request(item: dict, patch: dict) -> tuple[bool, Any, Any, Any]:
+    sources = (item, patch)
+    present = False
+    amount = description = confirmed = None
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        if "other_earnings_amount" in source or "bonus_tip_amount" in source:
+            present = True
+            amount = source.get("other_earnings_amount", source.get("bonus_tip_amount"))
+        if "other_earnings_description" in source:
+            present = True
+            description = source.get("other_earnings_description")
+        if "other_earnings_discretionary_confirmed" in source:
+            present = True
+            confirmed = source.get("other_earnings_discretionary_confirmed")
+    return present, amount, description, confirmed
+
+
+def _apply_other_earnings_save(
+    conn,
+    organization_id: int,
+    batch_id: int,
+    row_dict: dict,
+    raw: dict,
+    item: dict,
+) -> bool:
+    """Persist Other Earnings on an unfinalized line. Returns True when the amount changed."""
+    from backend.payroll_other_earnings import (
+        apply_other_earnings_delta,
+        normalize_other_earnings_amount,
+        other_earnings_amount,
+        require_discretionary_confirmation,
+    )
+
+    patch = item.get("payout_details") if isinstance(item.get("payout_details"), dict) else {}
+    present, amount_raw, description, confirmed = _other_earnings_request(item, patch)
+    if not present:
+        return False
+    prior_amount = other_earnings_amount(row_dict)
+    new_amount = prior_amount if amount_raw is None else normalize_other_earnings_amount(amount_raw)
+    prior_confirmed = bool(raw.get("other_earnings_discretionary_confirmed"))
+    new_confirmed = prior_confirmed if confirmed is None else bool(confirmed)
+    require_discretionary_confirmation(new_amount, new_confirmed)
+    amounts = apply_other_earnings_delta(row_dict, new_amount, raw_details=raw)
+    amount_changed = abs(new_amount - prior_amount) > 0.001 or abs(
+        float(amounts["gross_amount"]) - float(_money(row_dict.get("gross_amount") or 0))
+    ) > 0.001
+    new_description = (
+        str(raw.get("other_earnings_description") or "").strip()
+        if description is None
+        else str(description or "").strip()
+    )
+    raw["other_earnings_description"] = new_description
+    raw["other_earnings_discretionary_confirmed"] = bool(new_confirmed and new_amount > 0)
+    raw["other_earnings_included_amount"] = amounts["other_earnings_included_amount"]
+    if amount_changed:
+        raw["other_earnings_tax_review_required"] = True
+    c = conn.cursor()
+    c.execute(
+        """
+        UPDATE payout_batch_lines
+        SET bonus_tip_amount=%s, gross_amount=%s, total_amount=%s,
+            payout_details_json=%s, updated_at=CURRENT_TIMESTAMP
+        WHERE id=%s AND batch_id=%s AND organization_id=%s
+        """,
+        (
+            amounts["bonus_tip_amount"],
+            amounts["gross_amount"],
+            amounts["total_amount"],
+            json.dumps(raw),
+            int(row_dict["id"]),
+            int(batch_id),
+            int(organization_id),
+        ),
+    )
+    row_dict["bonus_tip_amount"] = amounts["bonus_tip_amount"]
+    row_dict["gross_amount"] = amounts["gross_amount"]
+    row_dict["total_amount"] = amounts["total_amount"]
+    row_dict["payout_details_json"] = raw
+    if amount_changed:
+        from backend.payroll_operations import _recompute_batch_totals
+
+        _recompute_batch_totals(conn, int(batch_id))
+    return amount_changed
+
+
 def update_payout_batch_details(
     conn,
     organization_id: int,
@@ -2408,6 +2527,17 @@ def update_payout_batch_details(
         correction_line = bool(raw_settlement.get("correction_accounting"))
         if protected_line and not correction_line:
             raise PayrollLifecycleConflict("Payment history on this worker line cannot be safely edited.")
+        other_changed = _apply_other_earnings_save(
+            conn,
+            organization_id,
+            batch_id,
+            row_dict,
+            raw,
+            item,
+        )
+        if other_changed:
+            correction_changed_finances = True
+            raw = _parse_json_blob(row_dict.get("payout_details_json"))
         gross_basis = row_dict.get("total_amount") if correction_line and row_dict.get("total_amount") is not None else (
             row_dict.get("gross_amount") or row_dict.get("total_amount")
         )
@@ -2425,6 +2555,8 @@ def update_payout_batch_details(
             patch,
             gross=float(_money(gross_basis)),
         )
+        if not other_changed and merged.get("other_earnings_tax_review_required"):
+            merged["other_earnings_tax_review_required"] = False
         if protected_line:
             merged = {**raw, **merged, "payment": raw.get("payment")}
         if batch.get("correction_reopened_at"):
@@ -2477,7 +2609,7 @@ def update_payout_batch_details(
     if correction_changed_finances and batch_send_to_accountant_enabled(batch) and has_required_accountant_approval(batch):
         events = _audit_append(
             {**batch, "payout_details_audit_json": {"events": events}},
-            "accountant_approval_invalidated", actor, "Financial details changed after correction approval.",
+            "accountant_approval_invalidated", actor, "Financial details changed after accountant approval.",
         )
     c.execute(
         """
@@ -3197,6 +3329,25 @@ def _paystub_money_row(label: str, amt: float, bold: bool = False) -> str:
     )
 
 
+def _other_earnings_money_row(line: Optional[dict]) -> str:
+    from backend.payroll_other_earnings import other_earnings_amount, paystub_other_earnings_visible
+
+    current = other_earnings_amount(line)
+    if not paystub_other_earnings_visible(current):
+        return ""
+    return _paystub_money_row("Other Earnings", current)
+
+
+def _other_earnings_ytd_row(line: Optional[dict], ytd: Optional[dict]) -> str:
+    from backend.payroll_other_earnings import other_earnings_amount, paystub_other_earnings_visible
+
+    current = other_earnings_amount(line)
+    ytd_amount = float((ytd or {}).get("other_earnings") or 0)
+    if not paystub_other_earnings_visible(current, ytd_amount):
+        return ""
+    return _paystub_ytd_money_row("Other Earnings", current, ytd_amount)
+
+
 def _paystub_ytd_money_row(
     label: str, current: float, ytd: float, *, bold: bool = False
 ) -> str:
@@ -3230,6 +3381,7 @@ def _empty_paystub_ytd() -> dict[str, float]:
         "total_employee_deductions": 0.0,
         "net_pay": 0.0,
         "amount_paid": 0.0,
+        "other_earnings": 0.0,
     }
 
 
@@ -3249,6 +3401,7 @@ def _line_paystub_ytd_components(line: dict, details: dict, totals: dict) -> dic
         "amount_paid": float(
             totals.get("net_paid_to_employee") or totals.get("amount_paid") or 0
         ),
+        "other_earnings": float(_money(line.get("bonus_tip_amount"))),
     }
 
 
@@ -3392,9 +3545,14 @@ def fetch_finalized_paystub_ytd(
     batch_id = int(current_batch_id or 0)
     line_id = int(exclude_line_id or 0)
     paid_on = _paystub_date_text(payment_date)
+    bonus_sql = (
+        "pbl.bonus_tip_amount,"
+        if table_has_column(c, "payout_batch_lines", "bonus_tip_amount")
+        else "0 AS bonus_tip_amount,"
+    )
     c.execute(
-        """
-        SELECT pbl.id AS line_id, pbl.gross_amount, pbl.total_amount,
+        f"""
+        SELECT pbl.id AS line_id, pbl.gross_amount, pbl.total_amount, {bonus_sql}
                pbl.payout_details_json, pbl.payment_date, pbl.payment_status,
                pb.id AS batch_id, pb.status, pb.worker_category,
                pb.pay_period_start, pb.pay_period_end, pb.official_pay_date
@@ -3423,6 +3581,7 @@ def fetch_finalized_paystub_ytd(
         ln = {
             "gross_amount": row.get("gross_amount"),
             "total_amount": row.get("total_amount"),
+            "bonus_tip_amount": row.get("bonus_tip_amount"),
             "payout_details_json": row.get("payout_details_json"),
         }
         details = parse_line_payout_details(ln)
@@ -3632,6 +3791,13 @@ def _employee_earnings_ytd_html(
                 "rate": line.get("rate", rate),
             }
         )
+    from backend.payroll_other_earnings import residual_other_earnings_for_display
+
+    residual_other = (
+        residual_other_earnings_for_display(breakdown.get("other_earnings"), line)
+        if breakdown
+        else 0.0
+    )
     if breakdown and float(breakdown.get("ot_hours") or 0) > 0:
         return f"""
 <h2>Earnings</h2>
@@ -3642,7 +3808,8 @@ def _employee_earnings_ytd_html(
 <tr><td>Hourly rate</td><td class="col-current amount">${rate:,.2f}</td><td class="col-ytd amount">—</td></tr>
 {_paystub_ytd_money_row("Regular/Base earnings", breakdown["base_earnings"], None)}
 {_paystub_ytd_money_row("OT premium", breakdown["ot_premium"], None)}
-{_paystub_ytd_money_row("Other earnings", breakdown["other_earnings"], None) if float(breakdown.get("other_earnings") or 0) else ""}
+{_paystub_ytd_money_row("Other earnings", residual_other, None) if residual_other else ""}
+{_other_earnings_ytd_row(line, ytd)}
 {_paystub_ytd_money_row("Gross pay", gross, ytd["gross_pay"], bold=True)}
 </table>
 <p class="note" style="font-size:0.8rem;color:#64748b;margin-top:6px">
@@ -3655,6 +3822,7 @@ Regular/Base earnings include overtime hours at the regular rate.
 {_paystub_ytd_table_head()}
 <tr><td>Hours worked</td><td class="col-current amount">{hours:.2f}</td><td class="col-ytd amount">—</td></tr>
 <tr><td>Hourly rate</td><td class="col-current amount">${rate:,.2f}</td><td class="col-ytd amount">—</td></tr>
+{_other_earnings_ytd_row(line, ytd)}
 {_paystub_ytd_money_row("Gross pay", gross, ytd["gross_pay"], bold=True)}
 </table>"""
 
@@ -3796,9 +3964,12 @@ def _employee_earnings_html(
             }
         )
     if breakdown and float(breakdown.get("ot_hours") or 0) > 0:
+        from backend.payroll_other_earnings import residual_other_earnings_for_display
+
+        residual_other = residual_other_earnings_for_display(breakdown.get("other_earnings"), line)
         other_row = (
-            _paystub_money_row("Other earnings", float(breakdown["other_earnings"]))
-            if float(breakdown.get("other_earnings") or 0)
+            _paystub_money_row("Other earnings", residual_other)
+            if residual_other
             else ""
         )
         return f"""
@@ -3810,6 +3981,7 @@ def _employee_earnings_html(
 {_paystub_money_row("Regular/Base earnings", float(breakdown["base_earnings"]))}
 {_paystub_money_row("OT premium", float(breakdown["ot_premium"]))}
 {other_row}
+{_other_earnings_money_row(line)}
 {_paystub_money_row("Gross pay", gross, True)}
 </table>
 <p class="note" style="font-size:0.8rem;color:#64748b;margin-top:6px">
@@ -3820,6 +3992,7 @@ OT Premium represents only the additional amount paid above the employee’s reg
 <table class="compact">
 <tr><td>Hours worked</td><td class="amount">{hours:.2f}</td></tr>
 <tr><td>Hourly rate</td><td class="amount">${rate:,.2f}</td></tr>
+{_other_earnings_money_row(line)}
 {_paystub_money_row("Gross pay", gross, True)}
 </table>"""
 

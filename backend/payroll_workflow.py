@@ -1061,8 +1061,13 @@ def backfill_batch_line_rates(conn, organization_id: int, batch: dict) -> bool:
             int(ln["id"]),
             {
                 "approved_hours": ln.get("approved_hours"),
+                "ot_hours": ln.get("ot_hours") or 0,
+                "ot_rate": ln.get("ot_rate") or 0,
                 "rate": rate,
                 "adjustments": ln.get("adjustments") or 0,
+                "bonus_tip_amount": ln.get("bonus_tip_amount") or 0,
+                "reimbursement_amount": ln.get("reimbursement_amount") or 0,
+                "sick_hours_used": ln.get("sick_hours_used") or 0,
                 "line_status": ln.get("line_status") or "approved",
             },
         )
@@ -1104,8 +1109,13 @@ def refresh_batch_line_rates(
                 int(ln["id"]),
                 {
                     "approved_hours": ln.get("approved_hours"),
+                    "ot_hours": ln.get("ot_hours") or 0,
+                    "ot_rate": ln.get("ot_rate") or 0,
                     "rate": rate,
                     "adjustments": ln.get("adjustments") or 0,
+                    "bonus_tip_amount": ln.get("bonus_tip_amount") or 0,
+                    "reimbursement_amount": ln.get("reimbursement_amount") or 0,
+                    "sick_hours_used": ln.get("sick_hours_used") or 0,
                     "line_status": ln.get("line_status") or "approved",
                 },
                 actor_id=actor_id,

@@ -1,0 +1,112 @@
+"""Discretionary Other Earnings math and paystub display."""
+
+from backend.payroll_other_earnings import (
+    apply_other_earnings_delta,
+    include_other_earnings_in_wage_gross,
+    require_discretionary_confirmation,
+    residual_other_earnings_for_display,
+)
+from backend.payroll_payout_details import (
+    _employee_earnings_html,
+    _employee_earnings_ytd_html,
+    _empty_paystub_ytd,
+)
+
+
+def test_other_earnings_delta_is_idempotent():
+    line = {"gross_amount": 400, "total_amount": 400, "bonus_tip_amount": 0}
+    first = apply_other_earnings_delta(line, 35, raw_details={})
+    assert first["gross_amount"] == 435
+    assert first["total_amount"] == 435
+    saved = {
+        "gross_amount": first["gross_amount"],
+        "total_amount": first["total_amount"],
+        "bonus_tip_amount": first["bonus_tip_amount"],
+    }
+    again = apply_other_earnings_delta(
+        saved, 35, raw_details={"other_earnings_included_amount": 35}
+    )
+    assert again["gross_amount"] == 435
+    assert again["total_amount"] == 435
+    changed = apply_other_earnings_delta(
+        saved, 50, raw_details={"other_earnings_included_amount": 35}
+    )
+    assert changed["gross_amount"] == 450
+    cleared = apply_other_earnings_delta(
+        {
+            "gross_amount": 450,
+            "total_amount": 450,
+            "bonus_tip_amount": 50,
+        },
+        0,
+        raw_details={"other_earnings_included_amount": 50},
+    )
+    assert cleared["gross_amount"] == 400
+    assert cleared["total_amount"] == 400
+
+
+def test_other_earnings_preserves_unrelated_total_components():
+    line = {"gross_amount": 400, "total_amount": 415, "bonus_tip_amount": 0}
+    applied = apply_other_earnings_delta(line, 35, raw_details={})
+    assert applied["gross_amount"] == 435
+    assert applied["total_amount"] == 450
+
+
+def test_wage_recompute_adds_other_earnings_once():
+    assert include_other_earnings_in_wage_gross(400, 35) == 435
+    assert include_other_earnings_in_wage_gross(400, 35) == 435
+
+
+def test_discretionary_confirmation_required_for_positive_amount():
+    try:
+        require_discretionary_confirmation(35, False)
+    except ValueError as exc:
+        assert "discretionary bonus" in str(exc)
+    else:
+        raise AssertionError("expected confirmation error")
+    require_discretionary_confirmation(35, True)
+    require_discretionary_confirmation(0, False)
+
+
+def test_paystub_shows_other_earnings_without_overtime_and_hides_zero():
+    line = {
+        "approved_hours": 32,
+        "ot_hours": 0,
+        "rate": 17,
+        "bonus_tip_amount": 35,
+        "gross_amount": 579,
+        "payout_details_json": {"other_earnings_included_amount": 35},
+    }
+    ytd = _empty_paystub_ytd()
+    ytd["gross_pay"] = 579
+    ytd["other_earnings"] = 35
+    html = _employee_earnings_ytd_html(32, 17, 579, ytd, line=line)
+    assert "Other Earnings" in html
+    assert "$35.00" in html
+    assert html.index("Other Earnings") < html.index("Gross pay")
+    assert "discretionary" not in html.lower()
+    assert "Internal" not in html
+
+    zero = dict(line, bonus_tip_amount=0, gross_amount=544)
+    zero_ytd = _empty_paystub_ytd()
+    zero_html = _employee_earnings_ytd_html(32, 17, 544, zero_ytd, line=zero)
+    assert "Other Earnings" not in zero_html
+
+
+def test_paystub_overtime_keeps_premium_and_separates_other_earnings():
+    line = {
+        "approved_hours": 40,
+        "ot_hours": 2,
+        "rate": 20,
+        "ot_rate": 30,
+        "bonus_tip_amount": 35,
+        "gross_amount": 895,
+        "payout_details_json": {"other_earnings_included_amount": 35},
+    }
+    html = _employee_earnings_html(40, 20, 895, line=line)
+    assert "OT premium" in html
+    assert "$20.00" in html
+    assert "Other Earnings" in html
+    assert "$35.00" in html
+    assert html.index("Other Earnings") < html.index("Gross pay")
+    assert residual_other_earnings_for_display(35, line) == 0
