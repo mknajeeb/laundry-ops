@@ -138,6 +138,7 @@ def test_paystub_shows_other_earnings_without_overtime_and_hides_zero():
     assert html.index("Other Earnings") < html.index("Gross pay")
     assert "discretionary" not in html.lower()
     assert "Internal" not in html
+    assert "OT Premium represents only" not in html
 
     zero = dict(line, bonus_tip_amount=0, gross_amount=544)
     zero_ytd = _empty_paystub_ytd()
@@ -184,6 +185,8 @@ def test_terminated_final_paystub_keeps_wages_overtime_and_other_earnings():
     assert "$35.00" in html
     assert html.index("Other Earnings") < html.index("Gross pay")
     assert "$778.50" in html
+    assert "OT Premium represents only" not in html
+    assert "Regular/Base earnings include overtime hours" not in html
 
 
 def test_paystub_overtime_keeps_premium_and_separates_other_earnings():

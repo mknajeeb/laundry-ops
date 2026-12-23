@@ -751,9 +751,14 @@ def test_paystub_html_available_for_cash_payment():
                 "approved_hours": 10,
                 "rate": 20,
                 "gross_amount": 200,
+                "payment_status": "paid",
                 "payout_details": {
                     "payment": {"method": "cash", "date": "2026-06-15"},
-                    "settlement": {"amount_paid": 200, "prior_period_adjustment": 0},
+                    "settlement": {
+                        "amount_paid": 200,
+                        "prior_period_adjustment": 0,
+                        "payment_recorded": "paid",
+                    },
                 },
                 "payout_totals": {
                     "gross_pay": 200,
@@ -791,9 +796,16 @@ def test_paystub_html_available_for_cash_payment():
         assert "col-ytd" in html
         assert "Cash Worker" in html
         assert "Cash Payment Acknowledgment" in html
+        assert "Amount received:" in html
         assert "acknowledge receipt of the cash payment shown above" in html
-        assert "Manager / witness" in html
+        assert "Employee Signature" in html
+        assert ">Date<" in html or "sig-label\">Date" in html
         assert "sig-line-large" in html
+        assert 'table class="sig-row"' in html
+        assert "page-break-inside: avoid" in html
+        assert "overflow: hidden" not in html
+        assert "@page { size: letter portrait;" in html
+        assert "height: 48px" in html
         assert "Employer Taxes" not in html
         assert "Finalized" not in html
 
@@ -819,6 +831,165 @@ def test_paystub_html_available_for_cash_payment():
         assert "Cash Receipt" not in dd_html
         assert "Reference" not in dd_html
         assert "Direct Deposit" in dd_html
+
+
+def test_unpaid_cash_paystub_does_not_imply_cash_received():
+    conn = MagicMock()
+    batch = {
+        "id": 1,
+        "pay_period_start": "2026-12-07",
+        "pay_period_end": "2026-12-13",
+        "payout_details_finalized_at": "2026-12-16",
+        "document_mode": "official_paystub",
+        "status": "approved_for_payment",
+        "lines": [
+            {
+                "id": 10,
+                "worker_name_snapshot": "Unpaid Cash Worker",
+                "approved_hours": 40,
+                "ot_hours": 2,
+                "rate": 20,
+                "gross_amount": 860,
+                "payment_status": "approved_unpaid",
+                "payout_details": {
+                    "payment": {"method": "cash", "date": "2026-12-16"},
+                    "settlement": {
+                        "amount_paid": 720,
+                        "prior_period_adjustment": 0,
+                        "payment_recorded": "unpaid",
+                    },
+                },
+                "payout_totals": {
+                    "gross_pay": 860,
+                    "total_employee_deductions": 140,
+                    "net_pay": 720,
+                    "amount_paid": 720,
+                    "amount_withheld": 140,
+                    "outstanding_balance": 720,
+                    "prior_unpaid_taxes": 0,
+                    "total_employer_taxes": 0,
+                    "employer_cost": 860,
+                },
+            }
+        ],
+    }
+    with patch(
+        "backend.payroll_payout_details.get_payout_batch_details",
+        return_value=batch,
+    ), patch(
+        "backend.payroll_payout_details._organization_print_branding",
+        return_value={
+            "company_name": "Washpro",
+            "logo_html": "",
+            "address_line": "",
+            "contact_line": "",
+        },
+    ):
+        from backend.payroll_payout_details import generate_paystub_html
+
+        html = generate_paystub_html(conn, 1, 1, 10, copy_mode="employee")
+        assert "Washpro" in html
+        assert "Payment method" in html
+        assert "Cash" in html
+        assert "Cash Payment Acknowledgment" not in html
+        assert "Amount received:" not in html
+        assert "acknowledge receipt of the cash payment shown above" not in html
+        assert "Employee Signature" not in html
+
+
+def test_batch_paystub_sheets_are_closed_siblings():
+    from html.parser import HTMLParser
+
+    conn = MagicMock()
+    batch = {
+        "id": 1,
+        "pay_period_start": "2026-06-01",
+        "pay_period_end": "2026-06-14",
+        "payout_details_finalized_at": "2026-06-20",
+        "document_mode": "official_paystub",
+        "batch_name": "W2-TEST",
+        "lines": [
+            {
+                "id": 10,
+                "worker_name_snapshot": "Worker One",
+                "approved_hours": 10,
+                "rate": 20,
+                "gross_amount": 200,
+                "payout_details": {
+                    "payment": {"method": "direct_deposit", "date": "2026-06-15"},
+                    "settlement": {"amount_paid": 200, "prior_period_adjustment": 0},
+                },
+                "payout_totals": {
+                    "gross_pay": 200,
+                    "total_employee_deductions": 0,
+                    "net_pay": 200,
+                    "amount_paid": 200,
+                    "amount_withheld": 0,
+                    "outstanding_balance": 0,
+                    "prior_unpaid_taxes": 0,
+                    "total_employer_taxes": 0,
+                    "employer_cost": 200,
+                },
+            },
+            {
+                "id": 11,
+                "worker_name_snapshot": "Worker Two",
+                "approved_hours": 8,
+                "rate": 20,
+                "gross_amount": 160,
+                "payout_details": {
+                    "payment": {"method": "direct_deposit", "date": "2026-06-15"},
+                    "settlement": {"amount_paid": 160, "prior_period_adjustment": 0},
+                },
+                "payout_totals": {
+                    "gross_pay": 160,
+                    "total_employee_deductions": 0,
+                    "net_pay": 160,
+                    "amount_paid": 160,
+                    "amount_withheld": 0,
+                    "outstanding_balance": 0,
+                    "prior_unpaid_taxes": 0,
+                    "total_employer_taxes": 0,
+                    "employer_cost": 160,
+                },
+            },
+        ],
+    }
+
+    class SheetNestingParser(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.stack = []
+            self.sheet_parents = []
+
+        def handle_starttag(self, tag, attrs):
+            cls = dict(attrs).get("class", "")
+            self.stack.append((tag, cls))
+            if tag == "div" and "paystub-sheet" in str(cls).split():
+                parents = [c for t, c in self.stack[:-1] if t == "div" and "paystub-sheet" in str(c).split()]
+                self.sheet_parents.append(parents)
+
+        def handle_endtag(self, tag):
+            for i in range(len(self.stack) - 1, -1, -1):
+                if self.stack[i][0] == tag:
+                    del self.stack[i:]
+                    break
+
+    with patch(
+        "backend.payroll_payout_details.get_payout_batch_details",
+        return_value=batch,
+    ), patch(
+        "backend.payroll_payout_details._organization_print_branding",
+        return_value={"company_name": "VeeWash", "logo_html": "", "address_line": "", "contact_line": ""},
+    ):
+        from backend.payroll_payout_details import generate_batch_paystubs_html
+
+        html = generate_batch_paystubs_html(conn, 1, 1, copy_mode="employee")
+        parser = SheetNestingParser()
+        parser.feed(html)
+        assert parser.sheet_parents == [[], []]
+        assert html.count('<div class="paystub-sheet">') == 2
+        assert "Worker One" in html and "Worker Two" in html
 
 
 def test_paystub_ytd_only_prior_pay_periods_in_year():
