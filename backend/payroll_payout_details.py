@@ -4088,38 +4088,23 @@ def _employee_payment_method_html(payment: dict) -> str:
 </table>"""
 
 
-def _cash_amount_received(batch: dict, line: dict, details: dict, totals: dict) -> float:
-    """Return cash actually recorded as received. Preparation amounts are not cash receipts."""
-    from backend.payroll_payment_facts import payment_facts
-
-    fact = payment_facts(line, batch or {})
-    paid = float(fact.get("paid") or 0)
-    if paid > 0:
-        return paid
-    status = str(line.get("payment_status") or "").strip().lower()
-    recorded = str((details.get("settlement") or {}).get("payment_recorded") or "").strip().lower()
-    if status in {"paid", "partially_paid", "partial"} or recorded in {"paid", "partially_paid", "partial"}:
-        payment = details.get("payment") or {}
-        amt = payment.get("cash_amount")
-        if amt is None or str(amt).strip() == "":
-            amt = (details.get("settlement") or {}).get("amount_paid") or totals.get("amount_paid")
-        return float(_money(amt))
-    return 0.0
+def _cash_net_amount_payable(payment: dict, totals: dict) -> float:
+    """Cash amount the employee is to receive. This is not proof that cash was paid."""
+    amt = payment.get("cash_amount")
+    if amt is None or str(amt).strip() == "":
+        amt = totals.get("net_pay")
+    if amt is None or str(amt).strip() == "":
+        amt = totals.get("net_paid_to_employee") or totals.get("amount_paid") or 0
+    return float(_money(amt))
 
 
-def _cash_receipt_section_html(
-    line: dict, payment: dict, totals: dict, *, batch: Optional[dict] = None, details: Optional[dict] = None
-) -> str:
-    details = details or {"payment": payment, "settlement": {}}
-    received = _cash_amount_received(batch or {}, line, details, totals)
-    if received <= 0:
-        return ""
-    amt_str = f"${received:,.2f}"
+def _cash_receipt_section_html(line: dict, payment: dict, totals: dict) -> str:
+    amt_str = f"${_cash_net_amount_payable(payment, totals):,.2f}"
     return f"""
 <div class="cash-receipt">
 <h2>Cash Payment Acknowledgment</h2>
-<div class="row"><strong>Amount received:</strong> {amt_str}</div>
-<p class="ack">I acknowledge receipt of the cash payment shown above.</p>
+<div class="row"><strong>Net amount payable:</strong> {amt_str}</div>
+<p class="ack">By signing below, I acknowledge receipt of the cash payment shown above.</p>
 <table class="sig-row">
 <tr>
 <td class="sig-field">
@@ -4238,9 +4223,7 @@ Pay period: {display_pay_period(batch.get('pay_period_start'), batch.get('pay_pe
             settlement, totals
         )
         cash_receipt_html = (
-            _cash_receipt_section_html(line, payment, totals, batch=batch, details=details)
-            if cash_receipt_separate
-            else ""
+            _cash_receipt_section_html(line, payment, totals) if cash_receipt_separate else ""
         )
 
         return f"""<!DOCTYPE html>

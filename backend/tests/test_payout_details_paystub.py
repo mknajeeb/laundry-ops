@@ -796,8 +796,9 @@ def test_paystub_html_available_for_cash_payment():
         assert "col-ytd" in html
         assert "Cash Worker" in html
         assert "Cash Payment Acknowledgment" in html
-        assert "Amount received:" in html
-        assert "acknowledge receipt of the cash payment shown above" in html
+        assert "Net amount payable:" in html
+        assert "By signing below, I acknowledge receipt of the cash payment shown above." in html
+        assert "Amount received:" not in html
         assert "Employee Signature" in html
         assert ">Date<" in html or "sig-label\">Date" in html
         assert "sig-line-large" in html
@@ -833,7 +834,7 @@ def test_paystub_html_available_for_cash_payment():
         assert "Direct Deposit" in dd_html
 
 
-def test_unpaid_cash_paystub_does_not_imply_cash_received():
+def test_unpaid_cash_paystub_includes_unsigned_acknowledgment():
     conn = MagicMock()
     batch = {
         "id": 1,
@@ -891,10 +892,82 @@ def test_unpaid_cash_paystub_does_not_imply_cash_received():
         assert "Washpro" in html
         assert "Payment method" in html
         assert "Cash" in html
-        assert "Cash Payment Acknowledgment" not in html
+        assert "Cash Payment Acknowledgment" in html
+        assert "Net amount payable:" in html
+        assert "$720.00" in html
+        assert "By signing below, I acknowledge receipt of the cash payment shown above." in html
+        assert "Employee Signature" in html
         assert "Amount received:" not in html
-        assert "acknowledge receipt of the cash payment shown above" not in html
-        assert "Employee Signature" not in html
+
+
+def test_cash_paystub_preview_includes_acknowledgment_before_payment():
+    conn = MagicMock()
+    batch = {
+        "id": 1,
+        "pay_period_start": "2026-12-14",
+        "pay_period_end": "2026-12-20",
+        "status": "approved_for_payment",
+        "document_mode": "official_paystub",
+        "lines": [
+            {
+                "id": 10,
+                "worker_name_snapshot": "Preview Cash Worker",
+                "approved_hours": 40,
+                "ot_hours": 2,
+                "rate": 20,
+                "gross_amount": 860,
+                "payment_status": "approved_unpaid",
+                "payout_details_json": {
+                    "payment": {"method": "cash", "date": "2026-12-24"},
+                    "settlement": {
+                        "amount_paid": 720,
+                        "prior_period_adjustment": 0,
+                        "payment_recorded": "unpaid",
+                    },
+                },
+            }
+        ],
+    }
+    with patch(
+        "backend.payroll_payout_details.get_payout_batch_details",
+        return_value=batch,
+    ), patch(
+        "backend.payroll_payout_details.batch_ready_for_payout_details",
+        return_value=True,
+    ), patch(
+        "backend.payroll_payout_details._organization_print_branding",
+        return_value={
+            "company_name": "VeeWash",
+            "logo_html": "",
+            "address_line": "",
+            "contact_line": "",
+        },
+    ), patch(
+        "backend.payroll_payout_details.compute_line_totals",
+        return_value={
+            "gross_pay": 860,
+            "total_employee_deductions": 140,
+            "net_pay": 720,
+            "net_paid_to_employee": 720,
+            "amount_paid": 720,
+            "amount_withheld": 140,
+            "outstanding_balance": 720,
+            "prior_unpaid_taxes": 0,
+            "total_employer_taxes": 0,
+            "employer_cost": 860,
+        },
+    ):
+        from backend.payroll_payout_details import preview_paystub_html
+
+        html = preview_paystub_html(conn, 3, 1, 10, {}, copy_mode="employee")
+        assert "PREVIEW" in html
+        assert "Cash Payment Acknowledgment" in html
+        assert "Net amount payable:" in html
+        assert "$720.00" in html
+        assert "By signing below, I acknowledge receipt of the cash payment shown above." in html
+        assert "Employee Signature" in html
+        assert "Amount received:" not in html
+        assert "page-break-inside: avoid" in html
 
 
 def test_batch_paystub_sheets_are_closed_siblings():
