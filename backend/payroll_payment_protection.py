@@ -66,7 +66,10 @@ def _timestamp(value):
 
 
 def has_required_accountant_approval(batch):
-    """Unrouted batches need none. Routed batches need evidence for the current review.
+    """Return persisted accountant-approval evidence for audit and accountant UI.
+
+    Approval is optional for finalization and payment recording. Unrouted
+    batches need none. Routed batches report evidence for the current review.
 
     The historical payment confirmation was accountant-only and recorded a
     dedicated timestamp and actor. A workflow status, generic approved_by,

@@ -1177,10 +1177,10 @@ export default function PayoutBatchesPanel({
                   paymentLoading={paymentLoading}
                 />
                 <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.75 }}>
-                  Accountant:{" "}
+                  Send to accountant:{" "}
                   {detail?.payroll_display?.send_to_accountant || detail?.send_to_accountant
-                    ? "Required"
-                    : "Not required"}{" "}
+                    ? "Optional"
+                    : "Not sending"}{" "}
                   (this batch)
                 </Typography>
               </Box>
@@ -1268,6 +1268,16 @@ export default function PayoutBatchesPanel({
                     disabled={actionLoading}
                   >
                     Revert to draft
+                  </Button>
+                ) : null}
+                {(detail?.available_actions || []).includes("send_to_accountant") ? (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={() => runWorkflowAction("send_to_accountant")}
+                    disabled={actionLoading}
+                  >
+                    Send to Accountant
                   </Button>
                 ) : null}
                 <Button

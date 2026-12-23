@@ -177,6 +177,16 @@ export default function PayrollBatchSummaryCard({
                 ) : null}
               </>
             ) : null}
+            {(batch.available_actions || []).includes("send_to_accountant") && onPrimaryAction ? (
+              <Button
+                variant="outlined"
+                size="small"
+                disabled={primaryLoading}
+                onClick={() => onPrimaryAction("send_to_accountant", batch)}
+              >
+                Send to Accountant
+              </Button>
+            ) : null}
             {showMarkAllPaid ? (
               <Button
                 variant="contained"

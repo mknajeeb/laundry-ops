@@ -41,12 +41,9 @@ def payment_event_day(value):
 
 
 def payment_workflow_ready(batch):
-    from backend.payroll_payment_protection import has_required_accountant_approval
-
     status = batch.get("status")
     return bool(batch.get("payout_details_finalized_at")
-                and (status in REVIEWED or status == "paid")
-                and has_required_accountant_approval(batch))
+                and (status in REVIEWED or status == "paid"))
 
 
 def _cutoff_day(cutoff):

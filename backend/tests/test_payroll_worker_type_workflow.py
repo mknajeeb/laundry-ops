@@ -8,7 +8,7 @@ from backend.payroll_status_display import (
 )
 
 
-def test_w2_primary_send_to_accountant_after_approve():
+def test_w2_primary_enter_details_after_approve():
     batch = enrich_batch_payroll_display(
         {
             "status": "hours_reviewed",
@@ -18,8 +18,8 @@ def test_w2_primary_send_to_accountant_after_approve():
         }
     )
     action = batch["payroll_display"]["primary_action"]
-    assert action["action"] == "send_to_accountant"
-    assert action["label"] == "Send to Accountant"
+    assert action["action"] == "enter_details"
+    assert action["label"] == "Enter Payroll Details"
 
 
 def test_w2_primary_enter_details_after_handoff_without_accountant_click():
@@ -76,8 +76,8 @@ def test_contractor_primary_enter_details_after_approve():
     assert action["label"] == "Enter Payment Record"
 
 
-def test_batch_ready_w2_requires_accountant():
-    assert not batch_ready_for_payout_details(
+def test_batch_ready_w2_after_hours_reviewed():
+    assert batch_ready_for_payout_details(
         {"status": "hours_reviewed", "worker_category": "w2", "send_to_accountant": 1}
     )
     assert batch_ready_for_payout_details(
@@ -94,22 +94,26 @@ def test_batch_ready_temp_after_hours_reviewed():
     )
 
 
-def test_finalize_requires_accountant_approval_only_for_routed_batches():
-    assert not can_finalize_payout_details(
+def test_finalize_does_not_require_accountant_approval():
+    assert can_finalize_payout_details(
         {"status": "hours_reviewed", "worker_category": "w2", "send_to_accountant": 1}
     )
-    assert not can_finalize_payout_details(
+    assert can_finalize_payout_details(
         {"status": "approved_for_payment", "worker_category": "w2", "send_to_accountant": 1}
     )
     assert can_finalize_payout_details({
         "status": "approved_for_payment", "worker_category": "w2", "send_to_accountant": 1,
         "payout_details_audit_json": {"events": [
             {"event": "accountant_approved", "actor_id": 25, "at": "2026-06-20T14:00:00Z"},
+            {"event": "payout_details_unfinalized", "actor_id": 15, "at": "2026-12-23T22:09:08Z"},
         ]},
     })
-    assert not can_finalize_payout_details(
+    assert can_finalize_payout_details(
         {"status": "sent_to_accountant", "worker_category": "w2", "send_to_accountant": 1}
     )
     assert can_finalize_payout_details(
         {"status": "hours_reviewed", "worker_category": "temp", "send_to_accountant": 0}
+    )
+    assert not can_finalize_payout_details(
+        {"status": "draft", "worker_category": "w2", "send_to_accountant": 1}
     )

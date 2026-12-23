@@ -100,26 +100,13 @@ def effective_payment_status_fields(status: str | None) -> dict[str, Any]:
     }
 
 
-def _skips_accountant_review(batch: dict) -> bool:
-    """True when this batch does not route to accountant (persisted flag)."""
-    from backend.payroll_worker_categories import batch_send_to_accountant_enabled
-
-    return not batch_send_to_accountant_enabled(batch)
-
-
 def compute_primary_action(batch: dict) -> dict[str, str]:
     """Worker-type-aware primary CTA — simple labels only in UI."""
     ds = compute_display_status(batch)
-    st = str(batch.get("status") or "draft")
-    skips_accountant = _skips_accountant_review(batch)
 
     if ds == "draft":
         return {"action": "approve_hours", "label": "Approve Hours"}
     if ds == "ready_for_payroll":
-        if not skips_accountant:
-            if st == "hours_reviewed":
-                return {"action": "send_to_accountant", "label": "Send to Accountant"}
-            return {"action": "enter_details", "label": "Enter Payroll Details"}
         cat = str(batch.get("worker_category") or "")
         if cat == "contractor_1099":
             return {"action": "enter_details", "label": "Enter Payment Record"}
@@ -136,18 +123,10 @@ def compute_primary_action(batch: dict) -> dict[str, str]:
 
 
 def batch_ready_for_payout_details(batch: dict) -> bool:
-    """Whether payment/deduction details can be entered (varies by routing flag)."""
+    """Whether payment/deduction details can be entered after hours approval."""
     st = str(batch.get("status") or "")
-    if _skips_accountant_review(batch):
-        return st in (
-            "hours_reviewed",
-            "approved_for_payment",
-            "paid",
-            "closed",
-        )
-    # Routed to accountant: Finance may proceed once handed off (including legacy
-    # sent_to_accountant rows that never got a Payroll Processed click).
     return st in (
+        "hours_reviewed",
         "sent_to_accountant",
         "accountant_reviewed",
         "approved_for_payment",
@@ -157,10 +136,8 @@ def batch_ready_for_payout_details(batch: dict) -> bool:
 
 
 def can_finalize_payout_details(batch: dict) -> bool:
-    """Finance may prepare details after handoff; required approval gates finalization."""
-    from backend.payroll_payment_protection import has_required_accountant_approval
-
-    return batch_ready_for_payout_details(batch) and has_required_accountant_approval(batch)
+    """Authorized payroll admins may finalize after hours approval and tax review."""
+    return batch_ready_for_payout_details(batch)
 
 
 def _money_summary(batch: dict) -> dict[str, Any]:
@@ -263,7 +240,7 @@ def build_payroll_display(batch: dict) -> dict[str, Any]:
             "worker_category": batch.get("worker_category"),
             "skips_accountant_review": not send_flag,
             "send_to_accountant": send_flag,
-            "accountant_routing_label": "Required" if send_flag else "Not required",
+            "accountant_routing_label": "Optional send" if send_flag else "Not sending",
         }
     )
 
@@ -308,7 +285,7 @@ def enrich_list_item_payroll_display(batch: dict) -> dict:
             "worker_category": batch.get("worker_category"),
             "skips_accountant_review": not send_flag,
             "send_to_accountant": send_flag,
-            "accountant_routing_label": "Required" if send_flag else "Not required",
+            "accountant_routing_label": "Optional send" if send_flag else "Not sending",
         }
     )
     return batch

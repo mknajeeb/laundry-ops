@@ -200,9 +200,9 @@ def test_only_accountant_can_supply_evidence_to_a_legacy_handoff(db, oid):
     batch = db.batch(oid)
     assert details.batch_ready_for_payout_details(batch)
     assert not has_required_accountant_approval(batch)
-    assert "Accountant approval" in details.finalize_blockers(
+    assert details.finalize_blockers(
         {**batch, "status": "approved_for_payment", "payout_details_finalized_at": None}, []
-    )[0]
+    ) == []
     assert payment_facts(batch["lines"][0], batch)["paid"] == 80
     with patch.object(details, "can_process_accountant_batch", return_value=False):
         with pytest.raises(ValueError, match="Only accountant"):

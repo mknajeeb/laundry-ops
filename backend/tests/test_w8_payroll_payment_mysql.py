@@ -359,7 +359,7 @@ def test_accountant_gate_and_nonpayable_lines(db, oid):
         payable = seed_line(cur, oid, bid, category="w2")
         excluded = seed_line(cur, oid, bid, 1, category="w2", line_status="void")
         zero = seed_line(cur, oid, bid, 2, category="system", amount="0.00")
-    with pytest.raises(PaymentConflict, match="required approvals"):
+    with pytest.raises(PaymentConflict, match="must be finalized"):
         record(db, oid, bid, item(payable))
     with writer(db) as cur:
         cur.execute("UPDATE payout_batches SET status='accountant_reviewed', payout_details_finalized_at=NULL")
@@ -367,13 +367,7 @@ def test_accountant_gate_and_nonpayable_lines(db, oid):
         record(db, oid, bid, item(payable))
     with writer(db) as cur:
         cur.execute("UPDATE payout_batches SET payout_details_finalized_at=%s", (FINALIZED,))
-    # A legacy accountant-reviewed header is not approval evidence, even when finalized.
-    with pytest.raises(PaymentConflict, match="required approvals"):
-        record(db, oid, bid, item(payable))
-    with writer(db) as cur:
-        cur.execute("UPDATE payout_batches SET payout_details_audit_json=%s WHERE id=%s AND organization_id=%s",
-                    (json.dumps({"events": [{"event": "accountant_approved", "actor_id": oid * 100 + 2,
-                                             "at": FINALIZED}]}), bid, oid))
+    # Finalized payroll can be paid without accountant approval evidence.
     baseline = snapshot(db, oid, bid)
     for lid in (excluded, zero):
         with pytest.raises(PaymentConflict, match="no longer has a payable balance"):

@@ -197,7 +197,7 @@ def record_batch_payments(conn, batch_id, organization_id, *, actor_user_id, pay
             conn.commit()
             return replayed
         if not payment_workflow_ready(batch):
-            raise PaymentConflict("Payroll details must be finalized and required approvals completed.")
+            raise PaymentConflict("Payroll details must be finalized.")
         lines = batch["lines"]
         facts = dict(zip((line["id"] for line in lines), attach_payment_summary(batch, lines)))
         if requested.keys() - facts.keys():

@@ -98,7 +98,7 @@ def test_payout_details_unlock_after_hours_approved():
     assert batch_ready_for_payout_details(
         {"status": "hours_reviewed", "worker_category": "contractor_1099"}
     )
-    assert not batch_ready_for_payout_details(
+    assert batch_ready_for_payout_details(
         {"status": "hours_reviewed", "worker_category": "w2"}
     )
     assert batch_ready_for_payout_details(

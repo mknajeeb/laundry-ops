@@ -61,7 +61,7 @@ def test_same_week_batches_keep_independent_routing():
     assert "send_to_accountant" in _available_batch_actions(c1099_yes)
 
 
-def test_w2_default_shows_send_button_after_approve():
+def test_w2_default_keeps_optional_send_after_approve():
     batch = enrich_batch_payroll_display(
         {
             "status": "hours_reviewed",
@@ -71,7 +71,8 @@ def test_w2_default_shows_send_button_after_approve():
         }
     )
     assert batch["payroll_display"]["send_to_accountant"] is True
-    assert batch["payroll_display"]["primary_action"]["action"] == "send_to_accountant"
+    assert batch["payroll_display"]["primary_action"]["action"] == "enter_details"
+    assert "send_to_accountant" in _available_batch_actions(batch)
 
 
 def test_w2_with_routing_off_skips_send_button():
@@ -89,14 +90,14 @@ def test_w2_with_routing_off_skips_send_button():
     assert batch_ready_for_payout_details(batch)
 
 
-def test_finance_can_prepare_but_not_finalize_when_accountant_approval_is_pending():
+def test_finance_can_finalize_when_accountant_approval_is_pending():
     batch = {
         "status": "sent_to_accountant",
         "worker_category": "w2",
         "send_to_accountant": 1,
     }
     assert batch_ready_for_payout_details(batch)
-    assert not can_finalize_payout_details(batch)
+    assert can_finalize_payout_details(batch)
     action = compute_primary_action(batch)
     assert action["action"] == "enter_details"
     assert action.get("disabled") is not True

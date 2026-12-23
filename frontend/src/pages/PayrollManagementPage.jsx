@@ -276,18 +276,8 @@ export default function PayrollManagementPage() {
         try {
           await patchPayoutBatch(batch.id, { action });
           refreshBatches();
-          const skipsAccountant =
-            batch.payroll_display?.skips_accountant_review === true ||
-            batch.payroll_display?.send_to_accountant === false;
-          if (action === "approve_hours" && skipsAccountant) {
-            setDetailsBatchId(batch.id);
-            goToTab("payout_details", batch.id);
-          } else if (action === "send_to_accountant") {
-            setDetailsBatchId(batch.id);
-            goToTab("payout_details", batch.id);
-          } else {
-            goToTab("batches");
-          }
+          setDetailsBatchId(batch.id);
+          goToTab("payout_details", batch.id);
         } catch (e) {
           setDashboardError(e.response?.data?.error || e.message || "Action failed");
         } finally {

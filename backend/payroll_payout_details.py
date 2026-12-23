@@ -1347,9 +1347,7 @@ def finalize_blockers(batch: dict, lines: list[dict]) -> list[str]:
     if batch.get("payout_details_finalized_at"):
         return ["Payout details already finalized"]
     if not can_finalize_payout_details(batch):
-        if not batch_ready_for_payout_details(batch):
-            return ["Batch is not ready to finalize payout details"]
-        return ["Accountant approval is required before finalizing payout details"]
+        return ["Batch is not ready to finalize payout details"]
     blockers: list[str] = []
     from backend.payroll_worker_categories import is_payment_vendor_name, is_vendor_receipt_category
 
@@ -2750,8 +2748,6 @@ def finalize_payout_details(
         raise ValueError("Batch must be approved for payment before finalize")
     if batch.get("payout_details_finalized_at"):
         raise ValueError("Payout details already finalized")
-    if not has_required_accountant_approval(batch):
-        raise PayrollLifecycleConflict("Accountant approval is required before finalizing payout details.")
     if not batch.get("correction_reopened_at"):
         require_no_payment_history(batch)
     pay_date = _parse_official_pay_date(official_pay_date)

@@ -133,32 +133,17 @@ def test_replaying_original_operation_after_reversal_does_not_repay(db, oid):
     assert snapshot(db, oid, bid) == after
 
 
-def test_routed_reversal_requires_fresh_persisted_accountant_approval(db, oid):
+def test_routed_reversal_allows_repay_without_accountant_reapproval(db, oid):
     with writer(db) as cursor:
         bid = seed_batch(cursor, oid, category="w2", status="approved_for_payment", routed=1,
                          approval_evidence=False)
         lid = seed_line(cursor, oid, bid, category="w2")
-    with pytest.raises(PaymentConflict, match="required approvals"):
-        _record(db, oid, bid, [item(lid)], "original")
-
-    def approve():
-        batch, _ = snapshot(db, oid, bid)
-        events = [*audit(batch), {"event": "accountant_approved", "actor_id": ACTORS[oid],
-                                  "at": "2024-03-11T09:30:00+00:00"}]
-        with writer(db) as cursor:
-            cursor.execute("UPDATE payout_batches SET status='approved_for_payment', payout_details_audit_json=%s "
-                           "WHERE organization_id=%s AND id=%s", (json.dumps({"events": events}), oid, bid))
-
-    approve()
     _record(db, oid, bid, [item(lid)], "original")
     _, (line,) = snapshot(db, oid, bid)
     _reverse(db, oid, bid, lid, ledger(line)[0]["event_id"], "reverse")
     batch, (line,) = snapshot(db, oid, bid)
     assert batch["status"] == "sent_to_accountant"
-    assert not payment_facts(line, batch)["eligible"]
-    with pytest.raises(PaymentConflict, match="required approvals"):
-        _record(db, oid, bid, [item(lid)], "repay")
-    approve()
+    assert payment_facts(line, batch)["eligible"]
     assert _record(db, oid, bid, [item(lid)], "repay")["count"] == 1
 
 
@@ -338,14 +323,11 @@ def test_reopened_routed_wage_and_line_edits_invalidate_accountant_approval_atom
         assert events[-2]["event"] == "correction_wages_updated" and events[-2]["actor_id"] == fin_actor
         assert events[-1]["event"] == "accountant_approval_invalidated" and events[-1]["actor_id"] == fin_actor
 
-        # Finalize and payment recording MUST reject until accountant re-approves.
-        with closing(db()) as conn:
-            with pytest.raises(ValueError, match="Accountant approval is required"):
-                finalize_payout_details(conn, oid, bid, actor_id=fin_actor, official_pay_date=OFFICIAL_DAY, confirm_pay_date=True)
-        with pytest.raises(PaymentConflict, match="finalized|approvals"):
+        # Unfinalized payment recording stays blocked; finalization does not wait for accountant re-approval.
+        with pytest.raises(PaymentConflict, match="finalized"):
             _record(db, oid, bid, [item(lid, amount="500.00", balance="500.00", day=SECOND_DAY)], "blocked-pay-1")
 
-        # Accountant approves $900, then Finance adds a $500 worker line (total $1,400): MUST invalidate again!
+        # Optional accountant approval, then Finance adds a $500 worker line (total $1,400): MUST invalidate again!
         with closing(db()) as conn:
             apply_batch_workflow_action(conn, oid, bid, "process_batch", actor_id=acct_actor)
             added = add_payout_batch_line(
@@ -360,11 +342,8 @@ def test_reopened_routed_wage_and_line_edits_invalidate_accountant_approval_atom
         events = audit(header)
         assert events[-2]["event"] == "correction_line_added" and events[-2]["actor_id"] == fin_actor
         assert events[-1]["event"] == "accountant_approval_invalidated" and events[-1]["actor_id"] == fin_actor
-        with closing(db()) as conn:
-            with pytest.raises(ValueError, match="Accountant approval is required"):
-                finalize_payout_details(conn, oid, bid, actor_id=fin_actor, official_pay_date=OFFICIAL_DAY, confirm_pay_date=True)
 
-        # Accountant approves $1,400, then Finance changes deductions: MUST invalidate again!
+        # Optional accountant approval, then Finance changes deductions: MUST invalidate again!
         with closing(db()) as conn:
             apply_batch_workflow_action(conn, oid, bid, "process_batch", actor_id=acct_actor)
             update_payout_batch_details(
@@ -374,13 +353,9 @@ def test_reopened_routed_wage_and_line_edits_invalidate_accountant_approval_atom
             )
         header, _ = snapshot(db, oid, bid)
         assert not has_required_accountant_approval(header)
-        with closing(db()) as conn:
-            with pytest.raises(ValueError, match="Accountant approval is required"):
-                finalize_payout_details(conn, oid, bid, actor_id=fin_actor, official_pay_date=OFFICIAL_DAY, confirm_pay_date=True)
 
-        # Fresh accountant approval on the corrected amounts unblocks finalization and remaining payment recording ($450 + $500).
+        # Admin finalizes the corrected amounts and records remaining payments without repeating accountant approval.
         with closing(db()) as conn:
-            apply_batch_workflow_action(conn, oid, bid, "process_batch", actor_id=acct_actor)
             finalize_payout_details(conn, oid, bid, actor_id=fin_actor, official_pay_date=OFFICIAL_DAY, confirm_pay_date=True)
         assert _record(db, oid, bid, [
             item(lid, amount="450.00", balance="450.00", day=SECOND_DAY),

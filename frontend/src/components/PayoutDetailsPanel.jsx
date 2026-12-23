@@ -567,8 +567,6 @@ export default function PayoutDetailsPanel({
     detail?.payout_workflow?.document_mode || detail?.document_mode || "official_paystub";
   const isReceiptMode = documentMode === "payment_receipt";
   const canFinalize = Boolean(canEdit) && detail?.payout_workflow?.can_finalize === true;
-  const awaitingAccountant = detail?.status === "sent_to_accountant" &&
-    (detail?.payroll_display?.send_to_accountant ?? detail?.send_to_accountant);
   const canUnfinalize = detail?.payout_workflow?.can_unfinalize && canEditDetails;
   const canReopenPaid =
     Boolean(detail?.payout_workflow?.can_reopen_paid_for_correction) && canEditDetails;
@@ -1313,17 +1311,11 @@ export default function PayoutDetailsPanel({
             <IconButton size="small" onClick={(e) => setMoreAnchor(e.currentTarget)}>
               <MoreVertIcon fontSize="small" />
             </IconButton>
-            <Tooltip title="Finance admin: enter taxes withheld by the accountant, then finalize payroll details.">
+            <Tooltip title="Finance admin: enter taxes and deductions, then finalize payroll details.">
               <InfoOutlinedIcon fontSize="small" color="action" sx={{ opacity: 0.5 }} />
             </Tooltip>
           </Stack>
 
-          {awaitingAccountant && !finalized ? (
-            <Alert severity="info">
-              Awaiting accountant processing. You can save payroll details now, but this batch
-              cannot be finalized until the accountant marks payroll processed.
-            </Alert>
-          ) : null}
           {finalizeBlockers.length && !finalized ? (
             <Alert severity="warning" sx={{ mt: 1 }}>
               Before finalize: {finalizeBlockers.join("; ")}

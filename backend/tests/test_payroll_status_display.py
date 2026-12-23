@@ -21,14 +21,12 @@ def test_display_status_ready_to_pay_when_finalized():
     assert compute_display_status(batch) == "ready_to_pay"
 
 
-def test_finalized_w2_ready_to_pay_after_approval():
+def test_finalized_w2_ready_to_pay_without_accountant_approval():
     approved = {
         "status": "approved_for_payment",
         "worker_category": "w2",
         "payout_details_finalized_at": "2026-01-01",
     }
-    assert compute_display_status(approved) == "ready_for_payroll"
-    approved.update(accountant_payment_confirmed_at="2026-01-01 19:00:00", accountant_payment_confirmed_by=33)
     assert compute_display_status(approved) == "ready_to_pay"
     sent = {"status": "sent_to_accountant", "worker_category": "w2"}
     assert compute_display_status(sent) == "ready_for_payroll"

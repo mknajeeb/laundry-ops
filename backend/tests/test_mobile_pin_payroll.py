@@ -241,16 +241,15 @@ def test_future_record_does_not_count_as_effective_or_create_payable_balance(api
 
 
 @pytest.mark.parametrize("oid,uid", [(1, 11), (3, 33)])
-def test_mobile_payment_actions_require_persisted_accountant_approval(api, oid, uid):
+def test_mobile_payment_actions_follow_finalization_not_accountant_approval(api, oid, uid):
     client, state = api
     state.me.update(organization_id=oid, user_id=uid)
     bid = oid * 100 + 4
     state.db.execute("UPDATE payout_batches SET status='approved_for_payment', send_to_accountant=1,"
-                     " payout_details_finalized_at='2026-12-17 01:00:00' WHERE id=?", (bid,))
+                     " payout_details_finalized_at=NULL WHERE id=?", (bid,))
     assert client.get(f"{URL}/{bid}").json["available_actions"] == []
 
-    state.db.execute("UPDATE payout_batches SET accountant_payment_confirmed_at='2026-12-16 20:00:00',"
-                     " accountant_payment_confirmed_by=33 WHERE id=?", (bid,))
+    state.db.execute("UPDATE payout_batches SET payout_details_finalized_at='2026-12-17 01:00:00' WHERE id=?", (bid,))
     response = client.get(f"{URL}/{bid}")
     assert response.json["available_actions"] == ["mark_paid", "mark_line_paid"]
     assert response.json["lines"][0]["can_record_payment"]
@@ -298,7 +297,7 @@ def test_desktop_and_pin_read_the_same_settlement_and_actual_dates(api, monkeypa
     assert pin[bid]["official_pay_date"] == "2026-11-30"
     assert desktop[bid + 3]["payment_status"] == pin[bid + 3]["payment_status"] == "unpaid"
     assert desktop[bid + 3]["last_payment_date"] is None
-    assert "mark_paid" not in desktop[bid + 3]["available_actions"]
+    assert "mark_paid" in desktop[bid + 3]["available_actions"]
     # A Closed header does not erase the remaining balance or prove full settlement.
     assert desktop[bid + 1]["payment_status"] == pin[bid + 1]["payment_status"] == "partially_paid"
     assert desktop[bid + 1]["last_payment_date"] == "2026-11-09"
