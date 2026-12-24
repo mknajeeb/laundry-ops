@@ -270,6 +270,77 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
         except MigrationRequired as exc:
             return jsonify({"error": str(exc), "migration": MIGRATION}), 503
 
+    @app.route("/api/supervisor/employee", methods=["GET"])
+    def supervisor_employee():
+        opened, err, code = _guard("view_portal")
+        if err:
+            return err, code
+        conn, cursor, me, org = opened
+        try:
+            selected, date_err = _date_arg()
+            if date_err:
+                return date_err
+            from backend.supervisor_portal.employee_detail import employee_detail
+
+            day = _portal_day(cursor, org, selected)
+            detail = employee_detail(
+                day,
+                user_id=request.args.get("user_id"),
+                name=request.args.get("employee") or "",
+            )
+            if detail is None:
+                return jsonify({"error": "Employee was not on this business day"}), 404
+            detail["access"] = {"adjust": can(role_set(me), "adjust_session")}
+            return jsonify(detail)
+        except MigrationRequired as exc:
+            return jsonify({"error": str(exc), "migration": MIGRATION}), 503
+        finally:
+            conn.close()
+
+    @app.route("/api/supervisor/sessions/<session_id>/decision", methods=["POST"])
+    def supervisor_session_decision(session_id: str):
+        opened, err, code = _guard("adjust_session")
+        if err:
+            return err, code
+        conn, cursor, me, org = opened
+        try:
+            from backend.management_wf_ops_maintenance import refuse_wf_mutation_if_maintenance
+
+            blocked = refuse_wf_mutation_if_maintenance(cursor, org)
+            if blocked:
+                return blocked
+            body = request.get_json(silent=True) or {}
+            selected = parse_date_value(str(body.get("date") or "")[:10]) if body.get("date") else None
+            if selected is None:
+                selected, date_err = _date_arg()
+                if date_err:
+                    return date_err
+            action = str(body.get("action") or "").strip().lower()
+            reason = str(body.get("reason") or "").strip()
+            if action not in {"approve", "exclude", "return"}:
+                return jsonify({"error": "Action must be approve, exclude, or return"}), 400
+            if not reason:
+                return jsonify({"error": "A reason is required"}), 400
+            actor = _actor(me)
+            day = _portal_day(cursor, org, selected)
+            session = _find_session(day, session_id)
+            if session is None:
+                return jsonify({"error": "Session was not on this business day"}), 404
+            result = _apply_session_decision(cursor, org, selected, session, action, reason, actor)
+            if not result.get("ok", True):
+                conn.rollback()
+                if not result.get("error"):
+                    result = {**result, "error": result.get("reason") or result.get("status") or "Session decision failed"}
+                return jsonify(result), 400
+            conn.commit()
+            return jsonify(result)
+        except MigrationRequired as exc:
+            return jsonify({"error": str(exc), "migration": MIGRATION}), 503
+        except (ValueError, TypeError) as exc:
+            return jsonify({"error": str(exc)}), 400
+        finally:
+            conn.close()
+
     @app.route("/api/supervisor/overview", methods=["GET"])
     def supervisor_overview():
         opened, err, code = _guard("view_portal")
@@ -869,6 +940,72 @@ def _find_session(day: dict, session_id) -> dict | None:
                 found["end_time"] = session.get("end_time")
                 return found
     return None
+
+
+def _apply_session_decision(cursor, org, selected, session, action, reason, actor):
+    """Approve, exclude, or return one session through the existing publication writers."""
+    from backend.rinse_performance_approvals import include_session_publication, unapprove_session
+    from backend.rinse_performance_folder_publisher import approve_folder_session
+    from backend.rinse_performance_roles import ROLE_FOLDER
+    from backend.supervisor_portal.store import list_adjustments, reverse_adjustment
+
+    sid = str(session.get("session_id") or "")
+    status = str(session.get("publication_status") or "").upper()
+    excluded = bool(session.get("excluded")) or status == "EXCLUDED"
+    if action == "approve":
+        if excluded:
+            return {"ok": False, "error": "Return the excluded session before approving it"}
+        # No session card: the publisher rebuilds the canonical Folder day, the same
+        # fallback Management uses when a rendered card is not supplied.
+        return approve_folder_session(
+            cursor,
+            org,
+            selected_date_et=selected,
+            session_id=sid,
+            actor_user_id=actor.get("id"),
+            actor_name=actor.get("name"),
+        )
+    if action == "exclude":
+        payload = validate_adjustment(
+            {"kind": "exclude", "reason": reason, "session_id": sid, "employee_name": session.get("employee")},
+            session,
+        )
+        linked = _apply_existing_approval(cursor, org, selected, payload, session, actor)
+        if linked is not None and not linked.get("ok", True):
+            return linked
+        saved = insert_adjustment(cursor, org, selected, payload, actor)
+        saved["linked_approval"] = linked
+        saved["ok"] = True
+        return saved
+    # return to the prior publication state
+    if excluded:
+        included = include_session_publication(
+            cursor,
+            org,
+            role_key=ROLE_FOLDER,
+            session_id=sid,
+            actor_user_id=actor.get("id"),
+            actor_name=actor.get("name"),
+            reason=reason,
+        )
+        if not included.get("ok") and included.get("status") != "not_approved":
+            return included
+        for row in list_adjustments(cursor, org, selected):
+            if str(row.get("session_id") or "") == sid and str(row.get("kind") or "") == "exclude" and not row.get("reversed_at"):
+                reverse_adjustment(cursor, org, int(row["id"]), actor_id=actor.get("id"), reason=reason)
+        included["ok"] = True
+        return included
+    if status == "APPROVED":
+        return unapprove_session(
+            cursor,
+            org,
+            role_key=ROLE_FOLDER,
+            session_id=sid,
+            actor_user_id=actor.get("id"),
+            actor_name=actor.get("name"),
+            reason=reason,
+        )
+    return {"ok": False, "error": "Session is already pending"}
 
 
 def _apply_existing_approval(cursor, org: int, selected: date, payload: dict, session: dict | None, actor: dict):

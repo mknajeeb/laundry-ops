@@ -27,6 +27,68 @@ def _num(value: Any) -> float | None:
         return None
 
 
+def _same_employee(bag_employee: Any, employee: Mapping[str, Any]) -> bool:
+    left = str(bag_employee or "").strip().casefold()
+    right = str(employee.get("employee") or "").strip().casefold()
+    return bool(left) and left == right
+
+
+def _internal_rate(employee: Mapping[str, Any], adjustments: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+    name = str(employee.get("employee") or "")
+    uid = employee.get("user_id")
+    chosen = None
+    for row in adjustments or []:
+        if row.get("reversed_at") or str(row.get("kind") or "") != "internal_day_rate":
+            continue
+        same_user = uid is not None and row.get("employee_user_id") is not None and int(row.get("employee_user_id")) == int(uid)
+        same_name = name and str(row.get("employee_name") or "").casefold() == name.casefold()
+        if same_user or same_name:
+            chosen = row
+    if not chosen:
+        return None
+    return {
+        "rate": chosen.get("manual_rate"),
+        "reason": chosen.get("reason"),
+        "adjustment_id": chosen.get("id"),
+        "actor_name": chosen.get("actor_name"),
+    }
+
+
+def _presentation_fields(
+    employee: Mapping[str, Any],
+    sessions: Sequence[Mapping[str, Any]],
+    bags: Sequence[Mapping[str, Any]],
+    adjustments: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Display counts from the existing session and reconciliation results.
+
+    These fields do not change approved bags, pounds, hours, or rates.
+    """
+    excluded_bags = 0
+    excluded_pounds = 0.0
+    for session in sessions:
+        if session.get("excluded") or str(session.get("publication_status") or "").upper() == "EXCLUDED":
+            excluded_bags += int(session.get("orders_completed") or 0)
+            excluded_pounds += float(session.get("reported_lbs") or session.get("original_lbs") or 0)
+    mine = [bag for bag in bags if _same_employee(bag.get("employee"), employee)]
+    outside = [bag for bag in mine if bag.get("primary_category") == "outside_session"]
+    times = sorted(str(bag.get("completion_at")) for bag in mine if bag.get("completion_at"))
+    internal = _internal_rate(employee, adjustments)
+    return {
+        "excluded_bags": excluded_bags,
+        "excluded_pounds": round(excluded_pounds, 4),
+        "outside_session_bags": len(outside),
+        "outside_session_pounds": round(sum(float(bag.get("pounds") or 0) for bag in outside), 4),
+        "completed_bags": len(mine) if mine else int(employee.get("review_orders_completed") or 0),
+        "completed_pounds": round(sum(float(bag.get("pounds") or 0) for bag in mine), 4) if mine else employee.get("review_total_pre_lbs"),
+        "first_completion_at": times[0] if times else None,
+        "last_completion_at": times[-1] if times else None,
+        "internal_rate": None if internal is None else internal.get("rate"),
+        "internal_rate_reason": None if internal is None else internal.get("reason"),
+        "internal_rate_adjustment_id": None if internal is None else internal.get("adjustment_id"),
+    }
+
+
 def membership_from_day(day: Mapping[str, Any]) -> dict[str, list[dict[str, Any]]]:
     sessions: list[dict[str, Any]] = []
     for employee in day.get("employees") or []:
@@ -282,6 +344,7 @@ def assemble_supervisor_day(
                 "session_status": employee.get("session_status"),
                 "review_bags": int(employee.get("review_orders_completed") or 0),
                 "review_pounds": employee.get("review_total_pre_lbs"),
+                **_presentation_fields(employee, sessions_public, reconciliation.get("bags") or [], adj),
             }
         )
     team = team_comparison(

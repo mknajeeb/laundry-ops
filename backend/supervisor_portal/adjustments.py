@@ -22,8 +22,11 @@ ELIGIBLE_KINDS = frozenset({"eligible_interval", "eligible_duration", "eligible_
 SESSION_KINDS = ELIGIBLE_KINDS | frozenset(
     {"role_reallocation", "exclude", "session_manual_rate"}
 )
-DAY_KINDS = frozenset({"day_manual_rate"})
+DAY_KINDS = frozenset({"day_manual_rate", "internal_day_rate"})
 ALL_KINDS = SESSION_KINDS | DAY_KINDS
+# internal_day_rate is Supervisor reporting only. reported_employee_day reads
+# day_manual_rate and ignores this kind, so approved speed, team figures,
+# Rinse publication, and payroll stay on the calculated rate.
 
 
 def _num(value: Any) -> float | None:
@@ -82,7 +85,7 @@ def validate_adjustment(body: Mapping[str, Any], session: Mapping[str, Any] | No
     }
     if kind in SESSION_KINDS and not payload["session_id"]:
         raise ValueError("Session is required")
-    if kind == "day_manual_rate" and not payload["employee_name"] and not payload["employee_user_id"]:
+    if kind in DAY_KINDS and not payload["employee_name"] and not payload["employee_user_id"]:
         raise ValueError("Employee is required")
     if kind in ELIGIBLE_KINDS:
         _validate_eligible(kind, payload, original_hours)
@@ -94,7 +97,7 @@ def validate_adjustment(body: Mapping[str, Any], session: Mapping[str, Any] | No
             raise ValueError("Reallocated hours cannot exceed the recorded session")
         if not payload["reallocated_role_key"] or payload["reallocated_role_key"] == "UNKNOWN":
             payload["reallocated_role_key"] = None
-    if kind in {"session_manual_rate", "day_manual_rate"}:
+    if kind in {"session_manual_rate", "day_manual_rate", "internal_day_rate"}:
         rate = payload["manual_rate"]
         explicit_zero = body.get("explicit_zero_rate") is True
         if (

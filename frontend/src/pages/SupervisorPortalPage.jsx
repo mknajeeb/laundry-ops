@@ -19,7 +19,6 @@ import {
 import ManagementHubNav from "../components/management/ManagementHubNav";
 import {
   approveManagementTaskDashboard,
-  createSupervisorAdjustment,
   createWeeklyScheduleResponsibility,
   excuseManagementParticipant,
   getManagementTaskAssignees,
@@ -33,7 +32,6 @@ import {
   getSupervisorQualityWeights,
   getSupervisorTrainingAssignments,
   getSupervisorTrainingTemplates,
-  reverseSupervisorAdjustment,
   rejectManagementTaskDashboard,
   reverseSupervisorQualityAssignment,
   saveSupervisorQualityAssignment,
@@ -44,8 +42,11 @@ import {
   saveSupervisorTrainingTemplate,
   updateSupervisorTrainingProgress,
 } from "../api";
+import SupervisorEmployeeDrawer from "../supervisor/SupervisorEmployeeDrawer";
+import SupervisorEmployeeTable from "../supervisor/SupervisorEmployeeTable";
 import { createLatestRequest, describeRequest, describeResult, isStale } from "../supervisor/performanceRequests";
 import { CATEGORIES, etToday, formatBagsRate, formatNumber, formatRate, reconciliationCheck } from "../supervisor/supervisorFormat";
+import { formatFriendlyEtWall } from "../utils/rinseTimeFormat";
 
 const NAVY = "#16192b";
 const VIEWS = [
@@ -140,7 +141,7 @@ export default function SupervisorPortalPage() {
   return (
     <Box sx={{ minHeight: "100dvh", bgcolor: "#f4f6fb", pb: 4 }}>
       <ManagementHubNav activeId="supervisor" />
-      <Box sx={{ px: { xs: 1.5, md: 3 }, pt: 2, maxWidth: 1180, mx: "auto" }}>
+        <Box sx={{ px: { xs: 1.5, md: 3 }, pt: 2, maxWidth: 1440, mx: "auto" }}>
         <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" spacing={1} sx={{ mb: 1.5 }}>
           <Box>
             <Typography sx={{ fontSize: 22, fontWeight: 800, color: NAVY }}>Supervisor</Typography>
@@ -336,6 +337,8 @@ function PerformanceView({ date }) {
         <Kpi label="Approved team speed" value={formatRate(data.approved_productivity?.approved_lbs_per_hour)} hint={formatBagsRate(data.approved_productivity?.approved_bags_per_hour)} />
         <Kpi label="Pending pounds" value={formatNumber(data.approved_productivity?.pending_pounds)} hint="Not included in approved speed" />
         <Kpi label="Pending hours" value={formatNumber(data.approved_productivity?.pending_hours)} hint="Not included in approved speed" />
+        <Kpi label="Excluded bags" value={formatNumber(data.approved_productivity?.excluded_bags)} hint="Excluded sessions stay out of the approved speed" />
+        <Kpi label="Outside session" value={formatNumber(data.reconciliation?.categories?.outside_session)} hint="Completed outside a recorded folding session" />
         <Kpi label="Team average" value={formatRate(data.team?.average_lbs_per_hour)} hint={data.team?.comparison_reliable ? "Approved pounds ÷ approved hours. Median is separate." : "Too little approved time for a firm median"} />
         <Kpi label="Team median" value={formatRate(data.team?.median_lbs_per_hour)} hint="Median of approved employee rates" />
       </Box>
@@ -344,7 +347,7 @@ function PerformanceView({ date }) {
           {category === "all" ? "Employees" : `${CATEGORIES.find(([key]) => key === category)?.[1] || category} bags`}
         </Typography>
         {category === "all" ? (
-          <EmployeeTable employees={data.employees || []} onOpen={(employee) => setSelected({ employee, key: resultKey })} />
+          <SupervisorEmployeeTable employees={data.employees || []} statusLabel={approvalStatus} onOpen={(employee) => setSelected({ employee, key: resultKey })} />
         ) : bags.length ? (
           <BagTable bags={bags} />
         ) : (
@@ -388,7 +391,15 @@ function PerformanceView({ date }) {
       {data.access?.configure ? <TargetForm date={dataDate} onSaved={load} /> : null}
       <Drawer anchor="right" open={Boolean(openEmployee)} onClose={() => setSelected(null)}>
         {openEmployee ? (
-          <EmployeeDrawer employee={openEmployee} date={dataDate} onChanged={load} onClose={() => setSelected(null)} />
+          <SupervisorEmployeeDrawer
+            key={`${openEmployee.user_id || ""}:${openEmployee.employee}:${dataDate}:${shown?.period || period}`}
+            employee={openEmployee}
+            date={dataDate}
+            period={shown?.period || period}
+            canAdjust={Boolean(data.access?.adjust)}
+            onChanged={load}
+            onClose={() => setSelected(null)}
+          />
         ) : null}
       </Drawer>
       </Stack>
@@ -430,11 +441,6 @@ function RoleReadiness() {
   );
 }
 
-function formatReviewPounds(value) {
-  if (value == null || Number.isNaN(Number(value))) return "—";
-  return Number(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
-
 function approvalStatus(employee) {
   const pending = Number(employee.pending_bags || 0) > 0 || Number(employee.pending_hours || 0) > 0 || Number(employee.pending_pounds || 0) > 0;
   if (employee.missing_session || employee.session_status === "missing_session") {
@@ -446,95 +452,6 @@ function approvalStatus(employee) {
   if (employee.reported_rate == null) return pending ? "Waiting for approval" : "No approved folding";
   if (employee.below_target) return pending ? "Below target · more pending" : "Below target";
   return pending ? "On track · more pending" : "On track";
-}
-
-function EmployeeCards({ employees, onOpen }) {
-  return (
-    <Stack spacing={1} sx={{ display: { xs: "flex", md: "none" } }}>
-      {employees.map((employee) => {
-        const missing = Boolean(employee.missing_session || employee.session_status === "missing_session");
-        const bags = missing ? employee.review_bags : employee.bags;
-        const pounds = missing ? employee.review_pounds : employee.pounds;
-        return (
-          <Box
-            key={`${employee.user_id}-${employee.employee}`}
-            onClick={() => onOpen(employee)}
-            sx={{
-              border: "1px solid",
-              borderColor: missing ? "#fdba74" : "#e2e8f0",
-              borderRadius: 1.5,
-              p: 1.25,
-              bgcolor: missing ? "#fff7ed" : "#fff",
-              cursor: "pointer",
-            }}
-          >
-            <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
-              <Typography sx={{ fontWeight: 800, color: NAVY, minWidth: 0 }}>{employee.employee}</Typography>
-              <Typography sx={{ fontWeight: 800, fontSize: 12, color: missing ? "#b45309" : "#0f172a", textAlign: "right", flexShrink: 0 }}>
-                {approvalStatus(employee)}
-              </Typography>
-            </Stack>
-            <Typography sx={{ mt: 0.5, fontSize: 15, fontWeight: 700 }}>
-              {formatNumber(bags)} bags · {missing ? formatReviewPounds(pounds) : formatNumber(pounds)} lb
-            </Typography>
-            {missing ? (
-              <Typography sx={{ mt: 0.5, fontSize: 13, fontWeight: 700, color: "#b45309" }}>
-                Missing session · review required. These completed folds are not approved hours.
-              </Typography>
-            ) : (
-              <Typography sx={{ mt: 0.5, fontSize: 12, color: "#64748b" }}>
-                {formatNumber(employee.eligible_hours)} h · {formatRate(employee.reported_rate)}
-                {Number(employee.pending_bags) ? ` · ${formatNumber(employee.pending_bags)} pending` : ""}
-              </Typography>
-            )}
-          </Box>
-        );
-      })}
-    </Stack>
-  );
-}
-
-function EmployeeTable({ employees, onOpen }) {
-  if (!employees.length) return <Typography color="text.secondary">No folding employees in this view.</Typography>;
-  return (
-    <>
-    <EmployeeCards employees={employees} onOpen={onOpen} />
-    <Box sx={{ overflowX: "auto", display: { xs: "none", md: "block" } }}>
-      <Table size="small" sx={{ minWidth: 980 }}>
-        <TableHead>
-          <TableRow>
-            {["Employee", "Approved bags", "Approved pounds", "Approved hours", "Approved speed", "Pending bags", "Pending pounds", "Pending hours", "Vs target", "Status"].map((label) => (
-              <TableCell key={label} sx={{ fontWeight: 800 }}>{label}</TableCell>
-            ))}
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {employees.map((employee) => (
-            <TableRow key={`${employee.user_id}-${employee.employee}`} hover onClick={() => onOpen(employee)} sx={{ cursor: "pointer" }}>
-              <TableCell>
-                {employee.employee}
-                {employee.missing_session ? (
-                  <Typography sx={{ fontSize: 12, color: "#b45309" }}>
-                    {formatNumber(employee.review_bags)} completed bags · {formatReviewPounds(employee.review_pounds)} lb · no work session
-                  </Typography>
-                ) : null}
-              </TableCell>
-              <TableCell>{formatNumber(employee.bags)}</TableCell>
-              <TableCell>{formatNumber(employee.pounds)}</TableCell>
-              <TableCell>{formatNumber(employee.eligible_hours)}</TableCell>
-              <TableCell>{formatRate(employee.reported_rate)}</TableCell>
-              <TableCell>{formatNumber(employee.pending_bags)}</TableCell>
-              <TableCell>{formatNumber(employee.pending_pounds)}</TableCell>
-              <TableCell>{formatNumber(employee.pending_hours)}</TableCell>
-              <TableCell>{employee.achievement_percent != null ? `${employee.achievement_percent}%` : "—"}</TableCell>
-              <TableCell>{approvalStatus(employee)}</TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </Box>
-    </>
-  );
 }
 
 function BagTable({ bags }) {
@@ -553,7 +470,7 @@ function BagTable({ bags }) {
           <TableRow key={bag.bag_id}>
             <TableCell>{bag.bag_id}</TableCell>
             <TableCell>{bag.order_instance_id || bag.order_id || "—"}</TableCell>
-            <TableCell>{bag.completion_at || "—"}</TableCell>
+            <TableCell>{formatFriendlyEtWall(bag.completion_at)}</TableCell>
             <TableCell>{formatNumber(bag.pounds)}</TableCell>
             <TableCell>{bag.employee || "—"}</TableCell>
             <TableCell>{bag.session_id || "—"}</TableCell>
@@ -562,133 +479,6 @@ function BagTable({ bags }) {
         ))}
       </TableBody>
     </Table>
-  );
-}
-
-function EmployeeDrawer({ employee, date, onChanged, onClose }) {
-  const [sessionId, setSessionId] = useState(employee.sessions?.[0]?.session_id || "");
-  const [kind, setKind] = useState("eligible_duration");
-  const [reason, setReason] = useState("");
-  const [value, setValue] = useState("");
-  const [role, setRole] = useState("SORT");
-  const [error, setError] = useState("");
-  const session = (employee.sessions || []).find((row) => String(row.session_id) === String(sessionId));
-  async function submit(event) {
-    event.preventDefault();
-    setError("");
-    const body = {
-      date,
-      kind,
-      reason,
-      session_id: kind === "day_manual_rate" ? undefined : sessionId,
-      employee_name: employee.employee,
-      employee_user_id: employee.user_id,
-    };
-    if (kind === "eligible_duration") body.eligible_hours = Number(value);
-    if (kind === "eligible_percent") body.eligible_percent = Number(value);
-    if (kind === "session_manual_rate" || kind === "day_manual_rate") {
-      const rateText = String(value).trim();
-      const rate = Number(rateText);
-      if (!rateText || !Number.isFinite(rate) || rate < 0) {
-        setError("Enter a manager approved rate.");
-        return;
-      }
-      body.manual_rate = rate;
-      body.explicit_zero_rate = rate === 0;
-    }
-    if (kind === "role_reallocation") {
-      body.reallocated_hours = Number(value);
-      body.reallocated_role_key = role;
-    }
-    try {
-      await createSupervisorAdjustment(body);
-      setReason("");
-      await onChanged();
-      onClose();
-    } catch (err) {
-      setError(errorText(err, "Could not save the adjustment"));
-    }
-  }
-  return (
-    <Box sx={{ width: { xs: "100vw", sm: 440 }, p: 2 }}>
-      <Typography sx={{ fontSize: 18, fontWeight: 800, color: NAVY }}>{employee.employee}</Typography>
-      <Typography sx={{ color: "#64748b", mb: 1 }}>
-        Approved speed {formatRate(employee.reported_rate)} · {formatNumber(employee.bags)} bags · {formatNumber(employee.pounds)} lb · {formatNumber(employee.eligible_hours)} h
-      </Typography>
-      {employee.missing_session ? (
-        <Alert severity="warning" sx={{ mb: 1 }}>
-          {formatNumber(employee.review_bags)} completed bags · {formatNumber(employee.review_pounds)} lb. No work session is recorded, so these pounds are not approved hours. Scan duration is not used as working time.
-        </Alert>
-      ) : null}
-      <Typography sx={{ fontSize: 13, mb: 1 }}>
-        Pending, not in the approved speed: {formatNumber(employee.pending_bags)} bags · {formatNumber(employee.pending_pounds)} lb · {formatNumber(employee.pending_hours)} h
-      </Typography>
-      <Typography sx={{ fontSize: 13, mb: 1 }}>
-        Score stays {employee.score?.activated ? "on" : "off"}. {employee.score?.reason}
-        {employee.score?.components?.productivity?.achievement != null
-          ? ` Productivity achievement ${Math.round(employee.score.components.productivity.achievement * 100)}% of target.`
-          : ""}
-        {employee.score?.components?.quality?.points != null
-          ? ` Quality points ${employee.score.components.quality.points}.`
-          : ""}
-      </Typography>
-      {(employee.sessions || []).map((row) => (
-        <Box key={row.session_id} sx={{ ...cardSx, mb: 1 }}>
-          <Typography sx={{ fontWeight: 800 }}>{row.start_time || "—"} – {row.end_time || "—"}</Typography>
-          <Typography sx={{ fontSize: 13, color: "#334155" }}>
-            Recorded {formatNumber(row.original_hours)} h · Eligible {formatNumber(row.eligible_hours)} h · {formatNumber(row.reported_lbs)} lb · {formatRate(row.reported_rate)}
-          </Typography>
-          <Typography sx={{ fontSize: 13 }}>
-            {row.counts_toward_approved ? "Approved — included in the speed" : row.publication_status === "EXCLUDED" || row.excluded ? "Excluded — not in the speed" : "Pending — not in the approved speed"}
-            {" · "}{row.approval_source || row.reported_basis}
-            {row.reallocated_role_key ? ` · ${formatNumber(row.eligible_hours)} h still in folding; ${row.reallocated_role_key} output ${row.destination_output_lbs} lb` : ""}
-          </Typography>
-          {(row.adjustments || []).map((adjustment) => (
-            <Stack key={adjustment.id} direction="row" justifyContent="space-between" alignItems="center">
-              <Typography sx={{ fontSize: 12 }}>{adjustment.kind}: {adjustment.reason}</Typography>
-              {!adjustment.reversed_at ? (
-                <Button size="small" onClick={() => reverseSupervisorAdjustment(adjustment.id, { reason: "Reversed from supervisor portal" }).then(onChanged)}>
-                  Reverse
-                </Button>
-              ) : null}
-            </Stack>
-          ))}
-        </Box>
-      ))}
-      {employee.missing_session && !(employee.sessions || []).length ? null : (
-      <Box component="form" onSubmit={submit} sx={{ display: "grid", gap: 1 }}>
-        <TextField select size="small" label="Session" value={sessionId} onChange={(event) => setSessionId(event.target.value)}>
-          {(employee.sessions || []).map((row) => (
-            <MenuItem key={row.session_id} value={row.session_id}>{row.session_id}</MenuItem>
-          ))}
-        </TextField>
-        <TextField select size="small" label="Adjustment" value={kind} onChange={(event) => setKind(event.target.value)}>
-          <MenuItem value="eligible_duration">Eligible hours</MenuItem>
-          <MenuItem value="eligible_percent">Eligible percent</MenuItem>
-          <MenuItem value="role_reallocation">Move time to another role</MenuItem>
-          <MenuItem value="exclude">Exclude session</MenuItem>
-          <MenuItem value="session_manual_rate">Approved session rate</MenuItem>
-          <MenuItem value="day_manual_rate">Approved day rate</MenuItem>
-        </TextField>
-        {kind !== "exclude" ? <TextField size="small" label={kind === "role_reallocation" ? "Hours to move" : "Value"} value={value} onChange={(event) => setValue(event.target.value)} /> : null}
-        {kind === "role_reallocation" ? (
-          <TextField select size="small" label="Destination role" value={role} onChange={(event) => setRole(event.target.value)}>
-            {["SORT", "WEIGH", "WASH", "DRY", "HD_OPERATOR", "HD_FOLDER", "GENERAL"].map((key) => (
-              <MenuItem key={key} value={key}>{key}</MenuItem>
-            ))}
-          </TextField>
-        ) : null}
-        <TextField size="small" label="Reason" required value={reason} onChange={(event) => setReason(event.target.value)} />
-        {error ? <Alert severity="error">{error}</Alert> : null}
-        <Button type="submit" variant="contained" sx={{ bgcolor: NAVY, textTransform: "none" }}>Save adjustment</Button>
-        {session ? (
-          <Typography sx={{ fontSize: 12, color: "#64748b" }}>
-            Original session stays {formatNumber(session.original_hours)} h and {formatNumber(session.original_lbs)} lb. This does not create bags.
-          </Typography>
-        ) : null}
-      </Box>
-      )}
-    </Box>
   );
 }
 

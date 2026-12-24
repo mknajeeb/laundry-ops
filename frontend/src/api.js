@@ -3837,6 +3837,12 @@ export const getSupervisorDay = (params = {}, config = {}) =>
 export const getSupervisorOverview = (params = {}, config = {}) =>
   axios.get(`${API_BASE}/api/supervisor/overview`, { params, timeout: 60000, ...config });
 
+export const getSupervisorEmployee = (params = {}, config = {}) =>
+  axios.get(`${API_BASE}/api/supervisor/employee`, { params, timeout: 60000, ...config });
+
+export const saveSupervisorSessionDecision = (sessionId, body) =>
+  axios.post(`${API_BASE}/api/supervisor/sessions/${encodeURIComponent(sessionId)}/decision`, body);
+
 export const createSupervisorAdjustment = (body) =>
   axios.post(`${API_BASE}/api/supervisor/adjustments`, body);
 

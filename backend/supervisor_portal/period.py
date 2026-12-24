@@ -123,6 +123,14 @@ def aggregate_period(days: Sequence[Mapping[str, Any]], *, quality: Mapping[str,
                     "pending_hours": 0.0,
                     "review_bags": 0,
                     "review_pounds": 0.0,
+                    "excluded_bags": 0,
+                    "excluded_pounds": 0.0,
+                    "outside_session_bags": 0,
+                    "outside_session_pounds": 0.0,
+                    "completed_bags": 0,
+                    "completed_pounds": 0.0,
+                    "first_completion_at": None,
+                    "last_completion_at": None,
                     "missing_session": False,
                     "days": 0,
                     "trend": [],
@@ -144,6 +152,20 @@ def aggregate_period(days: Sequence[Mapping[str, Any]], *, quality: Mapping[str,
             slot["review_pounds"] = round(
                 slot["review_pounds"] + _num(employee.get("review_pounds")), 4
             )
+            slot["excluded_bags"] += int(employee.get("excluded_bags") or 0)
+            slot["excluded_pounds"] = round(slot["excluded_pounds"] + _num(employee.get("excluded_pounds")), 4)
+            slot["outside_session_bags"] += int(employee.get("outside_session_bags") or 0)
+            slot["outside_session_pounds"] = round(
+                slot["outside_session_pounds"] + _num(employee.get("outside_session_pounds")), 4
+            )
+            slot["completed_bags"] += int(employee.get("completed_bags") or 0)
+            slot["completed_pounds"] = round(slot["completed_pounds"] + _num(employee.get("completed_pounds")), 4)
+            first = employee.get("first_completion_at")
+            last = employee.get("last_completion_at")
+            if first and (slot["first_completion_at"] is None or str(first) < str(slot["first_completion_at"])):
+                slot["first_completion_at"] = first
+            if last and (slot["last_completion_at"] is None or str(last) > str(slot["last_completion_at"])):
+                slot["last_completion_at"] = last
             if employee.get("missing_session"):
                 slot["missing_session"] = True
             slot["days"] += 1
