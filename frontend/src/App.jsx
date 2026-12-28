@@ -33,7 +33,8 @@ import Sidebar from "./components/Sidebar";
 import PlatformSidebar from "./components/PlatformSidebar";
 import { useI18n } from "./i18n/I18nContext";
 import { dedicatedHostEntry } from "./companyOrigins";
-import { hasPlatformAdminRole, isPayrollManagementOnlyUser, isPlatformOnlyUser, isRinseScheduleOnlyUser, MANAGEMENT_HUB_ROLES, tenantDefaultRoute, userMayUseKioskLock, userSatisfiesRoleGate, usesExternalPartnerAccess } from "./utils/platformAccess";
+import { hasPlatformAdminRole, isPayrollManagementOnlyUser, isPlatformOnlyUser, isRinsePartnerOnlyUser, isRinseScheduleOnlyUser, MANAGEMENT_HUB_ROLES, tenantDefaultRoute, userMayUseKioskLock, userSatisfiesRoleGate, usesExternalPartnerAccess } from "./utils/platformAccess";
+import { rinsePartnerPerformanceEnabled } from "./constants/rinsePartnerAccess";
 
 import ProductionPage from "./pages/ProductionPage";
 import ScoreboardPage from "./pages/ScoreboardPage";
@@ -1365,7 +1366,11 @@ function AppShell() {
               element={
                 <TenantOnlyRoute user={user}>
                   <GuardedRoute user={user} roles={["ADMIN", "OPS", "MANAGER", "RINSE"]}>
-                    <RinsePerformancePage />
+                    {isRinsePartnerOnlyUser(user) && !rinsePartnerPerformanceEnabled() ? (
+                      <Navigate to={tenantDefaultRoute(user)} replace />
+                    ) : (
+                      <RinsePerformancePage />
+                    )}
                   </GuardedRoute>
                 </TenantOnlyRoute>
               }

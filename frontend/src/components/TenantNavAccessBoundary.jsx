@@ -6,6 +6,7 @@ import { canAccessRecordingEquipment, recordingEquipmentBootstrapMatches } from 
 import { isPayrollManagementOnlyUser, isRinseScheduleOnlyUser, tenantDefaultRoute, userSatisfiesRoleGate, usesExternalPartnerAccess } from "../utils/platformAccess";
 import { isPinHubAppSessionActive } from "../utils/pinHubSession";
 import { PARTNER_ACCESS_HOME, partnerLanding, partnerModuleForPath, partnerModuleVisible } from "../constants/externalPartnerAccess";
+import { rinsePartnerDefaultPath } from "../constants/rinsePartnerAccess";
 
 function isLoginPath(path) {
   const p = path || "";
@@ -31,7 +32,7 @@ export default function TenantNavAccessBoundary({ user, payrollNavVisible = true
     if (centralized && path === PARTNER_ACCESS_HOME) return children;
     const target = partnerModuleForPath(path);
     if (!target || !partnerModuleVisible(user, target.module)) {
-      return <Navigate to={centralized ? partnerLanding(user) : "/rinse/performance"} replace />;
+      return <Navigate to={centralized ? partnerLanding(user) : rinsePartnerDefaultPath()} replace />;
     }
     return children;
   }

@@ -27,7 +27,7 @@ from backend.rinse_performance_employee_day import (
     ensure_employee_day_publications_for_week,
 )
 from backend.rinse_scan_time import json_safe_rinse
-from backend.weekly_schedule_display_settings import is_rinse_schedule_viewer
+from backend.rinse_partner_access import rinse_partner_may_read_performance
 
 RINSE_READ_ROLES = frozenset(
     {"RINSE", "ADMIN", "OPS", "MANAGER", "SUPER_ADMIN", "PLATFORM_ADMIN"}
@@ -43,12 +43,7 @@ def _role_set(me: dict) -> set[str]:
 
 
 def _can_read_rinse_dashboard(me: dict) -> bool:
-    roles = _role_set(me)
-    if roles & HUB_ROLES:
-        return True
-    if roles & {"RINSE"}:
-        return True
-    return is_rinse_schedule_viewer(list(roles))
+    return rinse_partner_may_read_performance(me)
 
 
 def _ensure_week_pubs(cursor, oid: int, *, role_key: str, week_start: date | None):

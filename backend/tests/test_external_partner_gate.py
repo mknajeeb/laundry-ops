@@ -58,11 +58,13 @@ def test_legacy_modules_have_independent_per_request_revocation(api):
         "inventory": "/inventory/rinse/shared",
     }
     for module, path in reads.items():
-        assert client.get(path, headers=AUTH).status_code == 200
+        expected = 403 if module == "performance" else 200
+        assert client.get(path, headers=AUTH).status_code == expected
         state["blocked"].add((3, module))
         assert client.get(path, headers=AUTH).status_code == 403
         for other in set(reads) - {module}:
-            assert client.get(reads[other], headers=AUTH).status_code == 200
+            other_expected = 403 if other == "performance" else 200
+            assert client.get(reads[other], headers=AUTH).status_code == other_expected
         state["organization_id"] = 1
         assert client.get(path, headers=AUTH).status_code == 200
         state["organization_id"] = 3
@@ -73,6 +75,18 @@ def test_legacy_modules_have_independent_per_request_revocation(api):
     state["organization_id"] = 1
     assert client.get("/inventory/orders/1/files/invoice.pdf", headers=AUTH).status_code == 200
     assert client.get("/api/management/task-completion-photos/abc", headers=AUTH).status_code == 200
+
+
+def test_rinse_partner_performance_api_is_gated_without_blocking_other_modules(api):
+    client, state = api
+    performance = "/api/rinse-dashboard/performance/employees/2/roles/FOLDER"
+    assert client.get(performance, headers=AUTH).status_code == 403
+    assert client.get("/rinse/shift-analysis/weekly-schedule", headers=AUTH).status_code == 200
+    assert client.get("/api/management/task-dashboard/monthly", headers=AUTH).status_code == 200
+    assert client.get("/inventory/rinse/shared", headers=AUTH).status_code == 200
+    assert client.get("/api/management/recording-equipment", headers=AUTH).status_code == 200
+    state["roles"] = ["ADMIN"]
+    assert client.get(performance, headers=AUTH).status_code == 200
 
 
 @pytest.mark.parametrize(

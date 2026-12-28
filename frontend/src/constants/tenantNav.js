@@ -12,6 +12,7 @@ import {
 } from "../utils/platformAccess";
 import { canAccessRecordingEquipment, RECORDING_EQUIPMENT_ROUTES } from "./recordingEquipmentAccess";
 import { PARTNER_MODULE_ROUTES, partnerModuleForPath, partnerModuleVisible } from "./externalPartnerAccess";
+import { rinsePartnerPerformanceEnabled } from "./rinsePartnerAccess";
 
 const OPS = [...TENANT_STANDARD_OPS_ROLES];
 /** Checkout counter + clock + notifications for front-line staff without full ops roles. */
@@ -238,7 +239,9 @@ export function tenantNavItemVisible(user, item, payrollNavVisible = true, hasPe
 export function tenantShellNavItems(user, payrollNavVisible, hasPerm) {
   if (isRinsePartnerOnlyUser(user)) {
     if (!usesExternalPartnerAccess(user)) {
-      return RINSE_HUB_NAV_ITEMS;
+      return RINSE_HUB_NAV_ITEMS.filter(
+        ({ module }) => module !== "performance" || rinsePartnerPerformanceEnabled(),
+      );
     }
     return PARTNER_MODULE_ROUTES.filter(({ module }) => partnerModuleVisible(user, module));
   }

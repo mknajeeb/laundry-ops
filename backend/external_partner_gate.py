@@ -7,6 +7,7 @@ gate can only narrow those decisions; it cannot grant access to data or writes.
 from flask import jsonify, request
 
 from backend.external_partner_access import COMPANY_ID, partner_for_user, partner_module_allowed
+from backend.rinse_partner_access import rinse_partner_performance_enabled
 
 _WEEK = "/rinse/shift-analysis/weekly-schedule"
 _TASK = "/api/management/task-dashboard"
@@ -79,7 +80,9 @@ def register_external_partner_gate(app, *, get_db, require_user):
                         # Equipment has its own explicit permission and data-scope gate.
                         return None
                     module = _READ_RULES.get(rule)
-                    if module and partner_module_allowed(cursor, me, module):
+                    if module == "performance" and not rinse_partner_performance_enabled():
+                        pass
+                    elif module and partner_module_allowed(cursor, me, module):
                         return None
                 response = jsonify({"error": "External partner access is not available for this request.",
                                     "code": "partner_access_denied"})

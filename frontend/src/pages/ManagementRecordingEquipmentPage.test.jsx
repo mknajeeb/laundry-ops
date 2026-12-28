@@ -35,7 +35,6 @@ it("uses the partner dashboard label and leaves legacy module routes unchanged",
     partnerModules: { performance: true, recording_equipment: true },
   };
   expect(tenantShellNavItems(user).map(({ label, to }) => [label, to])).toEqual([
-    ["Performance", "/rinse/performance"],
     ["Recording Equipment Dashboard", "/management/recording-equipment"],
   ]);
   expect(tenantShellNavItems({ ...user, organization_slug: "washpro" }).map(({ to }) => to))

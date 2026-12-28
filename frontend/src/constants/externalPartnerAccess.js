@@ -1,3 +1,5 @@
+import { rinsePartnerPerformanceEnabled } from "./rinsePartnerAccess.js";
+
 export const PARTNER_ACCESS_HOME = "/rinse/access";
 
 export const isExternalPartnerCompany = (user) =>
@@ -12,6 +14,9 @@ export const PARTNER_MODULE_ROUTES = [
 ];
 
 export function partnerModuleVisible(user, module) {
+  if (module === "performance" && !rinsePartnerPerformanceEnabled()) {
+    return false;
+  }
   const centralized = isExternalPartnerCompany(user);
   if (module === "recording_equipment" && !centralized) {
     return false;

@@ -548,8 +548,9 @@ class TestAuthHelpers:
     def test_rinse_dashboard_read_gate(self):
         from backend.rinse_dashboard_routes import _can_read_rinse_dashboard
 
-        assert _can_read_rinse_dashboard({"roles": ["RINSE"]})
+        assert not _can_read_rinse_dashboard({"roles": ["RINSE"]})
         assert _can_read_rinse_dashboard({"roles": ["ADMIN"]})
+        assert _can_read_rinse_dashboard({"roles": ["MANAGER"]})
         assert not _can_read_rinse_dashboard({"roles": ["CHECKOUT"]})
 
 

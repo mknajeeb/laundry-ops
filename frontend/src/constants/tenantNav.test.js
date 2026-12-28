@@ -106,8 +106,8 @@ describe("rinse schedule-only navigation", () => {
     expect(isRinseScheduleOnlyUser({ roles: ["OPS"] })).toBe(false);
   });
 
-  it("uses rinse performance as default route for rinse-only users", () => {
-    expect(tenantDefaultRoute(rinseOnly)).toBe("/rinse/performance");
+  it("uses weekly schedule as default route for rinse-only users while Performance is gated", () => {
+    expect(tenantDefaultRoute(rinseOnly)).toBe("/performance/weekly-schedule");
     expect(tenantDefaultRoute(adminRinse)).toBe("/management");
   });
 
@@ -235,7 +235,7 @@ describe("Washpro manager without the scoreboard", () => {
     expect(tenantShellNavItems({ ...partner, partnerModules: { recording_equipment: true } }, true, null)
       .map(({ to }) => to)).toEqual(slug === "veewash"
       ? [RECORDING_EQUIPMENT_ROUTES.management]
-      : RINSE_HUB_NAV_ITEMS.map(({ to }) => to));
+      : RINSE_HUB_NAV_ITEMS.filter(({ to }) => to !== "/rinse/performance").map(({ to }) => to));
   });
 
   it("hides the planner only for the company whose own row is off", () => {

@@ -1,5 +1,6 @@
 import { TENANT_MODULES } from "../constants/tenantModules.js";
 import { isExternalPartnerCompany, partnerLanding } from "../constants/externalPartnerAccess.js";
+import { rinsePartnerDefaultPath } from "../constants/rinsePartnerAccess.js";
 
 const EXPLICIT_TENANT_MODULE_KEYS = new Set(
   TENANT_MODULES.filter((module) => module.explicitOnly).map((module) => module.key),
@@ -103,7 +104,7 @@ export function isPayrollManagementOnlyUser(user) {
 export function tenantDefaultRoute(user) {
   if (usesExternalPartnerAccess(user)) return partnerLanding(user);
   if (isPayrollManagementOnlyUser(user)) return "/payroll";
-  if (isRinsePartnerOnlyUser(user)) return "/rinse/performance";
+  if (isRinsePartnerOnlyUser(user)) return rinsePartnerDefaultPath();
   const roles = normalizedRoles(user);
   const washproManager =
     String(user?.organization_slug || "").toLowerCase() === "washpro" &&
