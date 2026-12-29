@@ -29,6 +29,20 @@ export function buildShiftTimeline(record) {
       source: segment,
     });
   }
+  for (const task of record?.tasks || []) {
+    if (!task?.started_at || !task?.ended_at) continue;
+    activities.push({
+      kind: "task",
+      key: `task-${task.assignment_key || task.task}`,
+      startMs: wallEpochMs(task.started_at),
+      endMs: wallEpochMs(task.ended_at),
+      startRaw: task.started_at,
+      endRaw: task.ended_at,
+      open: false,
+      label: task.task || "Task",
+      source: task,
+    });
+  }
   for (const breakRow of record?.breaks || []) {
     const open = String(breakRow?.status || "") === "open";
     activities.push({
@@ -90,6 +104,7 @@ export function buildShiftTimeline(record) {
   const overlaps = [];
   for (let i = 0; i < activities.length; i += 1) {
     for (let j = i + 1; j < activities.length; j += 1) {
+      if (activities[i].kind === "task" || activities[j].kind === "task") continue;
       if (intervalsOverlap(activities[i].startMs, activities[i].endMs, activities[j].startMs, activities[j].endMs)) {
         overlaps.push([activities[i].key, activities[j].key]);
       }

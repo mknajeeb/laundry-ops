@@ -297,6 +297,65 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
         finally:
             conn.close()
 
+    @app.route("/api/supervisor/employee-sessions", methods=["GET"])
+    def supervisor_employee_sessions():
+        opened, err, code = _guard("view_portal")
+        if err:
+            return err, code
+        conn, cursor, _me, org = opened
+        try:
+            selected, date_err = _date_arg()
+            if date_err:
+                return date_err
+            raw_user = (request.args.get("user_id") or "").strip()
+            if not raw_user:
+                return jsonify({"error": "user_id is required"}), 400
+            from backend.supervisor_portal.employee_sessions import employee_sessions
+
+            return jsonify(
+                employee_sessions(
+                    conn,
+                    org,
+                    user_id=int(raw_user),
+                    selected_date=selected,
+                )
+            )
+        except (ValueError, TypeError) as exc:
+            return jsonify({"error": str(exc)}), 400
+        finally:
+            conn.close()
+
+    @app.route("/api/supervisor/employee-activity", methods=["GET"])
+    def supervisor_employee_activity():
+        opened, err, code = _guard("view_portal")
+        if err:
+            return err, code
+        conn, cursor, _me, org = opened
+        try:
+            selected, date_err = _date_arg()
+            if date_err:
+                return date_err
+            employee = (request.args.get("employee") or "").strip()
+            if not employee:
+                return jsonify({"error": "employee is required"}), 400
+            raw_user = (request.args.get("user_id") or "").strip()
+            user_id = int(raw_user) if raw_user else None
+            from backend.supervisor_portal.employee_activity import employee_activity
+
+            return jsonify(
+                employee_activity(
+                    cursor,
+                    org,
+                    selected_date=selected,
+                    employee=employee,
+                    user_id=user_id,
+                )
+            )
+        except (ValueError, TypeError) as exc:
+            return jsonify({"error": str(exc)}), 400
+        finally:
+            conn.close()
+
     @app.route("/api/supervisor/sessions/<session_id>/decision", methods=["POST"])
     def supervisor_session_decision(session_id: str):
         opened, err, code = _guard("adjust_session")

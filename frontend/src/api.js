@@ -3843,6 +3843,12 @@ export const getSupervisorOverview = (params = {}, config = {}) =>
 export const getSupervisorEmployee = (params = {}, config = {}) =>
   axios.get(`${API_BASE}/api/supervisor/employee`, { params, timeout: 60000, ...config });
 
+export const getSupervisorEmployeeActivity = (params = {}, config = {}) =>
+  axios.get(`${API_BASE}/api/supervisor/employee-activity`, { params, timeout: 60000, ...config });
+
+export const getSupervisorEmployeeSessions = (params = {}, config = {}) =>
+  axios.get(`${API_BASE}/api/supervisor/employee-sessions`, { params, timeout: 60000, ...config });
+
 export const saveSupervisorSessionDecision = (sessionId, body) =>
   axios.post(`${API_BASE}/api/supervisor/sessions/${encodeURIComponent(sessionId)}/decision`, body);
 

@@ -125,7 +125,7 @@ function Kpi({ label, value, hint, onClick, active }) {
 
 export default function SupervisorPortalPage() {
   const { hasPerm, user } = useAuth();
-  const canViewSessions = hasPerm("ta.monitor") || hasPerm("ta.settings") || hasPerm("users.view") || hasPerm("ta.override") || hasPerm("users.edit");
+  const canViewSessions = true;
   const canEditSessions = hasPerm("ta.settings") || hasPerm("ta.override") || hasPerm("users.edit");
   const [params, setParams] = useSearchParams();
   const view = VIEWS.some(([id]) => id === params.get("view")) ? params.get("view") : "overview";

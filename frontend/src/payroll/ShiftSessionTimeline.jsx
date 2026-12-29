@@ -10,6 +10,7 @@ function stamp(raw, open) {
 function tone(kind, open) {
   if (kind === "gap") return { bg: "#fff7ed", border: "#fdba74", label: "#9a3412" };
   if (kind === "break") return { bg: open ? "#fef2f2" : "#fffbeb", border: open ? "#fca5a5" : "#fcd34d", label: "#92400e" };
+  if (kind === "task") return { bg: "#f5f3ff", border: "#c4b5fd", label: "#5b21b6" };
   return { bg: open ? "#eff6ff" : "#f8fafc", border: open ? "#93c5fd" : "#e2e8f0", label: "#0f172a" };
 }
 
@@ -30,9 +31,13 @@ export default function ShiftSessionTimeline({
   }
   return (
     <Stack spacing={0.75}>
-      {flags.overlap ? (
-        <Chip size="small" color="warning" label="Overlapping activities" sx={{ alignSelf: "flex-start" }} />
-      ) : null}
+      <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+        {flags.overlap ? <Chip size="small" color="warning" label="Overlapping sessions" /> : null}
+        {flags.unallocated ? <Chip size="small" color="warning" variant="outlined" label="Unallocated time" /> : null}
+        {flags.openSession ? <Chip size="small" color="info" variant="outlined" label="Open session" /> : null}
+        {flags.openBreak ? <Chip size="small" color="warning" variant="outlined" label="Open break" /> : null}
+        {!(record?.role_segments || []).length ? <Chip size="small" color="warning" variant="outlined" label="Missing session" /> : null}
+      </Stack>
       {events.map((event) => {
         const colors = tone(event.kind, event.open);
         const hours = event.durationSeconds != null ? formatHoursDecimal(event.durationSeconds / 3600) : "—";
@@ -62,7 +67,9 @@ export default function ShiftSessionTimeline({
                       : "Break"
                   : event.kind === "gap"
                     ? "On the clock with no role"
-                    : event.open
+                    : event.kind === "task"
+                      ? "Task with recorded start and end"
+                      : event.open
                       ? "Open session"
                       : "Role session"}
               </Typography>

@@ -39,4 +39,20 @@ describe("buildShiftTimeline", () => {
     expect(timeline.flags.openSession).toBe(true);
     expect(timeline.flags.unallocated).toBe(true);
   });
+
+  it("places a task with a recorded start and end between sessions", () => {
+    const timeline = buildShiftTimeline({
+      clock_in_at: "2026-11-01T05:10:00-05:00",
+      clock_out_at: "2026-11-01T12:00:00-05:00",
+      role_segments: [
+        { id: 1, display_label: "Folding", started_at: "2026-11-01T05:10:00-05:00", ended_at: "2026-11-01T08:00:00-05:00" },
+        { id: 2, display_label: "Folding", started_at: "2026-11-01T08:20:00-05:00", ended_at: "2026-11-01T12:00:00-05:00" },
+      ],
+      tasks: [
+        { assignment_key: "t1", task: "Lint", started_at: "2026-11-01T08:00:00-05:00", ended_at: "2026-11-01T08:20:00-05:00" },
+        { assignment_key: "t2", task: "No duration", started_at: "2026-11-01T09:00:00-05:00", ended_at: null },
+      ],
+    });
+    expect(timeline.events.map((item) => item.kind)).toEqual(["session", "task", "session"]);
+  });
 });

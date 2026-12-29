@@ -146,6 +146,7 @@ export default function SupervisorEmployeeTable({
                 </Stack>
                 <EmployeeShiftSessions
                   userId={employee.user_id}
+                  employee={employee.employee}
                   date={date}
                   canView={canViewSessions}
                   canEdit={canEditSessions}

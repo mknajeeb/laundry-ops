@@ -15,7 +15,7 @@ import {
 import {
   deletePayrollTimeRecordBreak,
   deletePayrollTimeRecordSegment,
-  getPayrollTimeRecords,
+  getSupervisorEmployeeSessions,
   getTaskTrackingSelectionTree,
   patchPayrollTimeRecordBreak,
   patchPayrollTimeRecordSegment,
@@ -24,6 +24,7 @@ import {
 } from "../api";
 import { categoryMenuOptions, roleMenuOptions } from "../payroll/roleSegmentOptions";
 import ShiftSessionTimeline from "../payroll/ShiftSessionTimeline";
+import EmployeeDayActivity from "./EmployeeDayActivity";
 
 function toDatetimeLocal(val) {
   if (!val) return "";
@@ -41,20 +42,22 @@ function toApiDateTime(local, original) {
   return local.length === 16 ? `${local.replace("T", " ")}:00` : local;
 }
 
-export default function EmployeeShiftSessions({ userId, date, canView, canEdit, onChanged }) {
+export default function EmployeeShiftSessions({ userId, employee, date, canView, canEdit, onChanged }) {
   const [records, setRecords] = useState([]);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
   const [tree, setTree] = useState([]);
   const [sessionEditor, setSessionEditor] = useState(null);
   const [breakEditor, setBreakEditor] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [tasks, setTasks] = useState([]);
 
   const load = useCallback(async () => {
-    if (!canView || !userId || !date) return;
+    if (!userId || !date) return;
     setLoading(true);
     try {
-      const res = await getPayrollTimeRecords({ from_date: date, to_date: date, user_id: userId });
+      const res = await getSupervisorEmployeeSessions({ date, user_id: userId });
       setRecords(res.data?.items || []);
       setError("");
     } catch (err) {
@@ -63,7 +66,7 @@ export default function EmployeeShiftSessions({ userId, date, canView, canEdit, 
     } finally {
       setLoading(false);
     }
-  }, [canView, userId, date]);
+  }, [userId, date]);
 
   useEffect(() => {
     load();
@@ -82,21 +85,20 @@ export default function EmployeeShiftSessions({ userId, date, canView, canEdit, 
     if (onChanged) await onChanged();
   }
 
-  if (!canView) {
-    return (
-      <Typography sx={{ fontSize: 13, color: "#64748b" }}>
-        Shift sessions use the payroll time records. This account can review folding performance, and session time correction needs time-record access.
-      </Typography>
-    );
-  }
   if (loading && !records.length) return <Typography sx={{ fontSize: 13, color: "#64748b" }}>Loading shift sessions…</Typography>;
   if (error) return <Alert severity="error">{error}</Alert>;
   if (!records.length) {
-    return <Typography sx={{ fontSize: 13, color: "#64748b" }}>No attendance shift is recorded for this employee on {date}.</Typography>;
+    return (
+      <Stack spacing={1}>
+        <Typography sx={{ fontSize: 13, color: "#64748b" }}>No attendance shift is recorded for this employee on {date}.</Typography>
+        <EmployeeDayActivity employee={employee} userId={userId} date={date} records={records} onTasks={setTasks} />
+      </Stack>
+    );
   }
 
   return (
     <Stack spacing={1.25}>
+      {notice ? <Alert severity="warning" onClose={() => setNotice("")}>{notice}</Alert> : null}
       {records.map((record) => (
         <Box key={record.id}>
           <Stack direction="row" spacing={1} sx={{ mb: 0.75 }} flexWrap="wrap" useFlexGap>
@@ -144,7 +146,7 @@ export default function EmployeeShiftSessions({ userId, date, canView, canEdit, 
             ) : null}
           </Stack>
           <ShiftSessionTimeline
-            record={record}
+            record={{ ...record, tasks }}
             onEditSession={
               canEdit
                 ? async (segment) => {
@@ -199,6 +201,7 @@ export default function EmployeeShiftSessions({ userId, date, canView, canEdit, 
           />
         </Box>
       ))}
+      <EmployeeDayActivity employee={employee} userId={userId} date={date} records={records} onTasks={setTasks} />
 
       <Dialog open={Boolean(sessionEditor)} onClose={() => !saving && setSessionEditor(null)} maxWidth="xs" fullWidth>
         <DialogTitle>{sessionEditor?.segment ? "Edit role session" : "Add role session"}</DialogTitle>
@@ -262,10 +265,11 @@ export default function EmployeeShiftSessions({ userId, date, canView, canEdit, 
                   started_at: toApiDateTime(sessionEditor.started_at, sessionEditor.segment?.started_at),
                   ended_at: toApiDateTime(sessionEditor.ended_at, sessionEditor.segment?.ended_at),
                 };
-                if (sessionEditor.segment?.id) {
-                  await patchPayrollTimeRecordSegment(sessionEditor.record.id, sessionEditor.segment.id, payload);
-                } else {
-                  await postPayrollTimeRecordSegment(sessionEditor.record.id, payload);
+                const res = sessionEditor.segment?.id
+                  ? await patchPayrollTimeRecordSegment(sessionEditor.record.id, sessionEditor.segment.id, payload)
+                  : await postPayrollTimeRecordSegment(sessionEditor.record.id, payload);
+                if (res.data?.session?.approval_cleared) {
+                  setNotice("Payroll approval was cleared because payable hours changed. Review and approve the shift again.");
                 }
                 setSessionEditor(null);
                 await refresh();
@@ -331,6 +335,7 @@ export default function EmployeeShiftSessions({ userId, date, canView, canEdit, 
                 }
                 setBreakEditor(null);
                 await refresh();
+                setNotice("Break saved. Productivity and payable hours use the updated break ledger.");
               } catch (err) {
                 setError(err?.response?.data?.error || err?.message || "Could not save break");
               } finally {
