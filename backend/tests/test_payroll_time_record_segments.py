@@ -11,6 +11,7 @@ from backend.payroll_operations import (
     _segments_overlap,
     _sync_session_clock_out_from_last_segment,
     _validate_role_segment_windows,
+    create_time_record_segment,
     delete_time_record_segment,
     update_time_record_segment,
 )
@@ -696,3 +697,105 @@ def test_resync_open_day_does_not_wipe_last_segment_end(conn):
     assert ok is True
     # First start unchanged; last end must not be nulled.
     assert upd.execute.call_count == 0
+
+
+_ASSIGNMENT = {
+    "id": 10,
+    "category_id": 1,
+    "role_id": 4,
+    "category_code": "RINSE_WF",
+    "role_code": "FOLDER",
+    "category_name": "Rinse WF",
+    "role_name": "Folder",
+}
+
+
+def _create_patches(segments, session):
+    return (
+        patch(
+            "backend.payroll_operations._load_session_for_segment_edit",
+            return_value=session,
+        ),
+        patch(
+            "backend.payroll_operations._load_role_segments_for_session",
+            return_value=segments,
+        ),
+        patch("backend.shift_job_tracking.ensure_shift_job_tracking_schema"),
+        patch(
+            "backend.shift_job_tracking.resolve_active_assignment",
+            return_value=dict(_ASSIGNMENT),
+        ),
+        patch("backend.payroll_operations.table_has_column", return_value=False),
+        patch("backend.payroll_operations._sync_session_current_assignment_from_segments"),
+    )
+
+
+def test_create_segment_inserts_without_deleting_existing(conn):
+    segments = [
+        _seg(1, started=datetime(2026, 9, 10, 5, 35), ended=datetime(2026, 9, 10, 7, 4), role_id=1, role_name="Sort"),
+    ]
+    assign_cur = MagicMock()
+    ins = MagicMock()
+    ins.lastrowid = 55
+    conn.cursor.side_effect = [assign_cur, ins]
+    patches = _create_patches(segments, _session_row(clock_out=datetime(2026, 9, 10, 8, 30), status="completed"))
+    with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5] as sync:
+        rec = create_time_record_segment(
+            conn,
+            3,
+            100,
+            category_id=1,
+            role_id=4,
+            started_at="2026-09-10 07:10:00",
+            ended_at="2026-09-10 08:30:00",
+            ended_at_provided=True,
+        )
+    assert rec["id"] == 55
+    assert rec["role_name"] == "Folder"
+    assert any("Gap" in w for w in rec["warnings"])
+    sql, params = ins.execute.call_args[0]
+    assert "INSERT INTO shift_job_segments" in sql
+    assert "DELETE" not in sql
+    assert params[0] == 100
+    assert params[9] == datetime(2026, 9, 10, 7, 10)
+    assert params[10] == datetime(2026, 9, 10, 8, 30)
+    sync.assert_called_once()
+    proposed = sync.call_args[0][2]
+    assert [row["id"] for row in proposed] == [1, 55]
+
+
+def test_create_segment_overlap_rejected(conn):
+    segments = [
+        _seg(1, started=datetime(2026, 9, 10, 5, 35), ended=datetime(2026, 9, 10, 7, 4)),
+    ]
+    conn.cursor.return_value = MagicMock()
+    patches = _create_patches(segments, _session_row(clock_out=datetime(2026, 9, 10, 8, 30), status="completed"))
+    with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
+        with pytest.raises(ValueError, match="overlap"):
+            create_time_record_segment(
+                conn,
+                3,
+                100,
+                category_id=1,
+                role_id=4,
+                started_at="2026-09-10 06:50:00",
+                ended_at="2026-09-10 07:30:00",
+                ended_at_provided=True,
+            )
+
+
+def test_create_open_segment_rejected_when_clocked_out(conn):
+    conn.cursor.return_value = MagicMock()
+    patches = _create_patches([], _session_row(clock_out=datetime(2026, 9, 10, 8, 30), status="completed"))
+    with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
+        with pytest.raises(ValueError, match="clocked-out"):
+            create_time_record_segment(
+                conn,
+                3,
+                100,
+                category_id=1,
+                role_id=4,
+                started_at="2026-09-10 05:35:00",
+                ended_at="",
+                ended_at_provided=True,
+            )

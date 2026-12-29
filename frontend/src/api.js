@@ -2410,6 +2410,9 @@ export const postPayrollTimeRecord = (body) =>
 export const patchPayrollTimeRecord = (recordId, body) =>
   axios.post(`${API_BASE}/api/ta/payroll/time-records/${recordId}/save`, body);
 
+export const postPayrollTimeRecordSegment = (recordId, body) =>
+  axios.post(`${API_BASE}/api/ta/payroll/time-records/${recordId}/segments`, body);
+
 export const patchPayrollTimeRecordSegment = (recordId, segmentId, body) =>
   axios.post(
     `${API_BASE}/api/ta/payroll/time-records/${recordId}/segments/${segmentId}/save`,

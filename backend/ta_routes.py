@@ -6452,6 +6452,63 @@ def _json_break_conflict(exc):
     return jsonify(body), 409
 
 
+@ta_bp.route("/payroll/time-records/<int:rid>/segments", methods=["POST"])
+@require_auth
+@require_any_perm("ta.settings", "ta.override", "users.edit")
+def payroll_time_record_segment_create(rid):
+    """Add one role session to an existing attendance record."""
+    conn = get_db()
+    try:
+        from backend.payroll_operations import create_time_record_segment
+        from backend.payroll_time_record_breaks import BreakConflictError
+
+        body = request.json or {}
+        ended_at_provided = "ended_at" in body or "clock_out_at" in body
+        ended_raw = body.get("ended_at") if "ended_at" in body else body.get("clock_out_at")
+        try:
+            rec = create_time_record_segment(
+                conn,
+                _tenant_id(),
+                rid,
+                category_id=body.get("category_id"),
+                role_id=body.get("role_id"),
+                started_at=body.get("started_at") or body.get("clock_in_at"),
+                ended_at=ended_raw,
+                ended_at_provided=ended_at_provided,
+                break_conflict_resolution=body.get("break_conflict_resolution"),
+                resolve_break_id=body.get("resolve_break_id"),
+            )
+        except BreakConflictError as e:
+            return _json_break_conflict(e)
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+        write_audit(
+            conn,
+            g.ta_user["id"],
+            "shift_job_segment",
+            rec.get("id"),
+            "payroll_role_segment_create",
+            new=body,
+            remarks=f"added role session to time record {rid}",
+        )
+        if (rec.get("session") or {}).get("approval_cleared"):
+            write_audit(
+                conn,
+                g.ta_user["id"],
+                "shift_session",
+                rid,
+                "payroll_hours_approval_cleared",
+                remarks=f"payable hours changed after role session {rec.get('id')} create",
+            )
+        conn.commit()
+        return jsonify(rec), 201
+    except Exception as e:
+        current_app.logger.exception("payroll_time_record_segment_create failed")
+        return jsonify({"error": str(e)}), 500
+    finally:
+        conn.close()
+
+
 @ta_bp.route(
     "/payroll/time-records/<int:rid>/segments/<int:seg_id>/save",
     methods=["POST"],

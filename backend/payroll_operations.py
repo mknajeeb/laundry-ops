@@ -2059,6 +2059,170 @@ def update_time_record_segment(
     )
 
 
+def create_time_record_segment(
+    conn,
+    organization_id: int,
+    session_id: int,
+    *,
+    category_id: Any,
+    role_id: Any,
+    started_at: Any,
+    ended_at: Any = None,
+    ended_at_provided: bool = False,
+    break_conflict_resolution: Any = None,
+    resolve_break_id: Any = None,
+) -> dict:
+    """Insert one role session on an existing attendance record.
+
+    The parent clock-in and clock-out stay unchanged. Overlaps are rejected.
+    A completed unpaid break overlap requires the same explicit resolution used
+    when an existing segment is edited.
+    """
+    from backend.payroll_time_record_breaks import (
+        apply_break_conflict_resolution,
+        load_session_breaks,
+        raise_segment_break_conflict,
+        recompute_session_work_seconds,
+        segment_break_conflicts,
+    )
+    from backend.shift_job_tracking import (
+        ensure_shift_job_tracking_schema,
+        resolve_active_assignment,
+    )
+
+    sid = int(session_id)
+    session_row = _load_session_for_segment_edit(conn, organization_id, sid)
+    segments = _load_role_segments_for_session(conn, sid)
+    if category_id is None or role_id is None or str(category_id).strip() == "" or str(role_id).strip() == "":
+        raise ValueError("category_id and role_id are required together")
+    new_start = _parse_clock_dt(started_at)
+    if not new_start:
+        raise ValueError("Segment start time is required")
+    new_end = None
+    if ended_at_provided:
+        new_end, _ = _parse_segment_end(ended_at, provided=True)
+    if new_end is not None and new_end <= new_start:
+        raise ValueError("Role segment end time must be after start time")
+
+    assign_cursor = conn.cursor(dictionary=True)
+    ensure_shift_job_tracking_schema(assign_cursor)
+    assignment = resolve_active_assignment(
+        assign_cursor,
+        int(organization_id),
+        category_id=int(category_id),
+        role_id=int(role_id),
+    )
+    new_row = {
+        "id": 0,
+        "shift_session_id": sid,
+        "user_id": session_row.get("user_id"),
+        "started_at": new_start,
+        "ended_at": new_end,
+        "category_id": int(assignment["category_id"]),
+        "role_id": int(assignment["role_id"]),
+        "category_role_id": int(assignment["id"]),
+        "category_code": assignment.get("category_code"),
+        "role_code": assignment.get("role_code"),
+        "category_name_snapshot": assignment.get("category_name"),
+        "role_name_snapshot": assignment.get("role_name"),
+        "change_source": "payroll_manual",
+    }
+    proposed = [dict(seg) for seg in segments] + [new_row]
+    warnings = _validate_role_segment_windows(
+        proposed,
+        session_clock_in=session_row.get("clock_in_at"),
+        session_clock_out=session_row.get("clock_out_at"),
+    )
+    breaks = load_session_breaks(conn, sid)
+    conflicts = segment_break_conflicts([new_row], breaks)
+    resolution = str(break_conflict_resolution or "").strip()
+    if conflicts:
+        if not resolution or resolution in ("keep_break", "abort"):
+            raise_segment_break_conflict(
+                conflicts=conflicts,
+                sync_candidate=None,
+                proposed_start=new_start,
+                proposed_end=new_end,
+            )
+        break_id = resolve_break_id if resolve_break_id is not None else conflicts[0].get("break_id")
+        apply_break_conflict_resolution(
+            conn,
+            sid,
+            resolution=resolution,
+            break_id=int(break_id),
+            segment_started_at=new_start,
+        )
+        breaks = load_session_breaks(conn, sid)
+        if segment_break_conflicts([new_row], breaks):
+            raise_segment_break_conflict(
+                conflicts=segment_break_conflicts([new_row], breaks),
+                sync_candidate=None,
+                proposed_start=new_start,
+                proposed_end=new_end,
+            )
+
+    cols = (
+        "shift_session_id, user_id, category_id, role_id, category_role_id, "
+        "category_code, role_code, category_name_snapshot, role_name_snapshot, "
+        "started_at, ended_at, change_source"
+    )
+    values = (
+        sid,
+        int(session_row["user_id"]),
+        int(assignment["category_id"]),
+        int(assignment["role_id"]),
+        int(assignment["id"]),
+        assignment.get("category_code"),
+        assignment.get("role_code"),
+        assignment.get("category_name"),
+        assignment.get("role_name"),
+        new_start,
+        new_end,
+        "payroll_manual",
+    )
+    ins = conn.cursor()
+    if table_has_column(ins, "shift_job_segments", "close_source") and new_end is not None:
+        cols += ", close_source"
+        values = values + ("payroll_manual",)
+    placeholders = ", ".join(["%s"] * len(values))
+    ins.execute(
+        f"INSERT INTO shift_job_segments ({cols}) VALUES ({placeholders})",
+        values,
+    )
+    new_id = int(ins.lastrowid or 0)
+    if new_id <= 0:
+        raise ValueError("Role session was not created")
+    new_row["id"] = new_id
+    _sync_session_current_assignment_from_segments(conn, sid, proposed)
+    recomputed = recompute_session_work_seconds(conn, sid)
+    conn.commit()
+    session_summary = _session_summary_for_segment_response(session_row)
+    session_summary["approval_cleared"] = recomputed.get("approval_cleared")
+    session_summary["has_open_break"] = recomputed.get("has_open_break")
+    session_summary["total_break_seconds"] = recomputed.get("total_break_seconds")
+    return json_safe(
+        {
+            "id": new_id,
+            "shift_session_id": sid,
+            "category_id": new_row.get("category_id"),
+            "role_id": new_row.get("role_id"),
+            "category_name": new_row.get("category_name_snapshot"),
+            "role_name": new_row.get("role_name_snapshot"),
+            "display_label": _segment_display_label(
+                new_row.get("category_name_snapshot"),
+                new_row.get("role_name_snapshot"),
+            ),
+            "started_at": new_start,
+            "ended_at": new_end,
+            "change_source": "payroll_manual",
+            "warnings": warnings,
+            "session": session_summary,
+            "break_conflict_resolved": bool(resolution)
+            and resolution not in ("", "keep_break", "abort"),
+        }
+    )
+
+
 def delete_time_record_segment(
     conn, organization_id: int, session_id: int, segment_id: int
 ) -> dict:

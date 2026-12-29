@@ -4,7 +4,7 @@ Payable hours stay clock span minus breaks. A gap here is still paid; the role
 rows alone will not add up to the hours column until this time is shown.
 */
 
-function wallEpochMs(value) {
+export function wallEpochMs(value) {
   const m = String(value ?? "")
     .trim()
     .match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/);

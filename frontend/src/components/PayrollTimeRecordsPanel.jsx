@@ -54,7 +54,10 @@ import {
   postPayrollEmployeeWeekOtOverride,
   postPayrollTimeRecord,
   postPayrollTimeRecordBreak,
+  postPayrollTimeRecordSegment,
 } from "../api";
+import PayrollShiftCard from "../payroll/PayrollShiftCard";
+import TenantLogo from "./TenantLogo";
 import {
   formatEasternTimeShort,
   formatHoursDecimal,
@@ -252,7 +255,8 @@ export default function PayrollTimeRecordsPanel({
   onPayPeriodChange,
 }) {
   const theme = useTheme();
-  const { hasPerm, loading: authLoading } = useAuth();
+  const { hasPerm, loading: authLoading, user } = useAuth();
+  const [expandedIds, setExpandedIds] = useState(() => new Set());
   const canApproveTime = authLoading
     ? null
     : hasPerm("ta.settings") || hasPerm("ta.override") || hasPerm("users.edit");
@@ -646,6 +650,26 @@ export default function PayrollTimeRecordsPanel({
     }
   };
 
+  const openSegmentAdd = (row) => {
+    setSegmentTarget({ record: row, segment: null });
+    setSegmentEditorError("");
+    setSegmentWarning("");
+    setSegmentForm({
+      category_id: "",
+      role_id: "",
+      started_at: toDatetimeLocal(row.clock_in_at),
+      ended_at: toDatetimeLocal(row.clock_out_at),
+    });
+    setSegmentEditorOpen(true);
+    ensureSelectionTree()
+      .then((tree) => {
+        if (!tree.length) {
+          setSegmentEditorError("No active categories are configured for this organization.");
+        }
+      })
+      .catch((e) => setSegmentEditorError(treeLoadError(e)));
+  };
+
   const openSegmentEdit = (row, seg) => {
     setSegmentTarget({ record: row, segment: seg });
     setSegmentEditorError("");
@@ -667,7 +691,8 @@ export default function PayrollTimeRecordsPanel({
   };
 
   const saveSegmentEditor = async (conflictResolution = null) => {
-    if (!segmentTarget?.record?.id || !segmentTarget?.segment?.id) return;
+    if (!segmentTarget?.record?.id) return;
+    const adding = !segmentTarget?.segment?.id;
     if (!segmentForm.started_at) {
       setSegmentEditorError("Start time is required.");
       return;
@@ -691,6 +716,10 @@ export default function PayrollTimeRecordsPanel({
       segmentForm.started_at,
       segmentTarget.segment?.started_at,
     );
+    if (adding && !endApi && segmentTarget.record.clock_out_at) {
+      setSegmentEditorError("A clocked-out shift needs an end time on the new session.");
+      return;
+    }
     if (endApi && endApi <= startApi) {
       setSegmentEditorError("End time must be after start time.");
       return;
@@ -712,11 +741,13 @@ export default function PayrollTimeRecordsPanel({
           payload.resolve_break_id = conflictResolution.break_id;
         }
       }
-      const res = await patchPayrollTimeRecordSegment(
-        segmentTarget.record.id,
-        segmentTarget.segment.id,
-        payload,
-      );
+      const res = adding
+        ? await postPayrollTimeRecordSegment(segmentTarget.record.id, payload)
+        : await patchPayrollTimeRecordSegment(
+            segmentTarget.record.id,
+            segmentTarget.segment.id,
+            payload,
+          );
       const warnings = Array.isArray(res.data?.warnings) ? res.data.warnings : [];
       setSegmentEditorOpen(false);
       setSegmentTarget(null);
@@ -974,7 +1005,17 @@ export default function PayrollTimeRecordsPanel({
           spacing={1}
           sx={{ mb: 1 }}
         >
-          <Typography variant="subtitle1">Time Records</Typography>
+          <Stack direction="row" spacing={1} alignItems="center">
+            <TenantLogo logoUrl={user?.organization_logo_url} size={32} />
+            <Box>
+              <Typography variant="subtitle1" sx={{ fontWeight: 800, lineHeight: 1.1 }}>
+                Time Records
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                {user?.organization_name || "Shift records"}
+              </Typography>
+            </Box>
+          </Stack>
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
             <Button
               variant="contained"
@@ -1169,456 +1210,90 @@ export default function PayrollTimeRecordsPanel({
           <HourlyCostPanel analysis={hourlyCostView} loading={hourlyLoading} error={hourlyError} />
         ) : null}
 
-      <TableContainer sx={{ width: "100%", overflowX: "auto", borderRadius: 1.5 }}>
-        <Table size="small" sx={{ minWidth: 980 }}>
-          <TableHead>
-            <TableRow
-              sx={{
-                "& th": {
-                  fontWeight: 700,
-                  fontSize: "0.75rem",
-                  textTransform: "uppercase",
-                  letterSpacing: 0.4,
-                  bgcolor: alpha(theme.palette.primary.main, 0.06),
-                  borderBottom: `2px solid ${alpha(theme.palette.primary.main, 0.2)}`,
-                  whiteSpace: "nowrap",
-                },
-              }}
-            >
-              <TableCell>Date</TableCell>
-              <TableCell>Worker</TableCell>
-              <TableCell>Cat. / Rate</TableCell>
-              <TableCell>Overtime</TableCell>
-              <TableCell>Role</TableCell>
-              <TableCell>In</TableCell>
-              <TableCell>Out</TableCell>
-              <TableCell align="right">Hrs</TableCell>
-              <TableCell align="right">Reg rate</TableCell>
-              <TableCell align="right">OT rate</TableCell>
-              <TableCell align="right">Total</TableCell>
-              <TableCell>Status</TableCell>
-              <TableCell align="right">Actions</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {displayRows.flatMap((r) => {
-              const segs = Array.isArray(r.role_segments) ? r.role_segments : [];
-              const multiRole = segs.length > 1;
-              const parent = (
-              <TableRow
-                key={r.id}
-                hover
-                sx={{
-                  "&:nth-of-type(even)": {
-                    bgcolor: alpha(theme.palette.action.hover, 0.04),
-                  },
-                }}
-              >
-                <TableCell sx={{ whiteSpace: "nowrap" }}>{r.work_date}</TableCell>
-                <TableCell
-                  sx={{ maxWidth: 140, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-                  title={r.worker_name}
-                >
-                  {r.worker_name}
-                </TableCell>
-                <TableCell sx={{ whiteSpace: "nowrap", minWidth: 200 }}>
-                  <Typography variant="caption" sx={{ fontWeight: 700, display: "block" }}>
-                    {formatRecordClassificationLabel(r)}
-                  </Typography>
-                  <Select
-                    size="small"
-                    variant="standard"
-                    value={classificationSelectValue(r)}
-                    onChange={(e) => {
-                      const next = e.target.value;
-                      if (next === classificationSelectValue(r)) return;
-                      setClassEdit({ row: r, value: next, reason: "" });
-                    }}
-                    sx={{ fontSize: 12, maxWidth: 180, display: "block" }}
-                  >
-                    {CLASSIFICATION_OVERRIDE_OPTIONS.map((opt) => (
-                      <MenuItem key={opt.value || "default"} value={opt.value}>
-                        {opt.label}
-                      </MenuItem>
-                    ))}
-                  </Select>
-                  <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mt: 0.5 }}>
-                    <Typography variant="caption" color="text.secondary">
-                      Rate override $
-                    </Typography>
-                    <TextField
-                      size="small"
-                      variant="standard"
-                      placeholder="profile"
-                      value={
-                        rateEdit?.row?.id === r.id
-                          ? rateEdit.value
-                          : rateOverrideInputValue(r)
-                      }
-                      onChange={(e) => {
-                        const v = e.target.value;
-                        setRateEdit({
-                          row: r,
-                          value: v,
-                          reason: rateEdit?.row?.id === r.id ? rateEdit.reason : "",
-                          dirty: true,
-                        });
-                      }}
-                      onBlur={() => {
-                        if (!rateEdit || rateEdit.row?.id !== r.id || !rateEdit.dirty) return;
-                        const next = String(rateEdit.value ?? "").trim();
-                        const prev = rateOverrideInputValue(r);
-                        if (next === prev) {
-                          setRateEdit(null);
-                          return;
-                        }
-                        setRateEdit((prevState) =>
-                          prevState ? { ...prevState, dirty: false, confirm: true } : prevState,
-                        );
-                      }}
-                      inputProps={{ inputMode: "decimal", style: { width: 56, fontSize: 12 } }}
-                      sx={{ maxWidth: 72 }}
-                    />
-                    <Typography variant="caption" color="text.secondary">
-                      / hr
-                    </Typography>
-                  </Stack>
-                  {r.ot_week_mode === "disable_ot" ? (
-                    <Chip
-                      size="small"
-                      color="warning"
-                      label="OT off for this employee this week"
-                      sx={{ mt: 0.5, height: 22, fontSize: 11 }}
-                    />
-                  ) : null}
-                </TableCell>
-                <TableCell sx={{ whiteSpace: "nowrap", minWidth: 140 }}>
-                  {otControlShown.has(r.id) ? (
-                    <Select
-                      size="small"
-                      variant="standard"
-                      value={r.ot_week_mode === "disable_ot" ? "disable_ot" : "default"}
-                      onChange={(e) => {
-                        const next = e.target.value;
-                        const cur = r.ot_week_mode === "disable_ot" ? "disable_ot" : "default";
-                        if (next === cur) return;
-                        setOtEdit({ row: r, value: next, reason: "" });
-                      }}
-                      sx={{ fontSize: 12, maxWidth: 160 }}
-                      disabled={!r.payroll_week_start}
-                    >
-                      {OT_WEEK_OPTIONS.map((opt) => (
-                        <MenuItem key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </MenuItem>
-                      ))}
-                    </Select>
-                  ) : (
-                    <Typography variant="caption" color="text.secondary">
-                      {r.ot_week_mode === "disable_ot" ? "Disabled (week)" : "—"}
-                    </Typography>
-                  )}
-                </TableCell>
-                <TableCell
-                  sx={{ maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-                  title={r.role_label || undefined}
-                >
-                  {r.role_label || (segs.length === 1 ? segs[0].display_label : null) || "—"}
-                  {multiRole ? (
-                    <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 0.5 }}>
-                      ({segs.length})
-                    </Typography>
-                  ) : null}
-                </TableCell>
-                <TableCell sx={{ whiteSpace: "nowrap" }}>{formatEasternTimeShort(r.clock_in_at)}</TableCell>
-                <TableCell sx={{ whiteSpace: "nowrap" }}>{formatEasternTimeShort(r.clock_out_at)}</TableCell>
-                <TableCell
-                  align="right"
-                  sx={{
-                    whiteSpace: "nowrap",
-                    ...hoursCellSx(r.hours_level, theme),
-                  }}
-                  title={
-                    r.hours_level !== "normal"
-                      ? `${formatHoursDecimal(r.worker_period_hours)} total for ${r.worker_name} in this period`
-                      : formatPayableComposition(r) || undefined
-                  }
-                >
-                  {formatHoursDecimal(r.approved_hours)}
-                  {formatPayableComposition(r) ? (
-                    <Typography
-                      variant="caption"
-                      color="text.secondary"
-                      display="block"
-                      sx={{ fontWeight: 400, maxWidth: 160, whiteSpace: "normal" }}
-                    >
-                      {formatPayableComposition(r)}
-                    </Typography>
-                  ) : null}
-                  {formatOnClockUnassignedNote(r) ? (
-                    <Typography
-                      variant="caption"
-                      color="text.secondary"
-                      display="block"
-                      sx={{ fontWeight: 400, maxWidth: 160, whiteSpace: "normal" }}
-                    >
-                      {formatOnClockUnassignedNote(r)}
-                    </Typography>
-                  ) : null}
-                </TableCell>
-                <TableCell align="right" sx={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
-                  {formatPayrollRate(r.regular_rate)}
-                </TableCell>
-                <TableCell align="right" sx={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
-                  {formatPayrollRate(r.ot_rate)}
-                </TableCell>
-                <TableCell
-                  align="right"
-                  sx={{
-                    whiteSpace: "nowrap",
-                    fontVariantNumeric: "tabular-nums",
-                    fontWeight: 600,
-                    ...hoursCellSx(r.hours_level, theme),
-                  }}
-                >
-                  {formatPayrollMoney(r.row_total)}
-                  {recordCostById[String(r.id)]?.total_employer_cost != null ? (
-                    <Typography variant="caption" display="block" color="text.secondary">
-                      Employer {formatPayrollMoney(recordCostById[String(r.id)].total_employer_cost, { allowZero: true })}
-                    </Typography>
-                  ) : null}
-                </TableCell>
-                <TableCell sx={{ whiteSpace: "nowrap" }}>
-                  <Stack spacing={0.5} alignItems="flex-start">
-                    <Chip size="small" label={statusLabel(r.status)} color={statusColor(r.status)} />
-                    {r.has_open_break ? (
-                      <Chip
-                        size="small"
-                        color="error"
-                        variant="outlined"
-                        label="Open break — not deducted"
-                      />
-                    ) : null}
-                    {Array.isArray(r.segment_break_conflicts) && r.segment_break_conflicts.length ? (
-                      <Chip
-                        size="small"
-                        color="warning"
-                        variant="outlined"
-                        label="Segment overlaps break"
-                      />
-                    ) : null}
-                  </Stack>
-                </TableCell>
-                <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
-                  {(() => {
-                    const approval = approvalActionForRecord(r, { canApprove: canApproveTime });
-                    if (approval.action === "approve") {
-                      return (
-                        <Button
-                          size="small"
-                          color="success"
-                          variant="contained"
-                          onClick={() => approveRecord(r)}
-                          aria-label="Approve"
-                          sx={{ textTransform: "none", fontWeight: 700, mr: 0.5, minWidth: 0 }}
-                        >
-                          Approve
-                        </Button>
-                      );
-                    }
-                    if (approval.reason) {
-                      return (
-                        <Typography
-                          variant="caption"
-                          color="text.secondary"
-                          display="block"
-                          sx={{ maxWidth: 150, whiteSpace: "normal", textAlign: "right", mb: 0.5 }}
-                        >
-                          {approval.reason}
-                        </Typography>
-                      );
-                    }
-                    return null;
-                  })()}
-                  <Tooltip title="Add completed break">
-                    <IconButton
-                      size="small"
-                      onClick={() => openBreakAdd(r)}
-                      aria-label="Add break"
-                      disabled={r.status === "open" || !r.clock_out_at}
-                    >
-                      <AddIcon fontSize="small" />
-                    </IconButton>
-                  </Tooltip>
-                  <Tooltip title="Edit attendance day">
-                    <IconButton size="small" onClick={() => openEdit(r)} aria-label="Edit">
-                      <EditIcon fontSize="small" />
-                    </IconButton>
-                  </Tooltip>
-                  <Tooltip title="Delete attendance day">
-                    <IconButton
-                      size="small"
-                      color="error"
-                      onClick={() => setDeleteTarget(r)}
-                      aria-label="Delete"
-                    >
-                      <DeleteIcon fontSize="small" />
-                    </IconButton>
-                  </Tooltip>
-                </TableCell>
-              </TableRow>
-              );
-              const breaks = Array.isArray(r.breaks) ? r.breaks : [];
-              const showChildRows = segs.length >= 1 || breaks.length >= 1;
-              if (!showChildRows) return [parent];
-              const segRows = segs.map((seg, idx) => (
-                <TableRow
-                  key={`${r.id}-seg-${seg.id || idx}`}
-                  sx={{ bgcolor: alpha(theme.palette.info.main, 0.04) }}
-                >
-                  <TableCell />
-                  <TableCell />
-                  <TableCell />
-                  <TableCell sx={{ pl: 2, whiteSpace: "nowrap", fontSize: "0.8125rem" }}>
-                    <Typography variant="body2" component="span" sx={{ fontWeight: 600 }}>
-                      {seg.display_label || "—"}
-                    </Typography>
-                    {seg.change_source ? (
-                      <Typography variant="caption" color="text.secondary" display="block">
-                        {String(seg.change_source).replace(/_/g, " ")}
-                      </Typography>
-                    ) : null}
-                  </TableCell>
-                  <TableCell sx={{ whiteSpace: "nowrap", fontSize: "0.8125rem" }}>
-                    {formatEasternTimeShort(seg.started_at)}
-                  </TableCell>
-                  <TableCell sx={{ whiteSpace: "nowrap", fontSize: "0.8125rem" }}>
-                    {seg.ended_at ? formatEasternTimeShort(seg.ended_at) : "Open"}
-                  </TableCell>
-                  <TableCell colSpan={5} />
-                  <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
-                    <Tooltip title="Edit role segment">
-                      <IconButton
-                        size="small"
-                        onClick={() => openSegmentEdit(r, seg)}
-                        aria-label="Edit role segment"
-                        sx={{ opacity: 0.85 }}
-                      >
-                        <EditIcon sx={{ fontSize: 16 }} />
-                      </IconButton>
-                    </Tooltip>
-                    <Tooltip title="Delete role segment">
-                      <IconButton
-                        size="small"
-                        color="error"
-                        onClick={() => setSegmentDeleteTarget({ record: r, segment: seg })}
-                        aria-label="Delete role segment"
-                        sx={{ opacity: 0.85 }}
-                      >
-                        <DeleteIcon sx={{ fontSize: 16 }} />
-                      </IconButton>
-                    </Tooltip>
-                  </TableCell>
-                </TableRow>
-              ));
-              const breakRows = breaks.map((br, idx) => {
-                const breakActions = payrollBreakRowActions(br);
-                const openCaption = formatOpenBreakCaption(br);
-                return (
-                <TableRow
-                  key={`${r.id}-break-${br.id || idx}`}
-                  sx={{ bgcolor: alpha(theme.palette.warning.main, br.status === "open" ? 0.12 : 0.05) }}
-                >
-                  <TableCell />
-                  <TableCell />
-                  <TableCell />
-                  <TableCell sx={{ pl: 2, whiteSpace: "nowrap", fontSize: "0.8125rem" }}>
-                    <Typography variant="body2" component="span" sx={{ fontWeight: 600 }}>
-                      Break
-                    </Typography>
-                    <Typography variant="caption" color="text.secondary" display="block">
-                      {openCaption
-                        || (br.deducted
-                          ? "Completed — deducted from payable"
-                          : br.status || "Break")}
-                    </Typography>
-                    <Stack direction="row" spacing={0.75} sx={{ mt: 0.75 }} flexWrap="wrap" useFlexGap>
-                      {breakActions.map((action) => (
-                        <Button
-                          key={action.key}
-                          size="small"
-                          variant={action.key === "delete" ? "outlined" : "contained"}
-                          color={action.key === "delete" ? "error" : "primary"}
-                          onClick={() => {
-                            if (action.key === "delete") {
-                              setBreakDeleteTarget({ record: r, breakRow: br });
-                              return;
-                            }
-                            openBreakEdit(r, br);
-                          }}
-                          aria-label={action.label}
-                          sx={{ textTransform: "none", fontWeight: 600, minHeight: 28, px: 1 }}
-                        >
-                          {action.label}
-                        </Button>
-                      ))}
-                    </Stack>
-                  </TableCell>
-                  <TableCell sx={{ whiteSpace: "nowrap", fontSize: "0.8125rem" }}>
-                    {formatEasternTimeShort(br.break_start_at)}
-                  </TableCell>
-                  <TableCell sx={{ whiteSpace: "nowrap", fontSize: "0.8125rem" }}>
-                    {br.break_end_at ? formatEasternTimeShort(br.break_end_at) : "Open"}
-                  </TableCell>
-                  <TableCell
-                    align="right"
-                    sx={{ whiteSpace: "nowrap", fontSize: "0.8125rem", fontVariantNumeric: "tabular-nums" }}
-                  >
-                    {br.duration_seconds != null
-                      ? formatHoursDecimal(br.duration_seconds / 3600)
-                      : "—"}
-                  </TableCell>
-                  <TableCell colSpan={4} />
-                  <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
-                    {breakActions.map((action) => (
-                      <Tooltip key={`icon-${action.key}`} title={action.label}>
-                        <IconButton
-                          size="small"
-                          color={action.key === "delete" ? "error" : "primary"}
-                          onClick={() => {
-                            if (action.key === "delete") {
-                              setBreakDeleteTarget({ record: r, breakRow: br });
-                              return;
-                            }
-                            openBreakEdit(r, br);
-                          }}
-                          aria-label={action.label}
-                          sx={{ opacity: 0.9 }}
-                        >
-                          {action.key === "delete" ? (
-                            <DeleteIcon sx={{ fontSize: 16 }} />
-                          ) : (
-                            <EditIcon sx={{ fontSize: 16 }} />
-                          )}
-                        </IconButton>
-                      </Tooltip>
-                    ))}
-                  </TableCell>
-                </TableRow>
-                );
+      <Stack direction="row" spacing={1} sx={{ mb: 1 }} flexWrap="wrap" useFlexGap>
+        <Button
+          size="small"
+          variant="outlined"
+          onClick={() => setExpandedIds(new Set(displayRows.map((row) => row.id)))}
+          disabled={!displayRows.length}
+          sx={{ textTransform: "none" }}
+        >
+          Expand all
+        </Button>
+        <Button
+          size="small"
+          variant="outlined"
+          onClick={() => setExpandedIds(new Set())}
+          disabled={!expandedIds.size}
+          sx={{ textTransform: "none" }}
+        >
+          Collapse all
+        </Button>
+      </Stack>
+      <Stack spacing={1}>
+        {displayRows.map((r) => (
+          <PayrollShiftCard
+            key={r.id}
+            record={r}
+            expanded={expandedIds.has(r.id)}
+            onToggle={() =>
+              setExpandedIds((prev) => {
+                const next = new Set(prev);
+                if (next.has(r.id)) next.delete(r.id);
+                else next.add(r.id);
+                return next;
+              })
+            }
+            canApproveTime={canApproveTime}
+            otControlShown={otControlShown.has(r.id)}
+            rateEdit={rateEdit}
+            recordCost={recordCostById[String(r.id)]}
+            onApprove={() => approveRecord(r)}
+            onAddSession={() => openSegmentAdd(r)}
+            onAddBreak={() => openBreakAdd(r)}
+            onEditShift={() => openEdit(r)}
+            onDeleteShift={() => setDeleteTarget(r)}
+            onEditSession={(seg) => openSegmentEdit(r, seg)}
+            onDeleteSession={(seg) => setSegmentDeleteTarget({ record: r, segment: seg })}
+            onEditBreak={(br) => openBreakEdit(r, br)}
+            onDeleteBreak={(br) => setBreakDeleteTarget({ record: r, breakRow: br })}
+            onClassificationChange={(next) => {
+              if (next === classificationSelectValue(r)) return;
+              setClassEdit({ row: r, value: next, reason: "" });
+            }}
+            onRateChange={(value) => {
+              setRateEdit({
+                row: r,
+                value,
+                reason: rateEdit?.row?.id === r.id ? rateEdit.reason : "",
+                dirty: true,
               });
-              return [parent, ...segRows, ...breakRows];
-            })}
-            {!displayRows.length && !loading ? (
-              <TableRow>
-                <TableCell colSpan={12}>
-                  <Typography color="text.secondary">No records for these filters.</Typography>
-                </TableCell>
-              </TableRow>
-            ) : null}
-          </TableBody>
-        </Table>
-      </TableContainer>
+            }}
+            onRateBlur={() => {
+              if (!rateEdit || rateEdit.row?.id !== r.id || !rateEdit.dirty) return;
+              const next = String(rateEdit.value ?? "").trim();
+              const prev = rateOverrideInputValue(r);
+              if (next === prev) {
+                setRateEdit(null);
+                return;
+              }
+              setRateEdit((prevState) =>
+                prevState ? { ...prevState, dirty: false, confirm: true } : prevState,
+              );
+            }}
+            onOtChange={(next) => {
+              const cur = r.ot_week_mode === "disable_ot" ? "disable_ot" : "default";
+              if (next === cur) return;
+              setOtEdit({ row: r, value: next, reason: "" });
+            }}
+          />
+        ))}
+        {!displayRows.length && !loading ? (
+          <Typography color="text.secondary" sx={{ py: 2 }}>
+            No records for these filters.
+          </Typography>
+        ) : null}
+      </Stack>
       </Paper>
 
       <Dialog open={editorOpen} onClose={() => !saving && setEditorOpen(false)} maxWidth="sm" fullWidth>
@@ -1775,7 +1450,7 @@ export default function PayrollTimeRecordsPanel({
         maxWidth="sm"
         fullWidth
       >
-        <DialogTitle>Edit role segment</DialogTitle>
+        <DialogTitle>{segmentTarget?.segment?.id ? "Edit role session" : "Add role session"}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
             {segmentEditorError ? (
@@ -1848,7 +1523,7 @@ export default function PayrollTimeRecordsPanel({
         <DialogActions>
           <Button onClick={() => setSegmentEditorOpen(false)}>Cancel</Button>
           <Button variant="contained" onClick={() => saveSegmentEditor()} disabled={saving}>
-            {saving ? "Saving…" : "Save segment"}
+            {saving ? "Saving…" : segmentTarget?.segment?.id ? "Save session" : "Add session"}
           </Button>
         </DialogActions>
       </Dialog>
