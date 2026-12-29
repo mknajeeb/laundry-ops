@@ -103,7 +103,7 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
             "name": me.get("name") or me.get("display_name") or me.get("email") or me.get("username"),
         }
 
-    def _portal_day(cursor, org: int, selected: date, read_plan=None) -> dict:
+    def _portal_day(cursor, org: int, selected: date, read_plan=None, conn=None) -> dict:
         from backend.management_wf_folder_performance import build_day_folder_performance
         from backend.rinse_performance_auto_approve import auto_approve_enabled
         from backend.rinse_performance_folder_publisher import (
@@ -156,7 +156,14 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
         from backend.supervisor_portal.day_roster import attach_day_roster
         from backend.ta_routes import ensure_correct_sessions_permission
 
-        ensure_correct_sessions_permission(conn)
+        permission_conn = conn
+        if permission_conn is None:
+            permission_conn = getattr(cursor, "_connection", None)
+            inner = getattr(cursor, "_cursor", None)
+            if permission_conn is None and inner is not None:
+                permission_conn = getattr(inner, "_connection", None)
+        if permission_conn is not None:
+            ensure_correct_sessions_permission(permission_conn)
         return attach_day_roster(cursor, org, selected, payload)
 
     def _quality_for_window(cursor, org: int, start: date, end: date) -> dict:
@@ -185,7 +192,7 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
             conn = get_db()
             cursor = conn.cursor(dictionary=True)
             try:
-                payload = _portal_day(cursor, org, selected)
+                payload = _portal_day(cursor, org, selected, conn=conn)
             finally:
                 conn.close()
             payload["period"] = "day"
@@ -203,7 +210,7 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
             if memo is not None:
                 cursor = MemoCursor(cursor, memo)
             try:
-                built = _portal_day(cursor, org, day)
+                built = _portal_day(cursor, org, day, conn=conn)
                 built["employees"] = [
                     {field: value for field, value in employee.items() if field != "sessions"}
                     for employee in built.get("employees") or []
@@ -286,7 +293,7 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
                 return date_err
             from backend.supervisor_portal.employee_detail import employee_detail
 
-            day = _portal_day(cursor, org, selected)
+            day = _portal_day(cursor, org, selected, conn=conn)
             detail = employee_detail(
                 day,
                 user_id=request.args.get("user_id"),
@@ -385,7 +392,7 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
             if not reason:
                 return jsonify({"error": "A reason is required"}), 400
             actor = _actor(me)
-            day = _portal_day(cursor, org, selected)
+            day = _portal_day(cursor, org, selected, conn=conn)
             session = _find_session(day, session_id)
             if session is None:
                 return jsonify({"error": "Session was not on this business day"}), 404
@@ -414,7 +421,7 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
             selected, date_err = _date_arg()
             if date_err:
                 return date_err
-            payload = _portal_day(cursor, org, selected)
+            payload = _portal_day(cursor, org, selected, conn=conn)
             tasks = _task_metrics(cursor, org, selected)
             follow_ups = []
             if payload["reconciliation"]["unaccounted"]:
@@ -469,7 +476,7 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
             selected, date_err = _date_arg()
             if date_err:
                 return date_err
-            payload = _portal_day(cursor, org, selected)
+            payload = _portal_day(cursor, org, selected, conn=conn)
             folding = payload["folding_role"]
             payload["role_performance"] = [
                 {
@@ -499,7 +506,7 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
                 return date_err
             if body.get("date"):
                 selected = parse_date_value(str(body.get("date"))[:10])
-            day = _portal_day(cursor, org, selected)
+            day = _portal_day(cursor, org, selected, conn=conn)
             session = _find_session(day, body.get("session_id"))
             payload = validate_adjustment(body, session)
             actor = _actor(me)

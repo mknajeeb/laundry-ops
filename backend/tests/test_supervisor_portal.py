@@ -846,6 +846,41 @@ def test_manager_corrected_pre_stays_on_its_approval_state():
     assert payload["approved_productivity"]["approved_lbs_per_hour"] == 18.5
 
 
+def test_portal_day_permission_ensure_does_not_use_undefined_connection():
+    from backend.supervisor_portal.routes import register_supervisor_portal_routes
+
+    class Dummy:
+        def route(self, *a, **k):
+            def deco(fn):
+                self.fns = getattr(self, "fns", {})
+                self.fns[a[0]] = fn
+                return fn
+            return deco
+
+    app = Dummy()
+    register_supervisor_portal_routes(
+        app,
+        require_user=lambda c: (None, None, None),
+        user_org_id=lambda m: 3,
+        parse_date_value=lambda x: x,
+    )
+    load_period = None
+    day_fn = app.fns["/api/supervisor/day"]
+    for cell, name in zip(day_fn.__closure__ or [], day_fn.__code__.co_freevars):
+        if name == "_load_period":
+            load_period = cell.cell_contents
+    portal_day = None
+    for cell, name in zip(load_period.__closure__ or [], load_period.__code__.co_freevars):
+        if name == "_portal_day":
+            portal_day = cell.cell_contents
+    assert portal_day is not None
+    assert "conn" in portal_day.__code__.co_varnames
+    assert "conn" not in portal_day.__code__.co_freevars
+    source = inspect.getsource(portal_day)
+    assert "ensure_correct_sessions_permission(permission_conn)" in source
+    assert "ensure_correct_sessions_permission(conn)" not in source
+
+
 def test_portal_pilot_stays_off_until_a_flag_is_set():
     from backend.supervisor_portal.store import read_flags
 
