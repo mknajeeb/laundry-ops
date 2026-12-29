@@ -4018,6 +4018,59 @@ def dashboard_summary(
     }
 
 
+def overview_pending_verification(
+    cursor,
+    organization_id: int,
+    *,
+    business_date: date | None = None,
+) -> dict[str, Any]:
+    """Same pending-verification count as dashboard_summary, without the unused queue."""
+    ensure_cleaning_task_activity_tables(cursor)
+    try:
+        from backend.cleaning_task_manual_completion import ensure_manual_completion_schema
+
+        ensure_manual_completion_schema(cursor)
+    except Exception:
+        pass
+    try:
+        from backend.cleaning_task_record_management import ensure_record_management_schema
+
+        ensure_record_management_schema(cursor)
+    except Exception:
+        pass
+    day = business_date or business_today()
+    catalog = _role_catalog(cursor, int(organization_id))
+    assignments = _day_responsibilities(cursor, organization_id, business_date=day)
+    activities = _activities_for_day(cursor, organization_id, day)
+    by_resp = _latest_activity_by_resp(activities)
+    name_ids = {int(a["user_id"]) for a in assignments}
+    name_ids |= {int(r["user_id"]) for r in activities}
+    names = _employee_names(cursor, organization_id, sorted(name_ids))
+    now = business_now()
+    if getattr(now, "tzinfo", None) is not None:
+        now = now.replace(tzinfo=None)
+    shared_assignments = _group_shared_assignments(
+        assignments,
+        by_resp,
+        catalog=catalog,
+        names=names,
+        now=now,
+        cursor=cursor,
+        organization_id=int(organization_id),
+        business_date=day,
+        activities=activities,
+    )
+    pending_verification = sum(
+        1
+        for row in shared_assignments
+        if str(row.get("verification_status") or "") in {VERIFICATION_WAITING, VERIFICATION_PARTIAL}
+    )
+    return {
+        "pending_verification": pending_verification,
+        "source": "cleaning_task_activity.overview_pending_verification",
+    }
+
+
 def verification_schedule_date(timing: str, business_date: date, as_of: date) -> date:
     """Eastern date used to see who holds the verifying schedule role.
 

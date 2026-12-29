@@ -696,38 +696,109 @@ def register_rinse_folding_routes(app, *, require_user, require_admin, require_a
             if err_resp:
                 return err_resp, err_code
             tenant_oid = user_org_id(me)
-            from backend.rinse_folding_user_productivity import (
-                delete_user_map,
-                list_user_maps,
-                upsert_user_map,
-            )
+            from backend.rinse_folding_user_productivity import list_user_maps
 
             if request.method == "GET":
+                from backend.rinse_identity_review import mapping_workspace
+
+                if str(request.args.get("review") or "") == "1":
+                    days = int(request.args.get("days") or 14)
+                    return jsonify(json_safe_rinse(mapping_workspace(cursor, tenant_oid, days=days)))
                 return jsonify(
                     json_safe_rinse({"mappings": list_user_maps(cursor, tenant_oid)})
                 )
             _, err_a, code_a = perf_admin(cursor)
             if err_a:
                 return err_a, code_a
+            from backend.rinse_identity_review import confirm_mapping, remove_mapping
+            from backend.ta_routes import write_audit
+
+            actor_id = me.get("id") or me.get("user_id")
             if request.method == "PUT":
                 data = request.get_json(silent=True) or {}
-                row = upsert_user_map(
+                row = confirm_mapping(
                     cursor,
                     tenant_oid,
                     rinse_user_name=str(data.get("rinse_user_name") or "").strip(),
                     user_id=int(data.get("user_id") or 0),
-                    active=bool(data.get("active", True)),
                     notes=(data.get("notes") or "").strip() or None,
+                    replace=bool(data.get("replace")),
+                    reviewed_by=int(actor_id) if actor_id is not None else None,
+                )
+                write_audit(
+                    conn,
+                    actor_id,
+                    "rinse_folding_user_map",
+                    row.get("id") or data.get("rinse_user_name"),
+                    "confirm_mapping",
+                    new=row,
+                    organization_id=tenant_oid,
                 )
                 conn.commit()
                 return jsonify(json_safe_rinse(row))
             map_id = request.args.get("id")
             if not map_id:
                 return jsonify({"error": "id required"}), 400
-            if not delete_user_map(cursor, tenant_oid, int(map_id)):
+            removed = remove_mapping(cursor, tenant_oid, int(map_id))
+            if not removed:
                 return jsonify({"error": "mapping not found"}), 404
+            write_audit(
+                conn,
+                actor_id,
+                "rinse_folding_user_map",
+                map_id,
+                "remove_mapping",
+                old=removed,
+                organization_id=tenant_oid,
+            )
             conn.commit()
             return jsonify({"ok": True})
+        except ValueError as e:
+            conn.rollback()
+            return jsonify({"error": str(e)}), 400
+        except Exception as e:
+            conn.rollback()
+            return jsonify({"error": str(e)}), 500
+        finally:
+            cursor.close()
+            conn.close()
+
+    @app.route("/rinse/folding/identity-reviews", methods=["POST"])
+    def rinse_folding_identity_reviews():
+        conn = get_db()
+        cursor = conn.cursor(dictionary=True)
+        try:
+            me, err_resp, err_code = require_user(cursor)
+            if err_resp:
+                return err_resp, err_code
+            _, err_a, code_a = perf_admin(cursor)
+            if err_a:
+                return err_a, code_a
+            tenant_oid = user_org_id(me)
+            from backend.rinse_identity_review import review_identity
+            from backend.ta_routes import write_audit
+
+            data = request.get_json(silent=True) or {}
+            actor_id = me.get("id") or me.get("user_id")
+            row = review_identity(
+                cursor,
+                tenant_oid,
+                rinse_user_name=str(data.get("rinse_user_name") or "").strip(),
+                classification=str(data.get("classification") or ""),
+                notes=(data.get("notes") or "").strip() or None,
+                reviewed_by=int(actor_id) if actor_id is not None else None,
+            )
+            write_audit(
+                conn,
+                actor_id,
+                "rinse_identity_review",
+                row.get("rinse_user_name"),
+                "classify_identity",
+                new=row,
+                organization_id=tenant_oid,
+            )
+            conn.commit()
+            return jsonify(json_safe_rinse(row))
         except ValueError as e:
             conn.rollback()
             return jsonify({"error": str(e)}), 400

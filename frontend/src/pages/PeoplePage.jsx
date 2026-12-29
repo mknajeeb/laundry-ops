@@ -46,6 +46,7 @@ import {
   updateTaUser,
   updateUser,
 } from "../api";
+import EmployeeRinseMappingPanel from "../components/people/EmployeeRinseMappingPanel";
 import FutureScheduleReleaseDialog from "../components/worker/FutureScheduleReleaseDialog";
 import SchedulingReadinessChip from "../components/worker/SchedulingReadinessChip";
 import { useAuth } from "../context/AuthContext";
@@ -1202,6 +1203,7 @@ function PeoplePage({ user }) {
               }
               label="Active"
             />
+            <EmployeeRinseMappingPanel userId={taForm.washpro_user_id || ""} />
           </Stack>
         </DialogContent>
         <DialogActions>
@@ -1451,6 +1453,7 @@ function PeoplePage({ user }) {
                 />
               </Stack>
             ))}
+            <EmployeeRinseMappingPanel userId={taForm.washpro_user_id || taForm.user_id || taForm.id || ""} />
           </Stack>
         </DialogContent>
         <DialogActions>

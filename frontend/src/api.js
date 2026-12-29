@@ -1222,8 +1222,11 @@ export const getProcessingSettings = () =>
 export const putProcessingSettings = (body) =>
   axios.put(`${API_BASE}/rinse/processing/settings`, body, { timeout: 15000 });
 
-export const listFoldingUserMappings = () =>
-  axios.get(`${API_BASE}/rinse/folding/user-mappings`, { timeout: 30000 });
+export const listFoldingUserMappings = (params = {}, config = {}) =>
+  axios.get(`${API_BASE}/rinse/folding/user-mappings`, { params, timeout: 30000, ...config });
+
+export const reviewRinseIdentity = (body) =>
+  axios.post(`${API_BASE}/rinse/folding/identity-reviews`, body, { timeout: 30000 });
 
 export const upsertFoldingUserMapping = (body) =>
   axios.put(`${API_BASE}/rinse/folding/user-mappings`, body, { timeout: 30000 });
@@ -3863,6 +3866,12 @@ export const saveSupervisorTarget = (body) =>
 
 export const getSupervisorQualityWeek = (params = {}) =>
   axios.get(`${API_BASE}/api/supervisor/quality/week`, { params });
+
+export const getSupervisorInvestigation = (params = {}) =>
+  axios.get(`${API_BASE}/api/supervisor/investigation`, { params, timeout: 60000 });
+
+export const getSupervisorEmployeeQuality = (params = {}) =>
+  axios.get(`${API_BASE}/api/supervisor/employee-quality`, { params, timeout: 60000 });
 
 export const getSupervisorQualityTypes = () =>
   axios.get(`${API_BASE}/api/supervisor/quality/types`);

@@ -16,6 +16,7 @@ import {
 import {
   createSupervisorAdjustment,
   getSupervisorEmployee,
+  getSupervisorEmployeeQuality,
   reverseSupervisorAdjustment,
   saveSupervisorSessionDecision,
 } from "../api";
@@ -73,6 +74,7 @@ export default function SupervisorEmployeeDrawer({ employee, date, period, canAd
   const [category, setCategory] = useState("all");
   const [editor, setEditor] = useState(null);
   const [rateOpen, setRateOpen] = useState(false);
+  const [qualityHistory, setQualityHistory] = useState({ userId: null, rows: [] });
   const dayOnly = period === "day";
 
   useEffect(() => {
@@ -91,6 +93,26 @@ export default function SupervisorEmployeeDrawer({ employee, date, period, canAd
       });
     return () => controller.abort();
   }, [date, dayOnly, employee.employee, employee.user_id]);
+
+  useEffect(() => {
+    if (!dayOnly || !employee.user_id) {
+      return undefined;
+    }
+    const controller = new AbortController();
+    getSupervisorEmployeeQuality(
+      { date, user_id: employee.user_id },
+      { signal: controller.signal },
+    )
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setQualityHistory({ userId: employee.user_id, rows: res.data?.quality_history || [] });
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setQualityHistory({ userId: employee.user_id, rows: [] });
+      });
+    return () => controller.abort();
+  }, [date, dayOnly, employee.user_id]);
 
   const shown = dayOnly && detail?.employee ? detail.employee : employee;
   const orders = useMemo(() => filterOrders(dayOnly ? detail?.orders || [] : [], category), [detail, category, dayOnly]);
@@ -120,6 +142,18 @@ export default function SupervisorEmployeeDrawer({ employee, date, period, canAd
         <Alert severity="info" sx={{ my: 1 }}>
           Order detail and session decisions are on the Day view. This {period} keeps the period totals.
         </Alert>
+      ) : null}
+      {dayOnly ? (
+        <Box sx={sectionSx}>
+          <Typography sx={{ fontWeight: 800, mb: 0.75 }}>Confirmed quality history</Typography>
+          {!employee.user_id || qualityHistory.userId !== employee.user_id || qualityHistory.rows.length === 0 ? (
+            <Typography sx={{ fontSize: 13, color: "#64748b" }}>No confirmed incidents for this employee.</Typography>
+          ) : qualityHistory.rows.map((row) => (
+            <Typography key={row.incident_key} sx={{ fontSize: 13 }}>
+              {row.business_date || "—"} · {row.category || "Incident"} · {row.reference || row.incident_key}
+            </Typography>
+          ))}
+        </Box>
       ) : null}
       <Box sx={sectionSx}>
         <Facts items={[

@@ -691,6 +691,49 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
         finally:
             conn.close()
 
+    @app.route("/api/supervisor/employee-quality", methods=["GET"])
+    def supervisor_employee_quality():
+        opened, err, code = _guard("view_portal")
+        if err:
+            return err, code
+        conn, cursor, _me, org = opened
+        try:
+            selected, date_err = _date_arg()
+            if date_err:
+                return date_err
+            raw_user = (request.args.get("user_id") or "").strip()
+            if not raw_user:
+                return jsonify({"error": "user_id is required"}), 400
+            from backend.supervisor_portal.investigation import employee_quality_history, investigation_dashboard
+
+            dashboard = investigation_dashboard(cursor, org, selected)
+            return jsonify(
+                {
+                    "user_id": int(raw_user),
+                    "quality_history": employee_quality_history(dashboard, int(raw_user)),
+                }
+            )
+        except (ValueError, TypeError) as exc:
+            return jsonify({"error": str(exc)}), 400
+        finally:
+            conn.close()
+
+    @app.route("/api/supervisor/investigation", methods=["GET"])
+    def supervisor_investigation():
+        opened, err, code = _guard("view_portal")
+        if err:
+            return err, code
+        conn, cursor, _me, org = opened
+        try:
+            selected, date_err = _date_arg()
+            if date_err:
+                return date_err
+            from backend.supervisor_portal.investigation import investigation_dashboard
+
+            return jsonify(investigation_dashboard(cursor, org, selected))
+        finally:
+            conn.close()
+
     @app.route("/api/supervisor/quality/assignments", methods=["POST"])
     def supervisor_quality_assign():
         opened, err, code = _guard("assign_quality")
@@ -1110,11 +1153,8 @@ def _apply_existing_approval(cursor, org: int, selected: date, payload: dict, se
 
 def _task_metrics(cursor, org: int, selected: date) -> dict:
     try:
-        from backend.cleaning_task_activity import dashboard_summary
+        from backend.cleaning_task_activity import overview_pending_verification
 
-        payload = dashboard_summary(cursor, org, business_date=selected)
-        metrics = dict(payload.get("metrics") or {})
-        metrics["source"] = "cleaning_task_activity.dashboard_summary"
-        return metrics
+        return overview_pending_verification(cursor, org, business_date=selected)
     except Exception:
-        return {"unavailable": True, "source": "cleaning_task_activity.dashboard_summary"}
+        return {"unavailable": True, "source": "cleaning_task_activity.overview_pending_verification"}

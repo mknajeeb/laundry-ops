@@ -44,6 +44,7 @@ import {
   saveSupervisorTrainingTemplate,
   updateSupervisorTrainingProgress,
 } from "../api";
+import InvestigationBoard from "../supervisor/InvestigationBoard";
 import SupervisorEmployeeDrawer from "../supervisor/SupervisorEmployeeDrawer";
 import SupervisorEmployeeTable from "../supervisor/SupervisorEmployeeTable";
 import { createLatestRequest, describeRequest, describeResult, isStale } from "../supervisor/performanceRequests";
@@ -607,7 +608,7 @@ function QualityView({ date }) {
       }}>
         <Typography sx={{ fontWeight: 800, color: NAVY }}>Assign a confirmed issue</Typography>
         <Typography sx={{ fontSize: 13, color: "#64748b" }}>
-          Week of {data.week_start}. Investigation stays outside the app. One reference is one incident, even when several people are named.
+          Week of {data.week_start}. Confirm responsibility only after investigation. One reference is one incident, even when several people are named.
         </Typography>
         {types.length === 0 ? (
           <Button onClick={() => saveSupervisorQualityType({ install_starter: true }).then(load)} sx={{ textTransform: "none", justifySelf: "start" }}>
@@ -665,6 +666,7 @@ function QualityView({ date }) {
           </Table>
         )}
       </Box>
+      <InvestigationBoard date={date} />
       <WeightForm weights={weights} date={date} onSaved={load} />
     </Stack>
   );
