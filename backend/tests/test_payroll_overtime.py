@@ -262,6 +262,38 @@ def test_compute_payout_line_amounts_autosplits_temp_draft():
     assert float(out["gross_amount"]) == 859.01
 
 
+def test_compute_payout_line_amounts_honors_disable_ot_week():
+    from backend.payroll_operations import _compute_payout_line_amounts
+
+    conn = MagicMock()
+    conn.cursor.return_value = MagicMock()
+    batch = {
+        "worker_category": "contractor_1099",
+        "status": "draft",
+        "pay_period_start": "2026-12-14",
+        "pay_period_end": "2026-12-20",
+    }
+    with patch("backend.payroll_workflow.ensure_payout_batch_line_extensions"), patch(
+        "backend.payroll_overtime.resolve_batch_overtime_policy",
+        return_value={"enabled": True, "threshold_hours": 40.0, "multiplier": 1.5},
+    ):
+        out = _compute_payout_line_amounts(
+            conn,
+            1,
+            batch,
+            {
+                "approved_hours": 71.29,
+                "ot_hours": 0,
+                "rate": 17,
+                "adjustments": 0,
+                "ot_week_override_snapshot": "disable_ot",
+            },
+        )
+    assert float(out["approved_hours"]) == 71.29
+    assert float(out["ot_hours"]) == 0.0
+    assert float(out["gross_amount"]) == 1211.93
+
+
 def test_compute_payout_line_amounts_does_not_autosplit_paid_batch():
     from backend.payroll_operations import _compute_payout_line_amounts
 

@@ -2719,9 +2719,12 @@ def _compute_payout_line_amounts(
     rate = float(_money(body.get("rate")))
     # New/unfinalized unpaid temp/1099: auto-split hours above weekly threshold.
     # Never rewrite paid/finalized historical lines. Authorized override via disable_overtime.
+    ot_week_disabled = str(
+        body.get("ot_week_override_snapshot") or body.get("ot_week_mode") or ""
+    ).strip().lower() in {"disable_ot", "disabled", "off"}
     if (
         batch_allows_contractor_overtime_autosplit(batch)
-        and not bool(body.get("disable_overtime") or body.get("skip_overtime_split"))
+        and not bool(body.get("disable_overtime") or body.get("skip_overtime_split") or ot_week_disabled)
         and rate > 0
         and ot <= 0
         and regular > 0
@@ -2923,6 +2926,8 @@ def update_payout_batch_line(
     ):
         if key not in body:
             body[key] = previous.get(key) or 0
+    if "ot_week_override_snapshot" not in body:
+        body["ot_week_override_snapshot"] = previous.get("ot_week_override_snapshot")
     amounts = _compute_payout_line_amounts(
         conn,
         organization_id,
@@ -3388,6 +3393,8 @@ def build_batch_from_time_records(
                 "line_status": "approved",
                 "source_type": "clock_records",
                 "source_shift_session_ids": agg["session_ids"],
+                "ot_week_override_snapshot": agg.get("ot_week_override_snapshot"),
+                "disable_overtime": str(agg.get("ot_week_override_snapshot") or "") == "disable_ot",
             },
             actor_id=actor_id,
             _commit=False,
