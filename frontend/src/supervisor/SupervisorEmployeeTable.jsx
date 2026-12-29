@@ -1,60 +1,78 @@
 import { useMemo, useState } from "react";
 import {
   Box,
-  Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableRow,
-  TableSortLabel,
+  Button,
+  Chip,
+  Collapse,
+  IconButton,
   MenuItem,
+  Stack,
   TextField,
   Typography,
 } from "@mui/material";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { formatNumber, formatRate } from "./supervisorFormat";
 import { filterEmployees, sortEmployees } from "./supervisorPerformanceData";
+import { employeeExceptions } from "./performanceSummary";
+import EmployeeShiftSessions from "./EmployeeShiftSessions";
 
-const COLUMNS = [
+const SORTS = [
   ["employee", "Employee"],
   ["completed_bags", "Completed bags"],
-  ["bags", "Approved bags"],
   ["pounds", "Approved lb"],
-  ["eligible_hours", "Approved hours"],
+  ["eligible_hours", "Role hours"],
   ["reported_rate", "Approved speed"],
-  ["pending_bags", "Pending bags"],
-  ["pending_pounds", "Pending lb"],
-  ["excluded_bags", "Excluded bags"],
-  ["outside_session_bags", "Outside session"],
-  ["achievement_percent", "Vs target"],
+  ["achievement_percent", "Target"],
 ];
 
-function cell(employee, key) {
-  if (key === "employee") return employee.employee;
-  if (key === "reported_rate") return formatRate(employee.reported_rate);
-  if (key === "achievement_percent") return employee.achievement_percent != null ? `${employee.achievement_percent}%` : "—";
-  return formatNumber(employee[key]);
-}
-
-export default function SupervisorEmployeeTable({ employees, onOpen, statusLabel }) {
+export default function SupervisorEmployeeTable({
+  employees,
+  statusLabel,
+  date,
+  canViewSessions,
+  canEditSessions,
+  onOpenDetails,
+  onSessionsChanged,
+}) {
   const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("all");
+  const [role, setRole] = useState("folding");
   const [sort, setSort] = useState({ key: "employee", direction: "asc" });
-  const rows = useMemo(
-    () => sortEmployees(filterEmployees(employees, search), sort.key, sort.direction),
-    [employees, search, sort],
-  );
+  const [expanded, setExpanded] = useState(() => new Set());
 
-  function chooseSort(key) {
-    setSort((current) => ({
-      key,
-      direction: current.key === key ? (current.direction === "asc" ? "desc" : "asc") : key === "employee" ? "asc" : "desc",
-    }));
+  const rows = useMemo(() => {
+    let next = filterEmployees(employees, search);
+    if (status === "pending") next = next.filter((row) => Number(row.pending_bags) > 0 || Number(row.pending_hours) > 0);
+    if (status === "missing") next = next.filter((row) => row.missing_session || row.session_status === "missing_session");
+    if (status === "below") next = next.filter((row) => row.below_target);
+    if (status === "review") next = next.filter((row) => row.review_required || row.missing_session);
+    return sortEmployees(next, sort.key, sort.direction);
+  }, [employees, search, status, sort]);
+
+  function toggle(id) {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   }
 
   return (
     <Stack spacing={1}>
-      <Stack direction={{ xs: "column", sm: "row" }} spacing={1} alignItems={{ sm: "center" }}>
+      <Stack direction={{ xs: "column", md: "row" }} spacing={1} alignItems={{ md: "center" }}>
         <TextField size="small" type="search" label="Find employee" value={search} onChange={(event) => setSearch(event.target.value)} />
+        <TextField select size="small" label="Role" value={role} onChange={(event) => setRole(event.target.value)} sx={{ minWidth: 140 }}>
+          <MenuItem value="folding">Folding</MenuItem>
+          <MenuItem value="all">All recorded roles</MenuItem>
+        </TextField>
+        <TextField select size="small" label="Status" value={status} onChange={(event) => setStatus(event.target.value)} sx={{ minWidth: 160 }}>
+          <MenuItem value="all">All statuses</MenuItem>
+          <MenuItem value="pending">Pending approval</MenuItem>
+          <MenuItem value="missing">Missing session</MenuItem>
+          <MenuItem value="below">Below target</MenuItem>
+          <MenuItem value="review">Needs review</MenuItem>
+        </TextField>
         <TextField
           select
           size="small"
@@ -64,73 +82,80 @@ export default function SupervisorEmployeeTable({ employees, onOpen, statusLabel
             const [key, direction] = event.target.value.split(":");
             setSort({ key, direction });
           }}
-          sx={{ display: { xs: "flex", md: "none" }, minWidth: 180 }}
+          sx={{ minWidth: 180 }}
         >
-          {COLUMNS.flatMap(([key, label]) => [
+          {SORTS.flatMap(([key, label]) => [
             <MenuItem key={`${key}:asc`} value={`${key}:asc`}>{label} · low to high</MenuItem>,
             <MenuItem key={`${key}:desc`} value={`${key}:desc`}>{label} · high to low</MenuItem>,
           ])}
         </TextField>
+        <Button size="small" variant="outlined" onClick={() => setExpanded(new Set(rows.map((row) => row.user_id || row.employee)))} sx={{ textTransform: "none" }}>
+          Expand all
+        </Button>
+        <Button size="small" variant="outlined" onClick={() => setExpanded(new Set())} disabled={!expanded.size} sx={{ textTransform: "none" }}>
+          Collapse all
+        </Button>
         <Typography sx={{ fontSize: 13, color: "#64748b" }}>{rows.length} of {(employees || []).length} employees</Typography>
       </Stack>
-      {!rows.length ? <Typography color="text.secondary">No folding employees in this view.</Typography> : null}
-      <Stack spacing={1} sx={{ display: { xs: "flex", md: "none" } }}>
-        {rows.map((employee) => (
-          <Box
-            key={`${employee.user_id}-${employee.employee}`}
-            onClick={() => onOpen(employee)}
-            sx={{ border: "1px solid #e2e8f0", borderRadius: 1.5, p: 1.25, bgcolor: employee.missing_session ? "#fff7ed" : "#fff", cursor: "pointer" }}
-          >
-            <Stack direction="row" justifyContent="space-between" spacing={1}>
-              <Typography sx={{ fontWeight: 800 }}>{employee.employee}</Typography>
-              <Typography sx={{ fontSize: 12, fontWeight: 700, textAlign: "right" }}>{statusLabel(employee)}</Typography>
-            </Stack>
-            <Typography sx={{ mt: 0.5, fontSize: 14, fontWeight: 700 }}>
-              {formatNumber(employee.completed_bags ?? employee.bags)} completed · {formatNumber(employee.bags)} approved · {formatNumber(employee.pending_bags)} pending · {formatNumber(employee.excluded_bags)} excluded
-            </Typography>
-            <Typography sx={{ fontSize: 12, color: "#64748b" }}>
-              {formatRate(employee.reported_rate)} · {formatNumber(employee.outside_session_bags)} outside session
-              {employee.internal_rate != null ? ` · internal ${formatRate(employee.internal_rate)}` : ""}
-            </Typography>
-          </Box>
-        ))}
-      </Stack>
-      <Box sx={{ overflowX: "auto", display: { xs: "none", md: "block" } }}>
-        <Table size="small" sx={{ minWidth: 1100 }}>
-          <TableHead>
-            <TableRow>
-              {COLUMNS.map(([key, label]) => (
-                <TableCell key={key} sortDirection={sort.key === key ? sort.direction : false} sx={{ fontWeight: 800 }}>
-                  <TableSortLabel active={sort.key === key} direction={sort.key === key ? sort.direction : "asc"} onClick={() => chooseSort(key)}>
-                    {label}
-                  </TableSortLabel>
-                </TableCell>
-              ))}
-              <TableCell sx={{ fontWeight: 800 }}>Status</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {rows.map((employee) => (
-              <TableRow key={`${employee.user_id}-${employee.employee}`} hover onClick={() => onOpen(employee)} sx={{ cursor: "pointer" }}>
-                {COLUMNS.map(([key]) => (
-                  <TableCell key={key}>
-                    {cell(employee, key)}
-                    {key === "employee" && employee.missing_session ? (
-                      <Typography sx={{ fontSize: 12, color: "#b45309" }}>
-                        {formatNumber(employee.review_bags)} completed bags · no work session
-                      </Typography>
-                    ) : null}
-                    {key === "reported_rate" && employee.internal_rate != null ? (
-                      <Typography sx={{ fontSize: 12, color: "#64748b" }}>Internal {formatRate(employee.internal_rate)}</Typography>
-                    ) : null}
-                  </TableCell>
+      {role !== "folding" ? (
+        <Typography sx={{ fontSize: 12, color: "#64748b" }}>
+          Folding is the only role with a finalized productivity rate. Other roles appear on the shift timeline when a session is recorded.
+        </Typography>
+      ) : null}
+      {!rows.length ? <Typography color="text.secondary">No employees match these filters.</Typography> : null}
+      {rows.map((employee) => {
+        const id = employee.user_id || employee.employee;
+        const open = expanded.has(id);
+        const flags = employeeExceptions(employee);
+        return (
+          <Box key={id} sx={{ border: "1px solid #e2e8f0", borderRadius: 2, bgcolor: "#fff" }}>
+            <Box
+              sx={{
+                display: "grid",
+                gridTemplateColumns: { xs: "auto 1fr", md: "auto minmax(140px, 1.2fr) repeat(5, minmax(72px, 1fr))" },
+                gap: 1,
+                alignItems: "center",
+                px: 1,
+                py: 1,
+              }}
+            >
+              <IconButton size="small" aria-label={open ? "Collapse employee" : "Expand employee"} onClick={() => toggle(id)}>
+                <ExpandMoreIcon sx={{ transform: open ? "rotate(180deg)" : "none" }} />
+              </IconButton>
+              <Box sx={{ minWidth: 0 }}>
+                <Typography sx={{ fontWeight: 800 }} noWrap>{employee.employee}</Typography>
+                <Typography sx={{ fontSize: 12, color: "#64748b" }}>Folding</Typography>
+              </Box>
+              <Typography sx={{ fontSize: 13 }}>{formatNumber(employee.completed_bags ?? employee.bags)} bags · {formatNumber(employee.completed_pounds ?? employee.pounds)} lb</Typography>
+              <Typography sx={{ fontSize: 13 }}>{formatNumber(employee.eligible_hours)} h</Typography>
+              <Typography sx={{ fontSize: 13, fontWeight: 700 }}>{formatRate(employee.reported_rate)}</Typography>
+              <Typography sx={{ fontSize: 13 }}>{employee.achievement_percent != null ? `${employee.achievement_percent}%` : "—"}</Typography>
+              <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+                <Chip size="small" label={statusLabel(employee)} />
+                {flags.filter((flag) => !String(statusLabel(employee) || "").includes(flag)).slice(0, 2).map((flag) => (
+                  <Chip key={flag} size="small" variant="outlined" label={flag} />
                 ))}
-                <TableCell>{statusLabel(employee)}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </Box>
+              </Stack>
+            </Box>
+            <Collapse in={open} unmountOnExit>
+              <Box sx={{ px: 1.25, pb: 1.25, borderTop: "1px solid #f1f5f9" }}>
+                <Stack direction="row" spacing={1} sx={{ py: 1 }} flexWrap="wrap" useFlexGap>
+                  <Typography sx={{ fontSize: 13 }}>Approved {formatNumber(employee.bags)} bags · {formatNumber(employee.pounds)} lb</Typography>
+                  <Typography sx={{ fontSize: 13 }}>Pending {formatNumber(employee.pending_bags)} bags · {formatNumber(employee.pending_pounds)} lb</Typography>
+                  <Button size="small" onClick={() => onOpenDetails?.(employee)} sx={{ textTransform: "none" }}>Bags and approval</Button>
+                </Stack>
+                <EmployeeShiftSessions
+                  userId={employee.user_id}
+                  date={date}
+                  canView={canViewSessions}
+                  canEdit={canEditSessions}
+                  onChanged={onSessionsChanged}
+                />
+              </Box>
+            </Collapse>
+          </Box>
+        );
+      })}
     </Stack>
   );
 }

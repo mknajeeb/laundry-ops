@@ -17,6 +17,8 @@ import {
   Typography,
 } from "@mui/material";
 import ManagementHubNav from "../components/management/ManagementHubNav";
+import TenantLogo from "../components/TenantLogo";
+import { useAuth } from "../context/AuthContext";
 import {
   approveManagementTaskDashboard,
   createWeeklyScheduleResponsibility,
@@ -45,7 +47,8 @@ import {
 import SupervisorEmployeeDrawer from "../supervisor/SupervisorEmployeeDrawer";
 import SupervisorEmployeeTable from "../supervisor/SupervisorEmployeeTable";
 import { createLatestRequest, describeRequest, describeResult, isStale } from "../supervisor/performanceRequests";
-import { CATEGORIES, etToday, formatBagsRate, formatNumber, formatRate, reconciliationCheck } from "../supervisor/supervisorFormat";
+import { CATEGORIES, etToday, formatNumber, formatRate, reconciliationCheck } from "../supervisor/supervisorFormat";
+import { performanceSummary } from "../supervisor/performanceSummary";
 import { formatFriendlyEtWall } from "../utils/rinseTimeFormat";
 
 const NAVY = "#16192b";
@@ -121,6 +124,9 @@ function Kpi({ label, value, hint, onClick, active }) {
 }
 
 export default function SupervisorPortalPage() {
+  const { hasPerm, user } = useAuth();
+  const canViewSessions = hasPerm("ta.monitor") || hasPerm("ta.settings") || hasPerm("users.view") || hasPerm("ta.override") || hasPerm("users.edit");
+  const canEditSessions = hasPerm("ta.settings") || hasPerm("ta.override") || hasPerm("users.edit");
   const [params, setParams] = useSearchParams();
   const view = VIEWS.some(([id]) => id === params.get("view")) ? params.get("view") : "overview";
   const date = params.get("date") || etToday();
@@ -143,12 +149,15 @@ export default function SupervisorPortalPage() {
       <ManagementHubNav activeId="supervisor" />
         <Box sx={{ px: { xs: 1.5, md: 3 }, pt: 2, maxWidth: 1440, mx: "auto" }}>
         <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" spacing={1} sx={{ mb: 1.5 }}>
-          <Box>
-            <Typography sx={{ fontSize: 22, fontWeight: 800, color: NAVY }}>Supervisor</Typography>
-            <Typography sx={{ fontSize: 13, color: "#64748b" }}>
-              Folding performance, quality, training, and task follow-up. Times are Eastern.
-            </Typography>
-          </Box>
+          <Stack direction="row" spacing={1} alignItems="center">
+            <TenantLogo logoUrl={user?.organization_logo_url} size={36} />
+            <Box>
+              <Typography sx={{ fontSize: 22, fontWeight: 800, color: NAVY, lineHeight: 1.1 }}>Supervisor</Typography>
+              <Typography sx={{ fontSize: 13, color: "#64748b" }}>
+                {user?.organization_name || "Operations"} · Eastern time
+              </Typography>
+            </Box>
+          </Stack>
           <TextField
             size="small"
             type="date"
@@ -179,7 +188,7 @@ export default function SupervisorPortalPage() {
           ))}
         </Stack>
         {view === "overview" ? <OverviewView date={date} onOpen={setView} /> : null}
-        {view === "performance" ? <PerformanceView date={date} /> : null}
+        {view === "performance" ? <PerformanceView date={date} canViewSessions={canViewSessions} canEditSessions={canEditSessions} /> : null}
         {view === "quality" ? <QualityView date={date} /> : null}
         {view === "training" ? <TrainingView date={date} /> : null}
         {view === "tasks" ? <TasksView date={date} /> : null}
@@ -246,7 +255,7 @@ function OverviewView({ date, onOpen }) {
   );
 }
 
-function PerformanceView({ date }) {
+function PerformanceView({ date, canViewSessions, canEditSessions }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [category, setCategory] = useState("all");
@@ -293,6 +302,7 @@ function PerformanceView({ date }) {
   if (error) return <Alert severity="error">{error}</Alert>;
   if (!data) return <Typography color="text.secondary">Loading {period === "day" ? "the day" : `the ${period}`}…</Typography>;
   const check = reconciliationCheck(data.reconciliation);
+  const summary = performanceSummary(data);
   const counts = data.reconciliation.categories || {};
   const resultLabel = describeResult(data);
   return (
@@ -319,35 +329,41 @@ function PerformanceView({ date }) {
       >
       <Alert severity={check.holds ? "success" : "warning"}>
         {check.completed} completed bags, {check.accounted} accounted, {check.unaccounted} unaccounted.
-        {data.period !== "day" ? " Each business date keeps its own bag count, including a bag that was completed on more than one date." : ""}
-        {data.achievement_target_source === "auto_approval_benchmark"
-          ? " Achievement is using the auto-approval threshold until a separate scoring target is published."
-          : " Achievement uses the published scoring target. Auto-approval is unchanged."}
+        {summary.substantialPending ? " Approved speed covers only the approved share of this work." : ""}
       </Alert>
-      <Alert severity="info">
-        {data.measurement_note || "Approved speed uses approved folding only. Pending pounds and hours are listed separately and are not included in that speed."}
-      </Alert>
-      <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr 1fr", md: "repeat(4, 1fr)" }, gap: 1 }}>
-        <Kpi label="Completed" value={check.completed} active={category === "all"} onClick={() => setCategory("all")} />
-        {CATEGORIES.map(([key, label]) => (
-          <Kpi key={key} label={label} value={counts[key] || 0} active={category === key} onClick={() => setCategory(key)} />
-        ))}
-        <Kpi label="Approved pounds" value={formatNumber(data.approved_productivity?.approved_pounds)} hint="Approved sessions only" />
-        <Kpi label="Approved hours" value={formatNumber(data.approved_productivity?.approved_hours)} hint="Approved sessions only" />
-        <Kpi label="Approved team speed" value={formatRate(data.approved_productivity?.approved_lbs_per_hour)} hint={formatBagsRate(data.approved_productivity?.approved_bags_per_hour)} />
-        <Kpi label="Pending pounds" value={formatNumber(data.approved_productivity?.pending_pounds)} hint="Not included in approved speed" />
-        <Kpi label="Pending hours" value={formatNumber(data.approved_productivity?.pending_hours)} hint="Not included in approved speed" />
-        <Kpi label="Excluded bags" value={formatNumber(data.approved_productivity?.excluded_bags)} hint="Excluded sessions stay out of the approved speed" />
-        <Kpi label="Outside session" value={formatNumber(data.reconciliation?.categories?.outside_session)} hint="Completed outside a recorded folding session" />
-        <Kpi label="Team average" value={formatRate(data.team?.average_lbs_per_hour)} hint={data.team?.comparison_reliable ? "Approved pounds ÷ approved hours. Median is separate." : "Too little approved time for a firm median"} />
-        <Kpi label="Team median" value={formatRate(data.team?.median_lbs_per_hour)} hint="Median of approved employee rates" />
+      <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr 1fr", md: "repeat(5, 1fr)" }, gap: 1 }}>
+        <Kpi label="Completed production" value={`${formatNumber(summary.completedBags)} bags`} hint="All completed folding" />
+        <Kpi label="Approved productivity" value={formatRate(summary.approvedRate)} hint={`${formatNumber(summary.approvedPounds)} lb · ${formatNumber(summary.approvedHours)} h`} />
+        <Kpi label="Pending production" value={`${formatNumber(summary.pendingBags)} bags`} hint={`${summary.pendingSessions} pending sessions · ${formatNumber(summary.pendingHours)} h`} />
+        <Kpi
+          label="Provisional productivity"
+          value={summary.provisionalRate == null ? "—" : formatRate(summary.provisionalRate)}
+          hint={summary.approvedHourCoverage == null ? "Needs approved or pending hours" : `${Math.round(summary.approvedHourCoverage * 100)}% approved hours · ${Math.round(summary.pendingHourCoverage * 100)}% pending`}
+        />
+        <Kpi label="Exceptions" value={summary.exceptions} hint={`${summary.missingSessions} missing sessions · ${formatNumber(summary.outsideSessionBags)} outside`} />
       </Box>
+      <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+        <Button size="small" variant={category === "all" ? "contained" : "outlined"} onClick={() => setCategory("all")} sx={{ textTransform: "none", bgcolor: category === "all" ? NAVY : "#fff", color: category === "all" ? "#fff" : NAVY }}>All bags</Button>
+        {CATEGORIES.map(([key, label]) => (
+          <Button key={key} size="small" variant={category === key ? "contained" : "outlined"} onClick={() => setCategory(key)} sx={{ textTransform: "none", bgcolor: category === key ? NAVY : "#fff", color: category === key ? "#fff" : NAVY }}>
+            {label} {counts[key] || 0}
+          </Button>
+        ))}
+      </Stack>
       <Box sx={cardSx}>
         <Typography sx={{ fontWeight: 800, color: NAVY, mb: 1 }}>
           {category === "all" ? "Employees" : `${CATEGORIES.find(([key]) => key === category)?.[1] || category} bags`}
         </Typography>
         {category === "all" ? (
-          <SupervisorEmployeeTable employees={data.employees || []} statusLabel={approvalStatus} onOpen={(employee) => setSelected({ employee, key: resultKey })} />
+          <SupervisorEmployeeTable
+            employees={data.employees || []}
+            statusLabel={approvalStatus}
+            date={dataDate}
+            canViewSessions={canViewSessions}
+            canEditSessions={canEditSessions && period === "day"}
+            onOpenDetails={(employee) => setSelected({ employee, key: resultKey })}
+            onSessionsChanged={load}
+          />
         ) : bags.length ? (
           <BagTable bags={bags} />
         ) : (
