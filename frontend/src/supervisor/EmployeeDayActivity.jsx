@@ -17,7 +17,11 @@ export default function EmployeeDayActivity({ employee, userId, date, records, o
     try {
       const res = await getSupervisorEmployeeActivity({ date, employee, user_id: userId });
       setData(res.data);
-      setError("");
+      setError(
+        res.data?.identity_status === "unmatched" || res.data?.identity_status === "mapped_without_rinse_name"
+          ? "This employee has no mapped production scan name. Scans were not matched by a guessed name."
+          : "",
+      );
       onTasks?.(res.data?.tasks || []);
     } catch (err) {
       setError(err?.response?.data?.error || err?.message || "Could not load scans and tasks");

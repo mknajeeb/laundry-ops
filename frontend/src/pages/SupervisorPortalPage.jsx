@@ -126,7 +126,7 @@ function Kpi({ label, value, hint, onClick, active }) {
 export default function SupervisorPortalPage() {
   const { hasPerm, user } = useAuth();
   const canViewSessions = true;
-  const canEditSessions = hasPerm("ta.settings") || hasPerm("ta.override") || hasPerm("users.edit");
+  const canEditSessions = hasPerm("ta.settings") || hasPerm("ta.override") || hasPerm("users.edit") || hasPerm("ta.correct_sessions");
   const [params, setParams] = useSearchParams();
   const view = VIEWS.some(([id]) => id === params.get("view")) ? params.get("view") : "overview";
   const date = params.get("date") || etToday();
@@ -400,6 +400,11 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
       {(data.day_errors || []).length ? (
         <Alert severity="warning">{data.day_errors.length} day(s) could not be loaded and were left out of the totals.</Alert>
       ) : null}
+      {data.identity?.unmatched_scan_names ? (
+        <Alert severity="warning">
+          {data.identity.unmatched_scan_names} production scan name(s) are not mapped to an employee id. Those scans stay unmatched.
+        </Alert>
+      ) : null}
       <RoleReadiness />
       <Typography sx={{ fontSize: 13 }}>
         <a href="/management/performance">Hang Dry performance and bag moves stay on the existing performance screen.</a>
@@ -465,6 +470,8 @@ function approvalStatus(employee) {
       : "Missing session · Review required";
   }
   if (employee.excluded) return "Excluded";
+  if (employee.productivity_status === "metrics_not_available") return "Metrics not yet available";
+  if (employee.productivity_status === "no_eligible_production") return "No eligible production";
   if (employee.reported_rate == null) return pending ? "Waiting for approval" : "No approved folding";
   if (employee.below_target) return pending ? "Below target · more pending" : "Below target";
   return pending ? "On track · more pending" : "On track";

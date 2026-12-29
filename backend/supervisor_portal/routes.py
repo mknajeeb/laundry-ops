@@ -153,7 +153,11 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
         payload["training_due"] = training_due_count(cursor, org, selected)
         payload["scoring"] = draft_policy()
         payload["flags"] = read_flags(cursor, org)
-        return payload
+        from backend.supervisor_portal.day_roster import attach_day_roster
+        from backend.ta_routes import ensure_correct_sessions_permission
+
+        ensure_correct_sessions_permission(conn)
+        return attach_day_roster(cursor, org, selected, payload)
 
     def _quality_for_window(cursor, org: int, start: date, end: date) -> dict:
         incidents = []
@@ -336,10 +340,10 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
             if date_err:
                 return date_err
             employee = (request.args.get("employee") or "").strip()
-            if not employee:
-                return jsonify({"error": "employee is required"}), 400
             raw_user = (request.args.get("user_id") or "").strip()
             user_id = int(raw_user) if raw_user else None
+            if not employee and user_id is None:
+                return jsonify({"error": "user_id or employee is required"}), 400
             from backend.supervisor_portal.employee_activity import employee_activity
 
             return jsonify(

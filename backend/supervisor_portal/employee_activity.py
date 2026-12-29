@@ -1,13 +1,18 @@
 """On-demand employee scans and tasks for Supervisor Performance.
 
-Scan rows come from the existing chronology builder. Task rows come from the
-existing task dashboard. This module does not calculate productivity.
+Scan rows come from the existing production scan table, resolved through the
+existing Rinse-to-user map. Task rows come from the existing task activity
+table. This module does not calculate productivity and does not match by a
+guessed name.
 """
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
+
+from backend.supervisor_portal.employee_identity import load_identity_maps, rinse_names_for_user, user_id_for_rinse_name
+from backend.ta_helpers import json_safe, table_exists
 
 TASK_DURATION_NOTE = (
     "A task is placed on the shift timeline only when the task record has both "
@@ -16,6 +21,141 @@ TASK_DURATION_NOTE = (
 )
 
 
+def _stage_for_purpose(purpose: str | None) -> tuple[str, str]:
+    from backend.rinse_scan_purpose import (
+        is_complete_cleaning_purpose,
+        is_drying_purpose,
+        is_start_cleaning_purpose,
+        is_weight_entry_purpose,
+        normalize_scan_purpose,
+    )
+
+    raw = str(purpose or "").strip()
+    normalized = normalize_scan_purpose(raw)
+    if is_weight_entry_purpose(raw):
+        return "weighing", "Weighing"
+    if is_start_cleaning_purpose(raw):
+        return "washing", "Washing"
+    if is_drying_purpose(raw):
+        return "drying", "Drying"
+    if is_complete_cleaning_purpose(raw) or "fold" in normalized:
+        return "folder", "Folding"
+    if "sort" in normalized:
+        return "sorting", "Sorting"
+    return normalized or "scan", raw or "Scan"
+
+
+def _scan_rows_for_names(cursor, organization_id: int, selected_date: date, rinse_names: list[str]) -> list[dict[str, Any]]:
+    if not rinse_names or not table_exists(cursor, "rinse_bag_scan_events"):
+        return []
+    next_day = selected_date + timedelta(days=1)
+    placeholders = ",".join(["%s"] * len(rinse_names))
+    cursor.execute(
+        f"""
+        SELECT bag_id, user_name, purpose, scanned_at_parsed, rack
+        FROM rinse_bag_scan_events
+        WHERE organization_id=%s
+          AND scanned_at_parsed >= %s
+          AND scanned_at_parsed < %s
+          AND user_name IN ({placeholders})
+        ORDER BY scanned_at_parsed ASC, id ASC
+        """,
+        (int(organization_id), f"{selected_date.isoformat()} 00:00:00", f"{next_day.isoformat()} 00:00:00", *rinse_names),
+    )
+    rows = []
+    for row in cursor.fetchall() or []:
+        stage, label = _stage_for_purpose(row.get("purpose"))
+        stamp = row.get("scanned_at_parsed")
+        rows.append(
+            {
+                "time_et": stamp.isoformat(sep=" ") if hasattr(stamp, "isoformat") else stamp,
+                "end_et": None,
+                "bag_id": row.get("bag_id"),
+                "stage": stage,
+                "stage_label": label,
+                "employee": row.get("user_name"),
+                "status": None,
+                "confidence": None,
+                "purpose": row.get("purpose"),
+            }
+        )
+    return rows
+
+
+def _task_rows_for_user(cursor, organization_id: int, selected_date: date, user_id: int) -> list[dict[str, Any]]:
+    if not table_exists(cursor, "cleaning_task_activities"):
+        return []
+    from backend.ta_helpers import table_has_column
+
+    void_clause = " AND voided_at IS NULL" if table_has_column(cursor, "cleaning_task_activities", "voided_at") else ""
+    cursor.execute(
+        f"""
+        SELECT id, role, status, started_at, ended_at, duration_seconds
+        FROM cleaning_task_activities
+        WHERE organization_id=%s AND business_date=%s AND user_id=%s{void_clause}
+        ORDER BY started_at ASC, id ASC
+        """,
+        (int(organization_id), selected_date, int(user_id)),
+    )
+    rows = []
+    for row in cursor.fetchall() or []:
+        started = row.get("started_at")
+        ended = row.get("ended_at")
+        known = bool(started and ended and str(started) != str(ended))
+        rows.append(
+            {
+                "assignment_key": f"activity-{row.get('id')}",
+                "task": row.get("role"),
+                "status": row.get("status"),
+                "verification_status": None,
+                "assigned_employees": [],
+                "started_at": started.isoformat(sep=" ") if hasattr(started, "isoformat") else started,
+                "ended_at": ended.isoformat(sep=" ") if hasattr(ended, "isoformat") else ended,
+                "duration_seconds": row.get("duration_seconds") if known else None,
+                "duration_known": known,
+            }
+        )
+    return rows
+
+
+def employee_activity(
+    cursor,
+    organization_id: int,
+    *,
+    selected_date: date,
+    employee: str,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    maps = load_identity_maps(cursor, organization_id)
+    resolved_user = int(user_id) if user_id is not None else user_id_for_rinse_name(maps, employee)
+    rinse_names = rinse_names_for_user(maps, resolved_user)
+    scans = _scan_rows_for_names(cursor, organization_id, selected_date, rinse_names)
+    tasks = _task_rows_for_user(cursor, organization_id, selected_date, resolved_user) if resolved_user is not None else []
+    identity_status = "mapped" if resolved_user is not None and rinse_names else (
+        "mapped_without_rinse_name" if resolved_user is not None else "unmatched"
+    )
+    return json_safe(
+        {
+            "date_et": selected_date.isoformat(),
+            "employee": employee,
+            "user_id": resolved_user,
+            "rinse_names": rinse_names,
+            "identity_status": identity_status,
+            "scans": scans,
+            "tasks": tasks,
+            "task_duration_note": TASK_DURATION_NOTE,
+            "scan_count": len(scans),
+            "task_count": len(tasks),
+            "tasks_with_duration": sum(1 for row in tasks if row.get("duration_known")),
+            "stage_counts": {
+                stage: sum(1 for row in scans if row.get("stage") == stage)
+                for stage in ("weighing", "sorting", "washing", "drying", "folder")
+            },
+        }
+    )
+
+
+# Kept for existing unit tests that still describe chronology grouping.
 def _scan_rows(payload: dict[str, Any], employee: str) -> list[dict[str, Any]]:
     wanted = str(employee or "").strip().casefold()
     rows: list[dict[str, Any]] = []
@@ -41,45 +181,23 @@ def _scan_rows(payload: dict[str, Any], employee: str) -> list[dict[str, Any]]:
     return rows
 
 
-def _work_interval(activity: dict[str, Any] | None) -> tuple[Any, Any, Any] | None:
-    if not isinstance(activity, dict):
-        return None
-    if str(activity.get("timestamp_kind") or "work_interval") == "checklist_checkoff":
-        return None
-    started = activity.get("started_at")
-    ended = activity.get("ended_at")
-    if not started or not ended or str(started) == str(ended):
-        return None
-    return started, ended, activity.get("duration_seconds")
-
-
 def _task_rows(assignments: list[dict[str, Any]], user_id: int | None, employee: str) -> list[dict[str, Any]]:
     wanted_name = str(employee or "").strip().casefold()
     rows: list[dict[str, Any]] = []
     for assignment in assignments or []:
         people = [str(name) for name in (assignment.get("assigned_employees") or [])]
-        contributions = list(assignment.get("contributions") or [])
-        matched = None
-        if user_id is not None:
-            for contribution in contributions:
-                try:
-                    contrib_id = int(contribution.get("employee_id") or contribution.get("user_id") or 0)
-                except (TypeError, ValueError):
-                    contrib_id = 0
-                if contrib_id == int(user_id):
-                    matched = contribution
-                    break
-            if matched is None and wanted_name and wanted_name not in {name.casefold() for name in people}:
-                continue
-        elif wanted_name and people and wanted_name not in {name.casefold() for name in people}:
+        if wanted_name and people and wanted_name not in {name.casefold() for name in people} and user_id is None:
             continue
-        interval = _work_interval((matched or {}).get("activity") if matched else None)
-        if interval is None and matched is None:
-            for contribution in contributions:
-                interval = _work_interval(contribution.get("activity") if isinstance(contribution, dict) else None)
-                if interval is not None:
-                    break
-        started, ended, duration = interval if interval else (None, None, None)
+        started = ended = duration = None
+        for contribution in assignment.get("contributions") or []:
+            activity = contribution.get("activity") if isinstance(contribution.get("activity"), dict) else {}
+            if str(activity.get("timestamp_kind") or "work_interval") == "checklist_checkoff":
+                continue
+            if activity.get("started_at") and activity.get("ended_at") and str(activity.get("started_at")) != str(activity.get("ended_at")):
+                started = activity.get("started_at")
+                ended = activity.get("ended_at")
+                duration = activity.get("duration_seconds")
+                break
         rows.append(
             {
                 "assignment_key": assignment.get("assignment_key"),
@@ -94,52 +212,3 @@ def _task_rows(assignments: list[dict[str, Any]], user_id: int | None, employee:
             }
         )
     return rows
-
-
-def employee_activity(
-    cursor,
-    organization_id: int,
-    *,
-    selected_date: date,
-    employee: str,
-    user_id: int | None = None,
-) -> dict[str, Any]:
-    from backend.cleaning_task_activity import dashboard_summary
-    from backend.rinse_scan_chronology import build_scan_chronology_payload
-    from backend.rinse_scan_time import json_safe_rinse
-    from backend.ta_helpers import json_safe
-
-    scans_payload = build_scan_chronology_payload(
-        cursor,
-        int(organization_id),
-        selected_date_et=selected_date,
-        stage="user_activity",
-        employee_filter=str(employee or "").strip() or None,
-    )
-    tasks_payload = dashboard_summary(
-        cursor,
-        int(organization_id),
-        business_date=selected_date,
-        user_id=int(user_id) if user_id is not None else None,
-    )
-    scans = _scan_rows(scans_payload, employee)
-    tasks = _task_rows(tasks_payload.get("shared_assignments") or [], user_id, employee)
-    return json_safe(
-        json_safe_rinse(
-            {
-                "date_et": selected_date.isoformat(),
-                "employee": employee,
-                "user_id": user_id,
-                "scans": scans,
-                "tasks": tasks,
-                "task_duration_note": TASK_DURATION_NOTE,
-                "scan_count": len(scans),
-                "task_count": len(tasks),
-                "tasks_with_duration": sum(1 for row in tasks if row.get("duration_known")),
-                "stage_counts": {
-                    stage: sum(1 for row in scans if row.get("stage") == stage)
-                    for stage in ("weighing", "sorting", "washing", "drying", "folder", "post_processing_weight")
-                },
-            }
-        )
-    )

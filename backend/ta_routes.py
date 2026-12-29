@@ -1317,6 +1317,8 @@ def require_any_perm(*perm_keys: str):
         def wrapper(*args, **kwargs):
             conn = get_db()
             try:
+                if "ta.correct_sessions" in perm_keys:
+                    ensure_correct_sessions_permission(conn)
                 ok = any(
                     user_has_perm(conn, g.ta_user["id"], k) for k in perm_keys
                 )
@@ -6454,7 +6456,7 @@ def _json_break_conflict(exc):
 
 @ta_bp.route("/payroll/time-records/<int:rid>/segments", methods=["POST"])
 @require_auth
-@require_any_perm("ta.settings", "ta.override", "users.edit")
+@require_any_perm("ta.settings", "ta.override", "users.edit", "ta.correct_sessions")
 def payroll_time_record_segment_create(rid):
     """Add one role session to an existing attendance record."""
     conn = get_db()
@@ -6514,7 +6516,7 @@ def payroll_time_record_segment_create(rid):
     methods=["POST"],
 )
 @require_auth
-@require_any_perm("ta.settings", "ta.override", "users.edit")
+@require_any_perm("ta.settings", "ta.override", "users.edit", "ta.correct_sessions")
 def payroll_time_record_segment_save(rid, seg_id):
     """POST alias for role-segment update (CORS-safe, mirrors time-record /save)."""
     conn = get_db()
@@ -6541,7 +6543,7 @@ def payroll_time_record_segment_save(rid, seg_id):
     methods=["PATCH", "DELETE"],
 )
 @require_auth
-@require_any_perm("ta.settings", "ta.override", "users.edit")
+@require_any_perm("ta.settings", "ta.override", "users.edit", "ta.correct_sessions")
 def payroll_time_record_segment_mutate(rid, seg_id):
     conn = get_db()
     try:
@@ -6549,8 +6551,10 @@ def payroll_time_record_segment_mutate(rid, seg_id):
         if request.method == "DELETE":
             from backend.payroll_operations import delete_time_record_segment
 
-            if not user_has_perm(conn, g.ta_user["id"], "ta.settings") and not user_has_perm(
-                conn, g.ta_user["id"], "ta.override"
+            if (
+                not user_has_perm(conn, g.ta_user["id"], "ta.settings")
+                and not user_has_perm(conn, g.ta_user["id"], "ta.override")
+                and not user_has_perm(conn, g.ta_user["id"], "ta.correct_sessions")
             ):
                 return jsonify({"error": "Forbidden"}), 403
             try:
@@ -6589,7 +6593,7 @@ def payroll_time_record_segment_mutate(rid, seg_id):
 
 @ta_bp.route("/payroll/time-records/<int:rid>/breaks", methods=["POST"])
 @require_auth
-@require_any_perm("ta.settings", "ta.override", "users.edit")
+@require_any_perm("ta.settings", "ta.override", "users.edit", "ta.correct_sessions")
 def payroll_time_record_break_create(rid):
     conn = get_db()
     try:
@@ -6637,7 +6641,7 @@ def payroll_time_record_break_create(rid):
     methods=["POST"],
 )
 @require_auth
-@require_any_perm("ta.settings", "ta.override", "users.edit")
+@require_any_perm("ta.settings", "ta.override", "users.edit", "ta.correct_sessions")
 def payroll_time_record_break_save(rid, break_id):
     conn = get_db()
     try:
@@ -6702,14 +6706,16 @@ def payroll_time_record_break_save(rid, break_id):
     methods=["DELETE"],
 )
 @require_auth
-@require_any_perm("ta.settings", "ta.override", "users.edit")
+@require_any_perm("ta.settings", "ta.override", "users.edit", "ta.correct_sessions")
 def payroll_time_record_break_delete(rid, break_id):
     conn = get_db()
     try:
         from backend.payroll_time_record_breaks import delete_session_break
 
-        if not user_has_perm(conn, g.ta_user["id"], "ta.settings") and not user_has_perm(
-            conn, g.ta_user["id"], "ta.override"
+        if (
+            not user_has_perm(conn, g.ta_user["id"], "ta.settings")
+            and not user_has_perm(conn, g.ta_user["id"], "ta.override")
+            and not user_has_perm(conn, g.ta_user["id"], "ta.correct_sessions")
         ):
             return jsonify({"error": "Forbidden"}), 403
         out = delete_session_break(conn, _tenant_id(), rid, break_id)
@@ -9043,6 +9049,42 @@ def payroll_roster_share_link(link_id: int):
         return jsonify({"error": str(e)}), 500
     finally:
         conn.close()
+
+
+def ensure_correct_sessions_permission(conn) -> None:
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        INSERT IGNORE INTO permissions (
+          perm_key, description, route_key, route_label, section_key, section_label, action_key, sort_order
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        """,
+        (
+            "ta.correct_sessions",
+            "Correct role sessions and breaks without payroll administration",
+            "ta",
+            "Time and attendance",
+            "sessions",
+            "Session correction",
+            "update",
+            45,
+        ),
+    )
+    cursor.execute("SELECT id FROM permissions WHERE perm_key=%s LIMIT 1", ("ta.correct_sessions",))
+    row = cursor.fetchone()
+    perm_id = row[0] if row else None
+    if perm_id:
+        cursor.execute(
+            """
+            INSERT IGNORE INTO role_permissions (role_id, permission_id)
+            SELECT r.id, %s
+            FROM roles r
+            WHERE UPPER(r.code) IN ('OPS', 'MANAGER')
+            """,
+            (perm_id,),
+        )
+    conn.commit()
 
 
 def register_ta_routes(app):

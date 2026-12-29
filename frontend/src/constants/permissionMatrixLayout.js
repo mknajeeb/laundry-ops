@@ -87,6 +87,7 @@ export function sectionLabelForPermKey(permKey) {
   const pk = String(permKey || "");
   if (pk.startsWith("users.")) return "User accounts";
   if (pk === "ta.override") return "Overrides & corrections";
+  if (pk === "ta.correct_sessions") return "Session correction";
   if (pk === "ta.clock") return "Clock / sessions";
   if (pk === "ta.settings") return "Geofences, categories, settings";
   if (pk === "ta.monitor") return "Live monitor";

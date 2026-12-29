@@ -1,0 +1,231 @@
+"""Add attendance and recorded activity to the Supervisor employee list.
+
+Folding productivity stays on the existing day payload. Employees without a
+finalized rate keep a blank rate. A missing rate is not stored as zero.
+"""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from typing import Any
+
+from backend.supervisor_portal.employee_identity import (
+    display_names,
+    load_identity_maps,
+    user_id_for_rinse_name,
+)
+from backend.ta_helpers import table_exists
+
+
+def _blank_employee(user_id: int, display: str, *, source: str) -> dict[str, Any]:
+    return {
+        "employee": display,
+        "user_id": int(user_id),
+        "bags": None,
+        "pounds": None,
+        "completed_bags": None,
+        "completed_pounds": None,
+        "recorded_hours": None,
+        "eligible_hours": None,
+        "reported_rate": None,
+        "pending_bags": None,
+        "pending_pounds": None,
+        "pending_hours": None,
+        "achievement_percent": None,
+        "below_target": False,
+        "excluded": False,
+        "session_count": 0,
+        "sessions": [],
+        "missing_session": False,
+        "review_required": False,
+        "productivity_status": "metrics_not_available",
+        "roster_sources": [source],
+        "role_label": "Attendance or recorded activity",
+    }
+
+
+def _productivity_status(employee: dict[str, Any]) -> str:
+    if employee.get("reported_rate") is not None:
+        return "finalized"
+    pending = any(employee.get(key) not in (None, 0, 0.0) for key in ("pending_bags", "pending_hours", "pending_pounds"))
+    if pending:
+        return "pending"
+    if employee.get("missing_session") or employee.get("review_required"):
+        return "data_exception"
+    if employee.get("bags") or employee.get("completed_bags") or employee.get("session_count"):
+        return "no_eligible_production"
+    return employee.get("productivity_status") or "metrics_not_available"
+
+
+def attach_day_roster(cursor, organization_id: int, selected_date: date, payload: dict[str, Any]) -> dict[str, Any]:
+    maps = load_identity_maps(cursor, organization_id)
+    employees = list(payload.get("employees") or [])
+    by_user = {int(row["user_id"]): row for row in employees if row.get("user_id") is not None}
+    next_day = selected_date + timedelta(days=1)
+    start = f"{selected_date.isoformat()} 00:00:00"
+    end = f"{next_day.isoformat()} 00:00:00"
+
+    attendance_ids: list[int] = []
+    cursor.execute(
+        """
+        SELECT DISTINCT s.user_id
+        FROM shift_sessions s
+        JOIN users u ON u.id = s.user_id
+        WHERE u.organization_id=%s
+          AND s.clock_in_at >= %s
+          AND s.clock_in_at < %s
+        """,
+        (int(organization_id), start, end),
+    )
+    attendance_ids = [int(row["user_id"]) for row in cursor.fetchall() or [] if row.get("user_id") is not None]
+
+    scan_user_ids: list[int] = []
+    if table_exists(cursor, "rinse_bag_scan_events"):
+        cursor.execute(
+            """
+            SELECT DISTINCT TRIM(user_name) AS rinse_name
+            FROM rinse_bag_scan_events
+            WHERE organization_id=%s
+              AND scanned_at_parsed >= %s
+              AND scanned_at_parsed < %s
+              AND user_name IS NOT NULL
+              AND TRIM(user_name) <> ''
+            """,
+            (int(organization_id), start, end),
+        )
+        for row in cursor.fetchall() or []:
+            uid = user_id_for_rinse_name(maps, row.get("rinse_name"))
+            if uid is not None:
+                scan_user_ids.append(uid)
+
+    task_user_ids: list[int] = []
+    if table_exists(cursor, "cleaning_task_activities"):
+        cursor.execute(
+            """
+            SELECT DISTINCT user_id
+            FROM cleaning_task_activities
+            WHERE organization_id=%s AND business_date=%s AND user_id IS NOT NULL
+            """,
+            (int(organization_id), selected_date),
+        )
+        task_user_ids = [int(row["user_id"]) for row in cursor.fetchall() or [] if row.get("user_id") is not None]
+
+    needed = sorted(set(attendance_ids) | set(scan_user_ids) | set(task_user_ids) | set(by_user))
+    names = display_names(cursor, organization_id, needed)
+
+    def add_missing(user_id: int, source: str) -> None:
+        if user_id in by_user:
+            sources = list(by_user[user_id].get("roster_sources") or ["folding"])
+            if source not in sources:
+                sources.append(source)
+            by_user[user_id]["roster_sources"] = sources
+            return
+        info = names.get(user_id) or {}
+        rinse = (maps.get("by_user") or {}).get(user_id) or []
+        display = info.get("payroll_name") or (rinse[0] if rinse else f"Employee {user_id}")
+        row = _blank_employee(user_id, display, source=source)
+        employees.append(row)
+        by_user[user_id] = row
+
+    for uid in attendance_ids:
+        add_missing(uid, "attendance")
+    for uid in scan_user_ids:
+        add_missing(uid, "scans")
+    for uid in task_user_ids:
+        add_missing(uid, "tasks")
+
+    attendance_hours: dict[int, float] = {}
+    cursor.execute(
+        """
+        SELECT s.user_id, s.clock_in_at, s.clock_out_at
+        FROM shift_sessions s
+        JOIN users u ON u.id = s.user_id
+        WHERE u.organization_id=%s
+          AND s.clock_in_at >= %s
+          AND s.clock_in_at < %s
+        """,
+        (int(organization_id), start, end),
+    )
+    for row in cursor.fetchall() or []:
+        if row.get("user_id") is None or row.get("clock_in_at") is None or row.get("clock_out_at") is None:
+            continue
+        start_at = row["clock_in_at"]
+        end_at = row["clock_out_at"]
+        if not hasattr(start_at, "timestamp") or not hasattr(end_at, "timestamp"):
+            continue
+        seconds = (end_at - start_at).total_seconds()
+        if seconds <= 0:
+            continue
+        uid = int(row["user_id"])
+        attendance_hours[uid] = round(attendance_hours.get(uid, 0) + seconds / 3600, 2)
+
+    scan_counts: dict[int, int] = {}
+    unmatched_scan_names = 0
+    unmatched_scan_rows = 0
+    if table_exists(cursor, "rinse_bag_scan_events"):
+        cursor.execute(
+            """
+            SELECT TRIM(user_name) AS rinse_name, COUNT(*) AS n
+            FROM rinse_bag_scan_events
+            WHERE organization_id=%s
+              AND scanned_at_parsed >= %s
+              AND scanned_at_parsed < %s
+              AND user_name IS NOT NULL
+              AND TRIM(user_name) <> ''
+            GROUP BY TRIM(user_name)
+            """,
+            (int(organization_id), start, end),
+        )
+        for row in cursor.fetchall() or []:
+            uid = user_id_for_rinse_name(maps, row.get("rinse_name"))
+            if uid is None:
+                unmatched_scan_names += 1
+                unmatched_scan_rows += int(row.get("n") or 0)
+                continue
+            scan_counts[uid] = scan_counts.get(uid, 0) + int(row.get("n") or 0)
+
+    task_counts: dict[int, int] = {}
+    if table_exists(cursor, "cleaning_task_activities"):
+        from backend.ta_helpers import table_has_column
+
+        void_clause = " AND voided_at IS NULL" if table_has_column(cursor, "cleaning_task_activities", "voided_at") else ""
+        cursor.execute(
+            f"""
+            SELECT user_id, COUNT(*) AS n
+            FROM cleaning_task_activities
+            WHERE organization_id=%s AND business_date=%s AND user_id IS NOT NULL{void_clause}
+            GROUP BY user_id
+            """,
+            (int(organization_id), selected_date),
+        )
+        for row in cursor.fetchall() or []:
+            if row.get("user_id") is not None:
+                task_counts[int(row["user_id"])] = int(row.get("n") or 0)
+
+    for row in employees:
+        uid = row.get("user_id")
+        if uid is not None and int(uid) in names:
+            row["payroll_name"] = names[int(uid)].get("payroll_name")
+            row["rinse_names"] = rinse_names_for_user_safe(maps, int(uid))
+        if uid is not None:
+            row["recorded_attendance_hours"] = attendance_hours.get(int(uid))
+            row["scan_count"] = scan_counts.get(int(uid), 0)
+            row["task_count"] = task_counts.get(int(uid), 0)
+        row["productivity_status"] = _productivity_status(row)
+        if row.get("reported_rate") is None and row.get("productivity_status") != "finalized":
+            row["reported_rate"] = None
+
+    payload["employees"] = employees
+    payload["identity"] = {
+        "canonical_key": "organization_id + users.id",
+        "mapping_table": "rinse_folding_user_map",
+        "unmatched_scan_names": unmatched_scan_names,
+        "unmatched_scan_rows": unmatched_scan_rows,
+        "ambiguous_rinse_names": len(maps.get("ambiguous_rinse") or []),
+        "mapped_users": len(maps.get("by_user") or {}),
+    }
+    return payload
+
+
+def rinse_names_for_user_safe(maps: dict[str, Any], user_id: int) -> list[str]:
+    return list((maps.get("by_user") or {}).get(int(user_id)) or [])

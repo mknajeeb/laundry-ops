@@ -36,7 +36,7 @@ export default function SupervisorEmployeeTable({
 }) {
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("all");
-  const [role, setRole] = useState("folding");
+  const [role, setRole] = useState("all");
   const [sort, setSort] = useState({ key: "employee", direction: "asc" });
   const [expanded, setExpanded] = useState(() => new Set());
 
@@ -46,8 +46,10 @@ export default function SupervisorEmployeeTable({
     if (status === "missing") next = next.filter((row) => row.missing_session || row.session_status === "missing_session");
     if (status === "below") next = next.filter((row) => row.below_target);
     if (status === "review") next = next.filter((row) => row.review_required || row.missing_session);
+    if (status === "unavailable") next = next.filter((row) => row.productivity_status === "metrics_not_available" || row.productivity_status === "no_eligible_production");
+    if (role === "folding") next = next.filter((row) => row.productivity_status === "finalized" || row.productivity_status === "pending" || Number(row.bags) > 0 || Number(row.pending_bags) > 0 || Number(row.session_count) > 0);
     return sortEmployees(next, sort.key, sort.direction);
-  }, [employees, search, status, sort]);
+  }, [employees, search, status, sort, role]);
 
   function toggle(id) {
     setExpanded((prev) => {
@@ -72,6 +74,7 @@ export default function SupervisorEmployeeTable({
           <MenuItem value="missing">Missing session</MenuItem>
           <MenuItem value="below">Below target</MenuItem>
           <MenuItem value="review">Needs review</MenuItem>
+          <MenuItem value="unavailable">No finalized rate</MenuItem>
         </TextField>
         <TextField
           select
@@ -123,12 +126,17 @@ export default function SupervisorEmployeeTable({
                 <ExpandMoreIcon sx={{ transform: open ? "rotate(180deg)" : "none" }} />
               </IconButton>
               <Box sx={{ minWidth: 0 }}>
-                <Typography sx={{ fontWeight: 800 }} noWrap>{employee.employee}</Typography>
-                <Typography sx={{ fontSize: 12, color: "#64748b" }}>Folding</Typography>
+                <Typography sx={{ fontWeight: 800 }} noWrap>{employee.payroll_name || employee.employee}</Typography>
+                <Typography sx={{ fontSize: 12, color: "#64748b" }}>
+                  {employee.payroll_name && employee.employee && employee.payroll_name !== employee.employee ? `${employee.employee} · ` : ""}
+                  {employee.role_label || (employee.productivity_status === "metrics_not_available" ? "Attendance or recorded activity" : "Folding")}
+                  {employee.scan_count != null ? ` · ${employee.scan_count} scans` : ""}
+                  {employee.task_count != null ? ` · ${employee.task_count} tasks` : ""}
+                </Typography>
               </Box>
-              <Typography sx={{ fontSize: 13 }}>{formatNumber(employee.completed_bags ?? employee.bags)} bags · {formatNumber(employee.completed_pounds ?? employee.pounds)} lb</Typography>
-              <Typography sx={{ fontSize: 13 }}>{formatNumber(employee.eligible_hours)} h</Typography>
-              <Typography sx={{ fontSize: 13, fontWeight: 700 }}>{formatRate(employee.reported_rate)}</Typography>
+              <Typography sx={{ fontSize: 13 }}>{employee.completed_bags == null && employee.bags == null ? "—" : `${formatNumber(employee.completed_bags ?? employee.bags)} bags · ${formatNumber(employee.completed_pounds ?? employee.pounds)} lb`}</Typography>
+              <Typography sx={{ fontSize: 13 }}>{employee.eligible_hours != null ? `${formatNumber(employee.eligible_hours)} h` : employee.recorded_attendance_hours != null ? `${formatNumber(employee.recorded_attendance_hours)} h attendance` : "—"}</Typography>
+              <Typography sx={{ fontSize: 13, fontWeight: 700 }}>{employee.reported_rate == null ? "—" : formatRate(employee.reported_rate)}</Typography>
               <Typography sx={{ fontSize: 13 }}>{employee.achievement_percent != null ? `${employee.achievement_percent}%` : "—"}</Typography>
               <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
                 <Chip size="small" label={statusLabel(employee)} />
