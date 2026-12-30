@@ -1892,24 +1892,6 @@ def build_targeted_session_orders(
     match = next((s for s in sessions if str(s.get("session_id")) == sid), None)
     if match is None:
         return None
-    bags = load_completed_productivity_day_bags(
-        cursor,
-        int(organization_id),
-        selected_date_et=selected_date_et,
-        include_hd=False,
-        rush_filter="all",
-    )
-    bags = [
-        dict(b)
-        for b in bags
-        if str(b.get("service_type") or b.get("service_bucket") or "").upper() == "WF"
-    ]
-    overrides = load_active_attribution_overrides(
-        cursor,
-        int(organization_id),
-        selected_date_et=selected_date_et,
-        bag_ids=[str(b.get("bag_id") or "") for b in bags],
-    )
     owner = str(match.get("employee") or "").strip()
     if not owner:
         for rinse_name, mapping in (_load_rinse_user_maps(cursor, int(organization_id)) or {}).items():
@@ -1922,6 +1904,32 @@ def build_targeted_session_orders(
             if mapped_uid == uid:
                 owner = str(mapping.get("rinse_user_name") or rinse_name).strip()
                 break
+    overrides = load_active_attribution_overrides(
+        cursor,
+        int(organization_id),
+        selected_date_et=selected_date_et,
+    )
+    override_bag_ids = [
+        bid
+        for bid, ov in overrides.items()
+        if str(ov.get("effective_session_id") or "") == sid
+        or (owner and str(ov.get("effective_employee_name") or "").casefold() == owner.casefold())
+    ]
+    bags = load_completed_productivity_day_bags(
+        cursor,
+        int(organization_id),
+        selected_date_et=selected_date_et,
+        include_hd=False,
+        rush_filter="all",
+        employee_names=[owner] if owner else None,
+        bag_ids=override_bag_ids or None,
+        include_unprovable_employee=True,
+    )
+    bags = [
+        dict(b)
+        for b in bags
+        if str(b.get("service_type") or b.get("service_bucket") or "").upper() == "WF"
+    ]
 
     def _keep(bag: Mapping[str, Any]) -> bool:
         bid = normalize_bag_id(bag.get("bag_id"))

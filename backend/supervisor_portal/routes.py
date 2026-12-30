@@ -103,7 +103,7 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
             "name": me.get("name") or me.get("display_name") or me.get("email") or me.get("username"),
         }
 
-    def _portal_day(cursor, org: int, selected: date, read_plan=None, conn=None, include_roster=True) -> dict:
+    def _portal_day(cursor, org: int, selected: date, read_plan=None, conn=None, include_roster=True, ensure_permission=True) -> dict:
         from backend.management_wf_folder_performance import build_day_folder_performance
         from backend.rinse_performance_auto_approve import auto_approve_enabled
         from backend.rinse_performance_folder_publisher import (
@@ -165,7 +165,7 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
             inner = getattr(cursor, "_cursor", None)
             if permission_conn is None and inner is not None:
                 permission_conn = getattr(inner, "_connection", None)
-        if permission_conn is not None:
+        if ensure_permission and permission_conn is not None:
             ensure_correct_sessions_permission(permission_conn)
         if not include_roster:
             return payload
@@ -462,7 +462,19 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
             selected, date_err = _date_arg()
             if date_err:
                 return date_err
-            payload = _portal_day(cursor, org, selected, conn=conn)
+            payload = _portal_day(
+                cursor,
+                org,
+                selected,
+                conn=conn,
+                include_roster=False,
+                ensure_permission=False,
+            )
+            from backend.supervisor_portal.day_roster import employees_working_count
+
+            employees_working = employees_working_count(
+                cursor, org, selected, payload.get("employees") or []
+            )
             tasks = _task_metrics(cursor, org, selected)
             follow_ups = []
             if payload["reconciliation"]["unaccounted"]:
@@ -521,7 +533,7 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
                     "tasks": tasks,
                     "follow_ups": follow_ups,
                     "scrape_alert": scrape_alert,
-                    "employees_working": len(payload["employees"]),
+                    "employees_working": employees_working,
                     "scoring": payload["scoring"],
                 }
             )

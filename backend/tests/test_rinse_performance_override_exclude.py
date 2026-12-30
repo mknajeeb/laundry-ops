@@ -175,6 +175,7 @@ def test_approval_status_map_excluded():
             "published_denominator": 1,
             "calculated_numerator": 1,
             "calculated_denominator": 1,
+            "approval_source": "MANUAL",
         }
     ]
     with patch(
@@ -182,7 +183,33 @@ def test_approval_status_map_excluded():
     ):
         m = approval_status_map(cur, 3, role_key=ROLE_FOLDER, session_ids=["WF-1", "WF-2"])
     assert m["WF-1"]["status"] == "EXCLUDED"
+    assert m["WF-1"]["approval_source"] == "MANUAL"
     assert m["WF-2"]["status"] == "UNAPPROVED"
+
+
+def test_stamp_approval_sources_reuses_publication_stamp():
+    from backend.supervisor_portal.store import stamp_approval_sources
+
+    day = {
+        "employees": [
+            {
+                "sessions": [
+                    {
+                        "session_id": "WF-1",
+                        "publication": {
+                            "status": "APPROVED",
+                            "approval_source": "AUTO",
+                            "is_rate_override": False,
+                        },
+                    }
+                ]
+            }
+        ]
+    }
+    stamp_approval_sources(None, 3, day)
+    session = day["employees"][0]["sessions"][0]
+    assert session["approval_source"] == "AUTO"
+    assert session["is_rate_override"] is False
 
 
 def test_list_active_requires_not_excluded():

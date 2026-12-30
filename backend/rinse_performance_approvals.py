@@ -68,6 +68,10 @@ def _ensure_publication_extension_columns(cursor) -> None:
         alters.append(
             "ADD COLUMN excluded_reason VARCHAR(255) NULL AFTER excluded_by"
         )
+    if "approval_source" not in have:
+        alters.append(
+            "ADD COLUMN approval_source VARCHAR(16) NULL AFTER approved_by"
+        )
     for clause in alters:
         try:
             cursor.execute(f"ALTER TABLE {APPROVALS_TABLE} {clause}")
@@ -108,6 +112,7 @@ def ensure_rinse_performance_approval_tables(cursor) -> None:
               published_session_end_et DATETIME NULL,
               approved_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
               approved_by INT NULL,
+              approval_source VARCHAR(16) NULL,
               content_fingerprint VARCHAR(128) NOT NULL,
               invalidated_at DATETIME NULL,
               invalidated_reason VARCHAR(255) NULL,
@@ -767,7 +772,7 @@ def approval_status_map(
         SELECT session_id, invalidated_at, excluded_at, approved_at, content_fingerprint,
                published_metric_value, calculated_metric_value, is_rate_override,
                rate_override_kind, override_reason, published_numerator, published_denominator,
-               calculated_numerator, calculated_denominator
+               calculated_numerator, calculated_denominator, approval_source
         FROM {APPROVALS_TABLE}
         WHERE organization_id=%s AND role_key=%s AND session_id IN ({placeholders})
         """,
@@ -810,6 +815,7 @@ def approval_status_map(
             "is_rate_override": bool(r.get("is_rate_override")),
             "rate_override_kind": r.get("rate_override_kind") or None,
             "override_reason": r.get("override_reason"),
+            "approval_source": r.get("approval_source"),
             "excluded": r.get("excluded_at") is not None,
         }
     for sid in sids:

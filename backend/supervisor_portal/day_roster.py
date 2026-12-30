@@ -57,15 +57,13 @@ def _productivity_status(employee: dict[str, Any]) -> str:
     return employee.get("productivity_status") or "metrics_not_available"
 
 
-def attach_day_roster(cursor, organization_id: int, selected_date: date, payload: dict[str, Any]) -> dict[str, Any]:
-    maps = load_identity_maps(cursor, organization_id)
-    employees = list(payload.get("employees") or [])
-    by_user = {int(row["user_id"]): row for row in employees if row.get("user_id") is not None}
+def collect_day_roster_membership(cursor, organization_id: int, selected_date: date, maps: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Attendance, scan, and task user ids used by the Supervisor roster."""
+    maps = maps if maps is not None else load_identity_maps(cursor, organization_id)
     next_day = selected_date + timedelta(days=1)
     start = f"{selected_date.isoformat()} 00:00:00"
     end = f"{next_day.isoformat()} 00:00:00"
 
-    attendance_ids: list[int] = []
     cursor.execute(
         """
         SELECT DISTINCT s.user_id
@@ -123,6 +121,49 @@ def attach_day_roster(cursor, organization_id: int, selected_date: date, payload
             (int(organization_id), selected_date),
         )
         task_user_ids = [int(row["user_id"]) for row in cursor.fetchall() or [] if row.get("user_id") is not None]
+    return {
+        "maps": maps,
+        "start": start,
+        "end": end,
+        "attendance_ids": attendance_ids,
+        "scan_user_ids": scan_user_ids,
+        "scan_counts": scan_counts,
+        "unmatched_scan_names": unmatched_scan_names,
+        "unmatched_scan_rows": unmatched_scan_rows,
+        "task_user_ids": task_user_ids,
+    }
+
+
+def employees_working_count(cursor, organization_id: int, selected_date: date, employees: list[dict[str, Any]] | None) -> int:
+    """Same people-on-the-floor count as the roster-enriched day, without attaching roster fields."""
+    rows = list(employees or [])
+    known = {int(row["user_id"]) for row in rows if row.get("user_id") is not None}
+    membership = collect_day_roster_membership(cursor, organization_id, selected_date)
+    extra = {
+        uid
+        for uid in (
+            list(membership["attendance_ids"])
+            + list(membership["scan_user_ids"])
+            + list(membership["task_user_ids"])
+        )
+        if uid not in known
+    }
+    return len(rows) + len(extra)
+
+
+def attach_day_roster(cursor, organization_id: int, selected_date: date, payload: dict[str, Any]) -> dict[str, Any]:
+    employees = list(payload.get("employees") or [])
+    by_user = {int(row["user_id"]): row for row in employees if row.get("user_id") is not None}
+    membership = collect_day_roster_membership(cursor, organization_id, selected_date)
+    maps = membership["maps"]
+    start = membership["start"]
+    end = membership["end"]
+    attendance_ids = membership["attendance_ids"]
+    scan_user_ids = membership["scan_user_ids"]
+    scan_counts = membership["scan_counts"]
+    unmatched_scan_names = membership["unmatched_scan_names"]
+    unmatched_scan_rows = membership["unmatched_scan_rows"]
+    task_user_ids = membership["task_user_ids"]
 
     needed = sorted(set(attendance_ids) | set(scan_user_ids) | set(task_user_ids) | set(by_user))
     names = display_names(cursor, organization_id, needed)

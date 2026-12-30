@@ -891,6 +891,87 @@ def test_portal_pilot_stays_off_until_a_flag_is_set():
     assert "flags[\"scoring_active\"] = False" in source
 
 
+def test_overview_reuses_folder_day_without_roster_rebuild():
+    from backend.supervisor_portal.routes import register_supervisor_portal_routes
+
+    class Dummy:
+        def route(self, *a, **k):
+            def deco(fn):
+                self.fns = getattr(self, "fns", {})
+                self.fns[a[0]] = fn
+                return fn
+            return deco
+
+    app = Dummy()
+    register_supervisor_portal_routes(
+        app,
+        require_user=lambda c: (None, None, None),
+        user_org_id=lambda m: 3,
+        parse_date_value=lambda x: x,
+    )
+    source = inspect.getsource(app.fns["/api/supervisor/overview"])
+    assert "include_roster=False" in source
+    assert "employees_working_count" in source
+    assert "attach_day_roster" not in source
+    portal_source = inspect.getsource(
+        next(
+            cell.cell_contents
+            for cell, name in zip(
+                app.fns["/api/supervisor/overview"].__closure__ or [],
+                app.fns["/api/supervisor/overview"].__code__.co_freevars,
+            )
+            if name == "_portal_day"
+        )
+    )
+    assert "build_day_folder_performance" in portal_source
+    assert "assemble_supervisor_day" in portal_source
+
+
+def test_targeted_session_lookup_does_not_load_every_day_bag():
+    from backend.management_wf_folder_performance import build_targeted_session_orders
+
+    source = inspect.getsource(build_targeted_session_orders)
+    assert "include_unprovable_employee=True" in source
+    assert "employee_names=" in source
+    assert "bag_ids=override_bag_ids" in source
+
+
+def test_employees_working_count_matches_roster_additions():
+    from backend.supervisor_portal.day_roster import employees_working_count
+
+    class Cursor:
+        def __init__(self):
+            self.calls = 0
+
+        def execute(self, sql, params=None):
+            self.calls += 1
+            self._sql = sql
+
+        def fetchall(self):
+            if "shift_sessions" in self._sql:
+                return [{"user_id": 11}, {"user_id": 12}]
+            if "rinse_bag_scan_events" in self._sql:
+                return []
+            if "cleaning_task_activities" in self._sql:
+                return [{"user_id": 13}]
+            return []
+
+        def fetchone(self):
+            return None
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("backend.supervisor_portal.day_roster.load_identity_maps", lambda *a, **k: {"by_user": {}})
+        mp.setattr("backend.supervisor_portal.day_roster.table_exists", lambda *a, **k: True)
+        mp.setattr("backend.supervisor_portal.day_roster.user_id_for_rinse_name", lambda *a, **k: None)
+        count = employees_working_count(
+            Cursor(),
+            3,
+            date(2026, 12, 29),
+            [{"employee": "Ada", "user_id": 11}],
+        )
+    assert count == 3
+
+
 def test_migration_is_idempotent_and_non_destructive():
     sql = Path("backend/sql/supervisor_portal_v1.sql").read_text(encoding="utf-8")
     assert "CREATE TABLE IF NOT EXISTS supervisor_session_adjustments" in sql

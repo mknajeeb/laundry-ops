@@ -149,3 +149,78 @@ def test_load_completed_productivity_day_bags_maps_canonical_employee():
     assert len(bags) == 1
     assert bags[0]["employee"] == "Yessenia (Veewash)"
     assert bags[0]["completion_timestamp"] == "2026-08-25 13:05:00"
+
+
+def test_load_completed_productivity_day_bags_can_scope_to_session_candidates():
+    rows = [
+        {
+            "bag_id": "OWN1",
+            "service_type": "WF",
+            "rush_status": "NON-RUSH",
+            "effective_status": "completed",
+            "canonical_completion_employee": "Ada",
+            "productivity_employee_name": "Ada",
+            "productivity_completed_at": datetime(2026, 8, 25, 13, 5),
+            "productivity_credit_eligible": 1,
+        },
+        {
+            "bag_id": "OTH1",
+            "service_type": "WF",
+            "rush_status": "NON-RUSH",
+            "effective_status": "completed",
+            "canonical_completion_employee": "Bea",
+            "productivity_employee_name": "Bea",
+            "productivity_completed_at": datetime(2026, 8, 25, 13, 6),
+            "productivity_credit_eligible": 1,
+        },
+        {
+            "bag_id": "UNK1",
+            "service_type": "WF",
+            "rush_status": "NON-RUSH",
+            "effective_status": "completed",
+            "canonical_completion_employee": "",
+            "productivity_employee_name": "",
+            "productivity_completed_at": datetime(2026, 8, 25, 13, 7),
+            "productivity_credit_eligible": 1,
+        },
+        {
+            "bag_id": "OVR1",
+            "service_type": "WF",
+            "rush_status": "NON-RUSH",
+            "effective_status": "completed",
+            "canonical_completion_employee": "Bea",
+            "productivity_employee_name": "Bea",
+            "productivity_completed_at": datetime(2026, 8, 25, 13, 8),
+            "productivity_credit_eligible": 1,
+        },
+    ]
+    cursor = MagicMock()
+    cursor.fetchall.return_value = rows
+    with patch(
+        "backend.rinse_step1_productivity_fast._day_bags_have_productivity_projection",
+        return_value=True,
+    ), patch(
+        "backend.rinse_step1_productivity_fast._credit_eligible_day_bag",
+        return_value=True,
+    ), patch(
+        "backend.rinse_step1_productivity_fast._row_matches_scope",
+        return_value=True,
+    ), patch(
+        "backend.rinse_veewash_shift_day.ensure_shift_monitor_day_tables",
+    ), patch(
+        "backend.ta_helpers.table_exists",
+        return_value=True,
+    ):
+        bags = load_completed_productivity_day_bags(
+            cursor,
+            3,
+            date(2026, 8, 25),
+            include_hd=False,
+            employee_names=["Ada"],
+            bag_ids=["OVR1"],
+            include_unprovable_employee=True,
+        )
+    assert [bag["bag_id"] for bag in bags] == ["OWN1", "UNK1", "OVR1"]
+    sql = cursor.execute.call_args[0][0]
+    assert "LOWER(" in sql
+    assert "bag_id" in sql

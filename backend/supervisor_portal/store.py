@@ -737,44 +737,19 @@ def training_due_count(cursor, organization_id: int, day: date) -> int | None:
 
 
 def stamp_approval_sources(cursor, organization_id: int, day: dict[str, Any]) -> None:
-    if not table_exists(cursor, "rinse_performance_session_approvals"):
-        return
-    if not table_has_column(cursor, "rinse_performance_session_approvals", "approval_source"):
-        return
-    ids: list[str] = []
+    """Copy approval source from the publication stamp already loaded for the day."""
+    del cursor, organization_id
     for employee in day.get("employees") or []:
         for session in employee.get("sessions") or []:
-            sid = str(session.get("session_id") or "")
-            if sid:
-                ids.append(sid)
-    if not ids:
-        return
-    unique = sorted(set(ids))
-    placeholders = ",".join(["%s"] * len(unique))
-    cursor.execute(
-        f"""
-        SELECT session_id, approval_source, is_rate_override
-        FROM rinse_performance_session_approvals
-        WHERE organization_id=%s AND role_key='FOLDER' AND session_id IN ({placeholders})
-        """,
-        tuple([int(organization_id), *unique]),
-    )
-    found = {}
-    for row in cursor.fetchall() or []:
-        if isinstance(row, Mapping):
-            found[str(row.get("session_id"))] = row
-    for employee in day.get("employees") or []:
-        for session in employee.get("sessions") or []:
-            meta = found.get(str(session.get("session_id") or ""))
-            if not meta:
-                continue
             publication = session.get("publication") if isinstance(session.get("publication"), dict) else {}
+            if "approval_source" not in publication and "is_rate_override" not in publication:
+                continue
             publication = dict(publication)
-            publication["approval_source"] = meta.get("approval_source")
-            publication["is_rate_override"] = bool(meta.get("is_rate_override"))
             session["publication"] = publication
-            session["approval_source"] = meta.get("approval_source")
-            session["is_rate_override"] = bool(meta.get("is_rate_override"))
+            if "approval_source" in publication:
+                session["approval_source"] = publication.get("approval_source")
+            if "is_rate_override" in publication:
+                session["is_rate_override"] = bool(publication.get("is_rate_override"))
 
 
 def _text(value: Any) -> str | None:

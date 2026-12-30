@@ -182,6 +182,9 @@ def load_completed_productivity_day_bags(
     include_hd: bool = True,
     rush_filter: str = "all",
     employee: str | None = None,
+    employee_names: Sequence[str] | None = None,
+    bag_ids: Sequence[str] | None = None,
+    include_unprovable_employee: bool = False,
 ) -> list[dict[str, Any]]:
     """Load credit-eligible day bags for productivity (no scan chronology)."""
     from backend.rinse_veewash_shift_day import ensure_shift_monitor_day_tables
@@ -205,13 +208,35 @@ def load_completed_productivity_day_bags(
             "effective_status = 'completed'",
         ]
     params: list[Any] = [int(organization_id), selected_date_et]
+    emp_expr = (
+        "COALESCE(NULLIF(TRIM(productivity_employee_name), ''), NULLIF(TRIM(canonical_completion_employee), ''), '')"
+        if has_proj
+        else "COALESCE(NULLIF(TRIM(canonical_completion_employee), ''), '')"
+    )
     if employee:
-        where.append(
-            "COALESCE(NULLIF(TRIM(productivity_employee_name), ''), NULLIF(TRIM(canonical_completion_employee), ''), '') = %s"
-            if has_proj
-            else "COALESCE(NULLIF(TRIM(canonical_completion_employee), ''), '') = %s"
-        )
+        where.append(f"{emp_expr} = %s")
         params.append(str(employee).strip())
+    wanted_names = [str(name).strip() for name in (employee_names or []) if str(name).strip()]
+    wanted_ids = [str(bag_id).strip().upper() for bag_id in (bag_ids or []) if str(bag_id).strip()]
+    scoped = bool(wanted_names or wanted_ids or include_unprovable_employee)
+    if scoped:
+        clauses: list[str] = []
+        if wanted_ids:
+            placeholders = ",".join(["%s"] * len(wanted_ids))
+            clauses.append(f"UPPER(TRIM(bag_id)) IN ({placeholders})")
+            params.extend(wanted_ids)
+        if wanted_names:
+            placeholders = ",".join(["%s"] * len(wanted_names))
+            clauses.append(f"LOWER({emp_expr}) IN ({placeholders})")
+            params.extend([name.casefold() for name in wanted_names])
+        if include_unprovable_employee:
+            clauses.append(
+                f"({emp_expr} = '' OR LOWER({emp_expr}) IN ('unassigned', 'unknown', 'none', 'null', %s))"
+            )
+            params.append(UNASSIGNED_EMPLOYEE.casefold())
+        if not clauses:
+            return []
+        where.append("(" + " OR ".join(clauses) + ")")
 
     cols = """
         bag_id, service_type, rush_status, effective_status,
@@ -253,6 +278,20 @@ def load_completed_productivity_day_bags(
         )
         if employee and emp != str(employee).strip():
             continue
+        if scoped:
+            bag_key = str(raw.get("bag_id") or "").strip().upper()
+            name_hit = emp.casefold() in {name.casefold() for name in wanted_names}
+            id_hit = bag_key in set(wanted_ids)
+            unprovable_hit = include_unprovable_employee and emp.casefold() in {
+                "",
+                "unassigned",
+                "unknown",
+                "none",
+                "null",
+                UNASSIGNED_EMPLOYEE.casefold(),
+            }
+            if not (name_hit or id_hit or unprovable_hit):
+                continue
         ts = _parse_ts(raw.get("productivity_completed_at") or raw.get("canonical_completion_timestamp"))
         svc = str(raw.get("service_type") or "").upper()
         if svc == "WF":
