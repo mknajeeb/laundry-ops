@@ -42,7 +42,7 @@ function toApiDateTime(local, original) {
   return local.length === 16 ? `${local.replace("T", " ")}:00` : local;
 }
 
-export default function EmployeeShiftSessions({ userId, employee, date, canView, canEdit, onChanged }) {
+export default function EmployeeShiftSessions({ userId, employee, date, canView, canEdit, onChanged, orders, reference }) {
   const [records, setRecords] = useState([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -147,6 +147,8 @@ export default function EmployeeShiftSessions({ userId, employee, date, canView,
           </Stack>
           <ShiftSessionTimeline
             record={{ ...record, tasks: record.tasks?.length ? record.tasks : tasks }}
+            orders={orders}
+            reference={reference}
             onAssignGap={
               canEdit
                 ? async (gap) => {

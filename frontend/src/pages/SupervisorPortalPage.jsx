@@ -27,6 +27,7 @@ import {
   getManagementTaskCatalog,
   getManagementTaskDashboard,
   getSupervisorDay,
+  getSupervisorFoldingReference,
   getSupervisorOverview,
   getSupervisorQualityTypes,
   getSupervisorRoles,
@@ -263,6 +264,7 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
   const [period, setPeriod] = useState("day");
   const [selected, setSelected] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [teamReference, setTeamReference] = useState(null);
   // The date and period the data on screen was requested with. It is what the drawer and
   // the target form act on, never the controls, which may already point somewhere else.
   const [shown, setShown] = useState(null);
@@ -289,6 +291,21 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
     load();
     return () => latest.abort();
   }, [load, latest]);
+  useEffect(() => {
+    if (period !== "day") {
+      setTeamReference(null);
+      return undefined;
+    }
+    const controller = new AbortController();
+    getSupervisorFoldingReference({ date }, { signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted) setTeamReference(res.data);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setTeamReference(null);
+      });
+    return () => controller.abort();
+  }, [date, period]);
   const stale = isStale(shown, date, period);
   const dataDate = shown?.date ?? date;
   // An employee opened from one result is only valid for that result. The key ties the
@@ -351,6 +368,12 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
         />
         <Kpi label="Exceptions" value={summary.exceptions} hint={`${summary.missingSessions} missing sessions · ${formatNumber(summary.outsideSessionBags)} outside`} />
       </Box>
+      {period === "day" ? (
+        <Typography sx={{ fontSize: 12, color: "#64748b" }}>
+          Reference only{teamReference?.metrics ? `: ${teamReference.metrics.valid_bags} bags with valid start and completion scans · ${teamReference.metrics.valid_pounds} lb · ${teamReference.metrics.elapsed_minutes} min · ${teamReference.metrics.average_minutes_per_bag ?? "—"} min/bag · ${teamReference.metrics.weighted_minutes_per_pound ?? "—"} min/lb · ${teamReference.metrics.reference_lbs_per_hour ?? "—"} lb/hr · ${teamReference.metrics.flagged_bags} flagged` : " folding duration is loading"}.
+          These scan durations do not change approved productivity, payroll, or Rinse reporting.
+        </Typography>
+      ) : null}
       <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
         <Button size="small" variant={category === "all" ? "contained" : "outlined"} onClick={() => setCategory("all")} sx={{ textTransform: "none", bgcolor: category === "all" ? NAVY : "#fff", color: category === "all" ? "#fff" : NAVY }}>All bags</Button>
         {CATEGORIES.map(([key, label]) => (

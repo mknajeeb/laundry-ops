@@ -1,5 +1,7 @@
 import { Box, Button, Chip, Stack, Typography } from "@mui/material";
 import { formatEasternTimeShort, formatHoursDecimal } from "../utils/datetimeFormat";
+import { formatFriendlyEtWall } from "../utils/rinseTimeFormat";
+import { placeOrdersOnTimeline, referenceForBag } from "../supervisor/timelineOrders";
 import { buildShiftTimeline } from "./shiftTimeline";
 
 function stamp(raw, open) {
@@ -25,9 +27,13 @@ export default function ShiftSessionTimeline({
   onDeleteBreak,
   onAssignGap,
   onSplitSession,
+  orders,
+  reference,
 }) {
-  const { events, flags } = buildShiftTimeline(record);
-  if (!events.length) {
+  const timeline = buildShiftTimeline(record);
+  const placed = orders ? placeOrdersOnTimeline(timeline.events, orders, record) : { events: timeline.events, loose: [] };
+  const { events, flags } = { events: placed.events, flags: timeline.flags };
+  if (!events.length && !(placed.loose || []).length) {
     return (
       <Typography sx={{ fontSize: 13, color: "#64748b" }}>
         No role sessions or breaks are recorded on this shift.
@@ -46,7 +52,9 @@ export default function ShiftSessionTimeline({
       {events.map((event) => {
         const colors = tone(event);
         const hours = event.durationKnown === false ? "—" : event.durationSeconds != null ? formatHoursDecimal(event.durationSeconds / 3600) : "—";
+        const bagRows = event.orders || [];
         return (
+          <Box key={event.key}>
           <Box
             key={event.key}
             sx={{
@@ -127,8 +135,47 @@ export default function ShiftSessionTimeline({
               ) : null}
             </Stack>
           </Box>
+          {bagRows.map((order) => {
+            const scan = referenceForBag(reference, order.bag_id);
+            const minutes = scan?.duration_seconds != null ? (scan.duration_seconds / 60).toFixed(1) : "—";
+            const perPound = scan?.duration_seconds != null && Number(order.pounds) > 0
+              ? ((scan.duration_seconds / 60) / Number(order.pounds)).toFixed(2)
+              : "—";
+            return (
+              <Box
+                key={`${event.key}-${order.bag_id}`}
+                sx={{
+                  ml: 1.5,
+                  mt: 0.5,
+                  px: 1,
+                  py: 0.5,
+                  borderRadius: 1,
+                  bgcolor: order.exception ? "#fff7ed" : "#fff",
+                  border: `1px solid ${order.exception ? "#fdba74" : "#e2e8f0"}`,
+                }}
+              >
+                <Typography sx={{ fontSize: 12, fontWeight: 700 }}>
+                  {order.bag_id} · {order.order_instance_id || order.order_id || "No order number"} · {order.pounds ?? "—"} lb
+                </Typography>
+                <Typography sx={{ fontSize: 11, color: "#64748b" }}>
+                  Folding start {scan?.start_at ? formatFriendlyEtWall(scan.start_at) : "not recorded"}
+                  {" · "}Completion {scan?.completion_at ? formatFriendlyEtWall(scan.completion_at) : formatFriendlyEtWall(order.completion_at)}
+                  {" · "}{minutes} min · {perPound} min/lb
+                  {scan?.flags?.length ? ` · ${scan.flags.join(", ")}` : ""}
+                </Typography>
+                {order.exception ? <Typography sx={{ fontSize: 11, color: "#9a3412" }}>{order.exception}. Correct the role or session time. Scan times stay unchanged.</Typography> : null}
+              </Box>
+            );
+          })}
+          </Box>
         );
       })}
+      {(placed.loose || []).map((order) => (
+        <Box key={`loose-${order.bag_id}`} sx={{ px: 1, py: 0.5, borderRadius: 1, bgcolor: "#fff7ed", border: "1px solid #fdba74" }}>
+          <Typography sx={{ fontSize: 12, fontWeight: 700 }}>{order.bag_id} · {formatFriendlyEtWall(order.completion_at)}</Typography>
+          <Typography sx={{ fontSize: 11, color: "#9a3412" }}>{order.exception || "Outside a recorded interval"}. Correct the role or session time. Scan times stay unchanged.</Typography>
+        </Box>
+      ))}
     </Stack>
   );
 }

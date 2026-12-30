@@ -3,25 +3,20 @@ import {
   Alert,
   Box,
   Button,
-  MenuItem,
   Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableRow,
   TextField,
   Typography,
 } from "@mui/material";
 import {
   createSupervisorAdjustment,
   getSupervisorEmployeeQuality,
+  getSupervisorFoldingReference,
   reverseSupervisorAdjustment,
   saveSupervisorSessionDecision,
 } from "../api";
 import { formatFriendlyEtWall } from "../utils/rinseTimeFormat";
-import { CATEGORIES, formatNumber, formatRate } from "./supervisorFormat";
-import { employeeDetailFromDay, filterOrders, referenceRate } from "./supervisorPerformanceData";
+import { formatNumber, formatRate } from "./supervisorFormat";
+import { employeeDetailFromDay, referenceRate } from "./supervisorPerformanceData";
 import EmployeeShiftSessions from "./EmployeeShiftSessions";
 
 const sectionSx = { border: "1px solid #e6e8ef", borderRadius: 2, p: 1.25, mb: 1.25 };
@@ -70,10 +65,10 @@ function ReasonBar({ label, onSave, onCancel, rate }) {
 
 export default function SupervisorEmployeeDrawer({ employee, day, date, period, canAdjust, canEditSessions, onChanged, onClose }) {
   const [error, setError] = useState("");
-  const [category, setCategory] = useState("all");
   const [editor, setEditor] = useState(null);
   const [rateOpen, setRateOpen] = useState(false);
   const [qualityHistory, setQualityHistory] = useState({ userId: null, rows: [] });
+  const [reference, setReference] = useState(null);
   const dayOnly = period === "day";
   const detail = useMemo(
     () => (dayOnly ? employeeDetailFromDay(day, employee) : null),
@@ -100,8 +95,23 @@ export default function SupervisorEmployeeDrawer({ employee, day, date, period, 
     return () => controller.abort();
   }, [date, dayOnly, employee.user_id]);
 
+  useEffect(() => {
+    if (!dayOnly || !employee.user_id) {
+      setReference(null);
+      return undefined;
+    }
+    const controller = new AbortController();
+    getSupervisorFoldingReference({ date, user_id: employee.user_id }, { signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted) setReference(res.data);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setReference(null);
+      });
+    return () => controller.abort();
+  }, [date, dayOnly, employee.user_id]);
+
   const shown = dayOnly && detail?.employee ? detail.employee : employee;
-  const orders = useMemo(() => filterOrders(dayOnly ? detail?.orders || [] : [], category), [detail, category, dayOnly]);
   const first = detail?.first_completion_at || shown.first_completion_at;
   const last = detail?.last_completion_at || shown.last_completion_at;
   const spanRate = referenceRate(detail?.order_pounds ?? shown.completed_pounds, first, last);
@@ -177,7 +187,14 @@ export default function SupervisorEmployeeDrawer({ employee, day, date, period, 
             canView
             canEdit={Boolean(canEditSessions)}
             onChanged={refresh}
+            orders={detail?.orders || []}
+            reference={reference}
           />
+          {reference?.metrics ? (
+            <Typography sx={{ fontSize: 12, color: "#64748b", mt: 0.75 }}>
+              Reference only: {reference.metrics.valid_bags} bags with valid start and completion scans · {reference.metrics.valid_pounds} lb · {reference.metrics.elapsed_minutes} min · {reference.metrics.average_minutes_per_bag ?? "—"} min/bag · {reference.metrics.weighted_minutes_per_pound ?? "—"} min/lb · {reference.metrics.reference_lbs_per_hour ?? "—"} lb/hr. {reference.metrics.flagged_bags} bags flagged. This does not change approved productivity, payroll, or Rinse reporting.
+            </Typography>
+          ) : null}
         </Box>
       ) : null}
       <Box sx={sectionSx}>
@@ -264,61 +281,12 @@ export default function SupervisorEmployeeDrawer({ employee, day, date, period, 
           />
         ) : null}
       </Box>
-      {dayOnly && (detail?.outside_session_orders || []).length ? (
-        <Box sx={sectionSx}>
-          <Typography sx={{ fontWeight: 800, mb: 0.75 }}>Completed outside a recorded session</Typography>
-          <Typography sx={{ fontSize: 12, color: "#64748b", mb: 1 }}>
-            These bags are completed work. They stay separate from session totals and are not approved hours.
-          </Typography>
-          <OrderTable orders={detail.outside_session_orders} />
-        </Box>
-      ) : null}
-      {dayOnly ? (
-        <Box sx={sectionSx}>
-          <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" spacing={1} sx={{ mb: 1 }}>
-            <Typography sx={{ fontWeight: 800 }}>Completed orders</Typography>
-            <TextField select size="small" label="Show" value={category} onChange={(event) => setCategory(event.target.value)} sx={{ minWidth: 180 }}>
-              <MenuItem value="all">All</MenuItem>
-              {CATEGORIES.map(([key, label]) => <MenuItem key={key} value={key}>{label}</MenuItem>)}
-            </TextField>
-          </Stack>
-          {!detail ? <Typography sx={{ fontSize: 13, color: "#64748b" }}>Loading orders…</Typography> : null}
-          {detail && !orders.length ? <Typography sx={{ fontSize: 13, color: "#64748b" }}>No orders in this view.</Typography> : null}
-          {orders.length ? <OrderTable orders={orders} /> : null}
-        </Box>
-      ) : null}
       {canAdjust && dayOnly && (shown.sessions || []).length ? (
         <Box component="details" sx={sectionSx}>
           <Typography component="summary" sx={{ cursor: "pointer", fontWeight: 700 }}>Advanced session adjustments</Typography>
           <AdvancedAdjustments employee={shown} date={date} onSaved={refresh} />
         </Box>
       ) : null}
-    </Box>
-  );
-}
-
-function OrderTable({ orders }) {
-  return (
-    <Box sx={{ overflowX: "auto" }}>
-      <Table size="small">
-        <TableHead>
-          <TableRow>
-            {["Bag", "Order", "Completed", "Lb", "Session", "Status"].map((label) => <TableCell key={label} sx={{ fontWeight: 800 }}>{label}</TableCell>)}
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {orders.map((bag) => (
-            <TableRow key={bag.bag_id}>
-              <TableCell>{bag.bag_id}</TableCell>
-              <TableCell>{bag.order_instance_id || bag.order_id || "—"}</TableCell>
-              <TableCell>{formatFriendlyEtWall(bag.completion_at)}</TableCell>
-              <TableCell>{formatNumber(bag.pounds)}</TableCell>
-              <TableCell>{bag.session_id || "—"}</TableCell>
-              <TableCell>{bag.classification_reason || bag.primary_category}</TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
     </Box>
   );
 }

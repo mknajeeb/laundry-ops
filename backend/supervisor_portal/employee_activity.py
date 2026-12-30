@@ -77,6 +77,7 @@ def _scan_rows_for_names(cursor, organization_id: int, selected_date: date, rins
                 "status": None,
                 "confidence": None,
                 "purpose": row.get("purpose"),
+                "rack": row.get("rack"),
             }
         )
     return rows

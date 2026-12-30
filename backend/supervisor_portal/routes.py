@@ -338,6 +338,33 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
         finally:
             conn.close()
 
+    @app.route("/api/supervisor/folding-reference", methods=["GET"])
+    def supervisor_folding_reference():
+        opened, err, code = _guard("view_portal")
+        if err:
+            return err, code
+        conn, cursor, _me, org = opened
+        try:
+            selected, date_err = _date_arg()
+            if date_err:
+                return date_err
+            raw_user = (request.args.get("user_id") or "").strip()
+            user_id = int(raw_user) if raw_user else None
+            from backend.supervisor_portal.folding_reference import folding_reference
+
+            return jsonify(
+                folding_reference(
+                    cursor,
+                    org,
+                    selected_date=selected,
+                    user_id=user_id,
+                )
+            )
+        except (ValueError, TypeError) as exc:
+            return jsonify({"error": str(exc)}), 400
+        finally:
+            conn.close()
+
     @app.route("/api/supervisor/employee-activity", methods=["GET"])
     def supervisor_employee_activity():
         opened, err, code = _guard("view_portal")
