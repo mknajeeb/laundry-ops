@@ -81,6 +81,7 @@ def collect_day_roster_membership(cursor, organization_id: int, selected_date: d
     scan_counts: dict[int, int] = {}
     unmatched_scan_names = 0
     unmatched_scan_rows = 0
+    unmatched_names: list[dict[str, Any]] = []
     if table_exists(cursor, "rinse_bag_scan_events"):
         scan_sql = """
             SELECT TRIM(user_name) AS rinse_name, COUNT(*) AS n
@@ -106,6 +107,10 @@ def collect_day_roster_membership(cursor, organization_id: int, selected_date: d
             if uid is None:
                 unmatched_scan_names += 1
                 unmatched_scan_rows += int(row.get("n") or 0)
+                unmatched_names.append({
+                    "rinse_name": str(row.get("rinse_name") or "").strip(),
+                    "scan_count": int(row.get("n") or 0),
+                })
                 continue
             scan_user_ids.append(uid)
             scan_counts[uid] = scan_counts.get(uid, 0) + int(row.get("n") or 0)
@@ -130,6 +135,7 @@ def collect_day_roster_membership(cursor, organization_id: int, selected_date: d
         "scan_counts": scan_counts,
         "unmatched_scan_names": unmatched_scan_names,
         "unmatched_scan_rows": unmatched_scan_rows,
+        "unmatched_names": unmatched_names,
         "task_user_ids": task_user_ids,
     }
 
@@ -163,6 +169,7 @@ def attach_day_roster(cursor, organization_id: int, selected_date: date, payload
     scan_counts = membership["scan_counts"]
     unmatched_scan_names = membership["unmatched_scan_names"]
     unmatched_scan_rows = membership["unmatched_scan_rows"]
+    unmatched_names = membership.get("unmatched_names") or []
     task_user_ids = membership["task_user_ids"]
 
     needed = sorted(set(attendance_ids) | set(scan_user_ids) | set(task_user_ids) | set(by_user))
@@ -251,8 +258,10 @@ def attach_day_roster(cursor, organization_id: int, selected_date: date, payload
         "mapping_table": "rinse_folding_user_map",
         "unmatched_scan_names": unmatched_scan_names,
         "unmatched_scan_rows": unmatched_scan_rows,
+        "unmatched_names": unmatched_names,
         "ambiguous_rinse_names": len(maps.get("ambiguous_rinse") or []),
         "mapped_users": len(maps.get("by_user") or {}),
+        "mapping_path": "/performance/user-mapping",
     }
     return payload
 

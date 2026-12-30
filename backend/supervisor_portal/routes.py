@@ -156,6 +156,9 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
         payload["scoring"] = draft_policy()
         payload["flags"] = read_flags(cursor, org)
         payload["adjustments"] = adjustments
+        from backend.supervisor_portal.incomplete_production import load_incomplete_production
+
+        payload["incomplete_production"] = load_incomplete_production(cursor, org, selected)
         from backend.supervisor_portal.day_roster import attach_day_roster
         from backend.ta_routes import ensure_correct_sessions_permission
 

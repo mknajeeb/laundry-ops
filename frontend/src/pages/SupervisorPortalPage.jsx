@@ -51,7 +51,7 @@ import RinseReportingPanel from "../supervisor/RinseReportingPanel";
 import { applyReportingAdjustment, applySessionDecision } from "../supervisor/dayOverlay";
 import SupervisorEmployeeTable from "../supervisor/SupervisorEmployeeTable";
 import { createLatestRequest, describeRequest, describeResult, isStale } from "../supervisor/performanceRequests";
-import { CATEGORIES, etToday, formatNumber, formatRate, reconciliationCheck } from "../supervisor/supervisorFormat";
+import { CATEGORIES, etToday, formatDurationHours, formatNumber, formatRate, reconciliationCheck } from "../supervisor/supervisorFormat";
 import { performanceSummary } from "../supervisor/performanceSummary";
 import { formatFriendlyEtWall } from "../utils/rinseTimeFormat";
 
@@ -223,8 +223,8 @@ function OverviewView({ date, onOpen }) {
   return (
     <Stack spacing={1.5}>
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr 1fr", md: "repeat(4, 1fr)" }, gap: 1 }}>
-        <Kpi label="Completed bags" value={formatNumber(data.volume?.completed_bags)} hint={check.holds ? "Fully accounted" : `${check.unaccounted} unaccounted`} onClick={() => onOpen("performance")} />
-        <Kpi label="Approved speed" value={formatRate(data.approved_productivity?.approved_lbs_per_hour)} hint={`${formatNumber(data.approved_productivity?.approved_hours)} approved hours`} onClick={() => onOpen("performance")} />
+        <Kpi label="Completed bags" value={formatNumber(data.volume?.completed_bags)} hint={check.holds ? "Completed WF bags classified" : `${check.unaccounted} unaccounted`} onClick={() => onOpen("performance")} />
+        <Kpi label="Approved speed" value={formatRate(data.approved_productivity?.approved_lbs_per_hour)} hint={`${formatDurationHours(data.approved_productivity?.approved_hours)} approved`} onClick={() => onOpen("performance")} />
         <Kpi label="Below target" value={data.below_target?.length || 0} onClick={() => onOpen("performance")} />
         <Kpi
           label="Pending folding"
@@ -265,6 +265,7 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
   const [category, setCategory] = useState("all");
   const [period, setPeriod] = useState("day");
   const [selected, setSelected] = useState(null);
+  const [exceptionView, setExceptionView] = useState("");
   const [loading, setLoading] = useState(false);
   const [teamReference, setTeamReference] = useState(null);
   // The date and period the data on screen was requested with. It is what the drawer and
@@ -359,25 +360,54 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
         sx={stale ? { opacity: 0.4, pointerEvents: "none", userSelect: "none" } : undefined}
       >
       <Alert severity={check.holds ? "success" : "warning"}>
-        {check.completed} completed bags, {check.accounted} accounted, {check.unaccounted} unaccounted.
+        {check.completed} completed Wash & Fold bags are classified into approved, pending, excluded, outside session, unmapped, or unresolved.
+        {" "}{check.accounted} classified, {check.unaccounted} unaccounted.
+        This count does not include incomplete production, Hang Dry, or Scan Chronology local sessions.
         {summary.substantialPending ? " Approved speed covers only the approved share of this work." : ""}
       </Alert>
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr 1fr", md: "repeat(5, 1fr)" }, gap: 1 }}>
         <Kpi label="Completed production" value={`${formatNumber(summary.completedBags)} bags`} hint="All completed folding" />
-        <Kpi label="Approved productivity" value={formatRate(summary.approvedRate)} hint={`${formatNumber(summary.approvedPounds)} lb · ${formatNumber(summary.approvedHours)} h`} />
-        <Kpi label="Pending production" value={`${formatNumber(summary.pendingBags)} bags`} hint={`${summary.pendingSessions} pending sessions · ${formatNumber(summary.pendingHours)} h`} />
+        <Kpi label="Approved productivity" value={formatRate(summary.approvedRate)} hint={`${formatNumber(summary.approvedPounds)} lb · ${formatDurationHours(summary.approvedHours)}`} />
+        <Kpi label="Pending production" value={`${formatNumber(summary.pendingBags)} bags`} hint={`${summary.pendingSessions} pending sessions · ${formatDurationHours(summary.pendingHours)}`} onClick={() => { setCategory("pending"); setExceptionView("pending"); }} />
         <Kpi
           label="Provisional productivity"
           value={summary.provisionalRate == null ? "—" : formatRate(summary.provisionalRate)}
           hint={summary.approvedHourCoverage == null ? "Needs approved or pending hours" : `${Math.round(summary.approvedHourCoverage * 100)}% approved hours · ${Math.round(summary.pendingHourCoverage * 100)}% pending`}
         />
-        <Kpi label="Exceptions" value={summary.exceptions} hint={`${summary.missingSessions} missing sessions · ${formatNumber(summary.outsideSessionBags)} outside`} />
+        <Kpi label="Missing sessions" value={summary.missingSessions} hint="Employees with completed bags and no folding session" onClick={() => setExceptionView("missing")} />
+        <Kpi label="Outside-session bags" value={summary.outsideSessionBags} hint="Completed bags outside a folding session" onClick={() => { setCategory("outside_session"); setExceptionView("outside"); }} />
+        <Kpi label="Unmapped scan names" value={summary.unmatchedScanNames} hint="Scan names with no employee id" onClick={() => setExceptionView("unmapped")} />
+        <Kpi label="Incomplete production" value={summary.incompleteBags} hint="Not counted as completed" onClick={() => setExceptionView("incomplete")} />
       </Box>
       {period === "day" ? (
         <Typography sx={{ fontSize: 12, color: "#64748b" }}>
-          Reference only{teamReference?.metrics ? `: ${teamReference.metrics.valid_bags} bags with valid start and completion scans · ${teamReference.metrics.valid_pounds} lb · ${teamReference.metrics.elapsed_minutes} min · ${teamReference.metrics.average_minutes_per_bag ?? "—"} min/bag · ${teamReference.metrics.weighted_minutes_per_pound ?? "—"} min/lb · ${teamReference.metrics.reference_lbs_per_hour ?? "—"} lb/hr · ${teamReference.metrics.flagged_bags} flagged` : " folding duration is loading"}.
+          Scan reference only{teamReference?.metrics ? `: ${teamReference.metrics.valid_bags} valid bags · ${teamReference.metrics.excluded_bags ?? "—"} excluded · ${teamReference.metrics.valid_pounds} lb · ${formatDurationHours((teamReference.metrics.elapsed_minutes || 0) / 60)} · ${teamReference.metrics.average_minutes_per_bag ?? "—"} min/bag · ${teamReference.metrics.weighted_minutes_per_pound ?? "—"} min/lb · aggregate ${teamReference.metrics.reference_lbs_per_hour ?? "—"} lb/hr · Average Bag Speed (Reference) ${teamReference.metrics.average_bag_speed ?? "—"} lb/hr · ${teamReference.metrics.flagged_bags} flagged` : " folding duration is loading"}.
           These scan durations do not change approved productivity, payroll, or Rinse reporting.
         </Typography>
+      ) : null}
+      {exceptionView === "missing" ? (
+        <Alert severity="warning" onClose={() => setExceptionView("")}>
+          Missing session: {(data.employees || []).filter((row) => row.missing_session).map((row) => row.payroll_name || row.employee).join(", ") || "none"}.
+          Open the employee shift to assign a folding session. Scan times stay unchanged.
+        </Alert>
+      ) : null}
+      {exceptionView === "unmapped" ? (
+        <Alert severity="warning" onClose={() => setExceptionView("")}>
+          {(data.identity?.unmatched_names || []).length
+            ? (data.identity.unmatched_names || []).map((row) => `${row.rinse_name} (${row.scan_count} scans)`).join(" · ")
+            : `${summary.unmatchedScanNames} unmapped scan name(s).`}
+          {" "}Bag-level unmapped count is {data.reconciliation?.categories?.unmapped || 0} because completed bags can still be attributed by the folding employee name.
+          {" "}<a href="/performance/user-mapping">Open employee mapping</a>
+        </Alert>
+      ) : null}
+      {exceptionView === "incomplete" ? (
+        <Box sx={cardSx}>
+          <Typography sx={{ fontWeight: 800, mb: 0.75 }}>Incomplete production</Typography>
+          <Typography sx={{ fontSize: 12, color: "#64748b", mb: 1 }}>{data.incomplete_production?.note}</Typography>
+          {(data.incomplete_production?.bags || []).length ? (
+            <BagTable bags={(data.incomplete_production.bags || []).map((bag) => ({ ...bag, primary_category: bag.status || "incomplete", pounds: null }))} />
+          ) : <Typography color="text.secondary">No incomplete Wash & Fold bags on this day snapshot.</Typography>}
+        </Box>
       ) : null}
       {period === "day" ? (
         <RinseReportingPanel
@@ -385,6 +415,11 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
           day={data}
           reporting={data.rinse_reporting}
           canAdjust={Boolean(data.access?.adjust)}
+          onOpenException={(kind) => {
+            if (kind === "outside_session") { setCategory("outside_session"); setExceptionView("outside"); }
+            else if (kind === "missing_session") setExceptionView("missing");
+            else if (kind === "pending_sessions") { setCategory("pending"); setExceptionView("pending"); }
+          }}
           onAdjusted={(patch) => setData((current) => applyReportingAdjustment(current, patch))}
           onApproved={() => setData((current) => current ? { ...current, rinse_reporting: { ...(current.rinse_reporting || {}), publication_status: "approved" } } : current)}
         />
@@ -449,7 +484,9 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
       ) : null}
       {data.identity?.unmatched_scan_names ? (
         <Alert severity="warning">
-          {data.identity.unmatched_scan_names} production scan name(s) are not mapped to an employee id. Those scans stay unmatched.
+          {(data.identity.unmatched_names || []).map((row) => row.rinse_name).join(", ") || `${data.identity.unmatched_scan_names} production scan name(s)`} {data.identity.unmatched_scan_names === 1 ? "is" : "are"} not mapped to an employee id.
+          {" "}Completed-bag unmapped count is {data.reconciliation?.categories?.unmapped || 0}.
+          {" "}<a href="/performance/user-mapping">Open employee mapping</a>
         </Alert>
       ) : null}
       <RoleReadiness />

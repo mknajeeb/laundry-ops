@@ -30,11 +30,13 @@ export function performanceSummary(data) {
     provisionalRate: coveredHours > 0 ? (approvedPounds + pendingPounds) / coveredHours : null,
     approvedHourCoverage: coveredHours > 0 ? approvedHours / coveredHours : null,
     pendingHourCoverage: coveredHours > 0 ? pendingHours / coveredHours : null,
-    exceptions: missingSessions + reviewRequired + (outside > 0 ? 1 : 0) + (excluded > 0 ? 1 : 0),
+    exceptions: missingSessions + outside + excluded,
     missingSessions,
     reviewRequired,
     outsideSessionBags: outside,
     excludedBags: excluded,
+    unmatchedScanNames: num(data?.identity?.unmatched_scan_names),
+    incompleteBags: num(data?.incomplete_production?.count),
     substantialPending: pendingHours > 0 && (approvedHours === 0 || pendingHours / coveredHours >= 0.15),
   };
 }

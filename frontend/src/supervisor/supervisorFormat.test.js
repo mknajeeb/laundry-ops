@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { reconciliationCheck } from "./supervisorFormat";
+import { formatDurationHours, reconciliationCheck } from "./supervisorFormat";
 
 describe("supervisor reconciliation display", () => {
   it("shows the November 14 historical case as fully accounted", () => {
@@ -20,5 +20,11 @@ describe("supervisor reconciliation display", () => {
     expect(check.holds).toBe(true);
     expect(check.sum).toBe(175);
     expect(check.unaccounted).toBe(0);
+  });
+
+  it("formats decimal hours as hours and minutes", () => {
+    expect(formatDurationHours(8.6)).toBe("8h 36m");
+    expect(formatDurationHours(3)).toBe("3h");
+    expect(formatDurationHours(0.5)).toBe("30m");
   });
 });

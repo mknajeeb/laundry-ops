@@ -70,6 +70,8 @@ def test_weighted_minutes_per_pound_uses_valid_bags_only():
     assert metrics["elapsed_minutes"] == 40
     assert metrics["weighted_minutes_per_pound"] == 1
     assert metrics["reference_lbs_per_hour"] == 60
+    assert metrics["excluded_bags"] == 1
+    assert metrics["average_bag_speed"] == 60
 
 
 def test_earlier_cycle_scans_are_not_used_for_the_selected_day():

@@ -1,8 +1,29 @@
-import { Box, Button, Chip, Stack, Typography } from "@mui/material";
+import { Box, Button, Chip, Stack, Tooltip, Typography } from "@mui/material";
 import { formatEasternTimeShort, formatHoursDecimal } from "../utils/datetimeFormat";
+import { formatDurationSeconds } from "../supervisor/supervisorFormat";
 import { formatFriendlyEtWall } from "../utils/rinseTimeFormat";
 import { placeOrdersOnTimeline, referenceForBag } from "../supervisor/timelineOrders";
 import { buildShiftTimeline } from "./shiftTimeline";
+
+function scanFlagColor(flag) {
+  if (flag === "implausible") return "#fef3c7";
+  if (flag === "missing_start" || flag === "missing_completion") return "#e2e8f0";
+  if (flag === "overlapping") return "#ffedd5";
+  if (flag === "reversed") return "#fee2e2";
+  if (flag === "duplicate_start" || flag === "duplicate_completion") return "#ede9fe";
+  return "#f1f5f9";
+}
+
+function scanFlagHelp(flag) {
+  if (flag === "implausible") return "Elapsed start-to-completion time is outside the configured folding duration bounds. The bag can still be completed production. This duration is left out of scan-reference totals.";
+  if (flag === "missing_start") return "No verified folding start scan was found. Duration is not calculated and the bag is left out of scan-reference totals.";
+  if (flag === "missing_completion") return "No verified completion scan was found after the start. Duration is not calculated and the bag is left out of scan-reference totals.";
+  if (flag === "reversed") return "Completion scans exist, but none occur after the start. Duration is not treated as reliable.";
+  if (flag === "overlapping") return "This valid start-to-completion interval overlaps another bag for the same employee. Reference totals still use the recorded interval.";
+  if (flag === "duplicate_start") return "More than one start scan of the same purpose was recorded. The chronology start is still used.";
+  if (flag === "duplicate_completion") return "More than one completion scan of the same purpose was recorded. The first valid completion after start is still used.";
+  return "Scan timing flag. Completed production is not automatically invalidated.";
+}
 
 function stamp(raw, open) {
   if (open && (raw == null || raw === "")) return "Open";
@@ -29,6 +50,7 @@ export default function ShiftSessionTimeline({
   onSplitSession,
   orders,
   reference,
+  humanDurations = false,
 }) {
   const timeline = buildShiftTimeline(record);
   const placed = orders ? placeOrdersOnTimeline(timeline.events, orders, record) : { events: timeline.events, loose: [] };
@@ -51,7 +73,7 @@ export default function ShiftSessionTimeline({
       </Stack>
       {events.map((event) => {
         const colors = tone(event);
-        const hours = event.durationKnown === false ? "—" : event.durationSeconds != null ? formatHoursDecimal(event.durationSeconds / 3600) : "—";
+        const hours = event.durationKnown === false ? "—" : event.durationSeconds != null ? (humanDurations ? formatDurationSeconds(event.durationSeconds) : formatHoursDecimal(event.durationSeconds / 3600)) : "—";
         const bagRows = event.orders || [];
         return (
           <Box key={event.key}>
@@ -161,7 +183,13 @@ export default function ShiftSessionTimeline({
                   Folding start {scan?.start_at ? formatFriendlyEtWall(scan.start_at) : "not recorded"}
                   {" · "}Completion {scan?.completion_at ? formatFriendlyEtWall(scan.completion_at) : formatFriendlyEtWall(order.completion_at)}
                   {" · "}{minutes} min · {perPound} min/lb
-                  {scan?.flags?.length ? ` · ${scan.flags.join(", ")}` : ""}
+                  {(scan?.flags || []).map((flag) => (
+                    <Tooltip key={flag} title={scanFlagHelp(flag)}>
+                      <Box component="span" sx={{ ml: 0.5, px: 0.5, borderRadius: 0.5, bgcolor: scanFlagColor(flag), color: "#334155" }}>
+                        {flag.replaceAll("_", " ")}
+                      </Box>
+                    </Tooltip>
+                  ))}
                 </Typography>
                 {order.exception ? <Typography sx={{ fontSize: 11, color: "#9a3412" }}>{order.exception}. Correct the role or session time. Scan times stay unchanged.</Typography> : null}
               </Box>

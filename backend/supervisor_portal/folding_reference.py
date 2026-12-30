@@ -110,14 +110,28 @@ def reference_metrics(rows: list[Mapping[str, Any]]) -> dict[str, Any]:
     seconds = sum(int(row.get("duration_seconds") or 0) for row in valid)
     minutes = seconds / 60
     bags = len(valid)
+    bag_rates = []
+    starts = [row.get("start_at") for row in rows if row.get("start_at")]
+    completions = [row.get("completion_at") for row in rows if row.get("completion_at")]
+    for row in valid:
+        duration_seconds = int(row.get("duration_seconds") or 0)
+        bag_pounds = float(row.get("pounds") or 0)
+        if duration_seconds > 0 and bag_pounds > 0:
+            bag_rates.append(bag_pounds / (duration_seconds / 3600))
     return {
         "reference_only": True,
         "valid_bags": bags,
+        "excluded_bags": max(0, len(rows) - bags),
         "valid_pounds": pounds,
         "elapsed_minutes": round(minutes, 2),
         "average_minutes_per_bag": round(minutes / bags, 2) if bags else None,
         "weighted_minutes_per_pound": round(minutes / pounds, 4) if pounds else None,
         "reference_lbs_per_hour": round(pounds / (seconds / 3600), 2) if seconds else None,
+        "average_bag_speed": round(sum(bag_rates) / len(bag_rates), 2) if bag_rates else None,
+        "first_start_at": min(starts) if starts else None,
+        "last_start_at": max(starts) if starts else None,
+        "first_completion_at": min(completions) if completions else None,
+        "last_completion_at": max(completions) if completions else None,
         "flagged_bags": sum(1 for row in rows if row.get("flags")),
         "note": REFERENCE_NOTE,
     }

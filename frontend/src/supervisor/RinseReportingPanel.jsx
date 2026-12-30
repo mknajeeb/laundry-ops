@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Box, Button, Stack, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, Collapse, Stack, TextField, Typography } from "@mui/material";
 import {
   approveSupervisorRinseReporting,
   saveSupervisorRinseReportingAdjustment,
@@ -7,13 +7,15 @@ import {
 import { formatRate } from "./supervisorFormat";
 import { previewFromDay } from "./dayOverlay";
 
-export default function RinseReportingPanel({ date, day, reporting, canAdjust, onAdjusted, onApproved }) {
+export default function RinseReportingPanel({ date, day, reporting, canAdjust, onAdjusted, onApproved, onOpenException }) {
   const [percent, setPercent] = useState("");
   const [reason, setReason] = useState("");
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [open, setOpen] = useState(false);
   const status = reporting?.publication_status || "draft";
+  const exceptions = reporting?.exceptions || [];
 
   async function saveBulk() {
     if (saving) return;
@@ -57,15 +59,37 @@ export default function RinseReportingPanel({ date, day, reporting, canAdjust, o
 
   return (
     <Box sx={{ border: "1px solid #e6e8ef", borderRadius: 2, p: 1.5, bgcolor: "#fff" }}>
-      <Typography sx={{ fontWeight: 800 }}>Rinse reporting</Typography>
-      <Typography sx={{ fontSize: 12, color: "#64748b", mb: 1 }}>
-        Status {status}. Adjusted reporting rates stay separate from approved productivity, internal rates, and payroll.
-        External Rinse access and publishing stay disabled pending approval.
+      <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+        <Box>
+          <Typography sx={{ fontWeight: 800 }}>Rinse reporting</Typography>
+          <Typography sx={{ fontSize: 12, color: "#64748b" }}>
+            Status {status}. {reporting?.exception_count || 0} outstanding reporting exception(s). Publishing stays disabled.
+          </Typography>
+        </Box>
+        <Button size="small" onClick={() => setOpen((value) => !value)} sx={{ textTransform: "none" }}>
+          {open ? "Hide" : "Show"}
+        </Button>
+      </Stack>
+      <Collapse in={open}>
+      <Typography sx={{ fontSize: 12, color: "#64748b", mb: 1, mt: 1 }}>
+        Outstanding Rinse reporting exceptions are pending folding sessions, outside-session bags, and employees with completed bags but no folding session.
+        These counts overlap other Supervisor follow-up lists and are not added to them.
       </Typography>
-      {reporting?.exception_count ? (
-        <Alert severity="warning" sx={{ mb: 1 }}>
-          {reporting.exception_count} outstanding exception(s) remain visible on this preview.
-        </Alert>
+      {exceptions.length ? (
+        <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mb: 1 }}>
+          {exceptions.map((item) => (
+            <Button
+              key={item.kind}
+              size="small"
+              variant="outlined"
+              onClick={() => onOpenException?.(item.kind)}
+              sx={{ textTransform: "none" }}
+            >
+              {item.kind === "pending_sessions" ? "Pending sessions" : item.kind === "outside_session" ? "Outside-session bags" : item.kind === "missing_session" ? "Missing sessions" : item.kind}
+              {" "}{item.count}
+            </Button>
+          ))}
+        </Stack>
       ) : null}
       {error ? <Alert severity="error" sx={{ mb: 1 }}>{error}</Alert> : null}
       {canAdjust ? (
@@ -98,6 +122,7 @@ export default function RinseReportingPanel({ date, day, reporting, canAdjust, o
           ))}
         </Stack>
       ) : null}
+      </Collapse>
     </Box>
   );
 }

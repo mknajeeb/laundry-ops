@@ -17,8 +17,8 @@ import {
   saveSupervisorSessionDecision,
 } from "../api";
 import { formatFriendlyEtWall } from "../utils/rinseTimeFormat";
-import { formatNumber, formatRate } from "./supervisorFormat";
-import { employeeDetailFromDay, referenceRate } from "./supervisorPerformanceData";
+import { formatDurationHours, formatNumber, formatRate } from "./supervisorFormat";
+import { employeeDetailFromDay } from "./supervisorPerformanceData";
 import EmployeeShiftSessions from "./EmployeeShiftSessions";
 
 const sectionSx = { border: "1px solid #e6e8ef", borderRadius: 2, p: 1.25, mb: 1.25 };
@@ -167,7 +167,7 @@ export default function SupervisorEmployeeDrawer({ employee, day, date, period, 
   const shown = dayOnly && detail?.employee ? detail.employee : employee;
   const first = detail?.first_completion_at || shown.first_completion_at;
   const last = detail?.last_completion_at || shown.last_completion_at;
-  const spanRate = referenceRate(detail?.order_pounds ?? shown.completed_pounds, first, last);
+  const metrics = reference?.metrics || {};
 
   async function refresh() {
     setError("");
@@ -209,20 +209,26 @@ export default function SupervisorEmployeeDrawer({ employee, day, date, period, 
           ["Pending", `${formatNumber(shown.pending_bags)} bags · ${formatNumber(shown.pending_pounds)} lb`],
           ["Excluded", `${formatNumber(shown.excluded_bags)} bags · ${formatNumber(shown.excluded_pounds)} lb`],
           ["Outside session", `${formatNumber(shown.outside_session_bags)} bags · ${formatNumber(shown.outside_session_pounds)} lb`],
-          ["Approved hours", formatNumber(shown.eligible_hours)],
+          ["Approved hours", formatDurationHours(shown.eligible_hours)],
           ["Approved speed", formatRate(shown.reported_rate)],
           ["Calculated speed", formatRate(shown.calculated_rate)],
         ]} />
       </Box>
       <Box sx={sectionSx}>
-        <Typography sx={{ fontWeight: 800, mb: 0.75 }}>Folding completions</Typography>
+        <Typography sx={{ fontWeight: 800, mb: 0.75 }}>Folding activity summary</Typography>
         <Facts items={[
-          ["First verified completion", formatFriendlyEtWall(first)],
-          ["Last verified completion", formatFriendlyEtWall(last)],
-          ["Reference-only rate", spanRate == null ? "—" : formatRate(spanRate)],
+          ["First verified folding start", formatFriendlyEtWall(metrics.first_start_at)],
+          ["First verified folding completion", formatFriendlyEtWall(metrics.first_completion_at || first)],
+          ["Last verified folding start", formatFriendlyEtWall(metrics.last_start_at)],
+          ["Last verified folding completion", formatFriendlyEtWall(metrics.last_completion_at || last)],
+          ["Valid bags", formatNumber(metrics.valid_bags)],
+          ["Excluded from reference", formatNumber(metrics.excluded_bags)],
+          ["Average Bag Speed (Reference)", metrics.average_bag_speed == null ? "—" : formatRate(metrics.average_bag_speed)],
+          ["Aggregate scan-based speed", metrics.reference_lbs_per_hour == null ? "—" : formatRate(metrics.reference_lbs_per_hour)],
         ]} />
         <Typography sx={{ fontSize: 12, color: "#64748b", mt: 0.75 }}>
-          First and last completion times stay visible when no folding session is recorded. The reference rate is not approved hours and is omitted when there is only one completion.
+          Average Bag Speed is the average of valid bag rates. Aggregate scan-based speed is valid pounds divided by valid elapsed folding hours.
+          These figures stay separate from approved productivity, payroll, and Rinse reporting. First-to-last completion span is not used.
         </Typography>
       </Box>
       {shown.missing_session ? (
@@ -264,7 +270,7 @@ export default function SupervisorEmployeeDrawer({ employee, day, date, period, 
                 <Typography sx={{ fontSize: 13 }}>{excluded ? "Excluded" : approved ? "Approved" : "Pending"} · {source}</Typography>
               </Stack>
               <Typography sx={{ fontSize: 13 }}>
-                Recorded {formatNumber(row.original_hours)} h · Eligible {formatNumber(row.eligible_hours)} h · {formatNumber(row.orders_completed)} bags · {formatNumber(row.reported_lbs)} lb · {formatRate(row.reported_rate)}
+                Recorded {formatDurationHours(row.original_hours)} · Eligible {formatDurationHours(row.eligible_hours)} · {formatNumber(row.orders_completed)} bags · {formatNumber(row.reported_lbs)} lb · {formatRate(row.reported_rate)}
               </Typography>
               {canAdjust && dayOnly && editor?.id !== row.session_id ? (
                 <Stack direction="row" spacing={0.75} sx={{ mt: 0.75, flexWrap: "wrap" }}>

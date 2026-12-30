@@ -23,6 +23,9 @@ describe("performanceSummary", () => {
     expect(summary.approvedHourCoverage).toBe(0.5);
     expect(summary.substantialPending).toBe(true);
     expect(summary.pendingSessions).toBe(3);
+    expect(summary.exceptions).toBe(3);
+    expect(summary.missingSessions).toBe(1);
+    expect(summary.outsideSessionBags).toBe(2);
   });
 
   it("lists employee exceptions without inventing a rate", () => {

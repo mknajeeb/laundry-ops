@@ -149,6 +149,7 @@ export default function EmployeeShiftSessions({ userId, employee, date, canView,
             record={{ ...record, tasks: record.tasks?.length ? record.tasks : tasks }}
             orders={orders}
             reference={reference}
+            humanDurations
             onAssignGap={
               canEdit
                 ? async (gap) => {
