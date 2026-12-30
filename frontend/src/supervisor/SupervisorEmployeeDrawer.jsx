@@ -15,14 +15,13 @@ import {
 } from "@mui/material";
 import {
   createSupervisorAdjustment,
-  getSupervisorEmployee,
   getSupervisorEmployeeQuality,
   reverseSupervisorAdjustment,
   saveSupervisorSessionDecision,
 } from "../api";
 import { formatFriendlyEtWall } from "../utils/rinseTimeFormat";
 import { CATEGORIES, formatNumber, formatRate } from "./supervisorFormat";
-import { filterOrders, referenceRate } from "./supervisorPerformanceData";
+import { employeeDetailFromDay, filterOrders, referenceRate } from "./supervisorPerformanceData";
 
 const sectionSx = { border: "1px solid #e6e8ef", borderRadius: 2, p: 1.25, mb: 1.25 };
 
@@ -68,31 +67,17 @@ function ReasonBar({ label, onSave, onCancel, rate }) {
   );
 }
 
-export default function SupervisorEmployeeDrawer({ employee, date, period, canAdjust, onChanged, onClose }) {
-  const [detail, setDetail] = useState(null);
+export default function SupervisorEmployeeDrawer({ employee, day, date, period, canAdjust, onChanged, onClose }) {
   const [error, setError] = useState("");
   const [category, setCategory] = useState("all");
   const [editor, setEditor] = useState(null);
   const [rateOpen, setRateOpen] = useState(false);
   const [qualityHistory, setQualityHistory] = useState({ userId: null, rows: [] });
   const dayOnly = period === "day";
-
-  useEffect(() => {
-    if (!dayOnly) return undefined;
-    const controller = new AbortController();
-    getSupervisorEmployee(
-      { date, user_id: employee.user_id, employee: employee.employee },
-      { signal: controller.signal },
-    )
-      .then((res) => {
-        if (!controller.signal.aborted) setDetail(res.data);
-      })
-      .catch((err) => {
-        if (controller.signal.aborted || err?.code === "ERR_CANCELED") return;
-        setError(err?.response?.data?.error || err?.message || "Could not load this employee");
-      });
-    return () => controller.abort();
-  }, [date, dayOnly, employee.employee, employee.user_id]);
+  const detail = useMemo(
+    () => (dayOnly ? employeeDetailFromDay(day, employee) : null),
+    [day, dayOnly, employee],
+  );
 
   useEffect(() => {
     if (!dayOnly || !employee.user_id) {
@@ -121,11 +106,8 @@ export default function SupervisorEmployeeDrawer({ employee, date, period, canAd
   const spanRate = referenceRate(detail?.order_pounds ?? shown.completed_pounds, first, last);
 
   async function refresh() {
-    await onChanged();
-    if (!dayOnly) return;
-    const res = await getSupervisorEmployee({ date, user_id: employee.user_id, employee: employee.employee });
-    setDetail(res.data);
     setError("");
+    await onChanged();
   }
 
   return (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterEmployees, filterOrders, referenceRate, sortEmployees } from "./supervisorPerformanceData";
+import { employeeDetailFromDay, filterEmployees, filterOrders, referenceRate, sortEmployees } from "./supervisorPerformanceData";
 
 const rows = [
   { employee: "Bea", bags: 2, reported_rate: 30 },
@@ -28,5 +28,26 @@ describe("supervisor performance display", () => {
       { bag_id: "B", primary_category: "pending" },
     ];
     expect(filterOrders(orders, "outside_session").map((row) => row.bag_id)).toEqual(["A"]);
+  });
+
+  it("builds the employee drawer from the day already on screen", () => {
+    const detail = employeeDetailFromDay(
+      {
+        date_et: "2026-12-29",
+        employees: [{ user_id: 8, employee: "Bea", bags: 1 }],
+        reconciliation: {
+          bags: [
+            { bag_id: "B2", employee: "Bea", completion_at: "2026-12-29 11:00:00", pounds: 10, primary_category: "pending" },
+            { bag_id: "A1", employee: "Ada", completion_at: "2026-12-29 09:00:00", pounds: 8, primary_category: "approved" },
+            { bag_id: "B1", employee: "Bea", completion_at: "2026-12-29 10:00:00", pounds: 12, primary_category: "outside_session" },
+          ],
+        },
+      },
+      { user_id: 8, employee: "Bea" },
+    );
+    expect(detail.orders.map((row) => row.bag_id)).toEqual(["B1", "B2"]);
+    expect(detail.outside_session_orders.map((row) => row.bag_id)).toEqual(["B1"]);
+    expect(detail.order_pounds).toBe(22);
+    expect(detail.first_completion_at).toBe("2026-12-29 10:00:00");
   });
 });

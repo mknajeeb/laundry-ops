@@ -38,12 +38,19 @@ export default function EmployeeDayActivity({ employee, userId, date, records, o
     );
   }
 
+  function collapse() {
+    setOpen(false);
+  }
+
   const scans = data?.scans || [];
   const tasks = data?.tasks || [];
   const outside = scans.filter((scan) => scanOutsideSessions(scan, records)).length;
 
   return (
     <Stack spacing={1} sx={{ mt: 1 }}>
+      <Button size="small" onClick={collapse} sx={{ textTransform: "none", alignSelf: "flex-start" }}>
+        Hide scan chronology and tasks
+      </Button>
       {loading ? <Typography sx={{ fontSize: 13, color: "#64748b" }}>Loading scans and tasks…</Typography> : null}
       {error ? <Alert severity="error">{error}</Alert> : null}
       {data ? (

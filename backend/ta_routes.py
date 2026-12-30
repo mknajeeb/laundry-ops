@@ -9051,8 +9051,31 @@ def payroll_roster_share_link(link_id: int):
         conn.close()
 
 
+_CORRECT_SESSIONS_PERMISSION_READY = False
+
+
 def ensure_correct_sessions_permission(conn) -> None:
+    global _CORRECT_SESSIONS_PERMISSION_READY
+    if _CORRECT_SESSIONS_PERMISSION_READY:
+        return
     cursor = conn.cursor()
+    cursor.execute("SELECT id FROM permissions WHERE perm_key=%s LIMIT 1", ("ta.correct_sessions",))
+    existing = cursor.fetchone()
+    if existing:
+        perm_id = existing[0]
+        cursor.execute(
+            """
+            SELECT 1
+            FROM role_permissions rp
+            JOIN roles r ON r.id = rp.role_id
+            WHERE rp.permission_id=%s AND UPPER(r.code)='OPS'
+            LIMIT 1
+            """,
+            (perm_id,),
+        )
+        if cursor.fetchone():
+            _CORRECT_SESSIONS_PERMISSION_READY = True
+            return
     cursor.execute(
         """
         INSERT IGNORE INTO permissions (
@@ -9085,6 +9108,7 @@ def ensure_correct_sessions_permission(conn) -> None:
             (perm_id,),
         )
     conn.commit()
+    _CORRECT_SESSIONS_PERMISSION_READY = True
 
 
 def register_ta_routes(app):

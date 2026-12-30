@@ -80,23 +80,31 @@ def attach_day_roster(cursor, organization_id: int, selected_date: date, payload
     attendance_ids = [int(row["user_id"]) for row in cursor.fetchall() or [] if row.get("user_id") is not None]
 
     scan_user_ids: list[int] = []
+    scan_counts: dict[int, int] = {}
+    unmatched_scan_names = 0
+    unmatched_scan_rows = 0
     if table_exists(cursor, "rinse_bag_scan_events"):
         cursor.execute(
             """
-            SELECT DISTINCT TRIM(user_name) AS rinse_name
+            SELECT TRIM(user_name) AS rinse_name, COUNT(*) AS n
             FROM rinse_bag_scan_events
             WHERE organization_id=%s
               AND scanned_at_parsed >= %s
               AND scanned_at_parsed < %s
               AND user_name IS NOT NULL
               AND TRIM(user_name) <> ''
+            GROUP BY TRIM(user_name)
             """,
             (int(organization_id), start, end),
         )
         for row in cursor.fetchall() or []:
             uid = user_id_for_rinse_name(maps, row.get("rinse_name"))
-            if uid is not None:
-                scan_user_ids.append(uid)
+            if uid is None:
+                unmatched_scan_names += 1
+                unmatched_scan_rows += int(row.get("n") or 0)
+                continue
+            scan_user_ids.append(uid)
+            scan_counts[uid] = scan_counts.get(uid, 0) + int(row.get("n") or 0)
 
     task_user_ids: list[int] = []
     if table_exists(cursor, "cleaning_task_activities"):
@@ -158,31 +166,6 @@ def attach_day_roster(cursor, organization_id: int, selected_date: date, payload
             continue
         uid = int(row["user_id"])
         attendance_hours[uid] = round(attendance_hours.get(uid, 0) + seconds / 3600, 2)
-
-    scan_counts: dict[int, int] = {}
-    unmatched_scan_names = 0
-    unmatched_scan_rows = 0
-    if table_exists(cursor, "rinse_bag_scan_events"):
-        cursor.execute(
-            """
-            SELECT TRIM(user_name) AS rinse_name, COUNT(*) AS n
-            FROM rinse_bag_scan_events
-            WHERE organization_id=%s
-              AND scanned_at_parsed >= %s
-              AND scanned_at_parsed < %s
-              AND user_name IS NOT NULL
-              AND TRIM(user_name) <> ''
-            GROUP BY TRIM(user_name)
-            """,
-            (int(organization_id), start, end),
-        )
-        for row in cursor.fetchall() or []:
-            uid = user_id_for_rinse_name(maps, row.get("rinse_name"))
-            if uid is None:
-                unmatched_scan_names += 1
-                unmatched_scan_rows += int(row.get("n") or 0)
-                continue
-            scan_counts[uid] = scan_counts.get(uid, 0) + int(row.get("n") or 0)
 
     task_counts: dict[int, int] = {}
     if table_exists(cursor, "cleaning_task_activities"):

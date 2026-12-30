@@ -82,7 +82,7 @@ export default function EmployeeShiftSessions({ userId, employee, date, canView,
 
   async function refresh() {
     await load();
-    if (onChanged) await onChanged();
+    if (onChanged) onChanged();
   }
 
   if (loading && !records.length) return <Typography sx={{ fontSize: 13, color: "#64748b" }}>Loading shift sessions…</Typography>;

@@ -52,3 +52,39 @@ export function filterOrders(orders, category) {
   if (!category || category === "all") return rows;
   return rows.filter((row) => row.primary_category === category);
 }
+
+function sameEmployee(employee, userId, name) {
+  if (userId != null && userId !== "" && employee?.user_id != null) {
+    return Number(employee.user_id) === Number(userId);
+  }
+  const wanted = String(name || "").trim().toLocaleLowerCase();
+  return Boolean(wanted) && String(employee?.employee || "").trim().toLocaleLowerCase() === wanted;
+}
+
+// Same employee drawer payload the API builds from an already loaded day.
+// Opening the drawer does not rebuild the day.
+export function employeeDetailFromDay(day, employee) {
+  if (!day || !employee) return null;
+  const employees = day.employees || [];
+  const matches = employees.filter((row) => sameEmployee(row, employee.user_id, employee.employee));
+  const shown = matches.length === 1 ? matches[0] : employee;
+  const employeeName = String(shown.employee || "").trim().toLocaleLowerCase();
+  const orders = (day.reconciliation?.bags || [])
+    .filter((bag) => String(bag.employee || "").trim().toLocaleLowerCase() === employeeName)
+    .slice()
+    .sort((left, right) => {
+      const byTime = String(left.completion_at || "").localeCompare(String(right.completion_at || ""));
+      return byTime || String(left.bag_id || "").localeCompare(String(right.bag_id || ""));
+    });
+  const times = orders.map((bag) => bag.completion_at).filter(Boolean);
+  return {
+    date_et: day.date_et,
+    employee: shown,
+    orders,
+    outside_session_orders: orders.filter((bag) => bag.primary_category === "outside_session"),
+    first_completion_at: times[0] || shown.first_completion_at,
+    last_completion_at: times[times.length - 1] || shown.last_completion_at,
+    order_count: orders.length,
+    order_pounds: Math.round(orders.reduce((sum, bag) => sum + Number(bag.pounds || 0), 0) * 10000) / 10000,
+  };
+}

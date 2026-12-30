@@ -295,6 +295,14 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
   // selection to the date and period it was opened from, so it cannot show over another.
   const resultKey = shown ? `${shown.date}|${shown.period}` : "";
   const openEmployee = selected && selected.key === resultKey && !stale ? selected.employee : null;
+  const liveEmployee = useMemo(() => {
+    if (!openEmployee) return null;
+    return (data?.employees || []).find((row) => (
+      openEmployee.user_id != null && row.user_id != null
+        ? Number(row.user_id) === Number(openEmployee.user_id)
+        : row.employee === openEmployee.employee
+    )) || openEmployee;
+  }, [data, openEmployee]);
   const bags = useMemo(() => {
     const rows = data?.reconciliation?.bags || [];
     if (category === "all") return rows;
@@ -412,10 +420,11 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
       </Typography>
       {data.access?.configure ? <TargetForm date={dataDate} onSaved={load} /> : null}
       <Drawer anchor="right" open={Boolean(openEmployee)} onClose={() => setSelected(null)}>
-        {openEmployee ? (
+        {liveEmployee ? (
           <SupervisorEmployeeDrawer
-            key={`${openEmployee.user_id || ""}:${openEmployee.employee}:${dataDate}:${shown?.period || period}`}
-            employee={openEmployee}
+            key={`${liveEmployee.user_id || ""}:${liveEmployee.employee}:${dataDate}:${shown?.period || period}`}
+            employee={liveEmployee}
+            day={data}
             date={dataDate}
             period={shown?.period || period}
             canAdjust={Boolean(data.access?.adjust)}

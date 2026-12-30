@@ -287,30 +287,31 @@ class SupervisorDayReadPlan:
         statements = 0
         for i in range(0, len(bags), _CHUNK):
             part = bags[i : i + _CHUNK]
-            clauses: list[str] = []
-            params: list[Any] = []
-            for bid in part:
-                bag_clause = "bag_id = %s"
-                bag_params: list[Any] = [bid]
-                if bid in floors:
-                    bag_clause += " AND scanned_at_parsed >= %s"
-                    bag_params.append(floors[bid])
-                if bid in bounds:
-                    bag_clause += " AND scanned_at_parsed <= %s"
-                    bag_params.append(bounds[bid])
-                clauses.append(f"({bag_clause})")
-                params.extend(bag_params)
-            cursor.execute(
-                f"""
+            placeholders = ", ".join(["%s"] * len(part))
+            params: list[Any] = [org, *epoch_params, *part]
+            # A shared floor or ceiling is safe only when every bag in the chunk
+            # has that bound. Per-bag floors and ceilings are applied after the read.
+            range_sql = ""
+            if part and all(bid in floors for bid in part):
+                range_sql += " AND scanned_at_parsed >= %s"
+                params.append(min(floors[bid] for bid in part))
+            if part and all(bid in bounds for bid in part):
+                range_sql += " AND scanned_at_parsed <= %s"
+                params.append(max(bounds[bid] for bid in part))
+            sql = f"""
                 SELECT {TIMELINE_COLUMNS}
-                FROM rinse_bag_scan_events
+                FROM rinse_bag_scan_events{{hint}}
                 WHERE organization_id = %s
                   AND scanned_at_parsed IS NOT NULL{epoch_sql}
-                  AND ({' OR '.join(clauses)})
+                  AND bag_id IN ({placeholders}){range_sql}
                 ORDER BY bag_id ASC, scanned_at_parsed ASC, id ASC
-                """,
-                (org, *epoch_params, *params),
-            )
+                """
+            try:
+                cursor.execute(sql.format(hint=" FORCE INDEX (idx_rbse_org_bag_time)"), tuple(params))
+            except Exception as exc:
+                if "idx_rbse_org_bag_time" not in str(exc):
+                    raise
+                cursor.execute(sql.format(hint=""), tuple(params))
             statements += 1
             for row in cursor.fetchall() or []:
                 if not isinstance(row, dict):
@@ -318,8 +319,11 @@ class SupervisorDayReadPlan:
                 bid = normalize_bag_id(row.get("bag_id"))
                 if not bid or bid not in out:
                     continue
-                limit = bounds.get(bid)
                 ts = row.get("scanned_at_parsed")
+                floor = floors.get(bid)
+                limit = bounds.get(bid)
+                if floor is not None and isinstance(ts, datetime) and ts < floor:
+                    continue
                 if limit is not None and isinstance(ts, datetime) and ts > limit:
                     continue
                 out[bid].append(dict(row))

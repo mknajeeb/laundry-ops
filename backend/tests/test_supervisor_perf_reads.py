@@ -265,16 +265,27 @@ class _ScanCursor:
         params = list(params)
         org = params.pop(0)
         wanted: list[tuple[str, datetime | None, datetime | None]] = []
-        for match in self._CLAUSE.finditer(text):
-            bag = params.pop(0)
-            lower = upper = None
-            for op in re.findall(r"scanned_at_parsed ([<>])= %s", match.group(1)):
-                value = params.pop(0)
-                if op == ">":
-                    lower = value
-                else:
-                    upper = value
-            wanted.append((bag, lower, upper))
+        shared_lower = shared_upper = None
+        if "bag_id IN (" in text:
+            inside = text.split("bag_id IN (", 1)[1].split(")", 1)[0]
+            count = inside.count("%s")
+            bags = [params.pop(0) for _ in range(count)]
+            if "scanned_at_parsed >= %s" in text:
+                shared_lower = params.pop(0)
+            if "scanned_at_parsed <= %s" in text:
+                shared_upper = params.pop(0)
+            wanted = [(bag, shared_lower, shared_upper) for bag in bags]
+        else:
+            for match in self._CLAUSE.finditer(text):
+                bag = params.pop(0)
+                lower = upper = None
+                for op in re.findall(r"scanned_at_parsed ([<>])= %s", match.group(1)):
+                    value = params.pop(0)
+                    if op == ">":
+                        lower = value
+                    else:
+                        upper = value
+                wanted.append((bag, lower, upper))
         assert not params
         rows = []
         for bag, lower, upper in wanted:
