@@ -28,11 +28,31 @@ __all__ = [
     "serialize_rinse_scan_datetime_for_api",
     "serialize_system_datetime_for_api",
     "system_datetime_to_et",
+    "completed_at_to_et",
+    "completed_at_to_et_date",
 ]
 
 # Aliases for Laundry Ops business calendar (America/New_York).
 business_today = eastern_today
 business_now = eastern_now
+
+
+def completed_at_to_et(dt: datetime | None) -> datetime | None:
+    """Interpret rinse_order_instances.completed_at as America/New_York wall time.
+
+    Naive values are already ET wall, matching scanned_at_parsed. Aware values
+    convert into Eastern. Do not send completion timestamps through the UTC helper.
+    """
+    if not isinstance(dt, datetime):
+        return None
+    if dt.tzinfo is None:
+        return dt
+    return dt.astimezone(ET).replace(tzinfo=None)
+
+
+def completed_at_to_et_date(dt: datetime | None):
+    et = completed_at_to_et(dt)
+    return et.date() if et is not None else None
 
 
 def eastern_elapsed_seconds(start: datetime, end: datetime) -> int | None:

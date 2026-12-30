@@ -13,6 +13,26 @@ FAILURE_HOST_TERMINATION = "host_container_termination"
 FAILURE_STALL_NO_PROGRESS = "stall_no_progress"
 FAILURE_PHASE_TIMEOUT = "phase_timeout"
 FAILURE_PARENT_KILL = "parent_kill"
+FAILURE_LOGIN_REQUIRED = "login_required"
+FAILURE_EMPTY_TICKET_TABLE = "empty_ticket_table"
+FAILURE_LEGITIMATE_EMPTY_SHIP_WINDOW = "legitimate_empty_ship_window"
+FAILURE_UNEXPECTED_EMPTY_TABLE = "unexpected_empty_table"
+FAILURE_EXTRACTION = "extraction_failure"
+
+_LOGIN_PATTERNS = (
+    re.compile(r"Not logged in", re.I),
+    re.compile(r"/accounts/login", re.I),
+)
+_EMPTY_TABLE_PATTERNS = (
+    re.compile(r"No tickets extracted", re.I),
+    re.compile(r"no table rows on page 1", re.I),
+)
+_NAV_FAILURE_PATTERNS = (
+    re.compile(r"page\.goto_exhausted", re.I),
+    re.compile(r"navigation timeout", re.I),
+    re.compile(r"net::err_", re.I),
+)
+_EMPTY_CLASS_RE = re.compile(r"EMPTY_TABLE_CLASS=([a-z_]+)", re.I)
 
 _SIGSEGV_PATTERNS = (
     re.compile(r"received signal\s+11", re.I),
@@ -122,6 +142,20 @@ def classify_subprocess_failure(
             last_log_lines,
         )
 
+    evidence_class = classify_from_exit_and_evidence(returncode, tail)
+    if evidence_class:
+        return _enrich_outcome_from_diag(
+            {
+                "failure_class": evidence_class,
+                "returncode": returncode,
+                "signal": signal,
+                "elapsed_sec": elapsed_sec,
+                "log_tail": tail,
+                "operator_action": operator_action_for_class(evidence_class),
+            },
+            last_log_lines,
+        )
+
     if stalled or returncode == -2:
         if _match_any(_NAV_HANG_PATTERNS, tail):
             failure_class = FAILURE_PAGE_NAVIGATION_HANG
@@ -188,7 +222,9 @@ def classify_subprocess_failure(
             last_log_lines,
         )
 
-    if _match_any(_NAV_HANG_PATTERNS, tail) and returncode != 0:
+    # Successful page.goto logs are not navigation failures. Only treat a
+    # non-zero exit as a navigation hang when the log shows an actual goto failure.
+    if _match_any(_NAV_FAILURE_PATTERNS, tail) and returncode != 0:
         return _enrich_outcome_from_diag(
             {
                 "failure_class": FAILURE_PAGE_NAVIGATION_HANG,
@@ -210,6 +246,107 @@ def classify_subprocess_failure(
         },
         last_log_lines,
     )
+
+
+def classify_from_exit_and_evidence(returncode: int | None, tail: str) -> str | None:
+    """Prefer the subprocess exit code and explicit scraper evidence."""
+    text = tail or ""
+    empty_match = _EMPTY_CLASS_RE.search(text)
+    empty_kind = empty_match.group(1).lower() if empty_match else ""
+
+    if returncode == 3 or _match_any(_LOGIN_PATTERNS, text):
+        return FAILURE_LOGIN_REQUIRED
+    if returncode == 2 or _match_any(_EMPTY_TABLE_PATTERNS, text):
+        if empty_kind == FAILURE_LEGITIMATE_EMPTY_SHIP_WINDOW:
+            return FAILURE_LEGITIMATE_EMPTY_SHIP_WINDOW
+        if empty_kind == FAILURE_UNEXPECTED_EMPTY_TABLE:
+            return FAILURE_UNEXPECTED_EMPTY_TABLE
+        return FAILURE_EMPTY_TICKET_TABLE
+    if returncode not in (0, None) and re.search(r"extraction failed|ticket walk failed", text, re.I):
+        return FAILURE_EXTRACTION
+    return None
+
+
+def operator_action_for_class(failure_class: str | None) -> str | None:
+    mapping = {
+        FAILURE_LOGIN_REQUIRED: "Refresh the Rinse portal session after approval. Do not treat this as a scan-quality problem.",
+        FAILURE_UNEXPECTED_EMPTY_TABLE: "Inspect the captured empty-table diagnostic. Previous successful scrapes still had tickets.",
+        FAILURE_LEGITIMATE_EMPTY_SHIP_WINDOW: "Confirm the ship-to-vendor window is actually empty before retrying.",
+        FAILURE_EMPTY_TICKET_TABLE: "Inspect empty-table diagnostics. Do not change selectors without evidence.",
+        FAILURE_PAGE_NAVIGATION_HANG: "Retry later. This is a portal navigation failure.",
+        FAILURE_EXTRACTION: "Inspect ticket expansion logs. Selectors stay unchanged until evidence shows they failed.",
+    }
+    return mapping.get(str(failure_class or ""))
+
+
+def classify_stored_failure(error_message: str | None) -> str | None:
+    """Map a persisted scrape error back to the operator class."""
+    text = str(error_message or "")
+    if not text:
+        return None
+    if "login_required" in text or text.startswith("Not logged in"):
+        return FAILURE_LOGIN_REQUIRED
+    if "unexpected_empty_table" in text or text.startswith("Unexpected empty ticket table"):
+        return FAILURE_UNEXPECTED_EMPTY_TABLE
+    if "legitimate_empty_ship_window" in text or text.startswith("Empty ship window"):
+        return FAILURE_LEGITIMATE_EMPTY_SHIP_WINDOW
+    if "empty_ticket_table" in text or text.startswith("No tickets extracted"):
+        return FAILURE_EMPTY_TICKET_TABLE
+    if "page_navigation_hang" in text or text.startswith("Portal navigation failed"):
+        return FAILURE_PAGE_NAVIGATION_HANG
+    if "extraction_failure" in text or text.startswith("Ticket extraction failed"):
+        return FAILURE_EXTRACTION
+    return None
+
+
+def scrape_alert_from_run(run: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """Build an operator alert from one already-loaded scrape run."""
+    if not isinstance(run, Mapping):
+        return None
+    status = str(run.get("status") or "")
+    error = str(run.get("error_message") or "")
+    failure_class = classify_stored_failure(error)
+    if status != "failed" and not failure_class:
+        return {
+            "run_id": run.get("id"),
+            "status": status,
+            "failure_class": None,
+            "alert": False,
+        }
+    action = operator_action_for_class(failure_class)
+    if failure_class == FAILURE_LOGIN_REQUIRED:
+        action = "Session refresh needs approval. Do not change employee scanning."
+    return {
+        "run_id": run.get("id"),
+        "status": status,
+        "failure_class": failure_class,
+        "error_message": error or None,
+        "alert": status == "failed",
+        "operator_action": action,
+        "portal_rows_count": run.get("portal_rows_count"),
+    }
+
+
+def public_failure_message(outcome: Mapping[str, Any] | None, fallback: str) -> str:
+    if not outcome:
+        return fallback
+    failure_class = str(outcome.get("failure_class") or "").strip()
+    if not failure_class:
+        return fallback
+    labels = {
+        FAILURE_LOGIN_REQUIRED: "Not logged in",
+        FAILURE_EMPTY_TICKET_TABLE: "No tickets extracted",
+        FAILURE_UNEXPECTED_EMPTY_TABLE: "Unexpected empty ticket table",
+        FAILURE_LEGITIMATE_EMPTY_SHIP_WINDOW: "Empty ship window",
+        FAILURE_PAGE_NAVIGATION_HANG: "Portal navigation failed",
+        FAILURE_EXTRACTION: "Ticket extraction failed",
+        FAILURE_PLAYWRIGHT_HANG: "Playwright hang",
+        FAILURE_PHASE_TIMEOUT: "Scrape timed out",
+        FAILURE_STALL_NO_PROGRESS: "Scrape stalled",
+        FAILURE_CHROMIUM_CRASH: "Chromium crashed",
+    }
+    label = labels.get(failure_class, failure_class)
+    return f"{label} ({failure_class})"
 
 
 def merge_portal_subprocess_outcome(

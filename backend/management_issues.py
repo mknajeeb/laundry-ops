@@ -160,6 +160,12 @@ def _et_from_system(dt: Any) -> datetime | None:
     return None
 
 
+def _completed_at_et(dt: Any) -> datetime | None:
+    from backend.business_time import completed_at_to_et
+
+    return completed_at_to_et(dt if isinstance(dt, datetime) else None)
+
+
 def ensure_mgmt_issues_tables(cursor) -> None:
     """Idempotent DDL + org-agnostic structure ensure."""
     if not table_exists(cursor, TAXONOMY_TABLE):
@@ -456,7 +462,7 @@ def search_issue_bags(
                 continue
             seen.add(key)
             completed = r.get("completed_at")
-            completed_et = _et_from_system(completed) if isinstance(completed, datetime) else None
+            completed_et = _completed_at_et(completed)
             prod = completed_et.date() if completed_et else None
             rush_raw = r.get("rush_status") or r.get("rush_flag")
             rush = _bool01(rush_raw)
@@ -886,7 +892,7 @@ def build_order_context(
         return {"error": "bag_id_order_instance_mismatch", "status": 400}
 
     completed = oi.get("completed_at")
-    completed_et = _et_from_system(completed) if isinstance(completed, datetime) else None
+    completed_et = _completed_at_et(completed)
     production_date = completed_et.date() if completed_et else None
     customer = (oi.get("registry_name_clean") or "").strip() or None
     if not customer:
@@ -1958,7 +1964,7 @@ def _completed_oi_count(
     for r in cursor.fetchall() or []:
         if not isinstance(r, dict):
             continue
-        et = _et_from_system(r.get("completed_at"))
+        et = _completed_at_et(r.get("completed_at"))
         if et and start <= et.date() <= end:
             n += 1
     return n

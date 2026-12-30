@@ -157,19 +157,65 @@ def _job_start_url(subscription_id: str, resource_group: str, job_name: str) -> 
     return f"https://management.azure.com{path}?api-version={ACA_API_VERSION}"
 
 
+def resolve_job_image(
+    *,
+    container_name: str = "rinse-scheduler",
+    token: str | None = None,
+    subscription_id: str | None = None,
+    resource_group: str | None = None,
+    job_name: str | None = None,
+) -> str:
+    """Return the image Azure requires on a job start override.
+
+    Prefer RINSE_ACA_JOB_IMAGE. Otherwise read the current job definition.
+    Never invent an image tag.
+    """
+    configured = (os.getenv("RINSE_ACA_JOB_IMAGE") or "").strip()
+    if configured:
+        return configured
+    if not token or not subscription_id or not resource_group or not job_name:
+        raise RuntimeError(
+            "ACA job start requires an image. Set RINSE_ACA_JOB_IMAGE or provide job identity to read the current image."
+        )
+    url = _job_url(subscription_id, resource_group, job_name, "")
+    _status, payload = _azure_json("GET", url, token)
+    props = payload.get("properties") if isinstance(payload, dict) else {}
+    template = props.get("template") if isinstance(props, dict) else {}
+    containers = template.get("containers") if isinstance(template, dict) else None
+    if isinstance(containers, list):
+        for item in containers:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "")
+            image = str(item.get("image") or "").strip()
+            if image and (not container_name or name == container_name or not name):
+                return image
+        for item in containers:
+            if isinstance(item, dict) and str(item.get("image") or "").strip():
+                return str(item.get("image")).strip()
+    raise RuntimeError("ACA job definition did not include a container image")
+
+
 def build_job_start_template(
     organization_id: int,
     *,
     run_type: str = "manual",
     container_name: str = "rinse-scheduler",
+    image: str | None = None,
 ) -> dict[str, Any]:
     org = int(organization_id)
+    resolved_image = (image or os.getenv("RINSE_ACA_JOB_IMAGE") or "").strip()
+    if not resolved_image:
+        raise RuntimeError(
+            "ACA job start template requires containers[].image (set RINSE_ACA_JOB_IMAGE or pass image)"
+        )
     # Azure Jobs StartJobExecutionTemplate expects top-level containers[],
     # not a nested template wrapper.
     return {
         "containers": [
             {
                 "name": container_name,
+                "image": resolved_image,
                 "command": ["/opt/laundry_venv/bin/python"],
                 "args": [
                     "-m",
@@ -205,9 +251,21 @@ def start_rinse_scrape_aca_job(
     try:
         sub, rg, job, container = _job_settings()
         token = _get_management_token()
+        image = resolve_job_image(
+            container_name=container,
+            token=token,
+            subscription_id=sub,
+            resource_group=rg,
+            job_name=job,
+        )
         url = _job_start_url(sub, rg, job)
         body = json.dumps(
-            build_job_start_template(organization_id, run_type=run_type, container_name=container)
+            build_job_start_template(
+                organization_id,
+                run_type=run_type,
+                container_name=container,
+                image=image,
+            )
         ).encode("utf-8")
         req = urllib.request.Request(
             url,

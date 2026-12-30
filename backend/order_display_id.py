@@ -300,7 +300,7 @@ def attach_display_order_instances_for_day(
     fetched = cursor.fetchall()
     if not isinstance(fetched, list):
         return rows
-    from backend.rinse_scan_time import system_datetime_to_et
+    from backend.business_time import completed_at_to_et
 
     by_bag: dict[str, list[dict[str, Any]]] = {}
     for rec in fetched:
@@ -310,7 +310,7 @@ def attach_display_order_instances_for_day(
         oid = _oi_int(rec.get("order_instance_id"))
         if not bag or not oid:
             continue
-        completed_et = system_datetime_to_et(rec.get("completed_at"))
+        completed_et = completed_at_to_et(rec.get("completed_at") if isinstance(rec.get("completed_at"), datetime) else None)
         by_bag.setdefault(bag, []).append(
             {
                 "bag_id": bag,

@@ -417,6 +417,7 @@ def get_scheduled_scrape_status(cursor, organization_id: int) -> dict[str, Any]:
             "Display times use America/New_York."
         ),
         "latest_run": None,
+        "scrape_alert": None,
         "last_success": None,
         "data_last_updated_at": None,
         "data_last_updated_at_et": None,
@@ -447,12 +448,17 @@ def get_scheduled_scrape_status(cursor, organization_id: int) -> dict[str, Any]:
             _fetch_upload_batch_row(cursor, org, int(bid)) if bid else None
         )
         detail = build_scrape_run_batch_detail(latest, batch_row)
+        from backend.rinse_scrape_subprocess_outcome import scrape_alert_from_run
+
+        alert = scrape_alert_from_run(latest)
+        out["scrape_alert"] = alert
         if detail:
             out["latest_run"] = {
                 **detail,
                 "error_message": latest.get("error_message"),
                 "rinse_vendor": latest.get("rinse_vendor"),
                 "tenant_slug": latest.get("tenant_slug"),
+                "failure_class": (alert or {}).get("failure_class"),
             }
         finished = latest.get("finished_at")
         started = latest.get("started_at")

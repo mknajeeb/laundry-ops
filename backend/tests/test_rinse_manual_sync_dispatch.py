@@ -17,7 +17,12 @@ from backend.rinse_manual_sync_dispatch import dispatch_manual_rinse_sync
 
 class TestAcaJobTrigger:
     def test_build_job_start_template_scopes_org(self):
-        tpl = build_job_start_template(3, run_type="manual")
+        tpl = build_job_start_template(
+            3,
+            run_type="manual",
+            image="laundryopsacr.azurecr.io/laundryops-rinse-scheduler:test",
+        )
+        assert tpl["containers"][0]["image"] == "laundryopsacr.azurecr.io/laundryops-rinse-scheduler:test"
         # Azure StartJobExecutionTemplate expects top-level containers[].
         args = tpl["containers"][0]["args"]
         assert "--organization-id" in args
@@ -47,6 +52,7 @@ class TestAcaJobTrigger:
             "AZURE_SUBSCRIPTION_ID": "sub-1",
             "RINSE_ACA_JOB_RESOURCE_GROUP": "rg-test",
             "RINSE_ACA_JOB_NAME": "rinse-scrape-scheduled",
+            "RINSE_ACA_JOB_IMAGE": "laundryopsacr.azurecr.io/laundryops-rinse-scheduler:test",
         },
         clear=False,
     )

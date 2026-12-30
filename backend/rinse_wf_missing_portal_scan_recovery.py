@@ -31,11 +31,10 @@ def scan_evidence_authorizes_terminal_completion(comp: Mapping[str, Any] | None)
 
 
 def _completion_on_selected_day(completion_at: datetime, selected_date_et: date) -> bool:
-    from backend.business_time import system_datetime_to_et
+    from backend.business_time import completed_at_to_et_date
 
     if isinstance(completion_at, datetime):
-        et = system_datetime_to_et(completion_at)
-        return bool(et and et.date() == selected_date_et)
+        return completed_at_to_et_date(completion_at) == selected_date_et
     return False
 
 

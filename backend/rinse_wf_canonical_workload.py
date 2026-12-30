@@ -21,7 +21,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from typing import Any, Mapping
 
-from backend.business_time import system_datetime_to_et
+from backend.business_time import completed_at_to_et_date
 from backend.rinse_bag_completion import COMPLETION_COMPLETED, normalize_bag_id
 from backend.rinse_folding_et import naive_et_day_start
 from backend.rinse_veewash_workload import (
@@ -50,10 +50,7 @@ REVIEW_MISSING_FROM_PORTAL = "MISSING_FROM_PORTAL_AFTER_FULL_TRAVERSAL"
 def _et_date(dt: Any) -> date | None:
     if not isinstance(dt, datetime):
         return None
-    et = system_datetime_to_et(dt)
-    if et is None:
-        return None
-    return et.date()
+    return completed_at_to_et_date(dt)
 
 
 def get_wf_bag_lifecycle(

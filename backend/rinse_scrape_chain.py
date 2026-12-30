@@ -227,6 +227,93 @@ def _ensure_successor_attempt_columns(cursor) -> None:
         )
 
 
+def recovery_backoff_seconds() -> int:
+    try:
+        return max(60, int(os.getenv("RINSE_RECOVERY_BACKOFF_SEC", "900")))
+    except (TypeError, ValueError):
+        return 900
+
+
+def recovery_max_starts_per_hour() -> int:
+    try:
+        return max(1, int(os.getenv("RINSE_RECOVERY_MAX_STARTS_PER_HOUR", "3")))
+    except (TypeError, ValueError):
+        return 3
+
+
+def recovery_start_backoff(cursor, organization_id: int, *, now_utc: datetime | None = None) -> dict[str, Any] | None:
+    """Refuse repeated recovery starts that would become a restart storm."""
+    org = int(organization_id)
+    now = now_utc or _utcnow()
+    try:
+        cursor.execute(
+            """
+            SELECT last_successor_attempt_at, last_successor_attempt_result
+            FROM rinse_scrape_org_lease
+            WHERE organization_id = %s
+            """,
+            (org,),
+        )
+        row = cursor.fetchone() or {}
+    except Exception:
+        return None
+    last_at = row.get("last_successor_attempt_at") if isinstance(row, dict) else None
+    last_result = str((row.get("last_successor_attempt_result") if isinstance(row, dict) else "") or "")
+    if not last_at or "start_failed" not in last_result:
+        return None
+    if isinstance(last_at, datetime):
+        age = (now - last_at.replace(tzinfo=None)).total_seconds()
+    else:
+        return None
+    wait = recovery_backoff_seconds()
+    if age < wait:
+        return {
+            "reason": "recovery_backoff",
+            "retry_after_seconds": int(wait - age),
+            "last_attempt_age_seconds": int(age),
+        }
+    return None
+
+
+def recovery_hourly_limit(cursor, organization_id: int, *, now_utc: datetime | None = None) -> dict[str, Any] | None:
+    """Cap recovery starts after the image fix so a failing scrape cannot storm.
+
+    Cron may still start its own ticks. Watchdog recovery is refused once the
+    last hour already contains the cron budget plus the recovery allowance.
+    """
+    org = int(organization_id)
+    now = now_utc or _utcnow()
+    window_start = now - timedelta(hours=1)
+    try:
+        cursor.execute(
+            """
+            SELECT COUNT(*) AS n
+            FROM rinse_scrape_runs
+            WHERE organization_id = %s
+              AND started_at >= %s
+            """,
+            (org, window_start),
+        )
+        row = cursor.fetchone() or {}
+    except Exception:
+        return None
+    if isinstance(row, dict):
+        count = int(row.get("n") or 0)
+    elif row:
+        count = int(row[0] or 0)
+    else:
+        count = 0
+    # Four 15-minute cron ticks plus the recovery allowance.
+    limit = 4 + recovery_max_starts_per_hour()
+    if count >= limit:
+        return {
+            "reason": "recovery_hourly_limit",
+            "starts_last_hour": count,
+            "limit": limit,
+        }
+    return None
+
+
 def record_successor_attempt(
     cursor,
     organization_id: int,
@@ -450,6 +537,8 @@ def ensure_recovery_once(
             "within_miss_grace",
             "tick_already_completed",
             "no_active_tick_to_recover",
+            "recovery_backoff",
+            "recovery_hourly_limit",
         }:
             record_successor_attempt(cursor, org, out)
         print(
@@ -477,6 +566,14 @@ def ensure_recovery_once(
     owner_run = lease.get("owner_run_id")
     if owner_run and is_owned_execution_live(cursor, org, now=now_utc):
         return _blocked("live_lease_owner", owner_run_id=int(owner_run))
+
+    backoff = recovery_start_backoff(cursor, org, now_utc=now_utc)
+    if backoff:
+        return _blocked(backoff["reason"], **{k: v for k, v in backoff.items() if k != "reason"})
+
+    hourly = recovery_hourly_limit(cursor, org, now_utc=now_utc)
+    if hourly:
+        return _blocked(hourly["reason"], **{k: v for k, v in hourly.items() if k != "reason"})
 
     lock_name = _successor_start_lock_name(org)
     cursor.execute("SELECT GET_LOCK(%s, 0) AS got", (lock_name,))

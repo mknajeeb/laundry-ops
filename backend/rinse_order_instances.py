@@ -1224,7 +1224,7 @@ def list_order_instances_completed_on_date(
     service_type: str = "WF",
 ) -> list[dict[str, Any]]:
     """Order instances whose authoritative completion falls on ET date ``date_et``."""
-    from backend.business_time import system_datetime_to_et
+    from backend.business_time import completed_at_to_et_date
 
     ensure_rinse_order_instances_table(cursor)
     org = int(organization_id)
@@ -1252,8 +1252,7 @@ def list_order_instances_completed_on_date(
         completed_at = _parse_dt(row.get("completed_at"))
         if completed_at is None:
             continue
-        et = system_datetime_to_et(completed_at)
-        if et is not None and et.date() == date_et:
+        if completed_at_to_et_date(completed_at) == date_et:
             out.append(dict(row))
     return out
 

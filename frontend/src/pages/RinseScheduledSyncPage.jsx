@@ -223,6 +223,12 @@ export default function RinseScheduledSyncPage() {
       </Stack>
 
       {error ? <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert> : null}
+      {data?.scrape_alert?.alert ? (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {data.scrape_alert.error_message || "Latest Rinse scrape failed"}
+          {data.scrape_alert.operator_action ? ` ${data.scrape_alert.operator_action}` : ""}
+        </Alert>
+      ) : null}
       {loading && !data ? <CircularProgress size={28} /> : null}
 
       {data ? (

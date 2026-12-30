@@ -615,6 +615,9 @@ async function main() {
 
           if (await isLikelyLoginPage(page)) {
             console.error("\nNot logged in — run npm run save-session and set RINSE_STORAGE_STATE.");
+            console.error(
+              `[portal-diag] op=login_required page=${p} url=${page.url()} source=${sourceLabel}`,
+            );
             sessionAuthenticated = false;
             await closeBrowserSafe(browser);
             browser = null;
@@ -782,6 +785,53 @@ async function main() {
       }
 
       if (allTickets.length === 0) {
+        const lastSuccessRows = Number.parseInt(
+          String(process.env.RINSE_LAST_SUCCESS_PORTAL_ROWS || "0"),
+          10,
+        );
+        const loginNow = page ? await isLikelyLoginPage(page).catch(() => false) : false;
+        if (loginNow) {
+          console.error("\nNot logged in — run npm run save-session and set RINSE_STORAGE_STATE.");
+          console.error(`[portal-diag] op=login_required url=${page ? page.url() : ""}`);
+          sessionAuthenticated = false;
+          await closeBrowserSafe(browser);
+          browser = null;
+          process.exit(3);
+        }
+        const emptyClass =
+          Number.isFinite(lastSuccessRows) && lastSuccessRows > 0
+            ? "unexpected_empty_table"
+            : "legitimate_empty_ship_window";
+        let title = "";
+        let rowCount = -1;
+        try {
+          title = page ? await page.title() : "";
+          rowCount = page ? await page.locator("table tbody tr").count() : -1;
+        } catch {
+          // Diagnostic capture must not hide the empty-table failure.
+        }
+        const diag = {
+          empty_table_class: emptyClass,
+          page_url: lastPageUrl,
+          page_title: title,
+          table_row_count: rowCount,
+          session_authenticated: sessionAuthenticated,
+          page_loaded: pageLoaded,
+          page_navigation_failed: pageNavFailed,
+          last_success_portal_rows: Number.isFinite(lastSuccessRows) ? lastSuccessRows : 0,
+          source_summaries: sourceSummaries,
+        };
+        console.error(`EMPTY_TABLE_CLASS=${emptyClass}`);
+        console.error(`[portal-diag] op=empty_ticket_table class=${emptyClass} url=${lastPageUrl}`);
+        console.error("[rinse-scan-events] empty-table diagnostic:", JSON.stringify(diag));
+        try {
+          const metaPath =
+            (process.env.OUTPUT_PORTAL_SCRAPE_META && String(process.env.OUTPUT_PORTAL_SCRAPE_META).trim()) ||
+            `${ticketsPath || eventsPath}.meta.json`;
+          fs.writeFileSync(metaPath, `${JSON.stringify(diag, null, 2)}\n`, "utf8");
+        } catch {
+          // Keep the original exit even if the diagnostic file cannot be written.
+        }
         console.error("\nNo tickets extracted. Check auth / RINSE_TICKETS_URL / selectors.");
         await closeBrowserSafe(browser);
         browser = null;

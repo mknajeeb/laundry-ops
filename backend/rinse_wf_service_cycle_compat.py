@@ -65,7 +65,7 @@ def _prior_day_terminal_completed_wf_bag_ids(
     shift_date_et: date,
 ) -> set[str]:
     """WF bags terminally completed on the ET day immediately before shift_date_et."""
-    from backend.business_time import system_datetime_to_et
+    from backend.business_time import completed_at_to_et_date
 
     prior = shift_date_et - timedelta(days=1)
     out: set[str] = set()
@@ -77,8 +77,7 @@ def _prior_day_terminal_completed_wf_bag_ids(
         comp = row.get("canonical_completion_timestamp") or row.get("completion_at")
         comp_et = None
         if isinstance(comp, datetime):
-            et = system_datetime_to_et(comp)
-            comp_et = et.date() if et else None
+            comp_et = completed_at_to_et_date(comp)
         if comp_et == prior:
             bid = normalize_bag_id(row.get("bag_id"))
             if bid:

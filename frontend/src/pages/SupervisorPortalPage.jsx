@@ -244,7 +244,7 @@ function OverviewView({ date, onOpen }) {
         ) : (
           <Stack spacing={0.75}>
             {data.follow_ups.map((item) => (
-              <Button key={item.label} onClick={() => onOpen(item.kind === "approval" ? "performance" : item.kind === "reconciliation" ? "performance" : item.kind)} sx={{ justifyContent: "flex-start", textTransform: "none", color: NAVY }}>
+              <Button key={item.label} onClick={() => onOpen(item.kind === "approval" || item.kind === "reconciliation" ? "performance" : item.kind === "scrape" ? "overview" : item.kind)} sx={{ justifyContent: "flex-start", textTransform: "none", color: NAVY }}>
                 {item.label}
               </Button>
             ))}

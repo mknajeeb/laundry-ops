@@ -141,10 +141,9 @@ def _format_et_display(ts: datetime | None) -> str | None:
 def _completion_date_et(completion_ts: datetime | None) -> date | None:
     if not ts_valid(completion_ts):
         return None
-    et = system_datetime_to_et(completion_ts)
-    if et is not None:
-        return et.date()
-    return completion_ts.date()
+    from backend.business_time import completed_at_to_et_date
+
+    return completed_at_to_et_date(completion_ts)
 
 
 def _vendor_departure_purpose_sql_filter(column: str = "purpose") -> str:

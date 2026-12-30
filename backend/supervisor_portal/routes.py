@@ -479,6 +479,26 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
             pending_verify = int((tasks.get("pending_verification") or 0))
             if pending_verify:
                 follow_ups.append({"kind": "tasks", "label": f"{pending_verify} tasks awaiting verification"})
+            scrape_alert = None
+            try:
+                from backend.rinse_scrape_subprocess_outcome import scrape_alert_from_run
+
+                cursor.execute(
+                    """
+                    SELECT id, status, error_message, portal_rows_count
+                    FROM rinse_scrape_runs
+                    WHERE organization_id = %s
+                    ORDER BY started_at DESC
+                    LIMIT 1
+                    """,
+                    (org,),
+                )
+                scrape_alert = scrape_alert_from_run(cursor.fetchone())
+                if scrape_alert and scrape_alert.get("alert"):
+                    label = scrape_alert.get("error_message") or "Latest Rinse scrape failed"
+                    follow_ups.append({"kind": "scrape", "label": label})
+            except Exception:
+                scrape_alert = None
             return jsonify(
                 {
                     "date_et": payload["date_et"],
@@ -499,6 +519,7 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
                     "training_due": payload["training_due"],
                     "tasks": tasks,
                     "follow_ups": follow_ups,
+                    "scrape_alert": scrape_alert,
                     "employees_working": len(payload["employees"]),
                     "scoring": payload["scoring"],
                 }

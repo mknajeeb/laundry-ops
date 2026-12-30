@@ -752,6 +752,28 @@ def _run_bash_script(
     return rc
 
 
+def _last_success_portal_rows(cursor, organization_id: int) -> int:
+    try:
+        cursor.execute(
+            """
+            SELECT portal_rows_count
+            FROM rinse_scrape_runs
+            WHERE organization_id = %s AND status = 'success'
+            ORDER BY finished_at DESC
+            LIMIT 1
+            """,
+            (int(organization_id),),
+        )
+        row = cursor.fetchone()
+        if isinstance(row, dict):
+            return int(row.get("portal_rows_count") or 0)
+        if row:
+            return int(row[0] or 0)
+    except Exception:
+        return 0
+    return 0
+
+
 def _subprocess_env_for_vendor(
     organization_id: int,
     vendor: str,
@@ -2325,6 +2347,9 @@ def run_scheduled_scrape_for_org(
             env = _subprocess_env_for_vendor(
                 org_id, vendor, paths, organization_slug=slug, organization_name=org_name
             )
+            env["RINSE_LAST_SUCCESS_PORTAL_ROWS"] = str(
+                _last_success_portal_rows(cursor, org_id)
+            )
             portal_script = tenant_dir / "run-production-scrape.sh"
             scan_script = tenant_dir / "run-scan-events.sh"
             single_pass = av_single_pass_enabled()
@@ -2404,7 +2429,12 @@ def run_scheduled_scrape_for_org(
                         f"FAILED_STALLED: no scrape progress for {stall_seconds()}s"
                     )
                 if rc != 0:
-                    raise RuntimeError("Scan-events scrape subprocess failed")
+                    from backend.rinse_scrape_subprocess_outcome import public_failure_message
+
+                    outcome = portal_outcome[0] if portal_outcome else None
+                    raise RuntimeError(
+                        public_failure_message(outcome, "Scan-events scrape subprocess failed")
+                    )
                 scan_download_completed = datetime.utcnow()
                 _materialize_portal_csv_from_scan_tickets(paths, log)
 
@@ -2609,8 +2639,14 @@ def run_scheduled_scrape_for_org(
 
             if not single_pass:
                 scan_download_started = datetime.utcnow()
-                if _run_bash_script(scan_script, env, log) != 0:
-                    raise RuntimeError("Scan-events scrape subprocess failed")
+                scan_outcome: list[dict[str, Any]] = []
+                if _run_bash_script(scan_script, env, log, outcome_out=scan_outcome) != 0:
+                    from backend.rinse_scrape_subprocess_outcome import public_failure_message
+
+                    outcome = scan_outcome[0] if scan_outcome else None
+                    raise RuntimeError(
+                        public_failure_message(outcome, "Scan-events scrape subprocess failed")
+                    )
                 scan_download_completed = datetime.utcnow()
             # else: scan already completed in the single-pass block above
 
