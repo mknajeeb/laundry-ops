@@ -98,6 +98,9 @@ def _task_rows_for_user(cursor, organization_id: int, selected_date: date, user_
         (int(organization_id), selected_date, int(user_id)),
     )
     rows = []
+    from backend.cleaning_task_activity import _role_catalog, _role_label
+
+    catalog = _role_catalog(cursor, int(organization_id))
     for row in cursor.fetchall() or []:
         started = row.get("started_at")
         ended = row.get("ended_at")
@@ -105,7 +108,7 @@ def _task_rows_for_user(cursor, organization_id: int, selected_date: date, user_
         rows.append(
             {
                 "assignment_key": f"activity-{row.get('id')}",
-                "task": row.get("role"),
+                "task": _role_label(row.get("role"), catalog) or row.get("role"),
                 "status": row.get("status"),
                 "verification_status": None,
                 "assigned_employees": [],

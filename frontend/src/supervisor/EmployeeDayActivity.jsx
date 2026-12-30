@@ -33,7 +33,7 @@ export default function EmployeeDayActivity({ employee, userId, date, records, o
   if (!open) {
     return (
       <Button size="small" onClick={load} sx={{ textTransform: "none", alignSelf: "flex-start" }}>
-        Scan chronology and tasks
+        Scan chronology
       </Button>
     );
   }
@@ -43,19 +43,17 @@ export default function EmployeeDayActivity({ employee, userId, date, records, o
   }
 
   const scans = data?.scans || [];
-  const tasks = data?.tasks || [];
   const outside = scans.filter((scan) => scanOutsideSessions(scan, records)).length;
 
   return (
     <Stack spacing={1} sx={{ mt: 1 }}>
       <Button size="small" onClick={collapse} sx={{ textTransform: "none", alignSelf: "flex-start" }}>
-        Hide scan chronology and tasks
+        Hide scan chronology
       </Button>
       {loading ? <Typography sx={{ fontSize: 13, color: "#64748b" }}>Loading scans and tasks…</Typography> : null}
       {error ? <Alert severity="error">{error}</Alert> : null}
       {data ? (
         <>
-          <Typography sx={{ fontSize: 12, color: "#64748b" }}>{data.task_duration_note}</Typography>
           {outside ? <Chip size="small" color="warning" label={`${outside} scans outside recorded role sessions`} sx={{ alignSelf: "flex-start" }} /> : null}
           <Typography sx={{ fontSize: 12, color: "#64748b" }}>
             Captured scans: weighing {data.stage_counts?.weighing || 0}, sorting {data.stage_counts?.sorting || 0}, washing {data.stage_counts?.washing || 0}, drying {data.stage_counts?.drying || 0}, folding {data.stage_counts?.folder || 0}. These counts are not productivity rates.
@@ -67,19 +65,6 @@ export default function EmployeeDayActivity({ employee, userId, date, records, o
               <Typography sx={{ fontSize: 12 }}>{formatFriendlyEtWall(scan.time_et)}</Typography>
               <Typography sx={{ fontSize: 12 }}>{scan.stage_label || scan.stage} · {scan.bag_id || "No bag"} · {scan.employee}</Typography>
               {scanOutsideSessions(scan, records) ? <Chip size="small" color="warning" variant="outlined" label="Outside session" /> : <span />}
-            </Box>
-          ))}
-          <Typography sx={{ fontWeight: 800, fontSize: 13 }}>Tasks</Typography>
-          {!tasks.length ? <Typography sx={{ fontSize: 13, color: "#64748b" }}>No tasks assigned for this employee on {date}.</Typography> : null}
-          {tasks.map((task) => (
-            <Box key={task.assignment_key || task.task} sx={{ fontSize: 12 }}>
-              <Typography sx={{ fontSize: 13, fontWeight: 700 }}>{task.task}</Typography>
-              <Typography sx={{ fontSize: 12, color: "#64748b" }}>
-                {task.status || "—"}
-                {task.duration_known
-                  ? ` · ${formatFriendlyEtWall(task.started_at)} – ${formatFriendlyEtWall(task.ended_at)}`
-                  : " · Actual duration is not recorded"}
-              </Typography>
             </Box>
           ))}
         </>

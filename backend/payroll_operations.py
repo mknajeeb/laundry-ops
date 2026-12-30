@@ -561,6 +561,7 @@ def list_time_records(
     from backend.payroll_time_record_breaks import attach_breaks_to_time_records
 
     attach_breaks_to_time_records(conn, out)
+    _attach_tasks_to_time_records(conn, int(organization_id), out)
     locked: set[int] = set()
     try:
         locked = _finalized_payroll_session_ids(
@@ -574,6 +575,58 @@ def list_time_records(
     for it in out:
         it["payroll_finalized"] = int(it["id"]) in locked
     return out
+
+
+def _tasks_for_shift(tasks: list[dict], item: dict) -> list[dict]:
+    """Keep tasks that belong on this attendance window.
+
+    Undated tasks stay visible. A timed task stays when it overlaps the shift
+    or has no recorded clock-out yet.
+    """
+    clock_in = _as_naive_dt(item.get("clock_in_at"))
+    clock_out = _as_naive_dt(item.get("clock_out_at"))
+    kept = []
+    for task in tasks or []:
+        started = _as_naive_dt(task.get("started_at"))
+        ended = _as_naive_dt(task.get("ended_at"))
+        if started is None or ended is None or started == ended:
+            kept.append(task)
+            continue
+        if clock_in is None:
+            kept.append(task)
+            continue
+        if ended <= clock_in:
+            continue
+        if clock_out is not None and started >= clock_out:
+            continue
+        kept.append(task)
+    return kept
+
+
+def _attach_tasks_to_time_records(conn, organization_id: int, items: list[dict]) -> None:
+    """Attach the same task rows Supervisor Performance shows on the shift timeline."""
+    if not items:
+        return
+    from backend.supervisor_portal.employee_activity import _task_rows_for_user
+
+    cursor = conn.cursor(dictionary=True)
+    cache: dict[tuple[int, str], list] = {}
+    for item in items:
+        user_id = item.get("user_id")
+        clock_in = item.get("clock_in_at")
+        if user_id is None or not clock_in:
+            item["tasks"] = []
+            continue
+        day = str(clock_in)[:10]
+        key = (int(user_id), day)
+        if key not in cache:
+            try:
+                selected = date.fromisoformat(day)
+            except ValueError:
+                cache[key] = []
+            else:
+                cache[key] = _task_rows_for_user(cursor, int(organization_id), selected, int(user_id))
+        item["tasks"] = _tasks_for_shift(cache[key], item)
 
 
 def _attach_role_segments_to_time_records(conn, items: list[dict]) -> None:
@@ -592,6 +645,7 @@ def _attach_role_segments_to_time_records(conn, items: list[dict]) -> None:
     c.execute(
         f"""
         SELECT id, shift_session_id, category_id, role_id,
+               category_code, role_code,
                category_name_snapshot, role_name_snapshot,
                started_at, ended_at, change_source
         FROM shift_job_segments
@@ -612,6 +666,8 @@ def _attach_role_segments_to_time_records(conn, items: list[dict]) -> None:
                     "id": row["id"],
                     "category_id": row.get("category_id"),
                     "role_id": row.get("role_id"),
+                    "category_code": row.get("category_code"),
+                    "role_code": row.get("role_code"),
                     "category_name": cat,
                     "role_name": role,
                     "display_label": label,
@@ -1590,6 +1646,57 @@ def _segments_overlap(
     return start_a < b_end and start_b < a_end
 
 
+def _apply_shift_extension_if_confirmed(
+    conn,
+    session_row: dict,
+    *,
+    started_at,
+    ended_at,
+    extend_shift: bool,
+) -> bool:
+    """Extend attendance only after an explicit confirmation.
+
+    A session outside the recorded shift does not change clock-in, clock-out, or
+    payable hours unless ``extend_shift`` is true.
+    """
+    clock_in = _as_naive_dt(session_row.get("clock_in_at"))
+    clock_out = _as_naive_dt(session_row.get("clock_out_at"))
+    start = _as_naive_dt(started_at)
+    end = _as_naive_dt(ended_at) if ended_at else None
+    extend_start = bool(clock_in and start and start < clock_in)
+    extend_end = bool(clock_out and end and end > clock_out)
+    if not extend_start and not extend_end:
+        return False
+    if not extend_shift:
+        raise ValueError(
+            "SHIFT_EXTENSION_REQUIRED: This session is outside the recorded shift. "
+            "Confirm to extend the shift boundary. Payable hours will change."
+        )
+    sid = int(session_row["id"])
+    sets = []
+    params: list[Any] = []
+    if extend_start:
+        sets.append("clock_in_at=%s")
+        params.append(start)
+        session_row["clock_in_at"] = start
+    if extend_end:
+        sets.append("clock_out_at=%s")
+        params.append(end)
+        session_row["clock_out_at"] = end
+        sets.append("status=%s")
+        params.append("completed")
+        session_row["status"] = "completed"
+    chk = conn.cursor()
+    if table_has_column(chk, "shift_sessions", "manual_override"):
+        sets.append("manual_override=1")
+    params.append(sid)
+    conn.cursor().execute(
+        f"UPDATE shift_sessions SET {', '.join(sets)} WHERE id=%s",
+        tuple(params),
+    )
+    return True
+
+
 def _validate_role_segment_windows(
     segments: list[dict],
     *,
@@ -1755,6 +1862,8 @@ def _sync_session_clock_out_from_last_segment(
     has_manual = table_has_column(chk, "shift_sessions", "manual_override")
 
     if last_end is None:
+        if _as_naive_dt(session_row.get("clock_out_at")) is not None:
+            return
         sets = ["clock_out_at=NULL", "status=%s", "net_work_seconds=NULL"]
         params: list[Any] = ["active"]
         if has_manual:
@@ -1773,6 +1882,12 @@ def _sync_session_clock_out_from_last_segment(
         return
     if last_end <= clock_in:
         raise ValueError("Role segment end time must be after the employee check-in")
+
+    existing_out = _as_naive_dt(session_row.get("clock_out_at"))
+    if existing_out is not None:
+        # A recorded clock-out stays put. Extending it requires extend_shift.
+        # Shortening the last session leaves the remaining on-clock time paid.
+        return
 
     br = _sum_break_seconds(conn, sid)
     net = int((last_end - clock_in).total_seconds()) - br
@@ -1830,6 +1945,7 @@ def update_time_record_segment(
     ended_at_provided: bool = False,
     break_conflict_resolution: Any = None,
     resolve_break_id: Any = None,
+    extend_shift: bool = False,
 ) -> dict:
     """Update a single role segment without rewriting the parent attendance record.
 
@@ -1925,6 +2041,18 @@ def update_time_record_segment(
         session_clock_in=session_row.get("clock_in_at"),
         session_clock_out=session_row.get("clock_out_at"),
     )
+    if _apply_shift_extension_if_confirmed(
+        conn,
+        session_row,
+        started_at=new_start,
+        ended_at=new_end,
+        extend_shift=bool(extend_shift),
+    ):
+        warnings = _validate_role_segment_windows(
+            proposed,
+            session_clock_in=session_row.get("clock_in_at"),
+            session_clock_out=session_row.get("clock_out_at"),
+        )
 
     breaks = load_session_breaks(conn, sid)
     proposed_target = next(s for s in proposed if int(s["id"]) == seg_id)
@@ -2071,6 +2199,7 @@ def create_time_record_segment(
     ended_at_provided: bool = False,
     break_conflict_resolution: Any = None,
     resolve_break_id: Any = None,
+    extend_shift: bool = False,
 ) -> dict:
     """Insert one role session on an existing attendance record.
 
@@ -2133,6 +2262,18 @@ def create_time_record_segment(
         session_clock_in=session_row.get("clock_in_at"),
         session_clock_out=session_row.get("clock_out_at"),
     )
+    if _apply_shift_extension_if_confirmed(
+        conn,
+        session_row,
+        started_at=new_start,
+        ended_at=new_end,
+        extend_shift=bool(extend_shift),
+    ):
+        warnings = _validate_role_segment_windows(
+            proposed,
+            session_clock_in=session_row.get("clock_in_at"),
+            session_clock_out=session_row.get("clock_out_at"),
+        )
     breaks = load_session_breaks(conn, sid)
     conflicts = segment_break_conflicts([new_row], breaks)
     resolution = str(break_conflict_resolution or "").strip()

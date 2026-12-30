@@ -53,6 +53,40 @@ describe("buildShiftTimeline", () => {
         { assignment_key: "t2", task: "No duration", started_at: "2026-11-01T09:00:00-05:00", ended_at: null },
       ],
     });
-    expect(timeline.events.map((item) => item.kind)).toEqual(["session", "task", "session"]);
+    expect(timeline.events.map((item) => item.kind)).toEqual(["session", "task", "session", "task"]);
+    expect(timeline.events[3].label).toBe("No duration");
+    expect(timeline.events[3].durationKnown).toBe(false);
+  });
+
+  it("does not treat a timed task as unallocated time", () => {
+    const timeline = buildShiftTimeline({
+      clock_in_at: "2026-11-01T05:10:00-05:00",
+      clock_out_at: "2026-11-01T08:20:00-05:00",
+      role_segments: [
+        { id: 1, display_label: "Folding", role_code: "FOLDER", started_at: "2026-11-01T05:10:00-05:00", ended_at: "2026-11-01T08:00:00-05:00" },
+      ],
+      tasks: [
+        { assignment_key: "t1", task: "Lint", started_at: "2026-11-01T08:00:00-05:00", ended_at: "2026-11-01T08:20:00-05:00" },
+      ],
+    });
+    expect(timeline.events.map((item) => item.kind)).toEqual(["session", "task"]);
+    expect(timeline.flags.unallocated).toBe(false);
+    expect(timeline.events[0].folding).toBe(true);
+  });
+
+  it("marks a timed task that overlaps a role session", () => {
+    const timeline = buildShiftTimeline({
+      clock_in_at: "2026-11-01T05:10:00-05:00",
+      clock_out_at: "2026-11-01T08:00:00-05:00",
+      role_segments: [
+        { id: 1, display_label: "Folding", role_code: "FOLDER", started_at: "2026-11-01T05:10:00-05:00", ended_at: "2026-11-01T08:00:00-05:00" },
+      ],
+      tasks: [
+        { assignment_key: "t1", task: "Lint", started_at: "2026-11-01T06:00:00-05:00", ended_at: "2026-11-01T06:20:00-05:00" },
+      ],
+    });
+    const task = timeline.events.find((item) => item.kind === "task");
+    expect(task.overlapsSession).toBe(true);
+    expect(timeline.flags.unallocated).toBe(false);
   });
 });

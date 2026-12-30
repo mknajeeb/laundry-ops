@@ -10,6 +10,7 @@ import pytest
 from backend.payroll_operations import (
     _segments_overlap,
     _sync_session_clock_out_from_last_segment,
+    _tasks_for_shift,
     _validate_role_segment_windows,
     create_time_record_segment,
     delete_time_record_segment,
@@ -644,6 +645,39 @@ def test_last_segment_end_closes_open_parent_session(conn):
     assert "completed" in params
 
 
+def test_recorded_clock_out_stays_when_last_segment_ends_earlier(conn):
+    session = {
+        "id": 1366,
+        "user_id": 35,
+        "clock_in_at": datetime(2026, 9, 10, 7, 53, 51),
+        "clock_out_at": datetime(2026, 9, 10, 17, 0),
+        "status": "completed",
+        "net_work_seconds": 30000,
+        "total_break_seconds": 0,
+    }
+    segments = [
+        _seg(993, started=datetime(2026, 9, 10, 15, 43), ended=datetime(2026, 9, 10, 16, 32)),
+    ]
+    _sync_session_clock_out_from_last_segment(
+        conn, session, segments, edited_segment_id=993
+    )
+    assert session["clock_out_at"] == datetime(2026, 9, 10, 17, 0)
+    assert session["status"] == "completed"
+
+
+def test_tasks_stay_on_the_shift_they_overlap():
+    tasks = [
+        {"assignment_key": "early", "started_at": "2026-09-10 06:00:00", "ended_at": "2026-09-10 06:20:00"},
+        {"assignment_key": "inside", "started_at": "2026-09-10 08:00:00", "ended_at": "2026-09-10 08:15:00"},
+        {"assignment_key": "undated", "started_at": "2026-09-10 09:00:00", "ended_at": "2026-09-10 09:00:00"},
+    ]
+    kept = _tasks_for_shift(
+        tasks,
+        {"clock_in_at": datetime(2026, 9, 10, 7, 30), "clock_out_at": datetime(2026, 9, 10, 12, 0)},
+    )
+    assert [row["assignment_key"] for row in kept] == ["inside", "undated"]
+
+
 def test_middle_segment_edit_does_not_close_parent(conn):
     session = _session_row()
     segments = [
@@ -782,6 +816,55 @@ def test_create_segment_overlap_rejected(conn):
                 ended_at="2026-09-10 07:30:00",
                 ended_at_provided=True,
             )
+
+
+def test_create_segment_outside_shift_requires_confirmation(conn):
+    segments = [
+        _seg(1, started=datetime(2026, 9, 10, 5, 35), ended=datetime(2026, 9, 10, 8, 30)),
+    ]
+    session = _session_row(clock_out=datetime(2026, 9, 10, 8, 30), status="completed")
+    conn.cursor.return_value = MagicMock()
+    patches = _create_patches(segments, session)
+    with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
+        with pytest.raises(ValueError, match="SHIFT_EXTENSION_REQUIRED"):
+            create_time_record_segment(
+                conn,
+                3,
+                100,
+                category_id=1,
+                role_id=4,
+                started_at="2026-09-10 08:30:00",
+                ended_at="2026-09-10 09:00:00",
+                ended_at_provided=True,
+            )
+    assert session["clock_out_at"] == datetime(2026, 9, 10, 8, 30)
+
+
+def test_create_segment_outside_shift_extends_after_confirmation(conn):
+    segments = [
+        _seg(1, started=datetime(2026, 9, 10, 5, 35), ended=datetime(2026, 9, 10, 8, 30)),
+    ]
+    session = _session_row(clock_out=datetime(2026, 9, 10, 8, 30), status="completed")
+    cur = MagicMock()
+    cur.lastrowid = 56
+    conn.cursor.return_value = cur
+    patches = _create_patches(segments, session)
+    with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patch(
+        "backend.payroll_operations.table_has_column", return_value=False
+    ):
+        rec = create_time_record_segment(
+            conn,
+            3,
+            100,
+            category_id=1,
+            role_id=4,
+            started_at="2026-09-10 08:30:00",
+            ended_at="2026-09-10 09:00:00",
+            ended_at_provided=True,
+            extend_shift=True,
+        )
+    assert rec["id"] == 56
+    assert session["clock_out_at"] == datetime(2026, 9, 10, 9, 0)
 
 
 def test_create_open_segment_rejected_when_clocked_out(conn):

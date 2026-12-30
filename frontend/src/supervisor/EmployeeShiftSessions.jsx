@@ -146,7 +146,39 @@ export default function EmployeeShiftSessions({ userId, employee, date, canView,
             ) : null}
           </Stack>
           <ShiftSessionTimeline
-            record={{ ...record, tasks }}
+            record={{ ...record, tasks: record.tasks?.length ? record.tasks : tasks }}
+            onAssignGap={
+              canEdit
+                ? async (gap) => {
+                    await ensureTree();
+                    setSessionEditor({
+                      record,
+                      segment: null,
+                      category_id: "",
+                      role_id: "",
+                      started_at: toDatetimeLocal(gap.startRaw),
+                      ended_at: toDatetimeLocal(gap.endRaw),
+                    });
+                  }
+                : undefined
+            }
+            onSplitSession={
+              canEdit
+                ? async (segment) => {
+                    await ensureTree();
+                    setSessionEditor({
+                      record,
+                      segment,
+                      split: true,
+                      category_id: segment.category_id || "",
+                      role_id: segment.role_id || "",
+                      started_at: toDatetimeLocal(segment.started_at),
+                      ended_at: toDatetimeLocal(segment.ended_at),
+                      split_at: "",
+                    });
+                  }
+                : undefined
+            }
             onEditSession={
               canEdit
                 ? async (segment) => {
@@ -204,7 +236,7 @@ export default function EmployeeShiftSessions({ userId, employee, date, canView,
       <EmployeeDayActivity employee={employee} userId={userId} date={date} records={records} onTasks={setTasks} />
 
       <Dialog open={Boolean(sessionEditor)} onClose={() => !saving && setSessionEditor(null)} maxWidth="xs" fullWidth>
-        <DialogTitle>{sessionEditor?.segment ? "Edit role session" : "Add role session"}</DialogTitle>
+        <DialogTitle>{sessionEditor?.split ? "Split role session" : sessionEditor?.segment ? "Edit role session" : "Add role session"}</DialogTitle>
         <DialogContent>
           <Stack spacing={1.25} sx={{ mt: 1 }}>
             <TextField
@@ -245,6 +277,16 @@ export default function EmployeeShiftSessions({ userId, employee, date, canView,
               value={sessionEditor?.ended_at || ""}
               onChange={(event) => setSessionEditor((prev) => ({ ...prev, ended_at: event.target.value }))}
             />
+            {sessionEditor?.split ? (
+              <TextField
+                size="small"
+                type="datetime-local"
+                label="Split at"
+                InputLabelProps={{ shrink: true }}
+                value={sessionEditor?.split_at || ""}
+                onChange={(event) => setSessionEditor((prev) => ({ ...prev, split_at: event.target.value }))}
+              />
+            ) : null}
           </Stack>
         </DialogContent>
         <DialogActions>
@@ -259,15 +301,48 @@ export default function EmployeeShiftSessions({ userId, employee, date, canView,
               }
               setSaving(true);
               try {
-                const payload = {
-                  category_id: Number(sessionEditor.category_id),
-                  role_id: Number(sessionEditor.role_id),
-                  started_at: toApiDateTime(sessionEditor.started_at, sessionEditor.segment?.started_at),
-                  ended_at: toApiDateTime(sessionEditor.ended_at, sessionEditor.segment?.ended_at),
+                const save = async (extendShift) => {
+                  if (sessionEditor.split) {
+                    const splitAt = toApiDateTime(sessionEditor.split_at, null);
+                    if (!splitAt || splitAt <= toApiDateTime(sessionEditor.started_at, sessionEditor.segment?.started_at) || splitAt >= toApiDateTime(sessionEditor.ended_at, sessionEditor.segment?.ended_at)) {
+                      throw new Error("Split time must fall inside the session.");
+                    }
+                    await patchPayrollTimeRecordSegment(sessionEditor.record.id, sessionEditor.segment.id, {
+                      category_id: Number(sessionEditor.category_id),
+                      role_id: Number(sessionEditor.role_id),
+                      started_at: toApiDateTime(sessionEditor.started_at, sessionEditor.segment?.started_at),
+                      ended_at: splitAt,
+                      extend_shift: extendShift,
+                    });
+                    return postPayrollTimeRecordSegment(sessionEditor.record.id, {
+                      category_id: Number(sessionEditor.category_id),
+                      role_id: Number(sessionEditor.role_id),
+                      started_at: splitAt,
+                      ended_at: toApiDateTime(sessionEditor.ended_at, sessionEditor.segment?.ended_at),
+                      extend_shift: extendShift,
+                    });
+                  }
+                  const payload = {
+                    category_id: Number(sessionEditor.category_id),
+                    role_id: Number(sessionEditor.role_id),
+                    started_at: toApiDateTime(sessionEditor.started_at, sessionEditor.segment?.started_at),
+                    ended_at: toApiDateTime(sessionEditor.ended_at, sessionEditor.segment?.ended_at),
+                    extend_shift: extendShift,
+                  };
+                  return sessionEditor.segment?.id
+                    ? patchPayrollTimeRecordSegment(sessionEditor.record.id, sessionEditor.segment.id, payload)
+                    : postPayrollTimeRecordSegment(sessionEditor.record.id, payload);
                 };
-                const res = sessionEditor.segment?.id
-                  ? await patchPayrollTimeRecordSegment(sessionEditor.record.id, sessionEditor.segment.id, payload)
-                  : await postPayrollTimeRecordSegment(sessionEditor.record.id, payload);
+                let res;
+                try {
+                  res = await save(false);
+                } catch (err) {
+                  const message = err?.response?.data?.error || err?.message || "";
+                  if (!String(message).includes("SHIFT_EXTENSION_REQUIRED")) throw err;
+                  const confirmed = window.confirm("This session is outside the recorded shift. Extend the shift boundary? Payable hours will change.");
+                  if (!confirmed) throw err;
+                  res = await save(true);
+                }
                 if (res.data?.session?.approval_cleared) {
                   setNotice("Payroll approval was cleared because payable hours changed. Review and approve the shift again.");
                 }

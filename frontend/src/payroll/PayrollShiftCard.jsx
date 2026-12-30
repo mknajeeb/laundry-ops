@@ -57,6 +57,8 @@ export default function PayrollShiftCard({
   onDeleteSession,
   onEditBreak,
   onDeleteBreak,
+  onAssignGap,
+  onSplitSession,
   onClassificationChange,
   onRateChange,
   onRateBlur,
@@ -218,6 +220,8 @@ export default function PayrollShiftCard({
             onDeleteSession={onDeleteSession}
             onEditBreak={onEditBreak}
             onDeleteBreak={onDeleteBreak}
+            onAssignGap={onAssignGap}
+            onSplitSession={onSplitSession}
           />
         </Box>
       </Collapse>

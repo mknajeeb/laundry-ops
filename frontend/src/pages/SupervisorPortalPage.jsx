@@ -428,6 +428,7 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
             date={dataDate}
             period={shown?.period || period}
             canAdjust={Boolean(data.access?.adjust)}
+            canEditSessions={canEditSessions && (shown?.period || period) === "day"}
             onChanged={load}
             onClose={() => setSelected(null)}
           />

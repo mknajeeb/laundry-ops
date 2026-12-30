@@ -693,6 +693,7 @@ export default function PayrollTimeRecordsPanel({
   const saveSegmentEditor = async (conflictResolution = null) => {
     if (!segmentTarget?.record?.id) return;
     const adding = !segmentTarget?.segment?.id;
+    const splitting = Boolean(segmentTarget?.split);
     if (!segmentForm.started_at) {
       setSegmentEditorError("Start time is required.");
       return;
@@ -741,13 +742,43 @@ export default function PayrollTimeRecordsPanel({
           payload.resolve_break_id = conflictResolution.break_id;
         }
       }
-      const res = adding
-        ? await postPayrollTimeRecordSegment(segmentTarget.record.id, payload)
-        : await patchPayrollTimeRecordSegment(
-            segmentTarget.record.id,
-            segmentTarget.segment.id,
-            payload,
-          );
+      const save = async (extendShift) => {
+        const body = { ...payload, extend_shift: extendShift };
+        if (splitting) {
+          const splitAt = segmentForm.split_at
+            ? toApiDateTimePreservingSeconds(segmentForm.split_at, null)
+            : "";
+          if (!splitAt || splitAt <= startApi || (endApi && splitAt >= endApi)) {
+            throw new Error("Split time must fall inside the session.");
+          }
+          await patchPayrollTimeRecordSegment(segmentTarget.record.id, segmentTarget.segment.id, {
+            ...body,
+            ended_at: splitAt,
+          });
+          return postPayrollTimeRecordSegment(segmentTarget.record.id, {
+            ...body,
+            started_at: splitAt,
+            ended_at: endApi,
+          });
+        }
+        return adding
+          ? postPayrollTimeRecordSegment(segmentTarget.record.id, body)
+          : patchPayrollTimeRecordSegment(
+              segmentTarget.record.id,
+              segmentTarget.segment.id,
+              body,
+            );
+      };
+      let res;
+      try {
+        res = await save(false);
+      } catch (err) {
+        const message = err?.response?.data?.error || err?.message || "";
+        if (!String(message).includes("SHIFT_EXTENSION_REQUIRED")) throw err;
+        const confirmed = window.confirm("This session is outside the recorded shift. Extend the shift boundary? Payable hours will change.");
+        if (!confirmed) throw err;
+        res = await save(true);
+      }
       const warnings = Array.isArray(res.data?.warnings) ? res.data.warnings : [];
       setSegmentEditorOpen(false);
       setSegmentTarget(null);
@@ -1250,6 +1281,20 @@ export default function PayrollTimeRecordsPanel({
             recordCost={recordCostById[String(r.id)]}
             onApprove={() => approveRecord(r)}
             onAddSession={() => openSegmentAdd(r)}
+            onAssignGap={(gap) => {
+              openSegmentAdd(r);
+              setSegmentForm({
+                category_id: "",
+                role_id: "",
+                started_at: toDatetimeLocal(gap.startRaw),
+                ended_at: toDatetimeLocal(gap.endRaw),
+              });
+            }}
+            onSplitSession={(seg) => {
+              openSegmentEdit(r, seg);
+              setSegmentTarget({ record: r, segment: seg, split: true });
+              setSegmentForm((form) => ({ ...form, split_at: "" }));
+            }}
             onAddBreak={() => openBreakAdd(r)}
             onEditShift={() => openEdit(r)}
             onDeleteShift={() => setDeleteTarget(r)}
@@ -1450,7 +1495,7 @@ export default function PayrollTimeRecordsPanel({
         maxWidth="sm"
         fullWidth
       >
-        <DialogTitle>{segmentTarget?.segment?.id ? "Edit role session" : "Add role session"}</DialogTitle>
+        <DialogTitle>{segmentTarget?.split ? "Split role session" : segmentTarget?.segment?.id ? "Edit role session" : "Add role session"}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
             {segmentEditorError ? (
@@ -1459,8 +1504,8 @@ export default function PayrollTimeRecordsPanel({
               </Alert>
             ) : null}
             <Typography variant="body2" color="text.secondary">
-              Updates only this role segment for {segmentTarget?.record?.worker_name}. Employee
-              check-in/out for the day is not changed.
+              Updates this role session for {segmentTarget?.record?.worker_name}. A session outside
+              the recorded shift asks before changing clock-in, clock-out, or payable hours.
             </Typography>
             <FormControl fullWidth size="small">
               <InputLabel>Category</InputLabel>
@@ -1514,6 +1559,13 @@ export default function PayrollTimeRecordsPanel({
               onChange={(v) => setSegmentForm((f) => ({ ...f, ended_at: v }))}
               clearable
             />
+            {segmentTarget?.split ? (
+              <PayrollDateTimeField
+                label="Split at"
+                value={segmentForm.split_at || ""}
+                onChange={(v) => setSegmentForm((f) => ({ ...f, split_at: v }))}
+              />
+            ) : null}
             <Typography variant="caption" color="text.secondary">
               Leave end blank for an open/current segment. Gaps between segments are allowed and
               will warn; overlapping times are blocked. Adjacent segments are not auto-adjusted.
@@ -1523,7 +1575,7 @@ export default function PayrollTimeRecordsPanel({
         <DialogActions>
           <Button onClick={() => setSegmentEditorOpen(false)}>Cancel</Button>
           <Button variant="contained" onClick={() => saveSegmentEditor()} disabled={saving}>
-            {saving ? "Saving…" : segmentTarget?.segment?.id ? "Save session" : "Add session"}
+            {saving ? "Saving…" : segmentTarget?.split ? "Split session" : segmentTarget?.segment?.id ? "Save session" : "Add session"}
           </Button>
         </DialogActions>
       </Dialog>

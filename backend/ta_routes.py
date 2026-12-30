@@ -6420,6 +6420,7 @@ def _payroll_time_record_segment_update(conn, oid: int, rid: int, seg_id: int, b
         "ended_at_provided": ended_at_provided,
         "break_conflict_resolution": body.get("break_conflict_resolution"),
         "resolve_break_id": body.get("resolve_break_id"),
+        "extend_shift": bool(body.get("extend_shift")),
     }
     if "category_id" in body:
         kwargs["category_id"] = body.get("category_id")
@@ -6479,6 +6480,7 @@ def payroll_time_record_segment_create(rid):
                 ended_at_provided=ended_at_provided,
                 break_conflict_resolution=body.get("break_conflict_resolution"),
                 resolve_break_id=body.get("resolve_break_id"),
+                extend_shift=bool(body.get("extend_shift")),
             )
         except BreakConflictError as e:
             return _json_break_conflict(e)

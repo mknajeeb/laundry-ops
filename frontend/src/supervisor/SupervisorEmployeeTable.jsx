@@ -14,7 +14,6 @@ import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { formatNumber, formatRate } from "./supervisorFormat";
 import { filterEmployees, sortEmployees } from "./supervisorPerformanceData";
 import { employeeExceptions } from "./performanceSummary";
-import EmployeeShiftSessions from "./EmployeeShiftSessions";
 
 const SORTS = [
   ["employee", "Employee"],
@@ -150,16 +149,8 @@ export default function SupervisorEmployeeTable({
                 <Stack direction="row" spacing={1} sx={{ py: 1 }} flexWrap="wrap" useFlexGap>
                   <Typography sx={{ fontSize: 13 }}>Approved {formatNumber(employee.bags)} bags · {formatNumber(employee.pounds)} lb</Typography>
                   <Typography sx={{ fontSize: 13 }}>Pending {formatNumber(employee.pending_bags)} bags · {formatNumber(employee.pending_pounds)} lb</Typography>
-                  <Button size="small" onClick={() => onOpenDetails?.(employee)} sx={{ textTransform: "none" }}>Bags and approval</Button>
+                  <Button size="small" variant="contained" onClick={() => onOpenDetails?.(employee)} sx={{ textTransform: "none" }}>Open shift</Button>
                 </Stack>
-                <EmployeeShiftSessions
-                  userId={employee.user_id}
-                  employee={employee.employee}
-                  date={date}
-                  canView={canViewSessions}
-                  canEdit={canEditSessions}
-                  onChanged={onSessionsChanged}
-                />
               </Box>
             </Collapse>
           </Box>

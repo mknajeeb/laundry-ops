@@ -68,4 +68,11 @@ def employee_sessions(conn, organization_id: int, *, user_id: int, selected_date
         )
     _attach_role_segments_to_time_records(conn, items)
     attach_breaks_to_time_records(conn, items)
-    return {"items": items, "user_id": int(user_id), "date": selected_date.isoformat()}
+    from backend.supervisor_portal.employee_activity import _task_rows_for_user
+
+    from backend.payroll_operations import _tasks_for_shift
+
+    tasks = _task_rows_for_user(cursor, organization_id, selected_date, int(user_id))
+    for item in items:
+        item["tasks"] = _tasks_for_shift(tasks, item)
+    return {"items": items, "user_id": int(user_id), "date": selected_date.isoformat(), "tasks": tasks}

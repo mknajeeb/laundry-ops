@@ -25,12 +25,30 @@ export function buildShiftTimeline(record) {
       startRaw: segment.started_at,
       endRaw: segment.ended_at,
       open: !segment.ended_at,
-      label: segment.display_label || "Role session",
+      label: segment.display_label || segment.role_name_snapshot || segment.role_name || "Role session",
+      folding: String(segment.role_code || "").toUpperCase() === "FOLDER" || /fold/i.test(segment.display_label || segment.role_name_snapshot || segment.role_name || ""),
+      miscellaneous: String(segment.role_code || "").toUpperCase() === "MISC",
       source: segment,
     });
   }
+  const undatedTasks = [];
   for (const task of record?.tasks || []) {
-    if (!task?.started_at || !task?.ended_at) continue;
+    const timed = Boolean(task?.started_at && task?.ended_at && String(task.started_at) !== String(task.ended_at));
+    if (!timed) {
+      undatedTasks.push({
+        kind: "task",
+        key: `task-${task.assignment_key || task.task}`,
+        startMs: null,
+        endMs: null,
+        startRaw: null,
+        endRaw: null,
+        open: false,
+        label: task.task || "Task",
+        durationKnown: false,
+        source: task,
+      });
+      continue;
+    }
     activities.push({
       kind: "task",
       key: `task-${task.assignment_key || task.task}`,
@@ -40,6 +58,15 @@ export function buildShiftTimeline(record) {
       endRaw: task.ended_at,
       open: false,
       label: task.task || "Task",
+      durationKnown: true,
+      overlapsSession: (record?.role_segments || []).some((segment) =>
+        intervalsOverlap(
+          wallEpochMs(task.started_at),
+          wallEpochMs(task.ended_at),
+          wallEpochMs(segment.started_at),
+          wallEpochMs(segment.ended_at),
+        ),
+      ),
       source: task,
     });
   }
@@ -110,6 +137,11 @@ export function buildShiftTimeline(record) {
       }
     }
   }
+  const overlapKeys = new Set(overlaps.flat());
+  for (const event of events) {
+    event.overlap = overlapKeys.has(event.key);
+  }
+  events.push(...undatedTasks);
   return {
     events,
     flags: {

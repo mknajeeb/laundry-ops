@@ -107,6 +107,10 @@ def job_tracking_selection_tree():
     try:
         _ensure_seeded(conn)
         c = conn.cursor(dictionary=True)
+        from backend.shift_job_tracking import ensure_miscellaneous_role
+
+        if ensure_miscellaneous_role(c, _tenant_id()):
+            conn.commit()
         tree = list_active_selection_tree(c, _tenant_id())
         from backend.attendance_role_customers import attach_customers_to_tree
 

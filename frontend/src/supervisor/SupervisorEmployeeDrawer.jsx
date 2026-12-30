@@ -22,6 +22,7 @@ import {
 import { formatFriendlyEtWall } from "../utils/rinseTimeFormat";
 import { CATEGORIES, formatNumber, formatRate } from "./supervisorFormat";
 import { employeeDetailFromDay, filterOrders, referenceRate } from "./supervisorPerformanceData";
+import EmployeeShiftSessions from "./EmployeeShiftSessions";
 
 const sectionSx = { border: "1px solid #e6e8ef", borderRadius: 2, p: 1.25, mb: 1.25 };
 
@@ -67,7 +68,7 @@ function ReasonBar({ label, onSave, onCancel, rate }) {
   );
 }
 
-export default function SupervisorEmployeeDrawer({ employee, day, date, period, canAdjust, onChanged, onClose }) {
+export default function SupervisorEmployeeDrawer({ employee, day, date, period, canAdjust, canEditSessions, onChanged, onClose }) {
   const [error, setError] = useState("");
   const [category, setCategory] = useState("all");
   const [editor, setEditor] = useState(null);
@@ -107,7 +108,7 @@ export default function SupervisorEmployeeDrawer({ employee, day, date, period, 
 
   async function refresh() {
     setError("");
-    await onChanged();
+    onChanged();
   }
 
   return (
@@ -166,8 +167,21 @@ export default function SupervisorEmployeeDrawer({ employee, day, date, period, 
           No work session is recorded. Completed bags stay visible and are not approved hours.
         </Alert>
       ) : null}
+      {dayOnly ? (
+        <Box sx={sectionSx}>
+          <Typography sx={{ fontWeight: 800, mb: 0.75 }}>Shift timeline</Typography>
+          <EmployeeShiftSessions
+            userId={shown.user_id}
+            employee={shown.employee}
+            date={date}
+            canView
+            canEdit={Boolean(canEditSessions)}
+            onChanged={refresh}
+          />
+        </Box>
+      ) : null}
       <Box sx={sectionSx}>
-        <Typography sx={{ fontWeight: 800, mb: 0.75 }}>Sessions</Typography>
+        <Typography sx={{ fontWeight: 800, mb: 0.75 }}>Productivity approvals</Typography>
         {(shown.sessions || []).length === 0 ? <Typography sx={{ fontSize: 13, color: "#64748b" }}>No recorded folding session.</Typography> : null}
         {(shown.sessions || []).map((row) => {
           const excluded = row.excluded || row.publication_status === "EXCLUDED";

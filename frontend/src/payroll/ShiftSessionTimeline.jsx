@@ -7,11 +7,14 @@ function stamp(raw, open) {
   return formatEasternTimeShort(raw);
 }
 
-function tone(kind, open) {
-  if (kind === "gap") return { bg: "#fff7ed", border: "#fdba74", label: "#9a3412" };
-  if (kind === "break") return { bg: open ? "#fef2f2" : "#fffbeb", border: open ? "#fca5a5" : "#fcd34d", label: "#92400e" };
-  if (kind === "task") return { bg: "#f5f3ff", border: "#c4b5fd", label: "#5b21b6" };
-  return { bg: open ? "#eff6ff" : "#f8fafc", border: open ? "#93c5fd" : "#e2e8f0", label: "#0f172a" };
+function tone(event) {
+  if (event.overlap) return { bg: "#fef2f2", border: "#f87171", label: "#991b1b" };
+  if (event.kind === "gap") return { bg: "#fff7ed", border: "#fdba74", label: "#9a3412" };
+  if (event.kind === "break") return { bg: event.open ? "#fef2f2" : "#fffbeb", border: event.open ? "#fca5a5" : "#fcd34d", label: "#92400e" };
+  if (event.kind === "task") return { bg: "#f5f3ff", border: "#c4b5fd", label: "#5b21b6" };
+  if (event.folding) return { bg: "#ecfeff", border: "#22d3ee", label: "#0e7490" };
+  if (event.miscellaneous) return { bg: "#f8fafc", border: "#94a3b8", label: "#334155" };
+  return { bg: event.open ? "#eff6ff" : "#f8fafc", border: event.open ? "#93c5fd" : "#e2e8f0", label: "#0f172a" };
 }
 
 export default function ShiftSessionTimeline({
@@ -20,6 +23,8 @@ export default function ShiftSessionTimeline({
   onDeleteSession,
   onEditBreak,
   onDeleteBreak,
+  onAssignGap,
+  onSplitSession,
 }) {
   const { events, flags } = buildShiftTimeline(record);
   if (!events.length) {
@@ -39,8 +44,8 @@ export default function ShiftSessionTimeline({
         {!(record?.role_segments || []).length ? <Chip size="small" color="warning" variant="outlined" label="Missing session" /> : null}
       </Stack>
       {events.map((event) => {
-        const colors = tone(event.kind, event.open);
-        const hours = event.durationSeconds != null ? formatHoursDecimal(event.durationSeconds / 3600) : "—";
+        const colors = tone(event);
+        const hours = event.durationKnown === false ? "—" : event.durationSeconds != null ? formatHoursDecimal(event.durationSeconds / 3600) : "—";
         return (
           <Box
             key={event.key}
@@ -68,10 +73,20 @@ export default function ShiftSessionTimeline({
                   : event.kind === "gap"
                     ? "On the clock with no role"
                     : event.kind === "task"
-                      ? "Task with recorded start and end"
-                      : event.open
-                      ? "Open session"
-                      : "Role session"}
+                      ? event.durationKnown === false
+                        ? `${event.source?.status || "Task"} · actual duration is not recorded`
+                        : event.overlapsSession
+                        ? `Task · ${event.source?.status || "recorded"} · overlaps a role session, not additional paid time`
+                        : `Task · ${event.source?.status || "recorded"}`
+                      : event.miscellaneous
+                        ? "Paid time, not production productivity"
+                        : event.overlap
+                          ? "Overlapping session"
+                          : event.folding
+                            ? "Folding session"
+                            : event.open
+                              ? "Open session"
+                              : "Role session"}
               </Typography>
             </Box>
             <Typography sx={{ fontSize: 12, fontVariantNumeric: "tabular-nums" }}>{stamp(event.startRaw)}</Typography>
@@ -80,11 +95,21 @@ export default function ShiftSessionTimeline({
             </Typography>
             <Typography sx={{ fontSize: 12, fontWeight: 700 }}>{hours}</Typography>
             <Stack direction="row" spacing={0.5} justifyContent={{ xs: "flex-start", sm: "flex-end" }}>
+              {event.kind === "gap" && onAssignGap ? (
+                <Button size="small" variant="outlined" onClick={() => onAssignGap(event)} sx={{ textTransform: "none", minWidth: 0 }}>
+                  Assign role
+                </Button>
+              ) : null}
               {event.kind === "session" ? (
                 <>
                   <Button size="small" onClick={() => onEditSession?.(event.source)} sx={{ textTransform: "none", minWidth: 0 }}>
                     Edit
                   </Button>
+                  {onSplitSession && event.endRaw ? (
+                    <Button size="small" onClick={() => onSplitSession(event.source)} sx={{ textTransform: "none", minWidth: 0 }}>
+                      Split
+                    </Button>
+                  ) : null}
                   <Button size="small" color="error" onClick={() => onDeleteSession?.(event.source)} sx={{ textTransform: "none", minWidth: 0 }}>
                     Delete
                   </Button>

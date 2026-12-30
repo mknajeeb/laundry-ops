@@ -28,11 +28,12 @@ STANDARD_ROLES = (
     ("OPERATOR", "Operator"),
     ("SORT", "Sort"),
     ("FOLDER", "Folder"),
+    ("MISC", "Miscellaneous"),
 )
 STANDARD_ROLE_CODES = tuple(code for code, _ in STANDARD_ROLES)
 
 # Roles attached to every active category unless narrowed below.
-BROAD_STANDARD_ROLE_CODES = ("OPERATOR", "FOLDER")
+BROAD_STANDARD_ROLE_CODES = ("OPERATOR", "FOLDER", "MISC")
 
 # Extra / restricted roles: only these category codes receive the role.
 # SORT is intentionally Rinse Wash & Fold only (not HD / DHS / Drop Off).
@@ -440,6 +441,73 @@ def _standard_role_codes_for_category(category_code: Any) -> tuple[str, ...]:
         if code in allow:
             out.append(role_code)
     return tuple(out)
+
+
+def ensure_miscellaneous_role(cursor, organization_id: int) -> bool:
+    """Add Miscellaneous to an organization that already has a role tree.
+
+    Miscellaneous is paid time. It is not a production role and does not create
+    a productivity rate. Returns True when a role or assignment was inserted.
+    """
+    oid = int(organization_id)
+    if not table_exists(cursor, "ta_task_roles") or not table_exists(cursor, "ta_task_categories"):
+        return False
+    cursor.execute(
+        "SELECT id FROM ta_task_roles WHERE organization_id=%s AND code=%s LIMIT 1",
+        (oid, "MISC"),
+    )
+    row = cursor.fetchone()
+    changed = False
+    if row:
+        role_id = int(row["id"] if isinstance(row, dict) else row[0])
+    else:
+        cursor.execute(
+            """
+            INSERT INTO ta_task_roles (organization_id, code, name, sort_order, active)
+            VALUES (%s, %s, %s, %s, 1)
+            """,
+            (oid, "MISC", "Miscellaneous", 90),
+        )
+        role_id = int(cursor.lastrowid)
+        changed = True
+    if not table_exists(cursor, "ta_task_category_roles"):
+        return changed
+    cursor.execute(
+        "SELECT id FROM ta_task_categories WHERE organization_id=%s AND active=1",
+        (oid,),
+    )
+    for cat in cursor.fetchall() or []:
+        cat_id = int(cat["id"] if isinstance(cat, dict) else cat[0])
+        cursor.execute(
+            """
+            SELECT id, active FROM ta_task_category_roles
+            WHERE organization_id=%s AND category_id=%s AND role_id=%s
+            LIMIT 1
+            """,
+            (oid, cat_id, role_id),
+        )
+        existing = cursor.fetchone()
+        if existing:
+            active = existing["active"] if isinstance(existing, dict) else existing[1]
+            if not active:
+                asg_id = int(existing["id"] if isinstance(existing, dict) else existing[0])
+                cursor.execute(
+                    "UPDATE ta_task_category_roles SET active=1 WHERE id=%s AND organization_id=%s",
+                    (asg_id, oid),
+                )
+                changed = True
+            continue
+        cursor.execute(
+            """
+            INSERT INTO ta_task_category_roles (organization_id, category_id, role_id, sort_order, active)
+            VALUES (%s, %s, %s, %s, 1)
+            """,
+            (oid, cat_id, role_id, 90),
+        )
+        changed = True
+    if changed:
+        invalidate_selection_tree_cache(oid)
+    return changed
 
 
 def _ensure_standard_assignments(cursor, organization_id: int) -> None:
