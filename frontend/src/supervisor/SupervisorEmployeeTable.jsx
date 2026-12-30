@@ -1,12 +1,13 @@
 import { useMemo, useState } from "react";
 import {
-  Box,
   Button,
   MenuItem,
   Stack,
+  Paper,
   Table,
   TableBody,
   TableCell,
+  TableContainer,
   TableHead,
   TableRow,
   TextField,
@@ -89,8 +90,8 @@ export default function SupervisorEmployeeTable({
         </Typography>
       ) : null}
       {!rows.length ? <Typography color="text.secondary">No employees match these filters.</Typography> : (
-        <Box sx={{ overflowX: "auto" }}>
-          <Table size="small" sx={{ minWidth: 980 }}>
+        <TableContainer component={Paper} elevation={0} sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2 }}>
+          <Table size="small" stickyHeader sx={{ minWidth: 980 }}>
             <TableHead>
               <TableRow>
                 <TableCell sx={headSx}>Employee</TableCell>
@@ -108,6 +109,7 @@ export default function SupervisorEmployeeTable({
               {rows.map((employee) => {
                 const flags = employeeExceptions(employee);
                 const hours = employee.eligible_hours != null ? employee.eligible_hours : employee.recorded_attendance_hours;
+                const openSession = (employee.sessions || []).some((session) => String(session.role_status || "").toLowerCase() === "open");
                 return (
                   <TableRow
                     key={employee.user_id || employee.employee}
@@ -128,12 +130,21 @@ export default function SupervisorEmployeeTable({
                     <TableCell sx={numSx}>{`${formatNumber(employee.bags)} · ${formatNumber(employee.pounds)} lb`}</TableCell>
                     <TableCell sx={numSx}>{`${formatNumber(employee.pending_bags)} · ${formatNumber(employee.pending_pounds)} lb`}</TableCell>
                     <TableCell sx={numSx}>
-                      {employee.eligible_hours != null ? formatDurationHours(employee.eligible_hours) : hours != null ? `${formatDurationHours(hours)} attendance` : "—"}
+                      {employee.eligible_hours != null
+                        ? formatDurationHours(employee.eligible_hours)
+                        : hours != null
+                          ? `${formatDurationHours(hours)} attendance${employee.attendance_open ? " · open" : ""}`
+                          : "—"}
                     </TableCell>
-                    <TableCell sx={{ ...numSx, fontWeight: 700 }}>{employee.reported_rate == null ? "—" : formatRate(employee.reported_rate)}</TableCell>
+                    <TableCell sx={{ ...numSx, fontWeight: 700 }}>
+                      {employee.reported_rate == null
+                        ? (employee.pending_lbs_per_hour == null ? "—" : `${formatRate(employee.pending_lbs_per_hour)} pending`)
+                        : formatRate(employee.reported_rate)}
+                    </TableCell>
                     <TableCell sx={numSx}>{employee.achievement_percent != null ? `${employee.achievement_percent}%` : "—"}</TableCell>
                     <TableCell sx={{ fontSize: 12 }}>
                       {statusLabel(employee)}
+                      {openSession ? " · Open session" : ""}
                       {flags.length ? ` · ${flags[0]}` : ""}
                     </TableCell>
                     <TableCell>
@@ -154,7 +165,7 @@ export default function SupervisorEmployeeTable({
               })}
             </TableBody>
           </Table>
-        </Box>
+        </TableContainer>
       )}
     </Stack>
   );

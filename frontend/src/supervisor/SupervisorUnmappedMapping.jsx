@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Alert, Box, Button, MenuItem, Stack, TextField, Typography } from "@mui/material";
+import { Alert, Button, MenuItem, Paper, Stack, TextField, Typography } from "@mui/material";
 import { getTaUsers, upsertFoldingUserMapping } from "../api";
 
 export default function SupervisorUnmappedMapping({ names, bagUnmapped, onSaved }) {
@@ -33,8 +33,8 @@ export default function SupervisorUnmappedMapping({ names, bagUnmapped, onSaved 
   }
 
   return (
-    <Box sx={{ border: "1px solid #e6e8ef", borderRadius: 2, p: 1.5, bgcolor: "#fff" }}>
-      <Typography sx={{ fontWeight: 800, mb: 0.5 }}>Unmapped production scan names</Typography>
+    <Paper elevation={0} sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2, p: 2, bgcolor: "#fff" }}>
+      <Typography variant="subtitle1" sx={{ fontWeight: 800, mb: 0.5 }}>Unmapped production scan names</Typography>
       <Typography sx={{ fontSize: 12, color: "#64748b", mb: 1 }}>
         These scan names have no employee id. Completed-bag unmapped count is {bagUnmapped || 0} because a completed bag can still be attributed by the folding employee name.
         Map a name only to an existing employee. Uncertain identities are not merged automatically.
@@ -67,6 +67,6 @@ export default function SupervisorUnmappedMapping({ names, bagUnmapped, onSaved 
       <Typography sx={{ fontSize: 12 }}>
         <a href="/performance/user-mapping">Open the full employee mapping page</a>
       </Typography>
-    </Box>
+    </Paper>
   );
 }

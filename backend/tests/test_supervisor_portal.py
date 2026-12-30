@@ -972,6 +972,58 @@ def test_employees_working_count_matches_roster_additions():
     assert count == 3
 
 
+def test_open_attendance_hours_are_shown_without_changing_payable_hours():
+    from datetime import datetime
+
+    from backend.supervisor_portal.day_roster import accumulate_attendance
+
+    hours, bounds = accumulate_attendance(
+        [
+            {
+                "user_id": 63,
+                "clock_in_at": datetime(2026, 12, 30, 5, 0, 0),
+                "clock_out_at": None,
+            },
+            {
+                "user_id": 12,
+                "clock_in_at": datetime(2026, 12, 30, 5, 28, 19),
+                "clock_out_at": datetime(2026, 12, 30, 14, 16, 19),
+            },
+        ],
+        now_et=datetime(2026, 12, 30, 17, 0, 0),
+    )
+    assert hours[63] == 12.0
+    assert bounds[63]["attendance_open"] is True
+    assert bounds[63]["clock_out_at"] is None
+    assert hours[12] == 8.8
+    assert bounds[12]["attendance_open"] is False
+
+
+def test_supervisor_attribution_move_reuses_existing_override_without_dashboard_rebuild():
+    from backend.supervisor_portal.routes import register_supervisor_portal_routes
+
+    class Dummy:
+        def route(self, *a, **k):
+            def deco(fn):
+                self.fns = getattr(self, "fns", {})
+                self.fns[a[0]] = fn
+                return fn
+            return deco
+
+    app = Dummy()
+    register_supervisor_portal_routes(
+        app,
+        require_user=lambda c: (None, None, None),
+        user_org_id=lambda m: 3,
+        parse_date_value=lambda x: x,
+    )
+    source = inspect.getsource(app.fns["/api/supervisor/attribution/move"])
+    assert "move_bag_attribution" in source
+    assert "find_bag_attribution_context" in source
+    assert "build_folder_performance_dashboard" not in source
+    assert "payroll_hours_changed" in source
+
+
 def test_migration_is_idempotent_and_non_destructive():
     sql = Path("backend/sql/supervisor_portal_v1.sql").read_text(encoding="utf-8")
     assert "CREATE TABLE IF NOT EXISTS supervisor_session_adjustments" in sql

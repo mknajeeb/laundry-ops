@@ -7,10 +7,12 @@ import {
   Drawer,
   LinearProgress,
   MenuItem,
+  Paper,
   Stack,
   Table,
   TableBody,
   TableCell,
+  TableContainer,
   TableHead,
   TableRow,
   TextField,
@@ -27,6 +29,7 @@ import {
   getManagementTaskCatalog,
   getManagementTaskDashboard,
   getSupervisorDay,
+  getSupervisorAttributionDestinations,
   getSupervisorFoldingReference,
   getSupervisorOverview,
   getSupervisorQualityTypes,
@@ -51,6 +54,15 @@ import RinseReportingPanel from "../supervisor/RinseReportingPanel";
 import { applyReportingAdjustment, applySessionDecision } from "../supervisor/dayOverlay";
 import SupervisorEmployeeTable from "../supervisor/SupervisorEmployeeTable";
 import SupervisorUnmappedMapping from "../supervisor/SupervisorUnmappedMapping";
+import SupervisorBagAttribution from "../supervisor/SupervisorBagAttribution";
+import {
+  bagsOutsideAttendance,
+  bagsWithScanFlag,
+  incorrectRoleEmployees,
+  openFolderSessions,
+  overlappingFolderSessions,
+  unresolvedBags,
+} from "../supervisor/exceptionViews";
 import { createLatestRequest, describeRequest, describeResult, isStale } from "../supervisor/performanceRequests";
 import { CATEGORIES, etToday, formatDurationHours, formatNumber, formatRate, reconciliationCheck } from "../supervisor/supervisorFormat";
 import { performanceSummary } from "../supervisor/performanceSummary";
@@ -67,9 +79,10 @@ const VIEWS = [
 
 const cardSx = {
   bgcolor: "#fff",
-  border: "1px solid #e6e8ef",
+  border: "1px solid",
+  borderColor: "divider",
   borderRadius: 2,
-  p: 1.5,
+  p: 2,
   textAlign: "left",
 };
 
@@ -121,9 +134,9 @@ function Kpi({ label, value, hint, onClick, active }) {
         outline: active ? `2px solid ${NAVY}` : "none",
       }}
     >
-      <Typography sx={{ fontSize: 12, color: "#64748b", fontWeight: 700 }}>{label}</Typography>
-      <Typography sx={{ fontSize: 22, fontWeight: 800, color: NAVY, lineHeight: 1.2 }}>{value}</Typography>
-      {hint ? <Typography sx={{ fontSize: 12, color: "#64748b", mt: 0.25 }}>{hint}</Typography> : null}
+      <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>{label}</Typography>
+      <Typography variant="h6" sx={{ fontWeight: 800, color: NAVY, lineHeight: 1.2 }}>{value}</Typography>
+      {hint ? <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.25 }}>{hint}</Typography> : null}
     </Box>
   );
 }
@@ -157,8 +170,8 @@ export default function SupervisorPortalPage() {
           <Stack direction="row" spacing={1} alignItems="center">
             <TenantLogo logoUrl={user?.organization_logo_url} size={36} />
             <Box>
-              <Typography sx={{ fontSize: 22, fontWeight: 800, color: NAVY, lineHeight: 1.1 }}>Supervisor</Typography>
-              <Typography sx={{ fontSize: 13, color: "#64748b" }}>
+              <Typography variant="subtitle1" sx={{ fontWeight: 800, lineHeight: 1.1 }}>Supervisor</Typography>
+              <Typography variant="caption" color="text.secondary">
                 {user?.organization_name || "Operations"} · Eastern time
               </Typography>
             </Box>
@@ -239,8 +252,8 @@ function OverviewView({ date, onOpen }) {
         <Kpi label="People on the floor" value={data.employees_working ?? 0} />
         <Kpi label="Incomplete production" value={data.incomplete_production?.count ?? "—"} hint="Not counted as completed" onClick={() => onOpen("performance")} />
       </Box>
-      <Box sx={cardSx}>
-        <Typography sx={{ fontWeight: 800, color: NAVY, mb: 1 }}>Follow-up</Typography>
+      <Paper elevation={0} sx={cardSx}>
+        <Typography variant="subtitle1" sx={{ fontWeight: 800, mb: 1 }}>Follow-up</Typography>
         {(data.follow_ups || []).length === 0 ? (
           <Typography sx={{ color: "#64748b" }}>Nothing is waiting on you for this day.</Typography>
         ) : (
@@ -252,11 +265,11 @@ function OverviewView({ date, onOpen }) {
             ))}
           </Stack>
         )}
-        <Typography sx={{ mt: 1.5, fontSize: 12, color: "#64748b" }}>
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.5 }}>
           Overall scoring is off until management approves the weights. Auto-approval still uses its own threshold
           {data.approved_productivity?.target_lbs_per_hour != null ? ` (${data.approved_productivity.target_lbs_per_hour} lb/hr)` : ""}.
         </Typography>
-      </Box>
+      </Paper>
     </Stack>
   );
 }
@@ -376,11 +389,18 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
           value={summary.provisionalRate == null ? "—" : formatRate(summary.provisionalRate)}
           hint={summary.approvedHourCoverage == null ? "Needs approved or pending hours" : `${Math.round(summary.approvedHourCoverage * 100)}% approved hours · ${Math.round(summary.pendingHourCoverage * 100)}% pending`}
         />
-        <Kpi label="Missing sessions" value={summary.missingSessions} hint="Employees with completed bags and no folding session" onClick={() => setExceptionView("missing")} />
-        <Kpi label="Outside-session bags" value={summary.outsideSessionBags} hint="Completed bags outside a folding session" onClick={() => { setCategory("outside_session"); setExceptionView("outside"); }} />
-        <Kpi label="Unmapped scan names" value={summary.unmatchedScanNames} hint="Scan names with no employee id" onClick={() => setExceptionView("unmapped")} />
-        <Kpi label="Incomplete production" value={summary.incompleteBags} hint="Not counted as completed" onClick={() => setExceptionView("incomplete")} />
-        <Kpi label="Flagged scan timings" value={teamReference?.metrics?.flagged_bags ?? "—"} hint="Duration reliability only" onClick={() => setExceptionView("scans")} />
+        <Kpi label="Missing sessions" value={summary.missingSessions} hint="Employee-level · completed bags and no folding session" onClick={() => setExceptionView("missing")} />
+        <Kpi label="Outside-session bags" value={summary.outsideSessionBags} hint="Bag-level · completed outside a folding session" onClick={() => { setCategory("outside_session"); setExceptionView("outside"); }} />
+        <Kpi label="Outside-attendance bags" value={bagsOutsideAttendance(data.reconciliation?.bags, data.employees).length} hint="Bag-level · completed outside recorded attendance" onClick={() => setExceptionView("outside_attendance")} />
+        <Kpi label="Unmapped scan names" value={summary.unmatchedScanNames} hint="Scan-level · names with no employee id" onClick={() => setExceptionView("unmapped")} />
+        <Kpi label="Incomplete production" value={summary.incompleteBags} hint="Bag-level · not counted as completed" onClick={() => setExceptionView("incomplete")} />
+        <Kpi label="Missing start scans" value={bagsWithScanFlag(teamReference?.bags, "missing_start").length || (teamReference ? 0 : "—")} hint="Scan-level · duration reliability only" onClick={() => setExceptionView("missing_start")} />
+        <Kpi label="Missing completion scans" value={bagsWithScanFlag(teamReference?.bags, "missing_completion").length || (teamReference ? 0 : "—")} hint="Scan-level · duration reliability only" onClick={() => setExceptionView("missing_completion")} />
+        <Kpi label="Implausible scan durations" value={bagsWithScanFlag(teamReference?.bags, "implausible").length || (teamReference ? 0 : "—")} hint="Scan-level · completed bags stay in production" onClick={() => setExceptionView("implausible")} />
+        <Kpi label="Open folding sessions" value={openFolderSessions(data.employees).length} hint="Session-level · still open" onClick={() => setExceptionView("open_sessions")} />
+        <Kpi label="Overlapping sessions" value={overlappingFolderSessions(data.employees).length} hint="Session-level · overlapping folding intervals" onClick={() => setExceptionView("overlap")} />
+        <Kpi label="Incorrect role sessions" value={incorrectRoleEmployees(data.employees).length} hint="Employee-level · production without a folding role" onClick={() => setExceptionView("role")} />
+        <Kpi label="Unresolved production" value={unresolvedBags(data.reconciliation?.bags).length} hint="Bag-level · unresolved or no qualifying scan" onClick={() => setExceptionView("unresolved")} />
       </Box>
       {period === "day" ? (
         <Typography sx={{ fontSize: 12, color: "#64748b" }}>
@@ -392,7 +412,7 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
         <Alert severity="warning" onClose={() => setExceptionView("")}>
           Missing session: {(data.employees || []).filter((row) => row.missing_session).map((row) => (
             <Button key={row.user_id || row.employee} size="small" onClick={() => setSelected({ employee: row, key: resultKey })} sx={{ textTransform: "none" }}>
-              Open {row.payroll_name || row.employee}
+              Add folding session for {row.payroll_name || row.employee}
             </Button>
           ))}
           Assign a folding session on the employee timeline. Scan times stay unchanged.
@@ -406,35 +426,106 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
         />
       ) : null}
       {exceptionView === "incomplete" ? (
-        <Box sx={cardSx}>
-          <Typography sx={{ fontWeight: 800, mb: 0.75 }}>Incomplete production</Typography>
-          <Typography sx={{ fontSize: 12, color: "#64748b", mb: 1 }}>{data.incomplete_production?.note}</Typography>
+        <Paper elevation={0} sx={cardSx}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 800, mb: 0.75 }}>Incomplete production</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>{data.incomplete_production?.note}</Typography>
           {(data.incomplete_production?.bags || []).length ? (
             <BagTable
               incomplete
               bags={(data.incomplete_production.bags || []).map((bag) => ({ ...bag, primary_category: bag.status || "incomplete", pounds: null, classification_reason: bag.status || "Incomplete" }))}
             />
           ) : <Typography color="text.secondary">No incomplete Wash & Fold bags on this day snapshot.</Typography>}
-        </Box>
+        </Paper>
       ) : null}
-      {exceptionView === "scans" ? (
-        <Box sx={cardSx}>
-          <Typography sx={{ fontWeight: 800, mb: 0.75 }}>Flagged scan timings</Typography>
-          <Typography sx={{ fontSize: 12, color: "#64748b", mb: 1 }}>
+      {["missing_start", "missing_completion", "implausible"].includes(exceptionView) ? (
+        <Paper elevation={0} sx={cardSx}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 800, mb: 0.75 }}>
+            {exceptionView === "missing_start" ? "Missing folding start scans" : exceptionView === "missing_completion" ? "Missing completion scans" : "Implausible scan durations"}
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
             These flags describe start-to-completion reliability. A flagged duration does not remove a completed bag from production.
           </Typography>
           <BagTable
-            bags={(teamReference?.bags || []).filter((bag) => (bag.flags || []).length).map((bag) => ({
-              ...bag,
-              completion_at: bag.completion_at || bag.order_completed_at,
-              classification_reason: (bag.flags || []).join(", "),
-            }))}
+            bags={bagsWithScanFlag(teamReference?.bags, exceptionView)}
             onOpenEmployee={(bag) => {
               const employee = (data.employees || []).find((row) => String(row.employee || "").toLocaleLowerCase() === String(bag.employee || "").toLocaleLowerCase());
               if (employee) setSelected({ employee, key: resultKey });
             }}
           />
-        </Box>
+        </Paper>
+      ) : null}
+      {exceptionView === "outside_attendance" ? (
+        <Paper elevation={0} sx={cardSx}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 800, mb: 0.75 }}>Outside-attendance bags</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+            These completed bags fall outside recorded clock-in and clock-out. A late scan does not extend payroll hours. Assign the bag to a session only through an audited correction.
+          </Typography>
+          <BagTable
+            bags={bagsOutsideAttendance(data.reconciliation?.bags, data.employees)}
+            canAssign={Boolean(data.access?.adjust) && period === "day"}
+            date={dataDate}
+            onAssigned={() => load({ quiet: true })}
+            onOpenEmployee={(bag) => {
+              const employee = (data.employees || []).find((row) => String(row.employee || "").toLocaleLowerCase() === String(bag.employee || "").toLocaleLowerCase() || String(row.payroll_name || "").toLocaleLowerCase() === String(bag.employee || "").toLocaleLowerCase());
+              if (employee) setSelected({ employee, key: resultKey });
+            }}
+          />
+        </Paper>
+      ) : null}
+      {exceptionView === "outside" ? (
+        <Paper elevation={0} sx={cardSx}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 800, mb: 0.75 }}>Outside-session bags</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+            Assign a bag to an existing eligible session, or open the employee shift to correct the role session. Payroll hours are not extended automatically.
+          </Typography>
+          <BagTable
+            bags={(data.reconciliation?.bags || []).filter((bag) => bag.primary_category === "outside_session")}
+            canAssign={Boolean(data.access?.adjust) && period === "day"}
+            date={dataDate}
+            onAssigned={() => load({ quiet: true })}
+            onOpenEmployee={(bag) => {
+              const employee = (data.employees || []).find((row) => String(row.employee || "").toLocaleLowerCase() === String(bag.employee || "").toLocaleLowerCase());
+              if (employee) setSelected({ employee, key: resultKey });
+            }}
+          />
+        </Paper>
+      ) : null}
+      {exceptionView === "open_sessions" || exceptionView === "overlap" || exceptionView === "role" ? (
+        <Paper elevation={0} sx={cardSx}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 800, mb: 0.75 }}>
+            {exceptionView === "open_sessions" ? "Open folding sessions" : exceptionView === "overlap" ? "Overlapping folding sessions" : "Incorrect or missing role sessions"}
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+            Open the employee shift to add, split, or correct a role session on the same payroll records. Scan times stay unchanged.
+          </Typography>
+          {(exceptionView === "open_sessions" ? openFolderSessions(data.employees) : exceptionView === "overlap" ? overlappingFolderSessions(data.employees) : incorrectRoleEmployees(data.employees)).map((row) => (
+            <Button
+              key={`${row.user_id || row.employee}-${row.session_id || "role"}`}
+              size="small"
+              onClick={() => {
+                const employee = (data.employees || []).find((item) => (
+                  row.user_id != null && item.user_id != null ? Number(item.user_id) === Number(row.user_id) : item.employee === row.employee || item.payroll_name === row.employee
+                ));
+                if (employee) setSelected({ employee, key: resultKey });
+              }}
+              sx={{ textTransform: "none", justifyContent: "flex-start" }}
+            >
+              {exceptionView === "role" ? "Add folding session for" : "Open"} {row.payroll_name || row.employee}{row.session_id ? ` · ${row.session_id}` : ""}
+            </Button>
+          ))}
+        </Paper>
+      ) : null}
+      {exceptionView === "unresolved" ? (
+        <Paper elevation={0} sx={cardSx}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 800, mb: 0.75 }}>Unresolved production</Typography>
+          <BagTable
+            bags={unresolvedBags(data.reconciliation?.bags)}
+            onOpenEmployee={(bag) => {
+              const employee = (data.employees || []).find((row) => String(row.employee || "").toLocaleLowerCase() === String(bag.employee || "").toLocaleLowerCase());
+              if (employee) setSelected({ employee, key: resultKey });
+            }}
+          />
+        </Paper>
       ) : null}
       {period === "day" ? (
         <RinseReportingPanel
@@ -459,8 +550,8 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
           </Button>
         ))}
       </Stack>
-      <Box sx={cardSx}>
-        <Typography sx={{ fontWeight: 800, color: NAVY, mb: 1 }}>
+      <Paper elevation={0} sx={cardSx}>
+        <Typography variant="subtitle1" sx={{ fontWeight: 800, mb: 1 }}>
           {category === "all" ? "Employees" : `${CATEGORIES.find(([key]) => key === category)?.[1] || category} bags`}
         </Typography>
         {category === "all" ? (
@@ -476,6 +567,9 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
         ) : bags.length ? (
           <BagTable
             bags={bags}
+            canAssign={Boolean(data.access?.adjust) && period === "day" && (category === "outside_session" || category === "unmapped" || category === "unresolved")}
+            date={dataDate}
+            onAssigned={() => load({ quiet: true })}
             onOpenEmployee={(bag) => {
               const employee = (data.employees || []).find((row) => String(row.employee || "").toLocaleLowerCase() === String(bag.employee || "").toLocaleLowerCase());
               if (employee) setSelected({ employee, key: resultKey });
@@ -484,10 +578,10 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
         ) : (
           <Typography color="text.secondary">Bag rows are listed on a single day. This {period} shows the category totals above.</Typography>
         )}
-      </Box>
+      </Paper>
       {(data.trend || []).length > 1 ? (
-        <Box sx={cardSx}>
-          <Typography sx={{ fontWeight: 800, color: NAVY, mb: 1 }}>Team trend</Typography>
+        <Paper elevation={0} sx={cardSx}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 800, mb: 1 }}>Team trend</Typography>
           <Typography sx={{ fontSize: 12, color: "#64748b", mb: 1 }}>Each point is that day’s approved pounds divided by that day’s approved hours. Pending work is beside it and is not in the rate. The employee rate above is the period total, not an average of these daily rates.</Typography>
           <Box sx={{ overflowX: "auto" }}>
           <Table size="small" sx={{ minWidth: 640 }}>
@@ -510,17 +604,10 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
             </TableBody>
           </Table>
           </Box>
-        </Box>
+        </Paper>
       ) : null}
       {(data.day_errors || []).length ? (
         <Alert severity="warning">{data.day_errors.length} day(s) could not be loaded and were left out of the totals.</Alert>
-      ) : null}
-      {data.identity?.unmatched_scan_names ? (
-        <SupervisorUnmappedMapping
-          names={data.identity?.unmatched_names || []}
-          bagUnmapped={data.reconciliation?.categories?.unmapped || 0}
-          onSaved={() => load({ quiet: true })}
-        />
       ) : null}
       <RoleReadiness />
       <Typography sx={{ fontSize: 13 }}>
@@ -540,6 +627,7 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
             onChanged={() => load({ quiet: true })}
             onDecision={(result) => setData((current) => applySessionDecision(current, result.session_id, result.action))}
             onReportingAdjusted={(patch) => setData((current) => applyReportingAdjustment(current, patch))}
+            teamReference={teamReference}
             onClose={() => setSelected(null)}
           />
         ) : null}
@@ -556,8 +644,8 @@ function RoleReadiness() {
   }, []);
   if (!roles.length) return null;
   return (
-    <Box sx={cardSx}>
-      <Typography sx={{ fontWeight: 800, color: NAVY, mb: 0.5 }}>Roles</Typography>
+    <Paper elevation={0} sx={cardSx}>
+      <Typography variant="subtitle1" sx={{ fontWeight: 800, mb: 0.5 }}>Roles</Typography>
       <Typography sx={{ fontSize: 13, color: "#64748b", mb: 1 }}>
         Folding is the only role scored against a target. Other roles stay visible and wait for an eligible interval plus an output count.
       </Typography>
@@ -579,7 +667,7 @@ function RoleReadiness() {
           ))}
         </TableBody>
       </Table>
-    </Box>
+    </Paper>
   );
 }
 
@@ -598,49 +686,74 @@ function approvalStatus(employee) {
   return pending ? "On track · more pending" : "On track";
 }
 
-function BagTable({ bags, incomplete = false, onOpenEmployee }) {
+function BagTable({ bags, incomplete = false, onOpenEmployee, canAssign = false, date, onAssigned }) {
+  const [destinations, setDestinations] = useState([]);
+  useEffect(() => {
+    if (!canAssign || !date) {
+      setDestinations([]);
+      return undefined;
+    }
+    let cancelled = false;
+    getSupervisorAttributionDestinations({ date })
+      .then((res) => {
+        if (!cancelled) setDestinations(res.data?.destinations || []);
+      })
+      .catch(() => {
+        if (!cancelled) setDestinations([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canAssign, date]);
   if (!bags.length) return <Typography color="text.secondary">No bags in this category.</Typography>;
   const headings = incomplete
     ? ["Bag", "Status", "Employee", "Why"]
     : ["Bag", "Order", "Completed", "Pounds", "Employee", "Session", "Why", ""];
   return (
-    <Table size="small">
-      <TableHead>
-        <TableRow>
-          {headings.map((label) => (
-            <TableCell key={label || "open"} sx={{ fontWeight: 800 }}>{label}</TableCell>
-          ))}
-        </TableRow>
-      </TableHead>
-      <TableBody>
-        {bags.map((bag) => (
-          <TableRow key={bag.bag_id}>
-            <TableCell>{bag.bag_id}</TableCell>
-            {incomplete ? (
-              <>
-                <TableCell>{bag.status || bag.primary_category || "incomplete"}</TableCell>
-                <TableCell>{bag.employee || "—"}</TableCell>
-                <TableCell>{bag.classification_reason || "Incomplete production"}</TableCell>
-              </>
-            ) : (
-              <>
-                <TableCell>{bag.order_instance_id || bag.order_id || "—"}</TableCell>
-                <TableCell>{formatFriendlyEtWall(bag.completion_at)}</TableCell>
-                <TableCell>{formatNumber(bag.pounds)}</TableCell>
-                <TableCell>{bag.employee || "—"}</TableCell>
-                <TableCell>{bag.session_id || "—"}</TableCell>
-                <TableCell>{bag.classification_reason}</TableCell>
-                <TableCell>
-                  {onOpenEmployee && bag.employee ? (
-                    <Button size="small" onClick={() => onOpenEmployee(bag)} sx={{ textTransform: "none" }}>Open shift</Button>
-                  ) : null}
-                </TableCell>
-              </>
-            )}
+    <TableContainer>
+      <Table size="small">
+        <TableHead>
+          <TableRow>
+            {headings.map((label) => (
+              <TableCell key={label || "open"} sx={{ fontWeight: 800 }}>{label}</TableCell>
+            ))}
           </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+        </TableHead>
+        <TableBody>
+          {bags.map((bag) => (
+            <TableRow key={bag.bag_id}>
+              <TableCell>{bag.bag_id}</TableCell>
+              {incomplete ? (
+                <>
+                  <TableCell>{bag.status || bag.primary_category || "incomplete"}</TableCell>
+                  <TableCell>{bag.employee || "—"}</TableCell>
+                  <TableCell>{bag.classification_reason || "Incomplete production"}</TableCell>
+                </>
+              ) : (
+                <>
+                  <TableCell>{bag.order_instance_id || bag.order_id || "—"}</TableCell>
+                  <TableCell>{formatFriendlyEtWall(bag.completion_at)}</TableCell>
+                  <TableCell>{formatNumber(bag.pounds)}</TableCell>
+                  <TableCell>{bag.employee || "—"}</TableCell>
+                  <TableCell>{bag.session_id || "—"}</TableCell>
+                  <TableCell>{bag.classification_reason}</TableCell>
+                  <TableCell>
+                    <Stack spacing={0.75}>
+                      {onOpenEmployee && bag.employee ? (
+                        <Button size="small" onClick={() => onOpenEmployee(bag)} sx={{ textTransform: "none" }}>Open shift</Button>
+                      ) : null}
+                      {canAssign && date ? (
+                        <SupervisorBagAttribution date={date} bag={bag} destinations={destinations} onAssigned={onAssigned} />
+                      ) : null}
+                    </Stack>
+                  </TableCell>
+                </>
+              )}
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </TableContainer>
   );
 }
 
@@ -648,7 +761,7 @@ function TargetForm({ date, onSaved }) {
   const [target, setTarget] = useState("");
   const [message, setMessage] = useState("");
   return (
-    <Box component="form" sx={{ ...cardSx, display: "grid", gap: 1 }} onSubmit={async (event) => {
+    <Paper component="form" elevation={0} sx={{ ...cardSx, display: "grid", gap: 1 }} onSubmit={async (event) => {
       event.preventDefault();
       try {
         await saveSupervisorTarget({ role_key: "FOLDER", unit: "lb/hr", target_value: Number(target), effective_from: date, above_target_policy: "uncapped" });
@@ -663,7 +776,7 @@ function TargetForm({ date, onSaved }) {
       <TextField size="small" label="Folding target lb/hr" value={target} onChange={(event) => setTarget(event.target.value)} />
       <Button type="submit" variant="outlined" sx={{ textTransform: "none", justifySelf: "start" }}>Publish scoring target</Button>
       {message ? <Typography sx={{ fontSize: 13 }}>{message}</Typography> : null}
-    </Box>
+    </Paper>
   );
 }
 
@@ -712,7 +825,7 @@ function QualityView({ date }) {
         <Kpi label="Issue types" value={types.filter((row) => row.active !== 0).length} />
         <Kpi label="Published weights" value={(weights?.versions || []).filter((row) => row.status === "published").length} />
       </Box>
-      <Box component="form" sx={{ ...cardSx, display: "grid", gap: 1 }} onSubmit={async (event) => {
+      <Paper component="form" elevation={0} sx={{ ...cardSx, display: "grid", gap: 1 }} onSubmit={async (event) => {
         event.preventDefault();
         try {
           const employees = form.employee_ids.map((id) => {
@@ -776,8 +889,8 @@ function QualityView({ date }) {
           {modules.map((row) => <MenuItem key={row.version_id} value={String(row.version_id)}>{row.title} v{row.version_number}</MenuItem>)}
         </TextField>
         <Button type="submit" variant="contained" sx={{ bgcolor: NAVY, textTransform: "none", justifySelf: "start" }}>Save assignment</Button>
-      </Box>
-      <Box sx={cardSx}>
+      </Paper>
+      <Paper elevation={0} sx={cardSx}>
         {(data.incidents || []).length === 0 ? <Typography color="text.secondary">No assignments this week.</Typography> : (
           <Table size="small">
             <TableHead>
@@ -803,7 +916,7 @@ function QualityView({ date }) {
             </TableBody>
           </Table>
         )}
-      </Box>
+      </Paper>
       <InvestigationBoard date={date} />
       <WeightForm weights={weights} date={date} onSaved={load} />
     </Stack>
@@ -814,7 +927,7 @@ function WeightForm({ weights, date, onSaved }) {
   const [text, setText] = useState(JSON.stringify(weights?.illustrative_weights || {}, null, 2));
   const [message, setMessage] = useState("");
   return (
-    <Box component="form" sx={{ ...cardSx, display: "grid", gap: 1 }} onSubmit={async (event) => {
+    <Paper component="form" elevation={0} sx={{ ...cardSx, display: "grid", gap: 1 }} onSubmit={async (event) => {
       event.preventDefault();
       try {
         await saveSupervisorQualityWeights({ effective_from: date, status: "published", weights: JSON.parse(text), severity: weights?.illustrative_severity || {} });
@@ -829,7 +942,7 @@ function WeightForm({ weights, date, onSaved }) {
       <TextField size="small" multiline minRows={4} value={text} onChange={(event) => setText(event.target.value)} />
       <Button type="submit" variant="outlined" sx={{ textTransform: "none", justifySelf: "start" }}>Publish weight version</Button>
       {message ? <Typography sx={{ fontSize: 13 }}>{message}</Typography> : null}
-    </Box>
+    </Paper>
   );
 }
 
@@ -856,7 +969,7 @@ function TrainingView({ date }) {
   if (error) return <Alert severity="error">{error}</Alert>;
   return (
     <Stack spacing={1.5}>
-      <Box component="form" sx={{ ...cardSx, display: "grid", gap: 1 }} onSubmit={async (event) => {
+      <Paper component="form" elevation={0} sx={{ ...cardSx, display: "grid", gap: 1 }} onSubmit={async (event) => {
         event.preventDefault();
         try {
           await saveSupervisorTrainingTemplate({
@@ -877,8 +990,8 @@ function TrainingView({ date }) {
         <TextField size="small" label="Title" value={title} onChange={(event) => setTitle(event.target.value)} />
         <TextField size="small" multiline minRows={3} label="Checklist, one step per line" value={items} onChange={(event) => setItems(event.target.value)} />
         <Button type="submit" variant="outlined" sx={{ textTransform: "none", justifySelf: "start" }}>Save new version</Button>
-      </Box>
-      <Box component="form" sx={{ ...cardSx, display: "grid", gap: 1 }} onSubmit={async (event) => {
+      </Paper>
+      <Paper component="form" elevation={0} sx={{ ...cardSx, display: "grid", gap: 1 }} onSubmit={async (event) => {
         event.preventDefault();
         try {
           await saveSupervisorTrainingAssignments({
@@ -903,8 +1016,8 @@ function TrainingView({ date }) {
           {people.map((person) => <MenuItem key={person.id} value={String(person.id)}>{person.name}</MenuItem>)}
         </TextField>
         <Button type="submit" variant="contained" sx={{ bgcolor: NAVY, textTransform: "none", justifySelf: "start" }}>Assign</Button>
-      </Box>
-      <Box sx={cardSx}>
+      </Paper>
+      <Paper elevation={0} sx={cardSx}>
         {assignments.length === 0 ? <Typography color="text.secondary">No assignments yet.</Typography> : (
           <Table size="small">
             <TableHead>
@@ -933,7 +1046,7 @@ function TrainingView({ date }) {
             </TableBody>
           </Table>
         )}
-      </Box>
+      </Paper>
     </Stack>
   );
 }
@@ -981,7 +1094,7 @@ function TasksView({ date }) {
         <Kpi label="Awaiting verification" value={verificationCount} active={filter === "verify"} onClick={() => setFilter("verify")} />
         <Kpi label="Overdue" value={metrics.overdue ?? "—"} active={filter === "overdue"} onClick={() => setFilter("overdue")} />
       </Box>
-      <Box component="form" sx={{ ...cardSx, display: "grid", gap: 1, gridTemplateColumns: { xs: "1fr", md: "1fr 1fr auto" } }} onSubmit={async (event) => {
+      <Paper component="form" elevation={0} sx={{ ...cardSx, display: "grid", gap: 1, gridTemplateColumns: { xs: "1fr", md: "1fr 1fr auto" } }} onSubmit={async (event) => {
         event.preventDefault();
         const slot = scheduleSlot(date);
         try {
@@ -1005,9 +1118,9 @@ function TasksView({ date }) {
           {catalog.map((task) => <MenuItem key={task.code} value={task.code}>{task.name || task.code}</MenuItem>)}
         </TextField>
         <Button type="submit" variant="contained" sx={{ bgcolor: NAVY, textTransform: "none" }}>Assign</Button>
-      </Box>
-      <Box sx={cardSx}>
-        <Typography sx={{ fontWeight: 800, color: NAVY, mb: 1 }}>Employee responsibility</Typography>
+      </Paper>
+      <Paper elevation={0} sx={cardSx}>
+        <Typography variant="subtitle1" sx={{ fontWeight: 800, mb: 1 }}>Employee responsibility</Typography>
         {rows.length === 0 ? <Typography color="text.secondary">Nothing in this list.</Typography> : (
           <Table size="small">
             <TableHead>
@@ -1043,7 +1156,7 @@ function TasksView({ date }) {
             </TableBody>
           </Table>
         )}
-      </Box>
+      </Paper>
       <Drawer anchor="right" open={Boolean(rejecting)} onClose={() => setRejecting(null)}>
         {rejecting ? (
           <Box component="form" sx={{ width: { xs: "100vw", sm: 380 }, p: 2, display: "grid", gap: 1 }} onSubmit={async (event) => {

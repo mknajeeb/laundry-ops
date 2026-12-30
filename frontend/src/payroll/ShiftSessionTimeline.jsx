@@ -1,4 +1,5 @@
 import { Box, Button, Chip, Stack, Tooltip, Typography } from "@mui/material";
+import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import { formatEasternTimeShort, formatHoursDecimal } from "../utils/datetimeFormat";
 import { formatDurationSeconds } from "../supervisor/supervisorFormat";
 import { formatFriendlyEtWall } from "../utils/rinseTimeFormat";
@@ -187,10 +188,19 @@ export default function ShiftSessionTimeline({
                   {" · "}Completion {scan?.completion_at ? formatFriendlyEtWall(scan.completion_at) : formatFriendlyEtWall(order.completion_at)}
                   {" · "}{minutes} min · {perPound} min/lb
                   {bagSpeed ? ` · ${bagSpeed} lb/hr reference` : ""}
+                  {scan?.valid && !(scan?.flags || []).length ? (
+                    <Tooltip title="Valid start-to-completion pair. This duration is included in scan-reference totals and does not change approved productivity.">
+                      <Box component="span" sx={{ ml: 0.5, px: 0.5, borderRadius: 0.5, bgcolor: "#dcfce7", color: "#166534" }}>
+                        valid
+                        <InfoOutlinedIcon sx={{ fontSize: 12, ml: 0.25, verticalAlign: "text-bottom" }} />
+                      </Box>
+                    </Tooltip>
+                  ) : null}
                   {(scan?.flags || []).map((flag) => (
                     <Tooltip key={flag} title={scanFlagHelp(flag)}>
                       <Box component="span" sx={{ ml: 0.5, px: 0.5, borderRadius: 0.5, bgcolor: scanFlagColor(flag), color: "#334155" }}>
                         {flag.replaceAll("_", " ")}
+                        <InfoOutlinedIcon sx={{ fontSize: 12, ml: 0.25, verticalAlign: "text-bottom" }} />
                       </Box>
                     </Tooltip>
                   ))}

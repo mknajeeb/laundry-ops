@@ -6,8 +6,10 @@ finalized rate keep a blank rate. A missing rate is not stored as zero.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
+
+from backend.rinse_folding_et import eastern_now
 
 from backend.supervisor_portal.employee_identity import (
     display_names,
@@ -42,6 +44,40 @@ def _blank_employee(user_id: int, display: str, *, source: str) -> dict[str, Any
         "roster_sources": [source],
         "role_label": "Attendance or recorded activity",
     }
+
+
+def accumulate_attendance(rows: list[dict[str, Any]], *, now_et: datetime) -> tuple[dict[int, float], dict[int, dict[str, Any]]]:
+    """Display attendance hours. Open shifts use now. Payable hours are not changed."""
+    attendance_hours: dict[int, float] = {}
+    attendance_bounds: dict[int, dict[str, Any]] = {}
+    for row in rows or []:
+        if row.get("user_id") is None or row.get("clock_in_at") is None:
+            continue
+        start_at = row["clock_in_at"]
+        end_at = row["clock_out_at"] or now_et
+        if not hasattr(start_at, "timestamp") or not hasattr(end_at, "timestamp"):
+            continue
+        seconds = (end_at - start_at).total_seconds()
+        if seconds <= 0:
+            continue
+        uid = int(row["user_id"])
+        attendance_hours[uid] = round(attendance_hours.get(uid, 0) + seconds / 3600, 2)
+        bounds = attendance_bounds.setdefault(
+            uid,
+            {
+                "clock_in_at": start_at,
+                "clock_out_at": row.get("clock_out_at"),
+                "attendance_open": row.get("clock_out_at") is None,
+            },
+        )
+        if start_at < bounds["clock_in_at"]:
+            bounds["clock_in_at"] = start_at
+        if row.get("clock_out_at") is None:
+            bounds["attendance_open"] = True
+            bounds["clock_out_at"] = None
+        elif bounds.get("clock_out_at") is not None and row["clock_out_at"] > bounds["clock_out_at"]:
+            bounds["clock_out_at"] = row["clock_out_at"]
+    return attendance_hours, attendance_bounds
 
 
 def _productivity_status(employee: dict[str, Any]) -> str:
@@ -196,7 +232,7 @@ def attach_day_roster(cursor, organization_id: int, selected_date: date, payload
     for uid in task_user_ids:
         add_missing(uid, "tasks")
 
-    attendance_hours: dict[int, float] = {}
+    now_et = eastern_now().replace(tzinfo=None)
     cursor.execute(
         """
         SELECT s.user_id, s.clock_in_at, s.clock_out_at
@@ -208,18 +244,7 @@ def attach_day_roster(cursor, organization_id: int, selected_date: date, payload
         """,
         (int(organization_id), start, end),
     )
-    for row in cursor.fetchall() or []:
-        if row.get("user_id") is None or row.get("clock_in_at") is None or row.get("clock_out_at") is None:
-            continue
-        start_at = row["clock_in_at"]
-        end_at = row["clock_out_at"]
-        if not hasattr(start_at, "timestamp") or not hasattr(end_at, "timestamp"):
-            continue
-        seconds = (end_at - start_at).total_seconds()
-        if seconds <= 0:
-            continue
-        uid = int(row["user_id"])
-        attendance_hours[uid] = round(attendance_hours.get(uid, 0) + seconds / 3600, 2)
+    attendance_hours, attendance_bounds = accumulate_attendance(cursor.fetchall() or [], now_et=now_et)
 
     task_counts: dict[int, int] = {}
     if table_exists(cursor, "cleaning_task_activities"):
@@ -246,6 +271,10 @@ def attach_day_roster(cursor, organization_id: int, selected_date: date, payload
             row["rinse_names"] = rinse_names_for_user_safe(maps, int(uid))
         if uid is not None:
             row["recorded_attendance_hours"] = attendance_hours.get(int(uid))
+            bounds = attendance_bounds.get(int(uid)) or {}
+            row["clock_in_at"] = _iso_bound(bounds.get("clock_in_at"))
+            row["clock_out_at"] = _iso_bound(bounds.get("clock_out_at"))
+            row["attendance_open"] = bool(bounds.get("attendance_open"))
             row["scan_count"] = scan_counts.get(int(uid), 0)
             row["task_count"] = task_counts.get(int(uid), 0)
         row["productivity_status"] = _productivity_status(row)
@@ -268,3 +297,12 @@ def attach_day_roster(cursor, organization_id: int, selected_date: date, payload
 
 def rinse_names_for_user_safe(maps: dict[str, Any], user_id: int) -> list[str]:
     return list((maps.get("by_user") or {}).get(int(user_id)) or [])
+
+
+def _iso_bound(value: Any) -> str | None:
+    if isinstance(value, datetime):
+        return value.isoformat(sep=" ")
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None

@@ -1,0 +1,145 @@
+/** Exception lists from the already loaded Supervisor day and scan-reference payload. */
+
+function stamp(value) {
+  const text = String(value || "").trim().replace("T", " ");
+  if (text.length < 16) return null;
+  const parsed = Date.parse(text.replace(" ", "T"));
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function employeeForBag(employees, bag) {
+  const name = String(bag?.employee || "").trim().toLocaleLowerCase();
+  if (!name) return null;
+  return (employees || []).find((row) => {
+    const rinse = String(row.employee || "").trim().toLocaleLowerCase();
+    const payroll = String(row.payroll_name || "").trim().toLocaleLowerCase();
+    return rinse === name || payroll === name;
+  }) || null;
+}
+
+export function bagsOutsideAttendance(bags, employees) {
+  return (bags || []).filter((bag) => {
+    const employee = employeeForBag(employees, bag);
+    const completed = stamp(bag.completion_at);
+    const clockIn = stamp(employee?.clock_in_at);
+    const clockOut = stamp(employee?.clock_out_at);
+    if (completed == null || clockIn == null) return false;
+    if (completed < clockIn) return true;
+    if (clockOut != null && completed > clockOut) return true;
+    return false;
+  }).map((bag) => ({
+    ...bag,
+    classification_reason: "Completed outside recorded attendance",
+  }));
+}
+
+export function bagsWithScanFlag(referenceBags, flag) {
+  return (referenceBags || [])
+    .filter((bag) => (bag.flags || []).includes(flag))
+    .map((bag) => ({
+      ...bag,
+      completion_at: bag.completion_at || bag.order_completed_at,
+      classification_reason: (bag.flags || []).join(", "),
+    }));
+}
+
+export function overlappingFolderSessions(employees) {
+  const rows = [];
+  for (const employee of employees || []) {
+    const sessions = [...(employee.sessions || [])]
+      .filter((session) => session.start_time && session.end_time)
+      .sort((left, right) => String(left.start_time).localeCompare(String(right.start_time)));
+    for (let index = 0; index < sessions.length; index += 1) {
+      const current = sessions[index];
+      const currentStart = stamp(current.start_time);
+      const currentEnd = stamp(current.end_time);
+      if (currentStart == null || currentEnd == null) continue;
+      for (let next = index + 1; next < sessions.length; next += 1) {
+        const other = sessions[next];
+        const otherStart = stamp(other.start_time);
+        const otherEnd = stamp(other.end_time);
+        if (otherStart == null || otherEnd == null) continue;
+        if (otherStart >= currentEnd) break;
+        if (currentStart < otherEnd && otherStart < currentEnd) {
+          rows.push({
+            employee: employee.payroll_name || employee.employee,
+            user_id: employee.user_id,
+            session_id: current.session_id,
+            other_session_id: other.session_id,
+            start_time: current.start_time,
+            end_time: current.end_time,
+          });
+        }
+      }
+    }
+  }
+  return rows;
+}
+
+export function incorrectRoleEmployees(employees) {
+  return (employees || []).filter((row) => row.missing_session || row.session_status === "missing_session");
+}
+
+function namesFor(employee) {
+  return [employee?.employee, employee?.payroll_name, ...(employee?.rinse_names || [])]
+    .map((name) => String(name || "").trim().toLocaleLowerCase())
+    .filter(Boolean);
+}
+
+export function employeeReferenceFromTeam(teamReference, employee) {
+  if (!teamReference) return null;
+  const names = new Set(namesFor(employee));
+  const bags = (teamReference.bags || []).filter((bag) => names.has(String(bag.employee || "").trim().toLocaleLowerCase()));
+  const valid = bags.filter((bag) => bag.valid && Number(bag.pounds) > 0);
+  const pounds = valid.reduce((total, bag) => total + Number(bag.pounds || 0), 0);
+  const seconds = valid.reduce((total, bag) => total + Number(bag.duration_seconds || 0), 0);
+  const minutes = seconds / 60;
+  const bagRates = valid
+    .filter((bag) => Number(bag.duration_seconds) > 0 && Number(bag.pounds) > 0)
+    .map((bag) => Number(bag.pounds) / (Number(bag.duration_seconds) / 3600));
+  const starts = bags.map((bag) => bag.start_at).filter(Boolean).sort();
+  const completions = bags.map((bag) => bag.completion_at).filter(Boolean).sort();
+  return {
+    ...teamReference,
+    user_id: employee?.user_id ?? null,
+    bags,
+    metrics: {
+      ...(teamReference.metrics || {}),
+      valid_bags: valid.length,
+      excluded_bags: Math.max(0, bags.length - valid.length),
+      valid_pounds: Math.round(pounds * 10000) / 10000,
+      elapsed_minutes: Math.round(minutes * 100) / 100,
+      average_minutes_per_bag: valid.length ? Math.round((minutes / valid.length) * 100) / 100 : null,
+      weighted_minutes_per_pound: pounds ? Math.round((minutes / pounds) * 10000) / 10000 : null,
+      reference_lbs_per_hour: seconds ? Math.round((pounds / (seconds / 3600)) * 100) / 100 : null,
+      average_bag_speed: bagRates.length ? Math.round((bagRates.reduce((total, rate) => total + rate, 0) / bagRates.length) * 100) / 100 : null,
+      first_start_at: starts[0] || null,
+      last_start_at: starts[starts.length - 1] || null,
+      first_completion_at: completions[0] || null,
+      last_completion_at: completions[completions.length - 1] || null,
+      flagged_bags: bags.filter((bag) => (bag.flags || []).length).length,
+    },
+  };
+}
+
+export function unresolvedBags(bags) {
+  return (bags || []).filter((bag) => bag.primary_category === "unresolved" || bag.primary_category === "nonqualifying");
+}
+
+export function openFolderSessions(employees) {
+  const rows = [];
+  for (const employee of employees || []) {
+    for (const session of employee.sessions || []) {
+      if (String(session.role_status || "").toLowerCase() === "open") {
+        rows.push({
+          employee: employee.payroll_name || employee.employee,
+          user_id: employee.user_id,
+          session_id: session.session_id,
+          start_time: session.start_time,
+          end_time: session.end_time,
+        });
+      }
+    }
+  }
+  return rows;
+}

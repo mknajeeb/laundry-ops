@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Box, Button, Collapse, Stack, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, Collapse, Paper, Stack, TextField, Typography } from "@mui/material";
 import {
   approveSupervisorRinseReporting,
   saveSupervisorRinseReportingAdjustment,
@@ -58,10 +58,10 @@ export default function RinseReportingPanel({ date, day, reporting, canAdjust, o
   }
 
   return (
-    <Box sx={{ border: "1px solid #e6e8ef", borderRadius: 2, p: 1.5, bgcolor: "#fff" }}>
+    <Paper elevation={0} sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2, p: 2, bgcolor: "#fff" }}>
       <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
         <Box>
-          <Typography sx={{ fontWeight: 800 }}>Rinse reporting</Typography>
+          <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>Rinse reporting</Typography>
           <Typography sx={{ fontSize: 12, color: "#64748b" }}>
             Status {status}. {reporting?.exception_count || 0} outstanding reporting exception(s). Publishing stays disabled.
           </Typography>
@@ -123,6 +123,6 @@ export default function RinseReportingPanel({ date, day, reporting, canAdjust, o
         </Stack>
       ) : null}
       </Collapse>
-    </Box>
+    </Paper>
   );
 }

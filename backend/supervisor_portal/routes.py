@@ -407,6 +407,132 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
         finally:
             conn.close()
 
+    @app.route("/api/supervisor/attribution/destinations", methods=["GET"])
+    def supervisor_attribution_destinations():
+        opened, err, code = _guard("adjust_session")
+        if err:
+            return err, code
+        conn, cursor, _me, org = opened
+        try:
+            selected, date_err = _date_arg()
+            if date_err:
+                return date_err
+            from backend.management_wf_folder_performance import list_move_destinations
+            from backend.rinse_scan_time import json_safe_rinse
+
+            return jsonify(json_safe_rinse(list_move_destinations(cursor, org, selected_date_et=selected)))
+        finally:
+            conn.close()
+
+    @app.route("/api/supervisor/attribution/move", methods=["POST"])
+    def supervisor_attribution_move():
+        opened, err, code = _guard("adjust_session")
+        if err:
+            return err, code
+        conn, cursor, me, org = opened
+        try:
+            from backend.management_wf_folder_attribution import move_bag_attribution
+            from backend.management_wf_folder_performance import (
+                build_day_folder_performance,
+                find_bag_attribution_context,
+            )
+            from backend.management_wf_ops_maintenance import refuse_wf_mutation_if_maintenance
+            from backend.rinse_performance_folder_publisher import invalidate_folder_approvals_for_date
+            from backend.rinse_scan_time import json_safe_rinse
+
+            blocked = refuse_wf_mutation_if_maintenance(cursor, org)
+            if blocked:
+                return blocked
+            body = request.get_json(silent=True) or {}
+            raw_date = str(body.get("date") or body.get("date_et") or request.args.get("date") or "").strip()
+            if not raw_date:
+                return jsonify({"error": "date required"}), 400
+            try:
+                selected = parse_date_value(raw_date)
+            except (TypeError, ValueError):
+                return jsonify({"error": "Invalid date; use YYYY-MM-DD"}), 400
+            if not isinstance(selected, date):
+                return jsonify({"error": "Invalid date; use YYYY-MM-DD"}), 400
+            bag_ids_raw = body.get("bag_ids") or body.get("bag_id")
+            if isinstance(bag_ids_raw, str):
+                bag_ids = [bag_ids_raw]
+            elif isinstance(bag_ids_raw, list):
+                bag_ids = [str(item) for item in bag_ids_raw if item]
+            else:
+                bag_ids = []
+            bag_ids = sorted({str(item).strip().upper() for item in bag_ids if str(item).strip()})
+            if not bag_ids:
+                return jsonify({"error": "bag_ids required"}), 400
+            to_employee = (body.get("to_employee") or body.get("employee") or "").strip()
+            if not to_employee:
+                return jsonify({"error": "to_employee required"}), 400
+            to_session_id = body.get("to_session_id") or body.get("session_id")
+            to_segment_id = body.get("to_segment_id") or body.get("segment_id")
+            try:
+                seg_id = int(to_segment_id) if to_segment_id is not None and to_segment_id != "" else None
+            except (TypeError, ValueError):
+                seg_id = None
+            actor = _actor(me)
+            day = build_day_folder_performance(cursor, org, selected_date_et=selected, attach_customers=False)
+            results = []
+            for bag_id in bag_ids:
+                ctx = find_bag_attribution_context(day, bag_id)
+                if not ctx:
+                    results.append({"bag_id": bag_id, "ok": False, "error": "bag_not_found"})
+                    continue
+                original = (
+                    ctx.get("original_scanner")
+                    or ctx.get("original_employee_name")
+                    or ctx.get("credited_employee")
+                    or ctx.get("employee")
+                    or "Unknown"
+                )
+                row = move_bag_attribution(
+                    cursor,
+                    org,
+                    bag_id=bag_id,
+                    selected_date_et=selected,
+                    original_employee_name=str(original),
+                    original_scanner_name=str(ctx.get("original_scanner") or original),
+                    original_completion_et=ctx.get("completion_time")
+                    or ctx.get("completion_timestamp")
+                    or ctx.get("completion_time_et"),
+                    from_employee_name=ctx.get("effective_employee")
+                    or ctx.get("credited_employee")
+                    or ctx.get("employee"),
+                    from_session_id=ctx.get("session_id"),
+                    to_employee_name=to_employee,
+                    to_session_id=to_session_id,
+                    to_segment_id=seg_id,
+                    actor_user_id=actor.get("id"),
+                    actor_name=str(actor.get("name")) if actor.get("name") else None,
+                    note=body.get("note") or "Supervisor exception attribution",
+                )
+                results.append({"ok": True, **row})
+            conn.commit()
+            try:
+                invalidate_folder_approvals_for_date(
+                    cursor,
+                    org,
+                    selected_date_et=selected,
+                    reason="attribution_move",
+                    actor_user_id=actor.get("id"),
+                    actor_name=str(actor.get("name")) if actor.get("name") else None,
+                )
+                conn.commit()
+            except Exception:
+                pass
+            return jsonify(json_safe_rinse({
+                "ok": True,
+                "moved": sum(1 for row in results if row.get("ok")),
+                "results": results,
+                "payroll_hours_changed": False,
+            }))
+        except (ValueError, TypeError) as exc:
+            return jsonify({"error": str(exc)}), 400
+        finally:
+            conn.close()
+
     @app.route("/api/supervisor/sessions/<session_id>/decision", methods=["POST"])
     def supervisor_session_decision(session_id: str):
         opened, err, code = _guard("adjust_session")

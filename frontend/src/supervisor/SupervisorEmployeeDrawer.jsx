@@ -20,8 +20,9 @@ import { formatFriendlyEtWall } from "../utils/rinseTimeFormat";
 import { formatDurationHours, formatNumber, formatRate } from "./supervisorFormat";
 import { employeeDetailFromDay } from "./supervisorPerformanceData";
 import EmployeeShiftSessions from "./EmployeeShiftSessions";
+import { employeeReferenceFromTeam } from "./exceptionViews";
 
-const sectionSx = { border: "1px solid #e6e8ef", borderRadius: 2, p: 1.25, mb: 1.25 };
+const sectionSx = { border: "1px solid", borderColor: "divider", borderRadius: 2, p: 1.5, mb: 1.25, bgcolor: "#fff" };
 
 function Facts({ items }) {
   return (
@@ -116,7 +117,7 @@ function ReasonBar({ label, onSave, onCancel, rate }) {
   );
 }
 
-export default function SupervisorEmployeeDrawer({ employee, day, date, period, canAdjust, canEditSessions, onChanged, onDecision, onReportingAdjusted, onClose }) {
+export default function SupervisorEmployeeDrawer({ employee, day, date, period, canAdjust, canEditSessions, onChanged, onDecision, onReportingAdjusted, teamReference, onClose }) {
   const [error, setError] = useState("");
   const [editor, setEditor] = useState(null);
   const [rateOpen, setRateOpen] = useState(false);
@@ -153,6 +154,10 @@ export default function SupervisorEmployeeDrawer({ employee, day, date, period, 
       setReference(null);
       return undefined;
     }
+    if (teamReference) {
+      setReference(employeeReferenceFromTeam(teamReference, employee));
+      return undefined;
+    }
     const controller = new AbortController();
     getSupervisorFoldingReference({ date, user_id: employee.user_id }, { signal: controller.signal })
       .then((res) => {
@@ -162,7 +167,7 @@ export default function SupervisorEmployeeDrawer({ employee, day, date, period, 
         if (!controller.signal.aborted) setReference(null);
       });
     return () => controller.abort();
-  }, [date, dayOnly, employee.user_id]);
+  }, [date, dayOnly, employee, teamReference]);
 
   const shown = dayOnly && detail?.employee ? detail.employee : employee;
   const first = detail?.first_completion_at || shown.first_completion_at;
@@ -217,8 +222,10 @@ export default function SupervisorEmployeeDrawer({ employee, day, date, period, 
           ["Recorded folding hours", recordedFoldingHours ? formatDurationHours(recordedFoldingHours) : "—"],
           ["Folding-hour deductions", foldingDeduction == null ? "—" : formatDurationHours(foldingDeduction)],
           ["Eligible folding hours", formatDurationHours(eligibleFoldingHours)],
+          ["Recorded attendance", shown.recorded_attendance_hours != null ? `${formatDurationHours(shown.recorded_attendance_hours)}${shown.attendance_open ? " · open" : ""}` : "—"],
           ["Approved speed", formatRate(shown.reported_rate)],
           ["Calculated speed", formatRate(shown.calculated_rate)],
+          ["Pending calculated speed", shown.pending_lbs_per_hour == null ? "—" : `${formatRate(shown.pending_lbs_per_hour)} before approval`],
         ]} />
       </Box>
       <Box sx={sectionSx}>
@@ -315,7 +322,7 @@ export default function SupervisorEmployeeDrawer({ employee, day, date, period, 
       <Box sx={sectionSx}>
         <Typography sx={{ fontWeight: 800 }}>Internal daily rate</Typography>
         <Typography sx={{ fontSize: 13 }}>
-          Calculated {formatRate(shown.calculated_rate)} · Approved {formatRate(shown.reported_rate)} · Internal {formatRate(shown.internal_rate)}
+          Calculated {formatRate(shown.calculated_rate)} · Pending calculated {shown.pending_lbs_per_hour == null ? "—" : formatRate(shown.pending_lbs_per_hour)} · Approved {formatRate(shown.reported_rate)} · Internal {formatRate(shown.internal_rate)}
           {shown.internal_rate_reason ? ` · ${shown.internal_rate_reason}` : ""}
         </Typography>
         <Typography sx={{ fontSize: 13 }}>
