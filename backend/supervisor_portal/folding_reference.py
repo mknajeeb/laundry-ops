@@ -147,6 +147,11 @@ def _load_completed_bags(cursor, organization_id: int, selected_date: date, user
         FROM rinse_shift_monitor_day_bags
         WHERE organization_id=%s
           AND shift_date_et=%s
+          AND UPPER(COALESCE(service_type, ''))='WF'
+          AND (
+            productivity_credit_eligible = 1
+            OR (productivity_credit_eligible IS NULL AND effective_status = 'completed')
+          )
           AND productivity_completed_at >= %s
           AND productivity_completed_at < %s
         """,

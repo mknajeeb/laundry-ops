@@ -50,6 +50,7 @@ import SupervisorEmployeeDrawer from "../supervisor/SupervisorEmployeeDrawer";
 import RinseReportingPanel from "../supervisor/RinseReportingPanel";
 import { applyReportingAdjustment, applySessionDecision } from "../supervisor/dayOverlay";
 import SupervisorEmployeeTable from "../supervisor/SupervisorEmployeeTable";
+import SupervisorUnmappedMapping from "../supervisor/SupervisorUnmappedMapping";
 import { createLatestRequest, describeRequest, describeResult, isStale } from "../supervisor/performanceRequests";
 import { CATEGORIES, etToday, formatDurationHours, formatNumber, formatRate, reconciliationCheck } from "../supervisor/supervisorFormat";
 import { performanceSummary } from "../supervisor/performanceSummary";
@@ -229,13 +230,14 @@ function OverviewView({ date, onOpen }) {
         <Kpi
           label="Pending folding"
           value={formatNumber(data.approved_productivity?.pending_pounds)}
-          hint={`${formatNumber(data.approved_productivity?.pending_bags)} bags · ${formatNumber(data.approved_productivity?.pending_hours)} hours · not in the approved speed`}
+          hint={`${formatNumber(data.approved_productivity?.pending_bags)} bags · ${formatDurationHours(data.approved_productivity?.pending_hours)} · not in the approved speed`}
           onClick={() => onOpen("performance")}
         />
         <Kpi label="Quality incidents" value={data.quality?.incident_count ?? "—"} hint={data.quality?.week_start ? `Week of ${data.quality.week_start}` : ""} onClick={() => onOpen("quality")} />
         <Kpi label="Training overdue" value={data.training_due ?? "—"} onClick={() => onOpen("training")} />
         <Kpi label="Tasks to verify" value={data.tasks?.pending_verification ?? "—"} onClick={() => onOpen("tasks")} />
         <Kpi label="People on the floor" value={data.employees_working ?? 0} />
+        <Kpi label="Incomplete production" value={data.incomplete_production?.count ?? "—"} hint="Not counted as completed" onClick={() => onOpen("performance")} />
       </Box>
       <Box sx={cardSx}>
         <Typography sx={{ fontWeight: 800, color: NAVY, mb: 1 }}>Follow-up</Typography>
@@ -378,6 +380,7 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
         <Kpi label="Outside-session bags" value={summary.outsideSessionBags} hint="Completed bags outside a folding session" onClick={() => { setCategory("outside_session"); setExceptionView("outside"); }} />
         <Kpi label="Unmapped scan names" value={summary.unmatchedScanNames} hint="Scan names with no employee id" onClick={() => setExceptionView("unmapped")} />
         <Kpi label="Incomplete production" value={summary.incompleteBags} hint="Not counted as completed" onClick={() => setExceptionView("incomplete")} />
+        <Kpi label="Flagged scan timings" value={teamReference?.metrics?.flagged_bags ?? "—"} hint="Duration reliability only" onClick={() => setExceptionView("scans")} />
       </Box>
       {period === "day" ? (
         <Typography sx={{ fontSize: 12, color: "#64748b" }}>
@@ -387,26 +390,50 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
       ) : null}
       {exceptionView === "missing" ? (
         <Alert severity="warning" onClose={() => setExceptionView("")}>
-          Missing session: {(data.employees || []).filter((row) => row.missing_session).map((row) => row.payroll_name || row.employee).join(", ") || "none"}.
-          Open the employee shift to assign a folding session. Scan times stay unchanged.
+          Missing session: {(data.employees || []).filter((row) => row.missing_session).map((row) => (
+            <Button key={row.user_id || row.employee} size="small" onClick={() => setSelected({ employee: row, key: resultKey })} sx={{ textTransform: "none" }}>
+              Open {row.payroll_name || row.employee}
+            </Button>
+          ))}
+          Assign a folding session on the employee timeline. Scan times stay unchanged.
         </Alert>
       ) : null}
       {exceptionView === "unmapped" ? (
-        <Alert severity="warning" onClose={() => setExceptionView("")}>
-          {(data.identity?.unmatched_names || []).length
-            ? (data.identity.unmatched_names || []).map((row) => `${row.rinse_name} (${row.scan_count} scans)`).join(" · ")
-            : `${summary.unmatchedScanNames} unmapped scan name(s).`}
-          {" "}Bag-level unmapped count is {data.reconciliation?.categories?.unmapped || 0} because completed bags can still be attributed by the folding employee name.
-          {" "}<a href="/performance/user-mapping">Open employee mapping</a>
-        </Alert>
+        <SupervisorUnmappedMapping
+          names={data.identity?.unmatched_names || []}
+          bagUnmapped={data.reconciliation?.categories?.unmapped || 0}
+          onSaved={() => load({ quiet: true })}
+        />
       ) : null}
       {exceptionView === "incomplete" ? (
         <Box sx={cardSx}>
           <Typography sx={{ fontWeight: 800, mb: 0.75 }}>Incomplete production</Typography>
           <Typography sx={{ fontSize: 12, color: "#64748b", mb: 1 }}>{data.incomplete_production?.note}</Typography>
           {(data.incomplete_production?.bags || []).length ? (
-            <BagTable bags={(data.incomplete_production.bags || []).map((bag) => ({ ...bag, primary_category: bag.status || "incomplete", pounds: null }))} />
+            <BagTable
+              incomplete
+              bags={(data.incomplete_production.bags || []).map((bag) => ({ ...bag, primary_category: bag.status || "incomplete", pounds: null, classification_reason: bag.status || "Incomplete" }))}
+            />
           ) : <Typography color="text.secondary">No incomplete Wash & Fold bags on this day snapshot.</Typography>}
+        </Box>
+      ) : null}
+      {exceptionView === "scans" ? (
+        <Box sx={cardSx}>
+          <Typography sx={{ fontWeight: 800, mb: 0.75 }}>Flagged scan timings</Typography>
+          <Typography sx={{ fontSize: 12, color: "#64748b", mb: 1 }}>
+            These flags describe start-to-completion reliability. A flagged duration does not remove a completed bag from production.
+          </Typography>
+          <BagTable
+            bags={(teamReference?.bags || []).filter((bag) => (bag.flags || []).length).map((bag) => ({
+              ...bag,
+              completion_at: bag.completion_at || bag.order_completed_at,
+              classification_reason: (bag.flags || []).join(", "),
+            }))}
+            onOpenEmployee={(bag) => {
+              const employee = (data.employees || []).find((row) => String(row.employee || "").toLocaleLowerCase() === String(bag.employee || "").toLocaleLowerCase());
+              if (employee) setSelected({ employee, key: resultKey });
+            }}
+          />
         </Box>
       ) : null}
       {period === "day" ? (
@@ -447,7 +474,13 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
             onSessionsChanged={load}
           />
         ) : bags.length ? (
-          <BagTable bags={bags} />
+          <BagTable
+            bags={bags}
+            onOpenEmployee={(bag) => {
+              const employee = (data.employees || []).find((row) => String(row.employee || "").toLocaleLowerCase() === String(bag.employee || "").toLocaleLowerCase());
+              if (employee) setSelected({ employee, key: resultKey });
+            }}
+          />
         ) : (
           <Typography color="text.secondary">Bag rows are listed on a single day. This {period} shows the category totals above.</Typography>
         )}
@@ -483,11 +516,11 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
         <Alert severity="warning">{data.day_errors.length} day(s) could not be loaded and were left out of the totals.</Alert>
       ) : null}
       {data.identity?.unmatched_scan_names ? (
-        <Alert severity="warning">
-          {(data.identity.unmatched_names || []).map((row) => row.rinse_name).join(", ") || `${data.identity.unmatched_scan_names} production scan name(s)`} {data.identity.unmatched_scan_names === 1 ? "is" : "are"} not mapped to an employee id.
-          {" "}Completed-bag unmapped count is {data.reconciliation?.categories?.unmapped || 0}.
-          {" "}<a href="/performance/user-mapping">Open employee mapping</a>
-        </Alert>
+        <SupervisorUnmappedMapping
+          names={data.identity?.unmatched_names || []}
+          bagUnmapped={data.reconciliation?.categories?.unmapped || 0}
+          onSaved={() => load({ quiet: true })}
+        />
       ) : null}
       <RoleReadiness />
       <Typography sx={{ fontSize: 13 }}>
@@ -565,14 +598,17 @@ function approvalStatus(employee) {
   return pending ? "On track · more pending" : "On track";
 }
 
-function BagTable({ bags }) {
+function BagTable({ bags, incomplete = false, onOpenEmployee }) {
   if (!bags.length) return <Typography color="text.secondary">No bags in this category.</Typography>;
+  const headings = incomplete
+    ? ["Bag", "Status", "Employee", "Why"]
+    : ["Bag", "Order", "Completed", "Pounds", "Employee", "Session", "Why", ""];
   return (
     <Table size="small">
       <TableHead>
         <TableRow>
-          {["Bag", "Order", "Completed", "Pounds", "Employee", "Session", "Why"].map((label) => (
-            <TableCell key={label} sx={{ fontWeight: 800 }}>{label}</TableCell>
+          {headings.map((label) => (
+            <TableCell key={label || "open"} sx={{ fontWeight: 800 }}>{label}</TableCell>
           ))}
         </TableRow>
       </TableHead>
@@ -580,12 +616,27 @@ function BagTable({ bags }) {
         {bags.map((bag) => (
           <TableRow key={bag.bag_id}>
             <TableCell>{bag.bag_id}</TableCell>
-            <TableCell>{bag.order_instance_id || bag.order_id || "—"}</TableCell>
-            <TableCell>{formatFriendlyEtWall(bag.completion_at)}</TableCell>
-            <TableCell>{formatNumber(bag.pounds)}</TableCell>
-            <TableCell>{bag.employee || "—"}</TableCell>
-            <TableCell>{bag.session_id || "—"}</TableCell>
-            <TableCell>{bag.classification_reason}</TableCell>
+            {incomplete ? (
+              <>
+                <TableCell>{bag.status || bag.primary_category || "incomplete"}</TableCell>
+                <TableCell>{bag.employee || "—"}</TableCell>
+                <TableCell>{bag.classification_reason || "Incomplete production"}</TableCell>
+              </>
+            ) : (
+              <>
+                <TableCell>{bag.order_instance_id || bag.order_id || "—"}</TableCell>
+                <TableCell>{formatFriendlyEtWall(bag.completion_at)}</TableCell>
+                <TableCell>{formatNumber(bag.pounds)}</TableCell>
+                <TableCell>{bag.employee || "—"}</TableCell>
+                <TableCell>{bag.session_id || "—"}</TableCell>
+                <TableCell>{bag.classification_reason}</TableCell>
+                <TableCell>
+                  {onOpenEmployee && bag.employee ? (
+                    <Button size="small" onClick={() => onOpenEmployee(bag)} sx={{ textTransform: "none" }}>Open shift</Button>
+                  ) : null}
+                </TableCell>
+              </>
+            )}
           </TableRow>
         ))}
       </TableBody>

@@ -12,9 +12,32 @@ from typing import Any
 from backend.ta_helpers import json_safe, table_exists
 
 
-def load_incomplete_production(cursor, organization_id: int, selected_date: date) -> dict[str, Any]:
+def load_incomplete_production(
+    cursor,
+    organization_id: int,
+    selected_date: date,
+    *,
+    include_bags: bool = True,
+) -> dict[str, Any]:
     if not table_exists(cursor, "rinse_shift_monitor_day_bags"):
         return {"count": 0, "bags": [], "note": _NOTE}
+    if not include_bags:
+        cursor.execute(
+            """
+            SELECT COUNT(*) AS n
+            FROM rinse_shift_monitor_day_bags
+            WHERE organization_id=%s
+              AND shift_date_et=%s
+              AND UPPER(COALESCE(service_type, ''))='WF'
+              AND NOT (
+                productivity_credit_eligible = 1
+                OR (productivity_credit_eligible IS NULL AND effective_status = 'completed')
+              )
+            """,
+            (int(organization_id), selected_date.isoformat()),
+        )
+        row = cursor.fetchone() or {}
+        return json_safe({"count": int(row.get("n") or 0), "bags": [], "note": _NOTE})
     cursor.execute(
         """
         SELECT bag_id, service_type, effective_status, productivity_credit_eligible,

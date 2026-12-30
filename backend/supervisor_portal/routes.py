@@ -103,7 +103,7 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
             "name": me.get("name") or me.get("display_name") or me.get("email") or me.get("username"),
         }
 
-    def _portal_day(cursor, org: int, selected: date, read_plan=None, conn=None, include_roster=True, ensure_permission=True) -> dict:
+    def _portal_day(cursor, org: int, selected: date, read_plan=None, conn=None, include_roster=True, ensure_permission=True, include_incomplete_bags=True) -> dict:
         from backend.management_wf_folder_performance import build_day_folder_performance
         from backend.rinse_performance_auto_approve import auto_approve_enabled
         from backend.rinse_performance_folder_publisher import (
@@ -158,7 +158,9 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
         payload["adjustments"] = adjustments
         from backend.supervisor_portal.incomplete_production import load_incomplete_production
 
-        payload["incomplete_production"] = load_incomplete_production(cursor, org, selected)
+        payload["incomplete_production"] = load_incomplete_production(
+            cursor, org, selected, include_bags=include_incomplete_bags
+        )
         from backend.supervisor_portal.day_roster import attach_day_roster
         from backend.ta_routes import ensure_correct_sessions_permission
 
@@ -472,6 +474,7 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
                 conn=conn,
                 include_roster=False,
                 ensure_permission=False,
+                include_incomplete_bags=False,
             )
             from backend.supervisor_portal.day_roster import employees_working_count
 
@@ -537,6 +540,10 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
                     "follow_ups": follow_ups,
                     "scrape_alert": scrape_alert,
                     "employees_working": employees_working,
+                    "incomplete_production": {
+                        "count": (payload.get("incomplete_production") or {}).get("count") or 0,
+                        "note": (payload.get("incomplete_production") or {}).get("note"),
+                    },
                     "scoring": payload["scoring"],
                 }
             )

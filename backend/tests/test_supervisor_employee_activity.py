@@ -94,3 +94,23 @@ def test_task_rows_finish_the_query_before_loading_labels():
         rows = _task_rows_for_user(cursor, 3, date(2026, 12, 29), 38)
     assert rows[0]["task"] == "Dryer Lint Cleaning"
     assert rows[0]["duration_known"] is True
+
+
+def test_group_item_rows_are_not_repeated_beside_the_group_task():
+    class Cursor:
+        def execute(self, sql, params=None):
+            self.sql = sql
+
+        def fetchall(self):
+            return [
+                {"id": 475, "role": "agroup_washer_and_floor_cleaning", "status": "completed", "started_at": "2026-12-30 10:17:44", "ended_at": "2026-12-30 10:27:08", "duration_seconds": 564, "activity_kind": "group"},
+                {"id": 477, "role": "washer_cleaning", "status": "approved", "started_at": "2026-12-30 10:26:58", "ended_at": "2026-12-30 10:26:58", "duration_seconds": None, "activity_kind": "group_item", "parent_activity_id": 475},
+            ]
+
+    with patch("backend.supervisor_portal.employee_activity.table_exists", return_value=True), patch(
+        "backend.ta_helpers.table_has_column", return_value=True
+    ), patch("backend.cleaning_task_activity._role_catalog", return_value={}), patch(
+        "backend.cleaning_task_activity._role_label", side_effect=lambda role, catalog: role
+    ):
+        rows = _task_rows_for_user(Cursor(), 3, date(2026, 12, 30), 38)
+    assert [row["assignment_key"] for row in rows] == ["activity-475"]

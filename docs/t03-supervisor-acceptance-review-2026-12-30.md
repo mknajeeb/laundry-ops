@@ -3,7 +3,7 @@
 **Date:** 2026-12-30 17:30 ET  
 **Timezone:** America/New_York  
 **Phase 1 acceptance:** Open. Management has not accepted Phase 1.  
-**Production baseline before this increment:** `1cde2c53`
+**Production baseline before this review:** `1cde2c53`
 
 This handover records the December 30 management review findings and the first coordinated correction increment. It does not declare acceptance.
 
@@ -18,7 +18,7 @@ Same tenant VeeWash org 3, business date 2026-12-30, America/New_York.
 | Scan Chronology incomplete | 15 | Start with no Clean end |
 | Supervisor completed | 183 | WF productivity-credit bags on the day snapshot |
 | Supervisor approved / pending / outside / unaccounted | 122 / 57 / 4 / 0 | Classification of those 183 completed bags |
-| Incomplete WF day-snapshot bags | 115 | Pending, not completed, now listed separately |
+| Incomplete WF day-snapshot bags | 115 at first query; 113 later the same afternoon | Pending, not completed, now listed separately. The live day can change as bags complete. |
 
 All 183 Supervisor completed bags appear in Scan Chronology. Supervisor has no completed bag that Chronology lacks.
 
@@ -82,37 +82,57 @@ Approved productivity remains approved eligible pounds divided by approved eligi
 | Maria Perez | 12 bags, 326.5 lb | 0 | 12 bags, 326.5 lb | 0 approved | blank | Two folding sessions are pending, so approved speed stays blank. Pending pounds and hours are listed separately. |
 | Alma Lara Lopez | 12 bags, 246.9 lb | 0 | 12 bags | 0 approved | blank | Attendance now shows 8.56 h. Approved hours stay 0 while sessions are pending. |
 | Aselisa | 20 bags, 410.5 lb | 14 bags, 280.1 lb | 6 bags, 130.4 lb | 4h 27m | 62.8 lb/hr | 62.8 uses approved 280.1 lb, not completed 410.5 lb. |
-| Yessenia | 6 bags, 141.9 lb | 6 bags, 141.9 lb | 0 | 3h 0m | 47.3 lb/hr | Scan reference: 4 valid bags, 3 excluded, aggregate 75.79 lb/hr, Average Bag Speed 76.78 lb/hr. |
+| Yessenia | 6 bags, 141.9 lb | 6 bags, 141.9 lb | 0 | 3h 0m | 47.3 lb/hr | Scan reference after the WF-only correction: 4 valid bags, 2 excluded. 5H2VY6UGP1 is 30 lb with a 2-minute start-to-completion interval and is flagged implausible. 80E8SBW0KY is 26 lb with a 2-minute interval and is also flagged. Both bags stay in completed production. |
 
 The old first-to-last completion rate is no longer shown as reference productivity.
 
 Yessenia scan flags stay on the bag. A short or missing duration does not remove a completed bag from production totals.
 
-Francis Arita has one outside-session bag. His second folding session ended at 14:16:19 ET, matching clock-out. A later completion can be attributed only by an audited session correction. Payroll hours are not extended automatically.
+Francis has one outside-session bag, 1Z8ZA1URDJ, completed at 14:17 ET. His second folding session and clock-out both ended at 14:16:19 ET. A later completion can be attributed only by an audited session correction. Payroll hours are not extended automatically.
+
+Florentina’s approved hours equal her three recorded folding sessions: 3.7658 + 1.6869 + 3.2547 = 8.7074 hours. Her break 10:35:40–11:05:46 and lint-cleaning task 08:38:21–08:54:24 sit between folding sessions, so they are not deducted from folding hours. Attendance is 9.48 hours. The 37.7 lb/hr rate is 328.3 approved pounds divided by 8.7074 approved folding hours.
+
+Maria Perez has two folding sessions, 05:13:07–08:10:11 and 08:40:35–14:33:46, and a break between them. Those sessions have no approval rows, so approved hours stay 0 and approved speed stays blank while 326.5 lb remain pending.
+
+Alma Lara Lopez has attendance 04:57:48–13:31:35 and two folding sessions. Approved hours stay 0 while those sessions are pending. The earlier zero-hour display was the pending approval state, not missing attendance.
+
+Aselisa’s 62.8 lb/hr uses approved 280.1 lb and 4.458 approved hours. Completed production is 410.5 lb, including 130.4 lb still pending.
+
+Amna’s three displayed tasks were one group task plus two child checkoffs: activity 475 washer-and-floor cleaning 10:17:44–10:27:08, and group items 477 and 478 with identical start and end timestamps. The timeline now keeps the group task and leaves the child checkoffs out.
 
 Jasanpreet Singh has completed production, an Operator session, and a Drop-off session, and no Folder session. The drawer already has Assign role and Add session on the payroll records.
 
-## This increment
+## Deployed corrections
+
+First increment `a8e7a008`:
 
 - Compact employee table with column headings, numeric alignment, and Open shift on the row
 - Human-readable durations on Supervisor hours
 - Clickable missing-session, outside-session, unmapped-name, and incomplete-production counts
 - Incomplete WF bags listed and kept out of completed totals
-- Unmapped scan names listed, with a link to `/performance/user-mapping`
-- Reconciliation text no longer says fully accounted for Scan Chronology coverage
+- Reconciliation text no longer treats completed-bag classification as Scan Chronology coverage
 - Folding activity summary with first/last start and completion, Average Bag Speed (Reference), and aggregate scan-based speed
 - Scan flags shown as small labels with explanations
 - Rinse reporting collapsed by default, with clickable outstanding counts
+
+Second increment:
+
+- Scan-reference bags limited to completed Wash & Fold credit bags
+- Per-bag reference lb/hr and min/lb on the employee timeline
+- Group-task child checkoffs no longer repeat beside the shared task
+- Supervisor mapping controls reuse the existing mapping API and existing employee records
+- Exception bags can open the employee shift
+- Overview incomplete count without loading the full incomplete bag list
+- Drawer shows recorded folding hours, deductions, and eligible folding hours
 
 Approved productivity formulas and thresholds were not changed.
 
 ## Remaining limitations
 
-- Overview and Performance load time was not remeasured in this increment. The under-two-second target is still open.
-- Quality, Training, and Tasks still use the previous layout.
-- Mapping confirmation still happens on the existing mapping page. Supervisor does not yet write mappings.
-- Outside-boundary include, session split from an exception, and group-task deduplication still need the remaining drawer work.
-- Break and cleaning deduction for Florentina and Maria Perez still needs a signed-in timeline review.
+- Overview and Performance still rebuild the Folder day. Load time was not remeasured against the under-two-second target.
+- Quality, Training, and Tasks already use compact tables; they were not restyled beyond that.
+- Outside-session inclusion still uses the existing session editor. Extending a shift asks before changing payable hours.
+- Mapping writes were not executed in this review. Malcolm Barbee and Shaquille Thompson remain unmapped until an authorized person chooses an existing employee.
 - Authenticated production UI review is still required. Phase 1 stays open.
 - Washpro Supervisor and external Rinse publishing stay disabled.
 - Scraper development stays frozen.

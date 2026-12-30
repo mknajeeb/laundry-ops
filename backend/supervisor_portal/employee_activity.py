@@ -89,9 +89,10 @@ def _task_rows_for_user(cursor, organization_id: int, selected_date: date, user_
     from backend.ta_helpers import table_has_column
 
     void_clause = " AND voided_at IS NULL" if table_has_column(cursor, "cleaning_task_activities", "voided_at") else ""
+    kind_sel = ", activity_kind, parent_activity_id" if table_has_column(cursor, "cleaning_task_activities", "activity_kind") else ""
     cursor.execute(
         f"""
-        SELECT id, role, status, started_at, ended_at, duration_seconds
+        SELECT id, role, status, started_at, ended_at, duration_seconds{kind_sel}
         FROM cleaning_task_activities
         WHERE organization_id=%s AND business_date=%s AND user_id=%s{void_clause}
         ORDER BY started_at ASC, id ASC
@@ -104,6 +105,8 @@ def _task_rows_for_user(cursor, organization_id: int, selected_date: date, user_
 
     catalog = _role_catalog(cursor, int(organization_id))
     for row in fetched:
+        if str(row.get("activity_kind") or "") == "group_item":
+            continue
         started = row.get("started_at")
         ended = row.get("ended_at")
         known = bool(started and ended and str(started) != str(ended))

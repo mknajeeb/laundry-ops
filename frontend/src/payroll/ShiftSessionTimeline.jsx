@@ -163,6 +163,9 @@ export default function ShiftSessionTimeline({
             const perPound = scan?.duration_seconds != null && Number(order.pounds) > 0
               ? ((scan.duration_seconds / 60) / Number(order.pounds)).toFixed(2)
               : "—";
+            const bagSpeed = scan?.valid && scan?.duration_seconds && Number(order.pounds) > 0
+              ? (Number(order.pounds) / (scan.duration_seconds / 3600)).toFixed(1)
+              : null;
             return (
               <Box
                 key={`${event.key}-${order.bag_id}`}
@@ -183,6 +186,7 @@ export default function ShiftSessionTimeline({
                   Folding start {scan?.start_at ? formatFriendlyEtWall(scan.start_at) : "not recorded"}
                   {" · "}Completion {scan?.completion_at ? formatFriendlyEtWall(scan.completion_at) : formatFriendlyEtWall(order.completion_at)}
                   {" · "}{minutes} min · {perPound} min/lb
+                  {bagSpeed ? ` · ${bagSpeed} lb/hr reference` : ""}
                   {(scan?.flags || []).map((flag) => (
                     <Tooltip key={flag} title={scanFlagHelp(flag)}>
                       <Box component="span" sx={{ ml: 0.5, px: 0.5, borderRadius: 0.5, bgcolor: scanFlagColor(flag), color: "#334155" }}>

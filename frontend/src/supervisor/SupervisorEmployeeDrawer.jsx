@@ -168,6 +168,11 @@ export default function SupervisorEmployeeDrawer({ employee, day, date, period, 
   const first = detail?.first_completion_at || shown.first_completion_at;
   const last = detail?.last_completion_at || shown.last_completion_at;
   const metrics = reference?.metrics || {};
+  const recordedFoldingHours = (shown.sessions || []).reduce((total, row) => total + (Number(row.original_hours) || 0), 0);
+  const eligibleFoldingHours = shown.eligible_hours;
+  const foldingDeduction = recordedFoldingHours && eligibleFoldingHours != null
+    ? Math.max(0, recordedFoldingHours - Number(eligibleFoldingHours))
+    : null;
 
   async function refresh() {
     setError("");
@@ -209,7 +214,9 @@ export default function SupervisorEmployeeDrawer({ employee, day, date, period, 
           ["Pending", `${formatNumber(shown.pending_bags)} bags · ${formatNumber(shown.pending_pounds)} lb`],
           ["Excluded", `${formatNumber(shown.excluded_bags)} bags · ${formatNumber(shown.excluded_pounds)} lb`],
           ["Outside session", `${formatNumber(shown.outside_session_bags)} bags · ${formatNumber(shown.outside_session_pounds)} lb`],
-          ["Approved hours", formatDurationHours(shown.eligible_hours)],
+          ["Recorded folding hours", recordedFoldingHours ? formatDurationHours(recordedFoldingHours) : "—"],
+          ["Folding-hour deductions", foldingDeduction == null ? "—" : formatDurationHours(foldingDeduction)],
+          ["Eligible folding hours", formatDurationHours(eligibleFoldingHours)],
           ["Approved speed", formatRate(shown.reported_rate)],
           ["Calculated speed", formatRate(shown.calculated_rate)],
         ]} />
@@ -229,6 +236,7 @@ export default function SupervisorEmployeeDrawer({ employee, day, date, period, 
         <Typography sx={{ fontSize: 12, color: "#64748b", mt: 0.75 }}>
           Average Bag Speed is the average of valid bag rates. Aggregate scan-based speed is valid pounds divided by valid elapsed folding hours.
           These figures stay separate from approved productivity, payroll, and Rinse reporting. First-to-last completion span is not used.
+          Breaks, sorting, washing, drying, drop-off, and cleaning stay outside folding hours unless they overlap a recorded folding session.
         </Typography>
       </Box>
       {shown.missing_session ? (
