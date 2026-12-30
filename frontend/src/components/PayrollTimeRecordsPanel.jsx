@@ -314,7 +314,7 @@ export default function PayrollTimeRecordsPanel({
     getTaUsers()
       .then((r) => setUsers(r.data?.users || r.data || []))
       .catch(() => {});
-    getPayrollScheduleWorkers()
+    getPayrollScheduleWorkers({ enriched: 0 })
       .then((r) => setWorkers(r.data?.items || []))
       .catch(() => {});
     getPayrollScheduleSettings()

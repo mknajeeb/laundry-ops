@@ -136,11 +136,12 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
         week = week_start(selected)
         incidents = list_incidents(cursor, org, week)
         points = incident_totals(incidents).get("employee_points") or {}
+        adjustments = list_adjustments(cursor, org, selected)
         payload = assemble_supervisor_day(
             selected_date=selected,
             completed=completed,
             day=day,
-            adjustments=list_adjustments(cursor, org, selected),
+            adjustments=adjustments,
             auto_approval_threshold=get_folder_benchmark(cursor, org),
             scoring_target=scoring_target_for(cursor, org, "FOLDER", selected),
             auto_approve_enabled=auto_approve_enabled(cursor, org),
@@ -153,6 +154,7 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
         payload["training_due"] = training_due_count(cursor, org, selected)
         payload["scoring"] = draft_policy()
         payload["flags"] = read_flags(cursor, org)
+        payload["adjustments"] = list_adjustments(cursor, org, selected)
         from backend.supervisor_portal.day_roster import attach_day_roster
         from backend.ta_routes import ensure_correct_sessions_permission
 
@@ -195,6 +197,9 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
             cursor = conn.cursor(dictionary=True)
             try:
                 payload = _portal_day(cursor, org, selected, conn=conn)
+                from backend.supervisor_portal.rinse_reporting import attach_rinse_reporting
+
+                attach_rinse_reporting(cursor, org, selected, payload)
             finally:
                 conn.close()
             payload["period"] = "day"
@@ -279,15 +284,6 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
         try:
             payload = _load_period(org, selected, period)
             payload["access"] = access
-            if str(period or "day").strip().lower() == "day":
-                from backend.supervisor_portal.rinse_reporting import attach_rinse_reporting
-
-                conn = get_db()
-                cursor = conn.cursor(dictionary=True)
-                try:
-                    attach_rinse_reporting(cursor, org, selected, payload)
-                finally:
-                    conn.close()
             return jsonify(payload)
         except MigrationRequired as exc:
             return jsonify({"error": str(exc), "migration": MIGRATION}), 503
@@ -438,6 +434,15 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
                     result = {**result, "error": result.get("reason") or result.get("status") or "Session decision failed"}
                 return jsonify(result), 400
             conn.commit()
+            result = dict(result or {})
+            result["session_id"] = str(session_id)
+            result["action"] = action
+            result["publication_status"] = {
+                "approve": "APPROVED",
+                "exclude": "EXCLUDED",
+                "return": "UNAPPROVED",
+            }[action]
+            result["day_reloaded"] = False
             return jsonify(result)
         except MigrationRequired as exc:
             return jsonify({"error": str(exc), "migration": MIGRATION}), 503
@@ -540,7 +545,7 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
                 return date_err
             from backend.supervisor_portal.rinse_reporting import attach_rinse_reporting, preview_dataset
 
-            payload = _portal_day(cursor, org, selected, conn=conn)
+            payload = _portal_day(cursor, org, selected, conn=conn, include_roster=False)
             attach_rinse_reporting(cursor, org, selected, payload)
             return jsonify(preview_dataset(payload))
         finally:
@@ -597,7 +602,7 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
                 preview_dataset,
             )
 
-            payload = _portal_day(cursor, org, selected, conn=conn)
+            payload = _portal_day(cursor, org, selected, conn=conn, include_roster=False)
             attach_rinse_reporting(cursor, org, selected, payload)
             saved = approve_publication(
                 cursor,

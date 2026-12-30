@@ -36,7 +36,7 @@ function Facts({ items }) {
   );
 }
 
-function RinseEmployeeAdjustment({ date, employee, onSaved }) {
+function RinseEmployeeAdjustment({ date, employee, onSaved, onAdjusted }) {
   const [percent, setPercent] = useState("");
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
@@ -55,7 +55,8 @@ function RinseEmployeeAdjustment({ date, employee, onSaved }) {
       });
       setPercent("");
       setReason("");
-      onSaved?.();
+      if (onAdjusted) onAdjusted({ employeeUserId: employee.user_id, percent, reason });
+      else onSaved?.();
     } catch (err) {
       setError(err?.response?.data?.error || err.message || "Could not save the Rinse adjustment");
     } finally {
@@ -115,7 +116,7 @@ function ReasonBar({ label, onSave, onCancel, rate }) {
   );
 }
 
-export default function SupervisorEmployeeDrawer({ employee, day, date, period, canAdjust, canEditSessions, onChanged, onClose }) {
+export default function SupervisorEmployeeDrawer({ employee, day, date, period, canAdjust, canEditSessions, onChanged, onDecision, onReportingAdjusted, onClose }) {
   const [error, setError] = useState("");
   const [editor, setEditor] = useState(null);
   const [rateOpen, setRateOpen] = useState(false);
@@ -276,7 +277,11 @@ export default function SupervisorEmployeeDrawer({ employee, day, date, period, 
                 <ReasonBar
                   label={editor.action === "approve" ? "Approve" : editor.action === "exclude" ? "Exclude" : "Return"}
                   onCancel={() => setEditor(null)}
-                  onSave={(reason) => saveSupervisorSessionDecision(row.session_id, { date, action: editor.action, remarks: reason, reason }).then(refresh)}
+                  onSave={(reason) => saveSupervisorSessionDecision(row.session_id, { date, action: editor.action, remarks: reason, reason }).then((res) => {
+                    setEditor(null);
+                    if (onDecision) onDecision(res.data || { session_id: row.session_id, action: editor.action });
+                    else refresh();
+                  })}
                 />
               ) : null}
               {(row.adjustments || []).filter((adjustment) => !adjustment.reversed_at).map((adjustment) => (
@@ -322,7 +327,7 @@ export default function SupervisorEmployeeDrawer({ employee, day, date, period, 
           </Stack>
         ) : null}
         {canAdjust && dayOnly ? (
-          <RinseEmployeeAdjustment date={date} employee={shown} onSaved={refresh} />
+          <RinseEmployeeAdjustment date={date} employee={shown} onSaved={refresh} onAdjusted={onReportingAdjusted} />
         ) : null}
         {rateOpen ? (
           <ReasonBar

@@ -8564,10 +8564,12 @@ def payroll_schedule_entry(entry_id: int):
 def payroll_schedule_workers():
     conn = get_db()
     try:
-        from backend.payroll_schedule import list_workers_enriched
+        from backend.payroll_schedule import list_workers, list_workers_enriched
 
         active_only = request.args.get("active_only", "0") == "1"
-        return jsonify({"items": list_workers_enriched(conn, _tenant_id(), active_only=active_only)})
+        enriched = request.args.get("enriched", "1") != "0"
+        loader = list_workers_enriched if enriched else list_workers
+        return jsonify({"items": loader(conn, _tenant_id(), active_only=active_only)})
     except Exception as e:
         current_app.logger.exception("payroll_schedule_workers failed")
         return jsonify({"error": str(e)}), 500

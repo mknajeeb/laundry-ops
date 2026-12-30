@@ -84,19 +84,25 @@ def attach_day_roster(cursor, organization_id: int, selected_date: date, payload
     unmatched_scan_names = 0
     unmatched_scan_rows = 0
     if table_exists(cursor, "rinse_bag_scan_events"):
-        cursor.execute(
-            """
+        scan_sql = """
             SELECT TRIM(user_name) AS rinse_name, COUNT(*) AS n
-            FROM rinse_bag_scan_events
+            FROM rinse_bag_scan_events{hint}
             WHERE organization_id=%s
               AND scanned_at_parsed >= %s
               AND scanned_at_parsed < %s
               AND user_name IS NOT NULL
               AND TRIM(user_name) <> ''
             GROUP BY TRIM(user_name)
-            """,
-            (int(organization_id), start, end),
-        )
+            """
+        try:
+            cursor.execute(
+                scan_sql.format(hint=" FORCE INDEX (idx_rbse_org_scanned_at)"),
+                (int(organization_id), start, end),
+            )
+        except Exception as exc:
+            if "idx_rbse_org_scanned_at" not in str(exc):
+                raise
+            cursor.execute(scan_sql.format(hint=""), (int(organization_id), start, end))
         for row in cursor.fetchall() or []:
             uid = user_id_for_rinse_name(maps, row.get("rinse_name"))
             if uid is None:

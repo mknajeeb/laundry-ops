@@ -1191,6 +1191,69 @@ def ensure_worker_profile(
     return json_safe(row)
 
 
+def _system_user_ids(conn, user_ids: list[int]) -> set[int]:
+    """Portal-only and system-category users, loaded in two queries."""
+    from backend.portal_system_users import (
+        SYSTEM_EMPLOYMENT_CATEGORY_CODES,
+        is_portal_system_only_user,
+    )
+
+    if not user_ids:
+        return set()
+    c = _cursor(conn)
+    placeholders = ",".join(["%s"] * len(user_ids))
+    roles: dict[int, list[str]] = {uid: [] for uid in user_ids}
+    c.execute(
+        f"""
+        SELECT ur.user_id, r.code
+        FROM user_roles ur
+        JOIN roles r ON r.id = ur.role_id
+        WHERE ur.user_id IN ({placeholders})
+        """,
+        tuple(user_ids),
+    )
+    for row in c.fetchall() or []:
+        if row.get("user_id") is None:
+            continue
+        roles.setdefault(int(row["user_id"]), []).append(str(row.get("code") or ""))
+    system = {uid for uid, codes in roles.items() if is_portal_system_only_user(codes)}
+    codes = sorted(SYSTEM_EMPLOYMENT_CATEGORY_CODES)
+    code_placeholders = ",".join(["%s"] * len(codes))
+    try:
+        c.execute(
+            f"""
+            SELECT DISTINCT uec.user_id
+            FROM user_employment_categories uec
+            JOIN employment_categories ec ON ec.id = uec.employment_category_id
+            WHERE uec.user_id IN ({placeholders})
+              AND UPPER(TRIM(ec.code)) IN ({code_placeholders})
+              AND uec.effective_from <= CURDATE()
+              AND (uec.effective_to IS NULL OR uec.effective_to >= CURDATE())
+            """,
+            tuple(user_ids) + tuple(codes),
+        )
+        for row in c.fetchall() or []:
+            if row.get("user_id") is not None:
+                system.add(int(row["user_id"]))
+    except Exception:
+        pass
+    return system
+
+
+def _decorate_worker_profile(row: dict[str, Any], display_name: str) -> dict[str, Any]:
+    out = dict(row)
+    out["display_name"] = display_name
+    out["worker_profile_id"] = out.get("id")
+    out["worker_name"] = display_name
+    out["worker_category_label"] = {
+        "w2": "W-2",
+        "contractor_1099": "1099",
+        "temp": "Temp",
+        "system": "System",
+    }.get(str(out.get("worker_category")), str(out.get("worker_category")))
+    return json_safe(out)
+
+
 def list_workers(conn, organization_id: int, *, active_only: bool = True) -> list[dict[str, Any]]:
     from backend.payroll_worker_defaults import backfill_payroll_worker_defaults
 
@@ -1199,9 +1262,10 @@ def list_workers(conn, organization_id: int, *, active_only: bool = True) -> lis
     c = _cursor(conn)
     oid = int(organization_id)
     user_filter = _users_list_filter(c)
+    name_expr = _schedule_grid_display_name_expr(c)
     c.execute(
         f"""
-        SELECT DISTINCT u.id AS user_id
+        SELECT DISTINCT u.id AS user_id, {name_expr} AS display_name
         FROM users u
         LEFT JOIN payroll_profiles pp ON pp.user_id = u.id
         WHERE u.organization_id=%s AND {user_filter}
@@ -1209,10 +1273,31 @@ def list_workers(conn, organization_id: int, *, active_only: bool = True) -> lis
         """,
         (oid,),
     )
-    user_ids = [int(r["user_id"]) for r in c.fetchall() if r.get("user_id")]
+    users = [row for row in (c.fetchall() or []) if row.get("user_id")]
+    user_ids = [int(row["user_id"]) for row in users]
+    names = {int(row["user_id"]): str(row.get("display_name") or f"User #{row['user_id']}") for row in users}
+    system_ids = _system_user_ids(conn, user_ids)
+    payroll_ids = [uid for uid in user_ids if uid not in system_ids]
+    profiles: dict[int, dict[str, Any]] = {}
+    if payroll_ids:
+        placeholders = ",".join(["%s"] * len(payroll_ids))
+        c.execute(
+            f"""
+            SELECT * FROM payroll_worker_profiles
+            WHERE organization_id=%s AND user_id IN ({placeholders})
+            """,
+            (oid, *payroll_ids),
+        )
+        for row in c.fetchall() or []:
+            if row.get("user_id") is not None:
+                profiles[int(row["user_id"])] = dict(row)
     out = []
-    for uid in user_ids:
-        prof = ensure_worker_profile(conn, oid, uid)
+    for uid in payroll_ids:
+        prof = profiles.get(uid)
+        if prof is None:
+            prof = ensure_worker_profile(conn, oid, uid)
+        else:
+            prof = _decorate_worker_profile(prof, names.get(uid) or f"User #{uid}")
         if active_only and not prof.get("active"):
             continue
         out.append(prof)
@@ -1491,7 +1576,7 @@ def list_workers_enriched(conn, organization_id: int, *, active_only: bool = Fal
     """Workers with scheduling readiness for People list / filters."""
     out = []
     for w in list_workers(conn, organization_id, active_only=active_only):
-        enriched = enrich_worker_for_scheduling(conn, int(organization_id), w)
+        enriched = enrich_worker_for_scheduling(conn, int(organization_id), w, include_performance=False)
         enriched["profile_gaps"] = worker_profile_gaps(enriched)
         enriched["completeness"] = profile_completeness(enriched)
         enriched["readiness"] = scheduling_readiness_badge(enriched)
@@ -1499,7 +1584,9 @@ def list_workers_enriched(conn, organization_id: int, *, active_only: bool = Fal
     return out
 
 
-def enrich_worker_for_scheduling(conn, organization_id: int, worker: dict) -> dict[str, Any]:
+def enrich_worker_for_scheduling(
+    conn, organization_id: int, worker: dict, *, include_performance: bool = True
+) -> dict[str, Any]:
     """Attach profile fields used by the planner — never duplicate in schedule forms."""
     c = _cursor(conn)
     uid = int(worker["user_id"])
@@ -1515,7 +1602,10 @@ def enrich_worker_for_scheduling(conn, organization_id: int, worker: dict) -> di
     out["availability"] = avail.get("availability") or []
     out["role_skills"] = avail.get("role_skills") or []
     out["profile_gaps"] = worker_profile_gaps(out, availability=out["availability"], role_skills=out["role_skills"])
-    out["performance_preview"] = get_performance_preview(conn, int(organization_id), uid)
+    if include_performance:
+        out["performance_preview"] = get_performance_preview(conn, int(organization_id), uid)
+    else:
+        out["performance_preview"] = {"available": False, "message": "No performance data yet"}
     out["completeness"] = profile_completeness(out)
     out["readiness"] = scheduling_readiness_badge(out)
     return json_safe(out)

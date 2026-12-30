@@ -2,12 +2,12 @@ import { useState } from "react";
 import { Alert, Box, Button, Stack, TextField, Typography } from "@mui/material";
 import {
   approveSupervisorRinseReporting,
-  getSupervisorRinseReportingPreview,
   saveSupervisorRinseReportingAdjustment,
 } from "../api";
 import { formatRate } from "./supervisorFormat";
+import { previewFromDay } from "./dayOverlay";
 
-export default function RinseReportingPanel({ date, reporting, canAdjust, onChanged }) {
+export default function RinseReportingPanel({ date, day, reporting, canAdjust, onAdjusted, onApproved }) {
   const [percent, setPercent] = useState("");
   const [reason, setReason] = useState("");
   const [preview, setPreview] = useState(null);
@@ -23,7 +23,7 @@ export default function RinseReportingPanel({ date, reporting, canAdjust, onChan
       await saveSupervisorRinseReportingAdjustment({ date, percent, reason });
       setPercent("");
       setReason("");
-      onChanged?.();
+      onAdjusted?.({ percent, reason });
     } catch (err) {
       setError(err?.response?.data?.error || err.message || "Could not save the reporting adjustment");
     } finally {
@@ -34,8 +34,7 @@ export default function RinseReportingPanel({ date, reporting, canAdjust, onChan
   async function loadPreview() {
     setError("");
     try {
-      const res = await getSupervisorRinseReportingPreview({ date });
-      setPreview(res.data);
+      setPreview(previewFromDay(day));
     } catch (err) {
       setError(err?.response?.data?.error || err.message || "Could not load the publication preview");
     }
@@ -48,7 +47,7 @@ export default function RinseReportingPanel({ date, reporting, canAdjust, onChan
     try {
       await approveSupervisorRinseReporting({ date, reason });
       setReason("");
-      onChanged?.();
+      onApproved?.();
     } catch (err) {
       setError(err?.response?.data?.error || err.message || "Could not approve the reporting preview");
     } finally {

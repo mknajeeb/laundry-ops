@@ -47,7 +47,7 @@ export default function DailyShiftRosterEntryDialog({
     (async () => {
       try {
         const [workersRes, foldingRes] = await Promise.all([
-          getPayrollScheduleWorkers(),
+          getPayrollScheduleWorkers({ enriched: 0 }),
           listFoldingUsers(),
         ]);
         if (cancelled) return;

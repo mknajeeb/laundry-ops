@@ -2519,8 +2519,8 @@ export const getPayrollPlanningMaintenance = () =>
 export const putPayrollPlanningMaintenance = (body) =>
   axios.put(`${API_BASE}/api/ta/payroll/planning-maintenance`, body);
 
-export const getPayrollScheduleWorkers = () =>
-  axios.get(`${API_BASE}/api/ta/payroll/workers`);
+export const getPayrollScheduleWorkers = (params = {}) =>
+  axios.get(`${API_BASE}/api/ta/payroll/workers`, { params });
 
 export const getPayrollWorkerSchedulingProfile = (userId) =>
   axios.get(`${API_BASE}/api/ta/payroll/workers/by-user/${userId}/scheduling`);

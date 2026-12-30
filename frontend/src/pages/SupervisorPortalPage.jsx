@@ -48,6 +48,7 @@ import {
 import InvestigationBoard from "../supervisor/InvestigationBoard";
 import SupervisorEmployeeDrawer from "../supervisor/SupervisorEmployeeDrawer";
 import RinseReportingPanel from "../supervisor/RinseReportingPanel";
+import { applyReportingAdjustment, applySessionDecision } from "../supervisor/dayOverlay";
 import SupervisorEmployeeTable from "../supervisor/SupervisorEmployeeTable";
 import { createLatestRequest, describeRequest, describeResult, isStale } from "../supervisor/performanceRequests";
 import { CATEGORIES, etToday, formatNumber, formatRate, reconciliationCheck } from "../supervisor/supervisorFormat";
@@ -381,9 +382,11 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
       {period === "day" ? (
         <RinseReportingPanel
           date={dataDate}
+          day={data}
           reporting={data.rinse_reporting}
           canAdjust={Boolean(data.access?.adjust)}
-          onChanged={() => load({ quiet: true })}
+          onAdjusted={(patch) => setData((current) => applyReportingAdjustment(current, patch))}
+          onApproved={() => setData((current) => current ? { ...current, rinse_reporting: { ...(current.rinse_reporting || {}), publication_status: "approved" } } : current)}
         />
       ) : null}
       <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
@@ -465,6 +468,8 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
             canAdjust={Boolean(data.access?.adjust)}
             canEditSessions={canEditSessions && (shown?.period || period) === "day"}
             onChanged={() => load({ quiet: true })}
+            onDecision={(result) => setData((current) => applySessionDecision(current, result.session_id, result.action))}
+            onReportingAdjusted={(patch) => setData((current) => applyReportingAdjustment(current, patch))}
             onClose={() => setSelected(null)}
           />
         ) : null}
