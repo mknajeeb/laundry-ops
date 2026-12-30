@@ -122,6 +122,7 @@ def approve_folder_session(
     actor_name: str | None = None,
     day: Mapping[str, Any] | None = None,
     session: Mapping[str, Any] | None = None,
+    reason: str | None = None,
 ) -> dict[str, Any]:
     """Approve one Folder session.
 
@@ -159,6 +160,7 @@ def approve_folder_session(
         snapshot=snap,
         actor_user_id=actor_user_id,
         actor_name=actor_name,
+        reason=reason,
     )
     result["status"] = "approved"
     return result

@@ -35,30 +35,39 @@ function Facts({ items }) {
   );
 }
 
+function remarksText(value) {
+  const text = String(value ?? "").trim();
+  if (!text || text === "null") return "";
+  return text;
+}
+
 function ReasonBar({ label, onSave, onCancel, rate }) {
   const [reason, setReason] = useState("");
   const [value, setValue] = useState(rate ?? "");
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
   return (
     <Stack component="form" spacing={1} sx={{ mt: 1 }} onSubmit={async (event) => {
       event.preventDefault();
-      if (!reason.trim()) return;
+      if (saving) return;
+      setSaving(true);
       setError("");
       try {
         await onSave(reason.trim(), value);
         onCancel();
       } catch (err) {
         setError(err?.response?.data?.error || err?.response?.data?.reason || err?.response?.data?.status || err?.message || "Could not save");
+        setSaving(false);
       }
     }}>
       {rate !== undefined ? (
         <TextField size="small" label="Internal rate (lb/hr)" value={value} onChange={(event) => setValue(event.target.value)} />
       ) : null}
-      <TextField size="small" label={`${label} reason`} required value={reason} onChange={(event) => setReason(event.target.value)} />
+      <TextField size="small" label="Remarks" value={reason} onChange={(event) => setReason(event.target.value)} />
       {error ? <Alert severity="error">{error}</Alert> : null}
       <Stack direction="row" spacing={1}>
-        <Button type="submit" size="small" variant="contained">{label}</Button>
-        <Button size="small" onClick={onCancel}>Cancel</Button>
+        <Button type="submit" size="small" variant="contained" disabled={saving}>{saving ? "Saving" : label}</Button>
+        <Button size="small" onClick={onCancel} disabled={saving}>Cancel</Button>
       </Stack>
     </Stack>
   );
@@ -225,12 +234,12 @@ export default function SupervisorEmployeeDrawer({ employee, day, date, period, 
                 <ReasonBar
                   label={editor.action === "approve" ? "Approve" : editor.action === "exclude" ? "Exclude" : "Return"}
                   onCancel={() => setEditor(null)}
-                  onSave={(reason) => saveSupervisorSessionDecision(row.session_id, { date, action: editor.action, reason }).then(refresh)}
+                  onSave={(reason) => saveSupervisorSessionDecision(row.session_id, { date, action: editor.action, remarks: reason, reason }).then(refresh)}
                 />
               ) : null}
               {(row.adjustments || []).filter((adjustment) => !adjustment.reversed_at).map((adjustment) => (
                 <Stack key={adjustment.id} direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 0.5 }}>
-                  <Typography sx={{ fontSize: 12 }}>{adjustment.kind}: {adjustment.reason}</Typography>
+                  <Typography sx={{ fontSize: 12 }}>{adjustment.kind === "exclude" ? "Excluded" : adjustment.kind}{remarksText(adjustment.reason) ? ` · ${remarksText(adjustment.reason)}` : ""}</Typography>
                   {canAdjust && dayOnly ? (
                     <Button size="small" onClick={() => reverseSupervisorAdjustment(adjustment.id, { reason: "Reversed from supervisor portal" }).then(refresh)}>
                       Reverse

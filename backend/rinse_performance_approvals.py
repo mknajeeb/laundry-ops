@@ -364,6 +364,7 @@ def upsert_approved_snapshot(
     actor_name: str | None = None,
     approval_source: str | None = None,
     applied_target_lbs_per_hour: float | None = None,
+    reason: str | None = None,
 ) -> dict[str, Any]:
     """Insert or replace an APPROVED snapshot (clears invalidation)."""
     if not role_is_publishable(role_key):
@@ -529,7 +530,7 @@ def upsert_approved_snapshot(
         business_date_et=biz,
         actor_user_id=actor_user_id,
         actor_name=actor_name,
-        reason=None,
+        reason=(str(reason).strip()[:255] if reason else None),
         snapshot_metric_value=metric_value,
         content_fingerprint=fp,
     )

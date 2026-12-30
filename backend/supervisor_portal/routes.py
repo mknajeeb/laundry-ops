@@ -415,14 +415,11 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
                 if date_err:
                     return date_err
             action = str(body.get("action") or "").strip().lower()
-            reason = str(body.get("reason") or "").strip()
+            reason = str(body.get("remarks") or body.get("reason") or "").strip()
             if action not in {"approve", "exclude", "return"}:
                 return jsonify({"error": "Action must be approve, exclude, or return"}), 400
-            if not reason:
-                return jsonify({"error": "A reason is required"}), 400
             actor = _actor(me)
-            day = _portal_day(cursor, org, selected, conn=conn, include_roster=False)
-            session = _find_session(day, session_id)
+            session = _folder_session_for_decision(cursor, org, selected, session_id)
             if session is None:
                 return jsonify({"error": "Session was not on this business day"}), 404
             result = _apply_session_decision(cursor, org, selected, session, action, reason, actor)
@@ -1065,6 +1062,46 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
             conn.close()
 
 
+def _folder_session_for_decision(cursor, org: int, selected: date, session_id) -> dict | None:
+    """Load one Folder session card without assembling the supervisor day."""
+    from backend.management_wf_folder_performance import build_day_folder_performance
+    from backend.rinse_performance_folder_publisher import attach_publication_status_to_day
+    from backend.rinse_step1_productivity_fast import load_completed_productivity_day_bags
+    from backend.supervisor_portal.perf_reads import make_read_plan
+
+    completed = load_completed_productivity_day_bags(
+        cursor, org, selected, include_hd=False, rush_filter="all"
+    )
+    completed = [
+        row
+        for row in completed
+        if str(row.get("service_type") or row.get("service_bucket") or "").upper() == "WF"
+    ]
+    day = build_day_folder_performance(
+        cursor,
+        org,
+        selected_date_et=selected,
+        attach_customers=False,
+        preloaded_completed_bags=completed,
+        read_plan=make_read_plan(),
+    )
+    attach_publication_status_to_day(cursor, org, day)
+    wanted = str(session_id or "")
+    for employee in day.get("employees") or []:
+        for session in employee.get("sessions") or []:
+            if str(session.get("session_id") or "") == wanted:
+                found = dict(session)
+                if not found.get("employee"):
+                    found["employee"] = employee.get("employee")
+                if found.get("user_id") is None:
+                    found["user_id"] = employee.get("user_id")
+                return found
+    for session in day.get("sessions") or []:
+        if str(session.get("session_id") or "") == wanted:
+            return dict(session)
+    return None
+
+
 def _find_session(day: dict, session_id) -> dict | None:
     wanted = str(session_id or "")
     if not wanted:
@@ -1106,6 +1143,8 @@ def _apply_session_decision(cursor, org, selected, session, action, reason, acto
             session_id=sid,
             actor_user_id=actor.get("id"),
             actor_name=actor.get("name"),
+            session=session,
+            reason=reason or None,
         )
     if action == "exclude":
         payload = validate_adjustment(
@@ -1128,13 +1167,13 @@ def _apply_session_decision(cursor, org, selected, session, action, reason, acto
             session_id=sid,
             actor_user_id=actor.get("id"),
             actor_name=actor.get("name"),
-            reason=reason,
+            reason=reason or "Returned to pending",
         )
         if not included.get("ok") and included.get("status") != "not_approved":
             return included
         for row in list_adjustments(cursor, org, selected):
             if str(row.get("session_id") or "") == sid and str(row.get("kind") or "") == "exclude" and not row.get("reversed_at"):
-                reverse_adjustment(cursor, org, int(row["id"]), actor_id=actor.get("id"), reason=reason)
+                reverse_adjustment(cursor, org, int(row["id"]), actor_id=actor.get("id"), reason=reason or "Returned to pending")
         included["ok"] = True
         return included
     if status == "APPROVED":
@@ -1145,7 +1184,7 @@ def _apply_session_decision(cursor, org, selected, session, action, reason, acto
             session_id=sid,
             actor_user_id=actor.get("id"),
             actor_name=actor.get("name"),
-            reason=reason,
+            reason=reason or "Returned to pending",
         )
     return {"ok": False, "error": "Session is already pending"}
 

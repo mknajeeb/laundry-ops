@@ -67,6 +67,16 @@ def test_internal_day_rate_does_not_change_reported_speed():
     assert day["precedence"] == "sum_pounds_over_eligible_hours"
 
 
+def test_exclude_remarks_are_optional():
+    payload = validate_adjustment({
+        "kind": "exclude",
+        "session_id": "S1",
+        "employee_name": "Ada",
+    })
+    assert payload["kind"] == "exclude"
+    assert payload["reason"] == ""
+
+
 def test_internal_day_rate_requires_an_explicit_zero():
     payload = validate_adjustment({
         "kind": "internal_day_rate",

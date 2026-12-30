@@ -54,8 +54,8 @@ def validate_adjustment(body: Mapping[str, Any], session: Mapping[str, Any] | No
     kind = str(body.get("kind") or "").strip()
     if kind not in ALL_KINDS:
         raise ValueError("Unknown adjustment kind")
-    reason = str(body.get("reason") or "").strip()
-    if not reason:
+    reason = str(body.get("reason") or body.get("remarks") or "").strip()
+    if not reason and kind != "exclude":
         raise ValueError("A reason is required")
     original_hours = _num((session or {}).get("performance_hours"))
     if original_hours is None:

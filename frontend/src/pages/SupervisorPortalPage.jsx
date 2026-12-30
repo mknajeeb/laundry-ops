@@ -271,17 +271,20 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
   const [latest] = useState(createLatestRequest);
   // The last answer stays on screen, dimmed and locked, while a newer one loads. A request
   // that a newer one replaced is cancelled and can never paint over the newer result.
-  const load = useCallback(() => {
+  const load = useCallback((options) => {
+    const quiet = Boolean(options && options.quiet);
     setError("");
-    setLoading(true);
+    if (!quiet) setLoading(true);
     return latest.run((signal) => getSupervisorDay({ date, period }, { signal }), {
       onResult: (res) => {
         setData(res.data);
         setShown({ date, period });
       },
       onError: (err) => {
-        setData(null);
-        setShown(null);
+        if (!quiet) {
+          setData(null);
+          setShown(null);
+        }
         setError(errorText(err, "Could not load performance"));
       },
       onSettled: () => setLoading(false),
@@ -452,7 +455,7 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
             period={shown?.period || period}
             canAdjust={Boolean(data.access?.adjust)}
             canEditSessions={canEditSessions && (shown?.period || period) === "day"}
-            onChanged={load}
+            onChanged={() => load({ quiet: true })}
             onClose={() => setSelected(null)}
           />
         ) : null}
