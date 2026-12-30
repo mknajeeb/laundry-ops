@@ -137,6 +137,15 @@ export default function SupervisorEmployeeTable({
               <Typography sx={{ fontSize: 13 }}>{employee.eligible_hours != null ? `${formatNumber(employee.eligible_hours)} h` : employee.recorded_attendance_hours != null ? `${formatNumber(employee.recorded_attendance_hours)} h attendance` : "—"}</Typography>
               <Typography sx={{ fontSize: 13, fontWeight: 700 }}>{employee.reported_rate == null ? "—" : formatRate(employee.reported_rate)}</Typography>
               <Typography sx={{ fontSize: 13 }}>{employee.achievement_percent != null ? `${employee.achievement_percent}%` : "—"}</Typography>
+              <Typography sx={{ fontSize: 12, color: "#475569", gridColumn: { md: "2 / -1" } }}>
+                Calculated {employee.calculated_rate == null ? "—" : formatRate(employee.calculated_rate)}
+                {" · "}Approved {employee.reported_rate == null ? "—" : formatRate(employee.reported_rate)}
+                {" · "}Internal {employee.internal_rate == null ? "—" : formatRate(employee.internal_rate)}
+                {" · "}Rinse adjustment {employee.rinse_adjustment_percent == null ? "0" : employee.rinse_adjustment_percent}%
+                {" · "}Rinse reporting {employee.rinse_reporting_rate == null ? "—" : formatRate(employee.rinse_reporting_rate)}
+                {employee.rinse_reporting_adjusted ? " · adjusted" : ""}
+                {" · "}{employee.rinse_publication_status || "draft"}
+              </Typography>
               <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
                 <Chip size="small" label={statusLabel(employee)} />
                 {flags.filter((flag) => !String(statusLabel(employee) || "").includes(flag)).slice(0, 2).map((flag) => (

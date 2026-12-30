@@ -279,6 +279,15 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
         try:
             payload = _load_period(org, selected, period)
             payload["access"] = access
+            if str(period or "day").strip().lower() == "day":
+                from backend.supervisor_portal.rinse_reporting import attach_rinse_reporting
+
+                conn = get_db()
+                cursor = conn.cursor(dictionary=True)
+                try:
+                    attach_rinse_reporting(cursor, org, selected, payload)
+                finally:
+                    conn.close()
             return jsonify(payload)
         except MigrationRequired as exc:
             return jsonify({"error": str(exc), "migration": MIGRATION}), 503
@@ -516,6 +525,107 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
                 }
             ]
             return jsonify(strip_rinse_summary(payload))
+        finally:
+            conn.close()
+
+    @app.route("/api/supervisor/rinse-reporting/preview", methods=["GET"])
+    def supervisor_rinse_reporting_preview():
+        opened, err, code = _guard("view_portal")
+        if err:
+            return err, code
+        conn, cursor, _me, org = opened
+        try:
+            selected, date_err = _date_arg()
+            if date_err:
+                return date_err
+            from backend.supervisor_portal.rinse_reporting import attach_rinse_reporting, preview_dataset
+
+            payload = _portal_day(cursor, org, selected, conn=conn)
+            attach_rinse_reporting(cursor, org, selected, payload)
+            return jsonify(preview_dataset(payload))
+        finally:
+            conn.close()
+
+    @app.route("/api/supervisor/rinse-reporting/adjustments", methods=["POST"])
+    def supervisor_rinse_reporting_adjustment():
+        opened, err, code = _guard("adjust_session")
+        if err:
+            return err, code
+        conn, cursor, me, org = opened
+        try:
+            body = request.get_json(silent=True) or {}
+            selected, date_err = _date_arg("date")
+            if date_err:
+                return date_err
+            if body.get("date"):
+                selected = parse_date_value(str(body.get("date"))[:10])
+            from backend.supervisor_portal.rinse_reporting import (
+                ReportingMigrationRequired,
+                save_adjustment,
+                validate_percent,
+            )
+
+            saved = save_adjustment(cursor, org, selected, validate_percent(body), _actor(me))
+            conn.commit()
+            saved["approved_productivity_unchanged"] = True
+            saved["payroll_unchanged"] = True
+            return jsonify(saved)
+        except ReportingMigrationRequired as exc:
+            return jsonify({"error": str(exc)}), 503
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        finally:
+            conn.close()
+
+    @app.route("/api/supervisor/rinse-reporting/approve", methods=["POST"])
+    def supervisor_rinse_reporting_approve():
+        opened, err, code = _guard("adjust_session")
+        if err:
+            return err, code
+        conn, cursor, me, org = opened
+        try:
+            body = request.get_json(silent=True) or {}
+            selected, date_err = _date_arg("date")
+            if date_err:
+                return date_err
+            if body.get("date"):
+                selected = parse_date_value(str(body.get("date"))[:10])
+            from backend.supervisor_portal.rinse_reporting import (
+                ReportingMigrationRequired,
+                approve_publication,
+                attach_rinse_reporting,
+                preview_dataset,
+            )
+
+            payload = _portal_day(cursor, org, selected, conn=conn)
+            attach_rinse_reporting(cursor, org, selected, payload)
+            saved = approve_publication(
+                cursor,
+                org,
+                selected,
+                preview_dataset(payload),
+                str(body.get("reason") or body.get("remarks") or ""),
+                _actor(me),
+            )
+            conn.commit()
+            return jsonify(saved)
+        except ReportingMigrationRequired as exc:
+            return jsonify({"error": str(exc)}), 503
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        finally:
+            conn.close()
+
+    @app.route("/api/supervisor/rinse-reporting/publish", methods=["POST"])
+    def supervisor_rinse_reporting_publish():
+        opened, err, code = _guard("adjust_session")
+        if err:
+            return err, code
+        conn, _cursor, _me, _org = opened
+        try:
+            from backend.supervisor_portal.rinse_reporting import refuse_publish
+
+            return jsonify(refuse_publish()), 403
         finally:
             conn.close()
 

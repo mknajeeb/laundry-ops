@@ -3852,6 +3852,15 @@ export const getSupervisorEmployeeActivity = (params = {}, config = {}) =>
 export const getSupervisorFoldingReference = (params = {}, config = {}) =>
   axios.get(`${API_BASE}/api/supervisor/folding-reference`, { params, timeout: 60000, ...config });
 
+export const getSupervisorRinseReportingPreview = (params = {}) =>
+  axios.get(`${API_BASE}/api/supervisor/rinse-reporting/preview`, { params, timeout: 60000 });
+
+export const saveSupervisorRinseReportingAdjustment = (body) =>
+  axios.post(`${API_BASE}/api/supervisor/rinse-reporting/adjustments`, body);
+
+export const approveSupervisorRinseReporting = (body) =>
+  axios.post(`${API_BASE}/api/supervisor/rinse-reporting/approve`, body);
+
 export const getSupervisorEmployeeSessions = (params = {}, config = {}) =>
   axios.get(`${API_BASE}/api/supervisor/employee-sessions`, { params, timeout: 60000, ...config });
 

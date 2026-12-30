@@ -47,6 +47,7 @@ import {
 } from "../api";
 import InvestigationBoard from "../supervisor/InvestigationBoard";
 import SupervisorEmployeeDrawer from "../supervisor/SupervisorEmployeeDrawer";
+import RinseReportingPanel from "../supervisor/RinseReportingPanel";
 import SupervisorEmployeeTable from "../supervisor/SupervisorEmployeeTable";
 import { createLatestRequest, describeRequest, describeResult, isStale } from "../supervisor/performanceRequests";
 import { CATEGORIES, etToday, formatNumber, formatRate, reconciliationCheck } from "../supervisor/supervisorFormat";
@@ -376,6 +377,14 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
           Reference only{teamReference?.metrics ? `: ${teamReference.metrics.valid_bags} bags with valid start and completion scans · ${teamReference.metrics.valid_pounds} lb · ${teamReference.metrics.elapsed_minutes} min · ${teamReference.metrics.average_minutes_per_bag ?? "—"} min/bag · ${teamReference.metrics.weighted_minutes_per_pound ?? "—"} min/lb · ${teamReference.metrics.reference_lbs_per_hour ?? "—"} lb/hr · ${teamReference.metrics.flagged_bags} flagged` : " folding duration is loading"}.
           These scan durations do not change approved productivity, payroll, or Rinse reporting.
         </Typography>
+      ) : null}
+      {period === "day" ? (
+        <RinseReportingPanel
+          date={dataDate}
+          reporting={data.rinse_reporting}
+          canAdjust={Boolean(data.access?.adjust)}
+          onChanged={() => load({ quiet: true })}
+        />
       ) : null}
       <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
         <Button size="small" variant={category === "all" ? "contained" : "outlined"} onClick={() => setCategory("all")} sx={{ textTransform: "none", bgcolor: category === "all" ? NAVY : "#fff", color: category === "all" ? "#fff" : NAVY }}>All bags</Button>

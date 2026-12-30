@@ -13,6 +13,7 @@ import {
   getSupervisorEmployeeQuality,
   getSupervisorFoldingReference,
   reverseSupervisorAdjustment,
+  saveSupervisorRinseReportingAdjustment,
   saveSupervisorSessionDecision,
 } from "../api";
 import { formatFriendlyEtWall } from "../utils/rinseTimeFormat";
@@ -32,6 +33,47 @@ function Facts({ items }) {
         </Box>
       ))}
     </Box>
+  );
+}
+
+function RinseEmployeeAdjustment({ date, employee, onSaved }) {
+  const [percent, setPercent] = useState("");
+  const [reason, setReason] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  async function save() {
+    if (saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      await saveSupervisorRinseReportingAdjustment({
+        date,
+        employee_user_id: employee.user_id,
+        percent,
+        reason,
+      });
+      setPercent("");
+      setReason("");
+      onSaved?.();
+    } catch (err) {
+      setError(err?.response?.data?.error || err.message || "Could not save the Rinse adjustment");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Stack spacing={0.75} sx={{ mt: 0.75 }}>
+      {error ? <Alert severity="error">{error}</Alert> : null}
+      <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
+        <TextField size="small" label="Employee adjustment %" value={percent} onChange={(event) => setPercent(event.target.value)} />
+        <TextField size="small" label="Rationale" value={reason} onChange={(event) => setReason(event.target.value)} />
+        <Button size="small" variant="outlined" disabled={saving || !employee.user_id} onClick={save} sx={{ textTransform: "none" }}>
+          {saving ? "Saving" : "Save employee adjustment"}
+        </Button>
+      </Stack>
+    </Stack>
   );
 }
 
@@ -254,8 +296,17 @@ export default function SupervisorEmployeeDrawer({ employee, day, date, period, 
       <Box sx={sectionSx}>
         <Typography sx={{ fontWeight: 800 }}>Internal daily rate</Typography>
         <Typography sx={{ fontSize: 13 }}>
-          Calculated {formatRate(shown.calculated_rate)} · Internal {formatRate(shown.internal_rate)}
+          Calculated {formatRate(shown.calculated_rate)} · Approved {formatRate(shown.reported_rate)} · Internal {formatRate(shown.internal_rate)}
           {shown.internal_rate_reason ? ` · ${shown.internal_rate_reason}` : ""}
+        </Typography>
+        <Typography sx={{ fontSize: 13 }}>
+          Rinse adjustment {shown.rinse_adjustment_percent == null ? "0" : shown.rinse_adjustment_percent}%
+          {" · "}Rinse reporting {formatRate(shown.rinse_reporting_rate)}
+          {shown.rinse_reporting_adjusted ? " · adjusted" : ""}
+          {" · "}{shown.rinse_publication_status || "draft"}
+        </Typography>
+        <Typography sx={{ fontSize: 12, color: "#64748b" }}>
+          A Rinse reporting adjustment does not change approved productivity, the internal rate, or payroll.
         </Typography>
         <Typography sx={{ fontSize: 12, color: "#64748b" }}>
           An internal rate is for Supervisor reporting only. It does not change approved speed, Rinse, or payroll.
@@ -269,6 +320,9 @@ export default function SupervisorEmployeeDrawer({ employee, day, date, period, 
               </Button>
             ) : null}
           </Stack>
+        ) : null}
+        {canAdjust && dayOnly ? (
+          <RinseEmployeeAdjustment date={date} employee={shown} onSaved={refresh} />
         ) : null}
         {rateOpen ? (
           <ReasonBar
