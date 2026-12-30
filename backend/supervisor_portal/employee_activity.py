@@ -97,11 +97,12 @@ def _task_rows_for_user(cursor, organization_id: int, selected_date: date, user_
         """,
         (int(organization_id), selected_date, int(user_id)),
     )
+    fetched = list(cursor.fetchall() or [])
     rows = []
     from backend.cleaning_task_activity import _role_catalog, _role_label
 
     catalog = _role_catalog(cursor, int(organization_id))
-    for row in cursor.fetchall() or []:
+    for row in fetched:
         started = row.get("started_at")
         ended = row.get("ended_at")
         known = bool(started and ended and str(started) != str(ended))
