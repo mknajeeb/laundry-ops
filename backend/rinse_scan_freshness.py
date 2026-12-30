@@ -489,3 +489,74 @@ def freshness_from_day_and_presence(
         scan_import_lagging=bool(pipeline.get("scan_import_lagging")),
         bags_with_stale_chronology=stale,
     )
+
+
+def build_scheduled_operator_freshness(
+    cursor,
+    organization_id: int,
+    *,
+    last_success_finished_at: datetime | None = None,
+) -> dict[str, Any]:
+    """Live freshness from the current scrape + persisted-scan architecture.
+
+    Does not read or rewrite the retired August ``rinse_freshness_*`` tables.
+    """
+    from backend.ta_helpers import table_exists
+
+    org = int(organization_id)
+    today = datetime.now(_ET).date()
+    pipeline = _load_pipeline_timestamps(cursor, org)
+    most_recent_scan = None
+    if table_exists(cursor, "rinse_bag_scan_events"):
+        cursor.execute(
+            """
+            SELECT MAX(scanned_at_parsed) AS mx
+            FROM rinse_bag_scan_events
+            WHERE organization_id = %s
+              AND scanned_at_parsed >= %s
+              AND scanned_at_parsed < DATE_ADD(%s, INTERVAL 1 DAY)
+            """,
+            (org, today, today),
+        )
+        row = cursor.fetchone() or {}
+        most_recent_scan = row.get("mx") if isinstance(row, dict) else (row[0] if row else None)
+
+    portal_at = pipeline.get("last_portal_scrape_at")
+    if not isinstance(portal_at, datetime):
+        portal_at = last_success_finished_at if isinstance(last_success_finished_at, datetime) else None
+    scan_refresh = pipeline.get("last_scan_refresh_at")
+    watermarks = build_operator_source_freshness_watermarks(
+        most_recent_persisted_scan_at=most_recent_scan
+        if isinstance(most_recent_scan, datetime)
+        else None,
+        last_portal_scrape_at=portal_at if isinstance(portal_at, datetime) else None,
+        shift_last_sync_at=scan_refresh if isinstance(scan_refresh, datetime) else portal_at,
+    )
+    now_utc = datetime.now(ZoneInfo("UTC")).replace(tzinfo=None)
+    lag_seconds = None
+    if isinstance(portal_at, datetime):
+        lag_seconds = max(0, int((now_utc - portal_at.replace(tzinfo=None)).total_seconds()))
+    if lag_seconds is None or not watermarks.get("source_freshness_available"):
+        status = "STALE"
+    elif lag_seconds <= 45 * 60 and not pipeline.get("scan_import_lagging"):
+        status = "LIVE"
+    elif lag_seconds <= 90 * 60:
+        status = "DELAYED"
+    else:
+        status = "STALE"
+    published = last_success_finished_at if isinstance(last_success_finished_at, datetime) else portal_at
+    return {
+        "mode": "scheduled",
+        "management_freshness": status,
+        "management_lag_seconds": lag_seconds,
+        "latest_management_publish_at": serialize_system_datetime_for_api(published)
+        if isinstance(published, datetime)
+        else None,
+        "source_captured_through": watermarks.get("operator_data_current_through_et"),
+        "portal_data_through_et": watermarks.get("portal_data_through_et"),
+        "scan_data_through_et": watermarks.get("scan_data_through_et"),
+        "scan_import_lagging": bool(pipeline.get("scan_import_lagging")),
+        "partial_portal_scrape": bool(pipeline.get("partial_portal_scrape")),
+        "partial_scan_scrape": bool(pipeline.get("partial_scan_scrape")),
+        "source_freshness_available": bool(watermarks.get("source_freshness_available")),
+    }

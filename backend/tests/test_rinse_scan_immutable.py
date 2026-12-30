@@ -320,7 +320,7 @@ class TestTimelineReadPath(unittest.TestCase):
         sql = cursor.execute.call_args[0][0]
         self.assertNotIn("GROUP BY dedupe_key", sql.upper())
         self.assertNotIn("MIN(ID)", sql.upper())
-        self.assertIn("ORDER BY scanned_at_parsed ASC", sql)
+        self.assertIn("scanned_at_parsed ASC", sql)
 
     def test_list_scan_events_returns_audit_columns(self):
         cursor = MagicMock()

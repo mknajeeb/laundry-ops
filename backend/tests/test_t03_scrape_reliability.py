@@ -126,3 +126,66 @@ def test_completed_at_overnight_stays_on_et_date():
     assert completed_at_to_et_date(evening).isoformat() == "2026-12-26"
     assert _completion_date_et(stamp).isoformat() == "2026-12-27"
     assert _completion_on_selected_day(stamp, stamp.date()) is True
+
+
+def test_at_vendor_scan_wall_stays_on_et_date():
+    from backend.rinse_at_vendor_module import _event_et_date
+
+    overnight = datetime(2026, 12, 30, 0, 41, 0)
+    afternoon = datetime(2026, 12, 30, 14, 41, 0)
+    assert _event_et_date(overnight).isoformat() == "2026-12-30"
+    assert _event_et_date(afternoon).isoformat() == "2026-12-30"
+
+
+def test_identical_scan_metadata_skips_rewrite():
+    from backend.rinse_bag_registry import scan_metadata_unchanged
+
+    existing = {
+        "user_name": "Alex",
+        "purpose": "complete-cleaning",
+        "last_location": "CLEAN",
+        "last_scan": "1",
+        "source_filename": "scan-events.csv",
+        "raw_json": '{"Purpose":"complete-cleaning"}',
+        "weight_lbs": 12.5,
+        "weight_source": "portal",
+        "weight_role": "post",
+    }
+    assert scan_metadata_unchanged(
+        existing,
+        user_name="Alex",
+        purpose="complete-cleaning",
+        last_location="CLEAN",
+        last_scan="1",
+        source_filename="scan-events.csv",
+        raw_json='{"Purpose":"complete-cleaning"}',
+        weight_lbs=12.5,
+        weight_source="portal",
+        weight_role="post",
+        overwrite_weight=False,
+    )
+    assert not scan_metadata_unchanged(
+        existing,
+        user_name="Alex",
+        purpose="weight-entry",
+        last_location="CLEAN",
+        last_scan="1",
+        source_filename="scan-events.csv",
+        raw_json='{"Purpose":"complete-cleaning"}',
+        weight_lbs=12.5,
+        weight_source="portal",
+        weight_role="post",
+        overwrite_weight=False,
+    )
+
+
+def test_scheduled_freshness_uses_live_scrape_and_scan_watermarks():
+    from backend.rinse_scan_freshness import build_operator_source_freshness_watermarks
+
+    out = build_operator_source_freshness_watermarks(
+        most_recent_persisted_scan_at=datetime(2026, 12, 30, 14, 48, 0),
+        last_portal_scrape_at=datetime(2026, 12, 30, 20, 11, 30),
+    )
+    assert out["source_freshness_available"] is True
+    assert out["scan_data_through_et"] == "2026-12-30T14:48:00-05:00"
+    assert out["operator_data_current_through_et"] == "2026-12-30T14:48:00-05:00"

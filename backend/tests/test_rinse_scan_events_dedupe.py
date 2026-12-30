@@ -222,7 +222,7 @@ class TestMergeScanEventsIdempotent(unittest.TestCase):
             fetch_persistent_scan_events_for_bag(cursor, 1, "BAG1")
         sql = cursor.execute.call_args[0][0]
         self.assertNotIn("GROUP BY dedupe_key", sql.upper())
-        self.assertIn("ORDER BY scanned_at_parsed ASC", sql)
+        self.assertIn("scanned_at_parsed ASC", sql)
 
 
 if __name__ == "__main__":

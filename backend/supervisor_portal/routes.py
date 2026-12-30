@@ -154,7 +154,7 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
         payload["training_due"] = training_due_count(cursor, org, selected)
         payload["scoring"] = draft_policy()
         payload["flags"] = read_flags(cursor, org)
-        payload["adjustments"] = list_adjustments(cursor, org, selected)
+        payload["adjustments"] = adjustments
         from backend.supervisor_portal.day_roster import attach_day_roster
         from backend.ta_routes import ensure_correct_sessions_permission
 

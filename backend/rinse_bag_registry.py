@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 import pandas as pd
 
@@ -560,16 +560,16 @@ def fetch_persistent_scan_events_for_bags(
     return out
 
 
-def fetch_existing_scan_dedupe_ids(
+def fetch_existing_scan_dedupe_rows(
     cursor,
     organization_id: int,
     bag_ids: Sequence[str],
-) -> dict[tuple[str, str], int]:
-    """Map (bag_id, dedupe_key) → row id for bags in a merge batch."""
+) -> dict[tuple[str, str], dict[str, Any]]:
+    """Map (bag_id, dedupe_key) → existing scan row for merge skip/update."""
     ensure_rinse_bag_scan_events_dedupe_schema(cursor)
     org = int(organization_id)
     ids = sorted({normalize_bag_id(b) for b in bag_ids if normalize_bag_id(b)})
-    out: dict[tuple[str, str], int] = {}
+    out: dict[tuple[str, str], dict[str, Any]] = {}
     if not ids:
         return out
     chunk = 200
@@ -578,7 +578,8 @@ def fetch_existing_scan_dedupe_ids(
         ph = ",".join(["%s"] * len(part))
         cursor.execute(
             f"""
-            SELECT id, bag_id, dedupe_key
+            SELECT id, bag_id, dedupe_key, user_name, purpose, last_location, last_scan,
+                   source_filename, raw_json, weight_lbs, weight_source, weight_role
             FROM rinse_bag_scan_events
             WHERE organization_id = %s AND bag_id IN ({ph})
               AND dedupe_key IS NOT NULL AND dedupe_key != ''
@@ -586,17 +587,91 @@ def fetch_existing_scan_dedupe_ids(
             (org, *part),
         )
         for row in cursor.fetchall() or []:
-            if isinstance(row, dict):
-                bid = normalize_bag_id(row.get("bag_id"))
-                dk = str(row.get("dedupe_key") or "")
-                rid = row.get("id")
-            else:
-                bid = normalize_bag_id(row[1])
-                dk = str(row[2] or "")
-                rid = row[0]
-            if bid and dk and rid is not None:
-                out[(bid, dk)] = int(rid)
+            if not isinstance(row, dict):
+                continue
+            bid = normalize_bag_id(row.get("bag_id"))
+            dk = str(row.get("dedupe_key") or "")
+            if bid and dk and row.get("id") is not None:
+                out[(bid, dk)] = dict(row)
     return out
+
+
+def fetch_existing_scan_dedupe_ids(
+    cursor,
+    organization_id: int,
+    bag_ids: Sequence[str],
+) -> dict[tuple[str, str], int]:
+    """Map (bag_id, dedupe_key) → row id for bags in a merge batch."""
+    return {
+        key: int(row["id"])
+        for key, row in fetch_existing_scan_dedupe_rows(cursor, organization_id, bag_ids).items()
+        if row.get("id") is not None
+    }
+
+
+def _scan_text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _scan_raw_text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, sort_keys=True, default=str)
+    return str(value).strip()
+
+
+def scan_metadata_unchanged(
+    existing: Mapping[str, Any] | None,
+    *,
+    user_name: str | None,
+    purpose: str | None,
+    last_location: str | None,
+    last_scan: str | None,
+    source_filename: str | None,
+    raw_json: str | None,
+    weight_lbs: float | None,
+    weight_source: str | None,
+    weight_role: str | None,
+    overwrite_weight: bool,
+) -> bool:
+    """True when a re-import would not change stored scan metadata."""
+    if not isinstance(existing, Mapping):
+        return False
+
+    def _keep_or_same(incoming: Any, stored: Any) -> bool:
+        text = _scan_text(incoming)
+        return (not text) or text == _scan_text(stored)
+
+    if not _keep_or_same(user_name, existing.get("user_name")):
+        return False
+    if not _keep_or_same(purpose, existing.get("purpose")):
+        return False
+    if not _keep_or_same(last_location, existing.get("last_location")):
+        return False
+    if not _keep_or_same(last_scan, existing.get("last_scan")):
+        return False
+    if not _keep_or_same(source_filename, existing.get("source_filename")):
+        return False
+    if raw_json is not None and _scan_raw_text(raw_json) != _scan_raw_text(existing.get("raw_json")):
+        return False
+    stored_weight = existing.get("weight_lbs")
+    if weight_lbs is not None:
+        if overwrite_weight or stored_weight is None:
+            try:
+                if stored_weight is None or float(stored_weight) != float(weight_lbs):
+                    return False
+            except (TypeError, ValueError):
+                return False
+        if weight_source and (
+            overwrite_weight or not _scan_text(existing.get("weight_source"))
+        ) and _scan_text(weight_source) != _scan_text(existing.get("weight_source")):
+            return False
+        if weight_role and (
+            overwrite_weight or not _scan_text(existing.get("weight_role"))
+        ) and _scan_text(weight_role) != _scan_text(existing.get("weight_role")):
+            return False
+    return True
 
 
 def _scan_index_int(val: Any) -> int | None:
@@ -662,6 +737,7 @@ def upsert_scan_event_row(
     schema_ready: bool = False,
     owner_checked: bool = False,
     existing_row_id: int | None = None,
+    existing_row: Mapping[str, Any] | None = None,
 ) -> str:
     """
     Insert a new scan row, or touch metadata only when dedupe_key matches.
@@ -699,6 +775,8 @@ def upsert_scan_event_row(
     has_source_col = table_has_column(cursor, "rinse_bag_scan_events", "weight_source")
     has_role_col = table_has_column(cursor, "rinse_bag_scan_events", "weight_role")
     row_id = existing_row_id
+    if row_id is None and isinstance(existing_row, Mapping) and existing_row.get("id") is not None:
+        row_id = existing_row.get("id")
     if row_id is None:
         cursor.execute(
             """
@@ -713,6 +791,20 @@ def upsert_scan_event_row(
             row_id = existing["id"] if isinstance(existing, dict) else existing[0]
     if row_id is not None:
         row_id = int(row_id)
+        if scan_metadata_unchanged(
+            existing_row,
+            user_name=user_name,
+            purpose=purpose,
+            last_location=last_location,
+            last_scan=last_scan,
+            source_filename=source_filename,
+            raw_json=raw_json,
+            weight_lbs=weight_lbs,
+            weight_source=weight_source,
+            weight_role=weight_role,
+            overwrite_weight=overwrite_weight,
+        ):
+            return "metadata_unchanged"
         if has_weight_col and weight_lbs is not None:
             weight_sql = (
                 "weight_lbs = %s"
@@ -1220,9 +1312,14 @@ def merge_scan_events_from_upload(
 
     # Prefetch existing dedupe → id so upsert skips per-row SELECT.
     # After replace deletes, replaced bags have no rows; preserved bags still do.
-    existing_dedupe_ids = (
-        fetch_existing_scan_dedupe_ids(cursor, org, bag_ids) if bag_ids else {}
+    existing_dedupe_rows = (
+        fetch_existing_scan_dedupe_rows(cursor, org, bag_ids) if bag_ids else {}
     )
+    existing_dedupe_ids = {
+        key: int(row["id"])
+        for key, row in existing_dedupe_rows.items()
+        if row.get("id") is not None
+    }
 
     _AUTHORITATIVE = frozenset(
         {
@@ -1314,11 +1411,12 @@ def merge_scan_events_from_upload(
                 schema_ready=True,
                 owner_checked=True,
                 existing_row_id=existing_dedupe_ids.get((bag_id, dedupe_key)),
+                existing_row=existing_dedupe_rows.get((bag_id, dedupe_key)),
             )
             if action == "rejected_operational_owner":
                 rejected_owner += 1
                 continue
-            if action == "metadata_updated":
+            if action in ("metadata_updated", "metadata_unchanged"):
                 metadata_updated += 1
             else:
                 inserted += 1
@@ -1397,25 +1495,44 @@ def fetch_persistent_scan_events_for_bag(
 
 
 def apply_completion_to_registry(
-    cursor, organization_id: int, bag_id: str
+    cursor,
+    organization_id: int,
+    bag_id: str,
+    *,
+    events: Sequence[Mapping[str, Any]] | None = None,
+    existing_row: Mapping[str, Any] | None = None,
+    open_ois: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    from backend.rinse_bag_completion import STATUS_COMPLETION_REVIEW_REQUIRED
+    from backend.rinse_bag_completion import (
+        REASON_MISSING_FROM_LATEST_PORTAL_SCRAPE,
+        STATUS_COMPLETION_REVIEW_REQUIRED,
+    )
 
     bid = normalize_bag_id(bag_id)
     org = int(organization_id)
-    if is_bag_portal_scrape_rejected(cursor, org, bid):
+    if existing_row is None:
+        existing_row = get_registry_row(cursor, org, bid)
+    rejected = (
+        existing_row is not None
+        and str(existing_row.get("completion_status") or "").upper() == COMPLETION_REJECTED
+        and str(existing_row.get("completion_reason") or "").strip()
+        == REASON_MISSING_FROM_LATEST_PORTAL_SCRAPE
+    )
+    if rejected:
         return {
             "bag_id": bid,
             "completion_status": COMPLETION_REJECTED,
             "skipped": "portal_scrape_rejected",
         }
-    existing_row = get_registry_row(cursor, org, bid)
     review_required = (
         existing_row is not None
         and str(existing_row.get("completion_status") or "").upper()
         == STATUS_COMPLETION_REVIEW_REQUIRED
     )
-    events = fetch_persistent_scan_events_for_bag(cursor, organization_id, bid)
+    if events is None:
+        events = fetch_persistent_scan_events_for_bag(cursor, organization_id, bid)
+    else:
+        events = list(events)
     result = evaluate_bag_completion(events)
     if result.completion_status != COMPLETION_COMPLETED:
         from backend.rinse_bag_activity_rules import evaluate_bag_completion_v2
@@ -1520,12 +1637,18 @@ def apply_completion_to_registry(
                 evaluate_oi_lifecycle_completion_evidence,
             )
 
-            open_ois = [
-                r
-                for r in list_open_wf_order_instances(cursor, org, service_type="WF")
-                if normalize_bag_id(r.get("bag_id")) == bid
-            ]
-            for oi in open_ois:
+            if open_ois is None:
+                loaded_open_ois = [
+                    r
+                    for r in list_open_wf_order_instances(cursor, org, service_type="WF")
+                    if normalize_bag_id(r.get("bag_id")) == bid
+                ]
+            else:
+                loaded_open_ois = [
+                    r for r in open_ois if normalize_bag_id(r.get("bag_id")) == bid
+                ]
+            open_ois = loaded_open_ois
+            for oi in loaded_open_ois:
                 anchor = oi.get("cycle_anchor_at")
                 if not isinstance(anchor, datetime):
                     continue
@@ -1566,11 +1689,33 @@ def recompute_completion_for_bags(
 ) -> dict[str, Any]:
     summaries = []
     completed = 0
+    ids = []
+    seen: set[str] = set()
     for raw in bag_ids:
         bid = normalize_bag_id(raw)
-        if not bid:
+        if not bid or bid in seen:
             continue
-        summary = apply_completion_to_registry(cursor, organization_id, bid)
+        seen.add(bid)
+        ids.append(bid)
+    events_by_bag = fetch_persistent_scan_events_for_bags(cursor, organization_id, ids) if ids else {}
+    registry_by_bag = get_registry_rows_for_bags(cursor, organization_id, ids) if ids else {}
+    open_ois_by_bag: dict[str, list[dict[str, Any]]] = {bid: [] for bid in ids}
+    if ids:
+        from backend.rinse_order_instances import list_open_wf_order_instances
+
+        for row in list_open_wf_order_instances(cursor, organization_id, service_type="WF"):
+            bid = normalize_bag_id(row.get("bag_id"))
+            if bid in open_ois_by_bag:
+                open_ois_by_bag[bid].append(row)
+    for bid in ids:
+        summary = apply_completion_to_registry(
+            cursor,
+            organization_id,
+            bid,
+            events=events_by_bag.get(bid) or [],
+            existing_row=registry_by_bag.get(bid),
+            open_ois=open_ois_by_bag.get(bid) or [],
+        )
         summaries.append(summary)
         if summary.get("completion_status") == COMPLETION_COMPLETED:
             completed += 1

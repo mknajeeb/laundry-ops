@@ -248,11 +248,13 @@ export default function RinseScheduledSyncPage() {
                         : "error"
                   }
                 />
-                {data.freshness.supervisor_running ? (
+                {data.freshness.mode === "scheduled" ? (
+                  <Chip size="small" label="Scheduled scrape" variant="outlined" />
+                ) : data.freshness.supervisor_running ? (
                   <Chip size="small" label="Supervisor running" color="success" />
-                ) : (
+                ) : data.freshness.mode ? (
                   <Chip size="small" label="Supervisor idle/fenced" variant="outlined" />
-                )}
+                ) : null}
                 {data.freshness.cycle_status ? (
                   <Chip size="small" label={`Cycle ${data.freshness.cycle_status}`} />
                 ) : null}
@@ -266,25 +268,49 @@ export default function RinseScheduledSyncPage() {
                 }
               />
               <Row
-                label="Last published"
+                label="Last successful scrape"
                 value={formatSystemDateTime(data.freshness.latest_management_publish_at)}
               />
               <Row
                 label="Source captured through"
                 value={formatSystemDateTime(data.freshness.source_captured_through)}
               />
-              <Row label="Current cycle" value={data.freshness.current_cycle_id} />
-              <Row label="Stage" value={data.freshness.stage} />
-              <Row label="Fast lane" value={data.freshness.fast_lane_status} />
-              <Row label="Reconciliation" value={data.freshness.reconciliation_status} />
-              <Row
-                label="Last full reconcile"
-                value={formatSystemDateTime(data.freshness.last_full_reconcile_at)}
-              />
-              <Row
-                label="Published snapshot version"
-                value={data.freshness.published_snapshot_version}
-              />
+              {data.freshness.portal_data_through_et ? (
+                <Row
+                  label="Portal data through"
+                  value={formatSystemDateTime(data.freshness.portal_data_through_et)}
+                />
+              ) : null}
+              {data.freshness.scan_data_through_et ? (
+                <Row
+                  label="Scan data through"
+                  value={formatSystemDateTime(data.freshness.scan_data_through_et)}
+                />
+              ) : null}
+              {data.freshness.current_cycle_id ? (
+                <Row label="Current cycle" value={data.freshness.current_cycle_id} />
+              ) : null}
+              {data.freshness.stage ? (
+                <Row label="Stage" value={data.freshness.stage} />
+              ) : null}
+              {data.freshness.fast_lane_status ? (
+                <Row label="Fast lane" value={data.freshness.fast_lane_status} />
+              ) : null}
+              {data.freshness.reconciliation_status ? (
+                <Row label="Reconciliation" value={data.freshness.reconciliation_status} />
+              ) : null}
+              {data.freshness.last_full_reconcile_at ? (
+                <Row
+                  label="Last full reconcile"
+                  value={formatSystemDateTime(data.freshness.last_full_reconcile_at)}
+                />
+              ) : null}
+              {data.freshness.published_snapshot_version ? (
+                <Row
+                  label="Published snapshot version"
+                  value={data.freshness.published_snapshot_version}
+                />
+              ) : null}
             </Paper>
           ) : null}
 
@@ -315,7 +341,7 @@ export default function RinseScheduledSyncPage() {
               </Typography>
               <Typography variant="body2" color="text.secondary">
                 Inactive — RFV is retired from scheduled At Vendor sync. Only At Vendor presence +
-                scan ingestion run on the continuous freshness supervisor.
+                scan ingestion run on the scheduled scrape.
               </Typography>
             </Paper>
           )}
@@ -418,9 +444,11 @@ export default function RinseScheduledSyncPage() {
             <Row
               label="Mode"
               value={
-                data.schedule_mode === "continuous_supervisor" || data.freshness?.mode === "Continuous"
-                  ? "Continuous freshness supervisor"
-                  : (data.schedule_mode || "—")
+                data.schedule_mode === "aca_schedule"
+                  ? "ACA scheduled scrape"
+                  : data.schedule_mode === "continuous_supervisor" || data.freshness?.mode === "Continuous"
+                    ? "Continuous freshness supervisor"
+                    : (data.schedule_mode || "—")
               }
             />
             <Row
@@ -434,9 +462,9 @@ export default function RinseScheduledSyncPage() {
             <Row
               label="Interval"
               value={
-                data.schedule_interval_minutes != null
+                data.schedule_interval_minutes
                   ? `${data.schedule_interval_minutes} minutes`
-                  : "Immediate successor after publish (no fixed interval)"
+                  : "—"
               }
             />
             <Row

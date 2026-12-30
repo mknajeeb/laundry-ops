@@ -317,10 +317,14 @@ def _parse_date(raw: Any) -> date | None:
 
 
 def _event_et_date(ts: datetime | None) -> date | None:
+    """ET calendar date for Rinse scan walls stored as America/New_York naive times."""
     if not ts_valid(ts):
         return None
-    et = system_datetime_to_et(ts)
-    return et.date() if et else ts.date()
+    if ts.tzinfo is None:
+        return ts.date()
+    from zoneinfo import ZoneInfo
+
+    return ts.astimezone(ZoneInfo("America/New_York")).date()
 
 
 def _normalize_service(raw: Any) -> str:

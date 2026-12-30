@@ -11,11 +11,11 @@ from backend.ta_helpers import table_exists
 
 ET = ZoneInfo("America/New_York")
 
-# Continuous sequential chain: Manual ACA job + in-process loop + successor start.
-# No fixed poll cron; no post-run cooldown gate.
-DEFAULT_CRON_UTC = None
-DEFAULT_POLL_CRON_UTC = None
-DEFAULT_INTERVAL_MINUTES = 0
+# Live ACA jobs: scrape every 15 minutes, watchdog every 5 minutes.
+# Status text describes that schedule. It does not change cron.
+DEFAULT_CRON_UTC = "*/15 * * * *"
+DEFAULT_POLL_CRON_UTC = "*/5 * * * *"
+DEFAULT_INTERVAL_MINUTES = 15
 
 
 def _utcnow_naive() -> datetime:
@@ -264,15 +264,13 @@ def _next_run_estimate_utc(
     *,
     last_started: datetime | None = None,
 ) -> datetime | None:
-    """Next run is immediate after terminal finish (sequential chain)."""
-    from backend.rinse_scrape_runs import compute_next_run_at, post_run_cooldown_minutes
-
-    mins = post_run_cooldown_minutes()  # default 0
-    if last_finished is not None:
-        return compute_next_run_at(last_finished, cooldown_minutes=mins)
-    if last_started is None:
-        return _utcnow_naive()
-    return last_started
+    """Next ACA scrape tick on the live */15 UTC schedule."""
+    now = _utcnow_naive()
+    minute = (now.minute // 15) * 15
+    tick = now.replace(minute=minute, second=0, microsecond=0)
+    if tick <= now:
+        tick = tick + timedelta(minutes=15)
+    return tick
 
 
 def _batch_row_counts(
@@ -409,13 +407,12 @@ def get_scheduled_scrape_status(cursor, organization_id: int) -> dict[str, Any]:
         "schedule_poll_cron_utc": os.getenv("RINSE_SCHEDULE_POLL_CRON_UTC")
         or DEFAULT_POLL_CRON_UTC,
         "schedule_interval_minutes": DEFAULT_INTERVAL_MINUTES,
-        "schedule_mode": "sequential_immediate",
+        "schedule_mode": "aca_schedule",
         "schedule_timezone_note": (
-            "ACA job trigger is Manual (cron=null). After each cycle terminals, "
-            "cleanup releases lock/lease and the next run starts immediately via "
-            "in-process loop and/or successor execution handoff. "
+            "ACA scrape cron is every 15 minutes. Watchdog recovery runs every 5 minutes. "
             "Display times use America/New_York."
         ),
+        "freshness": None,
         "latest_run": None,
         "scrape_alert": None,
         "last_success": None,
@@ -523,5 +520,17 @@ def get_scheduled_scrape_status(cursor, organization_id: int) -> dict[str, Any]:
 
     out["at_vendor_sync"] = build_at_vendor_sync_status(cursor, org)
     out["ready_for_vendor_sync"] = get_ready_for_vendor_sync_status(cursor, org)
+
+    try:
+        from backend.rinse_scan_freshness import build_scheduled_operator_freshness
+
+        finished = success.get("finished_at") if isinstance(success, dict) else None
+        out["freshness"] = build_scheduled_operator_freshness(
+            cursor,
+            org,
+            last_success_finished_at=finished if isinstance(finished, datetime) else None,
+        )
+    except Exception:
+        out["freshness"] = None
 
     return out
