@@ -952,7 +952,13 @@ class TestScheduledSyncStatusFields:
         }
         cursor = MagicMock()
         cursor.fetchone.side_effect = [None, None, None]
-        out = get_scheduled_scrape_status(cursor, 3)
+        with patch(
+            "backend.rinse_scrape_schedule.load_schedule_config",
+            return_value=__import__(
+                "backend.rinse_scrape_schedule", fromlist=["default_schedule_config"]
+            ).default_schedule_config(),
+        ):
+            out = get_scheduled_scrape_status(cursor, 3)
         assert out["ready_for_vendor_sync"]["latest_attempt_at"] == "2026-06-08T12:00:00"
         assert out["at_vendor_sync"]["latest_attempt_at"] == "2026-06-08T12:30:00"
 

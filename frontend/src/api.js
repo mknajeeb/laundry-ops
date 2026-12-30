@@ -1171,6 +1171,9 @@ export const getRinseBagScanEvents = (bagId, params = {}) =>
 export const getRinseScheduledScrapeStatus = () =>
   axios.get(`${API_BASE}/rinse/scheduled-scrape/status`, { timeout: 30000 });
 
+export const saveRinseScheduledScrapeSchedule = (body) =>
+  axios.put(`${API_BASE}/rinse/scheduled-scrape/schedule`, body, { timeout: 30000 });
+
 export const getRinseScheduledScrapeRuns = (params = {}) =>
   axios.get(`${API_BASE}/rinse/scheduled-scrape/runs`, { params, timeout: 30000 });
 

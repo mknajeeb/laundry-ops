@@ -204,20 +204,24 @@ def load_shared_bag_timelines(
                 ceiling = max(bounds[b] for b in part)
                 ceiling_sql = " AND scanned_at_parsed <= %s"
                 ceiling_params = (ceiling,)
-            cursor.execute(
-                f"""
+            sql = f"""
                 SELECT id, bag_id, purpose, rack, user_name, scanned_at_parsed,
                        weight_lbs, weight_role, weight_source, weight_observed_at,
                        weight_attach_reason, weight_presence_run_id,
                        weight_presence_run_row_id, source_filename
-                FROM rinse_bag_scan_events
+                FROM rinse_bag_scan_events{{hint}}
                 WHERE organization_id = %s
                   AND bag_id IN ({ph})
                   AND scanned_at_parsed IS NOT NULL{epoch_sql}{ceiling_sql}
                 ORDER BY bag_id ASC, scanned_at_parsed ASC, id ASC
-                """,
-                (org, *part, *epoch_params, *ceiling_params),
-            )
+                """
+            params = (org, *part, *epoch_params, *ceiling_params)
+            try:
+                cursor.execute(sql.format(hint=" FORCE INDEX (idx_rbse_org_bag_time)"), params)
+            except Exception as exc:
+                if "idx_rbse_org_bag_time" not in str(exc):
+                    raise
+                cursor.execute(sql.format(hint=""), params)
             for row in cursor.fetchall() or []:
                 if not isinstance(row, dict):
                     continue

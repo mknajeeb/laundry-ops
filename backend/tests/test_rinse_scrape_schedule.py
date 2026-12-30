@@ -55,7 +55,7 @@ def test_validate_rejects_duplicate_quiet():
         {
             "active_start": "06:45",
             "active_end": "22:00",
-            "active_interval_minutes": 10,
+            "active_interval_minutes": 15,
             "quiet_scrape_times": ["00:00", "00:00"],
         }
     )
@@ -63,7 +63,7 @@ def test_validate_rejects_duplicate_quiet():
     assert any("duplicate" in e for e in errs)
 
 
-def test_validate_accepts_interval_10():
+def test_validate_rejects_interval_below_aca_wake():
     cfg, errs = validate_schedule_config_payload(
         {
             "active_start": "06:45",
@@ -72,9 +72,22 @@ def test_validate_accepts_interval_10():
             "quiet_scrape_times": ["00:00"],
         }
     )
+    assert cfg is None
+    assert any("multiple of 15" in e or "between 15 and 120" in e for e in errs)
+
+
+def test_validate_accepts_interval_30():
+    cfg, errs = validate_schedule_config_payload(
+        {
+            "active_start": "06:45",
+            "active_end": "22:00",
+            "active_interval_minutes": 30,
+            "quiet_scrape_times": ["00:00"],
+        }
+    )
     assert errs == []
     assert cfg is not None
-    assert cfg.active_interval_minutes == 10
+    assert cfg.active_interval_minutes == 30
     assert cfg.quiet_scrape_times == (time(0, 0),)
 
 
@@ -229,11 +242,77 @@ def test_load_schedule_config_defaults_without_cursor():
 
 
 def test_env_interval_override(monkeypatch):
-    monkeypatch.setenv("RINSE_SCRAPE_ACTIVE_INTERVAL_MIN", "10")
+    monkeypatch.setenv("RINSE_SCRAPE_ACTIVE_INTERVAL_MIN", "30")
     cfg = load_schedule_config(None)
-    assert cfg.active_interval_minutes == 10
+    assert cfg.active_interval_minutes == 30
 
 
 def test_current_or_due_tick_none_in_deep_quiet():
     cfg = default_schedule_config()
     assert current_or_due_tick(_et(2026, 9, 17, 3, 0), cfg) is None
+
+
+class _ScheduleCursor:
+    def __init__(self, rows):
+        self.rows = dict(rows)
+        self.executed = []
+
+    def execute(self, sql, params=None):
+        self.executed.append((sql, params))
+        self._params = params
+
+    def fetchone(self):
+        if not self._params:
+            return None
+        org, key = self._params
+        raw = self.rows.get((int(org), str(key)))
+        if raw is None:
+            return None
+        return {"svalue": raw}
+
+
+def test_tenant_schedule_overrides_legacy_shared_row(monkeypatch):
+    monkeypatch.setattr("backend.ta_helpers.table_exists", lambda *_a, **_k: True)
+    monkeypatch.setattr("backend.ta_helpers.table_has_column", lambda *_a, **_k: True)
+    cursor = _ScheduleCursor(
+        {
+            (0, "rinse_scrape_schedule_v1"): (
+                '{"timezone":"America/New_York","active_start":"06:45",'
+                '"active_end":"22:00","active_interval_minutes":15,"quiet_scrape_times":[]}'
+            ),
+            (3, "rinse_scrape_schedule_v1"): (
+                '{"timezone":"America/New_York","active_start":"07:00",'
+                '"active_end":"21:00","active_interval_minutes":30,"quiet_scrape_times":[]}'
+            ),
+        }
+    )
+    cfg = load_schedule_config(cursor, organization_id=3)
+    assert cfg.active_start == time(7, 0)
+    assert cfg.active_end == time(21, 0)
+    assert cfg.active_interval_minutes == 30
+    fallback = load_schedule_config(cursor, organization_id=1)
+    assert fallback.active_start == time(6, 45)
+    assert fallback.active_interval_minutes == 15
+
+
+def test_save_schedule_config_writes_tenant_row(monkeypatch):
+    from backend.rinse_scrape_schedule import save_schedule_config
+
+    monkeypatch.setattr("backend.ta_helpers.table_exists", lambda *_a, **_k: True)
+    monkeypatch.setattr("backend.ta_helpers.table_has_column", lambda *_a, **_k: True)
+    cursor = _ScheduleCursor({})
+    cfg = save_schedule_config(
+        cursor,
+        {
+            "active_start": "06:45",
+            "active_end": "22:00",
+            "active_interval_minutes": 15,
+            "quiet_scrape_times": [],
+        },
+        organization_id=3,
+    )
+    assert cfg.active_start == time(6, 45)
+    insert = [params for sql, params in cursor.executed if params and "INSERT" in sql]
+    assert insert
+    assert insert[-1][0] == 3
+    assert insert[-1][1] == "rinse_scrape_schedule_v1"

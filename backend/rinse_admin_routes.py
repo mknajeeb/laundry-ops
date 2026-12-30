@@ -103,6 +103,68 @@ def register_rinse_admin_routes(
             cursor.close()
             conn.close()
 
+    @app.route("/rinse/scheduled-scrape/schedule", methods=["PUT"])
+    def rinse_scheduled_scrape_schedule_save():
+        conn = get_db()
+        cursor = conn.cursor(dictionary=True)
+        try:
+            me, err_resp, err_code = require_user(cursor)
+            if err_resp:
+                return err_resp, err_code
+            admin, err_a, code_a = require_admin(cursor)
+            if err_a:
+                return err_a, code_a
+            tenant_oid = user_org_id(me)
+            body = request.get_json(silent=True) or {}
+            from backend.rinse_scrape_schedule import (
+                load_schedule_config,
+                save_schedule_config,
+            )
+            from backend.ta_routes import write_audit
+
+            current = load_schedule_config(cursor, organization_id=tenant_oid)
+            payload = {
+                "timezone": "America/New_York",
+                "active_start": body.get("active_start", current.active_start.strftime("%H:%M")),
+                "active_end": body.get("active_end", current.active_end.strftime("%H:%M")),
+                "active_interval_minutes": body.get(
+                    "active_interval_minutes", current.active_interval_minutes
+                ),
+                "quiet_scrape_times": body.get(
+                    "quiet_scrape_times",
+                    [t.strftime("%H:%M") for t in current.quiet_scrape_times],
+                ),
+            }
+            try:
+                cfg = save_schedule_config(cursor, payload, organization_id=tenant_oid)
+            except ValueError as exc:
+                return jsonify({"error": str(exc)}), 400
+            write_audit(
+                conn,
+                (admin or me).get("user_id"),
+                "rinse_scrape_schedule",
+                tenant_oid,
+                "update",
+                old=current.to_public_dict(),
+                new=cfg.to_public_dict(),
+                remarks="Scheduled Scrape operating window",
+                organization_id=tenant_oid,
+            )
+            conn.commit()
+            return jsonify(
+                json_safe_system(
+                    {
+                        "organization_id": tenant_oid,
+                        "schedule": cfg.to_public_dict(),
+                    }
+                )
+            )
+        except Exception as exc:
+            return jsonify({"error": str(exc)}), 500
+        finally:
+            cursor.close()
+            conn.close()
+
     @app.route("/rinse/scheduled-scrape/runs", methods=["GET"])
     def rinse_scheduled_scrape_runs():
         conn = get_db()

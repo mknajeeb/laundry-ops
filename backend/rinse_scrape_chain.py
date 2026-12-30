@@ -512,7 +512,7 @@ def ensure_recovery_once(
 
     org = int(organization_id)
     now_utc = _utcnow()
-    cfg = load_schedule_config(cursor)
+    cfg = load_schedule_config(cursor, organization_id=org)
     last_key = get_last_completed_tick_key(cursor, org)
     decision = missed_active_tick(
         now_et,

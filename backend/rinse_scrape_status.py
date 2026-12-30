@@ -408,10 +408,14 @@ def get_scheduled_scrape_status(cursor, organization_id: int) -> dict[str, Any]:
         or DEFAULT_POLL_CRON_UTC,
         "schedule_interval_minutes": DEFAULT_INTERVAL_MINUTES,
         "schedule_mode": "aca_schedule",
+        "schedule_timezone": "America/New_York",
         "schedule_timezone_note": (
-            "ACA scrape cron is every 15 minutes. Watchdog recovery runs every 5 minutes. "
-            "Display times use America/New_York."
+            "Times use America/New_York, including daylight saving. "
+            "ACA scrape cron still wakes every 15 minutes; the tenant window and interval "
+            "decide whether a scrape is due. Watchdog recovery runs every 5 minutes."
         ),
+        "schedule": None,
+        "operating_mode": None,
         "freshness": None,
         "latest_run": None,
         "scrape_alert": None,
@@ -422,6 +426,26 @@ def get_scheduled_scrape_status(cursor, organization_id: int) -> dict[str, Any]:
         "next_run_estimate_utc": None,
         "next_run_estimate_et": None,
     }
+
+    try:
+        from backend.rinse_scrape_schedule import (
+            current_mode,
+            load_schedule_config,
+            next_scheduled_tick,
+        )
+
+        cfg = load_schedule_config(cursor, organization_id=org)
+        out["schedule"] = cfg.to_public_dict()
+        out["schedule_interval_minutes"] = int(cfg.active_interval_minutes)
+        out["operating_mode"] = current_mode(config=cfg)
+        nxt_tick = next_scheduled_tick(config=cfg)
+        if nxt_tick is not None:
+            out["next_run_estimate_et"] = nxt_tick.isoformat()
+            out["next_run_estimate_utc"] = nxt_tick.astimezone(timezone.utc).replace(
+                tzinfo=None
+            ).isoformat() + "Z"
+    except Exception:
+        out["schedule"] = None
 
     if not table_exists(cursor, "rinse_scrape_runs"):
         return out
@@ -459,7 +483,10 @@ def get_scheduled_scrape_status(cursor, organization_id: int) -> dict[str, Any]:
             }
         finished = latest.get("finished_at")
         started = latest.get("started_at")
-        if isinstance(finished, datetime) or isinstance(started, datetime):
+        if (
+            not out.get("next_run_estimate_et")
+            and (isinstance(finished, datetime) or isinstance(started, datetime))
+        ):
             nxt = _next_run_estimate_utc(
                 finished if isinstance(finished, datetime) else None,
                 last_started=started if isinstance(started, datetime) else None,

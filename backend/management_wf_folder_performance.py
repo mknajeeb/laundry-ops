@@ -1828,6 +1828,7 @@ def build_targeted_session_orders(
     *,
     selected_date_et: date,
     session_id: str,
+    read_plan: Any | None = None,
 ) -> dict[str, Any] | None:
     """Orders for one session from that employee's bags, not every mapped user.
 
@@ -1939,15 +1940,20 @@ def build_targeted_session_orders(
     bags = [b for b in bags if _keep(b)]
     from backend.management_wf_folder_fold_attribution import prepare_folder_scan_windows
 
-    session_windows = prepare_folder_scan_windows(
-        cursor, int(organization_id), selected_date_et, bags
-    )
-    timelines = load_shared_bag_timelines(
-        cursor,
-        int(organization_id),
-        [normalize_bag_id(b.get("bag_id")) for b in bags],
-        not_after_by_bag=session_windows["ceilings"],
-    )
+    if read_plan is None:
+        session_windows = prepare_folder_scan_windows(
+            cursor, int(organization_id), selected_date_et, bags
+        )
+        timelines = load_shared_bag_timelines(
+            cursor,
+            int(organization_id),
+            [normalize_bag_id(b.get("bag_id")) for b in bags],
+            not_after_by_bag=session_windows["ceilings"],
+        )
+    else:
+        session_windows, timelines = read_plan.read_day(
+            cursor, int(organization_id), selected_date_et, bags
+        )
     bags = apply_canonical_pre_to_folder_performance_bags(
         cursor,
         int(organization_id),

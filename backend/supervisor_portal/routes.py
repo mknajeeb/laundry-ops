@@ -137,12 +137,13 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
         incidents = list_incidents(cursor, org, week)
         points = incident_totals(incidents).get("employee_points") or {}
         adjustments = list_adjustments(cursor, org, selected)
+        folder_benchmark = get_folder_benchmark(cursor, org)
         payload = assemble_supervisor_day(
             selected_date=selected,
             completed=completed,
             day=day,
             adjustments=adjustments,
-            auto_approval_threshold=get_folder_benchmark(cursor, org),
+            auto_approval_threshold=folder_benchmark,
             scoring_target=scoring_target_for(cursor, org, "FOLDER", selected),
             auto_approve_enabled=auto_approve_enabled(cursor, org),
             quality_points_by_employee=points,
@@ -1198,12 +1199,44 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
             conn.close()
 
 
+def _stamp_session_publication(cursor, org: int, session: dict) -> dict:
+    from backend.rinse_performance_approvals import approval_status_map
+    from backend.rinse_performance_roles import ROLE_FOLDER
+
+    sid = str(session.get("session_id") or "")
+    pub = approval_status_map(
+        cursor, org, role_key=ROLE_FOLDER, session_ids=[sid] if sid else []
+    ).get(sid) or {"status": "UNAPPROVED"}
+    session["publication_status"] = pub["status"]
+    session["publication"] = pub
+    session["excluded"] = pub["status"] == "EXCLUDED" or bool(
+        (session.get("publication") or {}).get("excluded")
+    )
+    return session
+
+
 def _folder_session_for_decision(cursor, org: int, selected: date, session_id) -> dict | None:
     """Load one Folder session card without assembling the supervisor day."""
-    from backend.management_wf_folder_performance import build_day_folder_performance
+    from backend.management_wf_folder_performance import (
+        build_day_folder_performance,
+        build_targeted_session_orders,
+    )
     from backend.rinse_performance_folder_publisher import attach_publication_status_to_day
     from backend.rinse_step1_productivity_fast import load_completed_productivity_day_bags
     from backend.supervisor_portal.perf_reads import make_read_plan
+
+    wanted = str(session_id or "")
+    targeted = build_targeted_session_orders(
+        cursor,
+        org,
+        selected_date_et=selected,
+        session_id=wanted,
+        read_plan=make_read_plan(),
+    )
+    if targeted and isinstance(targeted.get("session"), dict):
+        found = dict(targeted["session"])
+        if str(found.get("session_id") or "") == wanted:
+            return _stamp_session_publication(cursor, org, found)
 
     completed = load_completed_productivity_day_bags(
         cursor, org, selected, include_hd=False, rush_filter="all"
@@ -1222,7 +1255,6 @@ def _folder_session_for_decision(cursor, org: int, selected: date, session_id) -
         read_plan=make_read_plan(),
     )
     attach_publication_status_to_day(cursor, org, day)
-    wanted = str(session_id or "")
     for employee in day.get("employees") or []:
         for session in employee.get("sessions") or []:
             if str(session.get("session_id") or "") == wanted:

@@ -78,12 +78,10 @@ def main(argv: list[str] | None = None) -> int:
     conn = get_db()
     cursor = conn.cursor(dictionary=True, buffered=True)
     try:
-        # Refresh config from DB when available (persisted overrides).
-        cfg = load_schedule_config(cursor)
-        mode = current_mode(config=cfg)
-        quiet = quiet_suppresses_automatic_start(config=cfg)
-
         for oid in orgs:
+            cfg = load_schedule_config(cursor, organization_id=int(oid))
+            mode = current_mode(config=cfg)
+            quiet = quiet_suppresses_automatic_start(config=cfg)
             # Recovery reclaims leases and can start a scrape — both are mutations.
             # WF ops maintenance must stop them before anything else is evaluated.
             wf_allowed, wf_detail = wf_ops_mutation_gate(

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from datetime import datetime
 from typing import Any, Mapping, Sequence
 
@@ -635,7 +636,11 @@ def scan_metadata_unchanged(
     weight_role: str | None,
     overwrite_weight: bool,
 ) -> bool:
-    """True when a re-import would not change stored scan metadata."""
+    """True when a re-import would not change stored scan facts or weights.
+
+    source_filename is batch provenance. Scheduled scrapes stamp a new
+    batch_confirm_<id> name on every run, so filename is not a scan-fact change.
+    """
     if not isinstance(existing, Mapping):
         return False
 
@@ -650,8 +655,6 @@ def scan_metadata_unchanged(
     if not _keep_or_same(last_location, existing.get("last_location")):
         return False
     if not _keep_or_same(last_scan, existing.get("last_scan")):
-        return False
-    if not _keep_or_same(source_filename, existing.get("source_filename")):
         return False
     if raw_json is not None and _scan_raw_text(raw_json) != _scan_raw_text(existing.get("raw_json")):
         return False
@@ -1027,6 +1030,53 @@ def _incoming_scan_bounds_from_rows(bag_rows: pd.DataFrame) -> tuple[datetime | 
     return max_ts, count
 
 
+_COMPLETION_STAGE_PURPOSES = (
+    "garments-reviewed",
+    "complete-cleaning",
+    "assembly-printed-ct",
+    "ready-for-delivery",
+)
+
+
+def _execute_scan_bag_query(cursor, sql: str, params: tuple[Any, ...]) -> None:
+    try:
+        cursor.execute(sql.format(hint=" FORCE INDEX (idx_rbse_org_bag)"), params)
+    except Exception as exc:
+        if "idx_rbse_org_bag" not in str(exc):
+            raise
+        cursor.execute(sql.format(hint=""), params)
+
+
+def _touch_unchanged_scan_provenance(
+    cursor,
+    organization_id: int,
+    source_upload_batch_id: int,
+    source_filename: str | None,
+    row_ids: Sequence[int],
+) -> None:
+    """Keep batch provenance current without rewriting unchanged scan facts."""
+    ids = [int(rid) for rid in row_ids if rid]
+    if not ids:
+        return
+    filename = (source_filename or "")[:512]
+    chunk = 200
+    for i in range(0, len(ids), chunk):
+        part = ids[i : i + chunk]
+        ph = ",".join(["%s"] * len(part))
+        cursor.execute(
+            f"""
+            UPDATE rinse_bag_scan_events
+            SET
+                source_upload_batch_id = COALESCE(%s, source_upload_batch_id),
+                source_filename = COALESCE(NULLIF(%s, ''), source_filename),
+                last_seen_at = NOW(),
+                updated_at = NOW()
+            WHERE organization_id = %s AND id IN ({ph})
+            """,
+            (int(source_upload_batch_id), filename, int(organization_id), *part),
+        )
+
+
 def _persistent_scan_bounds_for_bags(
     cursor,
     organization_id: int,
@@ -1043,10 +1093,11 @@ def _persistent_scan_bounds_for_bags(
     for i in range(0, len(ids), chunk):
         part = ids[i : i + chunk]
         ph = ",".join(["%s"] * len(part))
-        cursor.execute(
+        _execute_scan_bag_query(
+            cursor,
             f"""
             SELECT bag_id, COUNT(*) AS n, MAX(scanned_at_parsed) AS mx
-            FROM rinse_bag_scan_events
+            FROM rinse_bag_scan_events{{hint}}
             WHERE organization_id = %s AND bag_id IN ({ph})
             GROUP BY bag_id
             """,
@@ -1075,30 +1126,36 @@ def _persistent_completion_stage_counts(
     ids = sorted(out.keys())
     if not ids:
         return out
+    purpose_ph = ",".join(["%s"] * len(_COMPLETION_STAGE_PURPOSES))
     chunk = 200
     for i in range(0, len(ids), chunk):
         part = ids[i : i + chunk]
         ph = ",".join(["%s"] * len(part))
-        cursor.execute(
+        _execute_scan_bag_query(
+            cursor,
             f"""
-            SELECT bag_id, purpose
-            FROM rinse_bag_scan_events
+            SELECT bag_id,
+                   SUM(
+                     CASE
+                       WHEN LOWER(REPLACE(TRIM(purpose), '_', '-')) IN ({purpose_ph})
+                       THEN 1 ELSE 0
+                     END
+                   ) AS n
+            FROM rinse_bag_scan_events{{hint}}
             WHERE organization_id = %s AND bag_id IN ({ph})
+            GROUP BY bag_id
             """,
-            (int(organization_id), *part),
+            (*_COMPLETION_STAGE_PURPOSES, int(organization_id), *part),
         )
-        by_bag: dict[str, list[Any]] = {b: [] for b in part}
         for row in cursor.fetchall() or []:
             if isinstance(row, dict):
                 bid = normalize_bag_id(row.get("bag_id"))
-                if bid:
-                    by_bag.setdefault(bid, []).append(row.get("purpose"))
+                n = int(row.get("n") or 0)
             else:
                 bid = normalize_bag_id(row[0])
-                if bid:
-                    by_bag.setdefault(bid, []).append(row[1])
-        for bid, purposes in by_bag.items():
-            out[bid] = _count_completion_stage_events(purposes)
+                n = int(row[1] or 0)
+            if bid:
+                out[bid] = n
     return out
 
 
@@ -1171,6 +1228,7 @@ def merge_scan_events_from_upload(
     ensure_rinse_bag_scan_events_dedupe_schema(cursor)
     org = int(organization_id)
     batch_id = int(upload_batch_id)
+    t_merge = time.perf_counter()
 
     if events_df.empty:
         return {"bags_merged": 0, "events_inserted": 0, "bag_ids": []}
@@ -1297,6 +1355,8 @@ def merge_scan_events_from_upload(
         bags_projection_eligible = list(bag_ids)
     inserted = 0
     metadata_updated = 0
+    metadata_unchanged = 0
+    unchanged_row_ids: list[int] = []
     skipped_no_time = 0
     rejected_owner = len(owner_rejected)
 
@@ -1416,7 +1476,13 @@ def merge_scan_events_from_upload(
             if action == "rejected_operational_owner":
                 rejected_owner += 1
                 continue
-            if action in ("metadata_updated", "metadata_unchanged"):
+            if action == "metadata_unchanged":
+                metadata_unchanged += 1
+                metadata_updated += 1
+                rid = existing_dedupe_ids.get((bag_id, dedupe_key))
+                if rid:
+                    unchanged_row_ids.append(int(rid))
+            elif action == "metadata_updated":
                 metadata_updated += 1
             else:
                 inserted += 1
@@ -1434,6 +1500,14 @@ def merge_scan_events_from_upload(
             """,
             (org, bag_id, batch_id),
         )
+
+    _touch_unchanged_scan_provenance(
+        cursor,
+        org,
+        batch_id,
+        (source_filename or "")[:512] or None,
+        unchanged_row_ids,
+    )
 
     weight_enrichment_restored = 0
     weight_enrichment_restore_stats: dict = {}
@@ -1458,8 +1532,10 @@ def merge_scan_events_from_upload(
         "events_inserted": inserted,
         "events_deleted": events_deleted,
         "events_already_present": metadata_updated,
-        "events_metadata_updated": metadata_updated,
-        "events_updated": metadata_updated,
+        "events_metadata_updated": metadata_updated - metadata_unchanged,
+        "events_metadata_unchanged": metadata_unchanged,
+        "events_updated": metadata_updated - metadata_unchanged,
+        "merge_scan_events_sec": round(time.perf_counter() - t_merge, 3),
         "events_skipped_no_time": skipped_no_time,
         "bags_rejected_operational_owner": rejected_owner,
         "operational_owner_rejected": owner_rejected,

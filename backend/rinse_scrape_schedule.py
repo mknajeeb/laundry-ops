@@ -24,7 +24,7 @@ ScheduleMode = Literal["ACTIVE", "QUIET"]
 TimezoneName = "America/New_York"
 
 SCHEDULE_SETTINGS_KEY = "rinse_scrape_schedule_v1"
-# Global (non-tenant) row — schedule is infrastructure, not per-org product data.
+# Legacy shared row. Tenant rows use the same key on the tenant organization_id.
 SCHEDULE_SETTINGS_ORG_ID = 0
 
 DEFAULT_ACTIVE_START = time(6, 45)
@@ -138,13 +138,11 @@ def validate_schedule_config_payload(
         errors.append("active_interval_minutes must be an integer")
         interval = DEFAULT_ACTIVE_INTERVAL_MINUTES
 
-    if interval < 5 or interval > 120:
-        errors.append("active_interval_minutes must be between 5 and 120")
-    if 60 % interval != 0 and interval % 5 != 0:
-        # Allow 5/10/15/20/30/60 primarily; still accept other multiples of 5.
-        pass
-    if interval % 5 != 0:
-        errors.append("active_interval_minutes must be a multiple of 5")
+    # ACA scrape wakes every 15 minutes. Shorter intervals cannot create extra runs.
+    if interval < 15 or interval > 120:
+        errors.append("active_interval_minutes must be between 15 and 120")
+    if interval % 15 != 0:
+        errors.append("active_interval_minutes must be a multiple of 15")
 
     if active_start == active_end:
         errors.append("active_start and active_end must differ")
@@ -214,13 +212,32 @@ def _config_from_env() -> dict[str, Any]:
     return out
 
 
-def load_schedule_config(cursor=None) -> ScrapeScheduleConfig:
+def _read_persisted_schedule_value(cursor, organization_id: int) -> Any:
+    cursor.execute(
+        """
+        SELECT svalue FROM system_settings
+        WHERE organization_id = %s AND skey = %s
+        LIMIT 1
+        """,
+        (int(organization_id), SCHEDULE_SETTINGS_KEY),
+    )
+    row = cursor.fetchone()
+    if isinstance(row, dict):
+        return row.get("svalue")
+    if row:
+        return row[0]
+    return None
+
+
+def load_schedule_config(
+    cursor=None, organization_id: int | None = None
+) -> ScrapeScheduleConfig:
     """
     Load schedule config.
 
-    Precedence for values: persisted DB JSON (if valid) overlays defaults;
-    env overlays those. Invalid persisted config → defaults (+ env) with
-    used_safe_fallback=True and validation_errors populated.
+    Precedence for values: tenant persisted JSON, then the legacy org-0 row,
+    then defaults. Env overlays those. Invalid persisted config → defaults
+    (+ env) with used_safe_fallback=True and validation_errors populated.
     """
     base = default_schedule_config().to_public_dict()
     persisted_errors: list[str] = []
@@ -231,20 +248,15 @@ def load_schedule_config(cursor=None) -> ScrapeScheduleConfig:
             if table_exists(cursor, "system_settings") and table_has_column(
                 cursor, "system_settings", "organization_id"
             ):
-                cursor.execute(
-                    """
-                    SELECT svalue FROM system_settings
-                    WHERE organization_id = %s AND skey = %s
-                    LIMIT 1
-                    """,
-                    (SCHEDULE_SETTINGS_ORG_ID, SCHEDULE_SETTINGS_KEY),
-                )
-                row = cursor.fetchone()
+                org_ids: list[int] = []
+                if organization_id is not None and int(organization_id) != SCHEDULE_SETTINGS_ORG_ID:
+                    org_ids.append(int(organization_id))
+                org_ids.append(SCHEDULE_SETTINGS_ORG_ID)
                 raw_val = None
-                if isinstance(row, dict):
-                    raw_val = row.get("svalue")
-                elif row:
-                    raw_val = row[0]
+                for oid in org_ids:
+                    raw_val = _read_persisted_schedule_value(cursor, oid)
+                    if raw_val:
+                        break
                 if raw_val:
                     parsed = json.loads(raw_val) if isinstance(raw_val, str) else raw_val
                     if isinstance(parsed, dict):
@@ -278,7 +290,9 @@ def load_schedule_config(cursor=None) -> ScrapeScheduleConfig:
     )
 
 
-def save_schedule_config(cursor, payload: dict[str, Any]) -> ScrapeScheduleConfig:
+def save_schedule_config(
+    cursor, payload: dict[str, Any], organization_id: int | None = None
+) -> ScrapeScheduleConfig:
     """Persist a validated schedule config. Raises ValueError when invalid."""
     cfg, errs = validate_schedule_config_payload(payload)
     if cfg is None:
@@ -289,6 +303,11 @@ def save_schedule_config(cursor, payload: dict[str, Any]) -> ScrapeScheduleConfi
         cursor, "system_settings", "organization_id"
     ):
         raise RuntimeError("system_settings table unavailable")
+    org = (
+        int(organization_id)
+        if organization_id is not None
+        else SCHEDULE_SETTINGS_ORG_ID
+    )
     body = {
         "timezone": cfg.timezone,
         "active_start": _fmt_hhmm(cfg.active_start),
@@ -302,7 +321,7 @@ def save_schedule_config(cursor, payload: dict[str, Any]) -> ScrapeScheduleConfi
         VALUES (%s, %s, %s)
         ON DUPLICATE KEY UPDATE svalue = VALUES(svalue)
         """,
-        (SCHEDULE_SETTINGS_ORG_ID, SCHEDULE_SETTINGS_KEY, json.dumps(body)),
+        (org, SCHEDULE_SETTINGS_KEY, json.dumps(body)),
     )
     return cfg
 

@@ -22,7 +22,11 @@ import {
   Divider,
 } from "@mui/material";
 import { Link as RouterLink } from "react-router-dom";
-import { getRinseScheduledScrapeRuns, getRinseScheduledScrapeStatus } from "../api";
+import {
+  getRinseScheduledScrapeRuns,
+  getRinseScheduledScrapeStatus,
+  saveRinseScheduledScrapeSchedule,
+} from "../api";
 import { formatSystemDateTime } from "../utils/rinseTimeFormat";
 
 function statusColor(status) {
@@ -172,6 +176,11 @@ export default function RinseScheduledSyncPage() {
   const [range, setRange] = useState("today");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
+  const [scheduleStart, setScheduleStart] = useState("06:45");
+  const [scheduleEnd, setScheduleEnd] = useState("22:00");
+  const [scheduleInterval, setScheduleInterval] = useState("15");
+  const [scheduleSaving, setScheduleSaving] = useState(false);
+  const [scheduleMessage, setScheduleMessage] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -193,6 +202,10 @@ export default function RinseScheduledSyncPage() {
       ]);
       setData(statusRes.data);
       setRunsData(runsRes.data);
+      const schedule = statusRes.data?.schedule || {};
+      setScheduleStart(schedule.active_start || "06:45");
+      setScheduleEnd(schedule.active_end || "22:00");
+      setScheduleInterval(String(schedule.active_interval_minutes || statusRes.data?.schedule_interval_minutes || 15));
     } catch (e) {
       setError(e?.response?.data?.error || "Failed to load sync status");
       setData(null);
@@ -460,6 +473,15 @@ export default function RinseScheduledSyncPage() {
               }
             />
             <Row
+              label="Operating window"
+              value={
+                data.schedule?.active_start && data.schedule?.active_end
+                  ? `${data.schedule.active_start}–${data.schedule.active_end} America/New_York`
+                  : "06:45–22:00 America/New_York"
+              }
+            />
+            <Row label="Current mode" value={data.operating_mode || "—"} />
+            <Row
               label="Interval"
               value={
                 data.schedule_interval_minutes
@@ -467,6 +489,61 @@ export default function RinseScheduledSyncPage() {
                   : "—"
               }
             />
+            <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ mt: 1.5 }} useFlexGap>
+              <TextField
+                size="small"
+                label="Start (ET)"
+                type="time"
+                value={scheduleStart}
+                onChange={(e) => setScheduleStart(e.target.value)}
+                InputLabelProps={{ shrink: true }}
+              />
+              <TextField
+                size="small"
+                label="Stop (ET)"
+                type="time"
+                value={scheduleEnd}
+                onChange={(e) => setScheduleEnd(e.target.value)}
+                InputLabelProps={{ shrink: true }}
+              />
+              <TextField
+                size="small"
+                label="Interval (minutes)"
+                type="number"
+                value={scheduleInterval}
+                onChange={(e) => setScheduleInterval(e.target.value)}
+                inputProps={{ min: 15, max: 120, step: 15 }}
+              />
+              <Button
+                size="small"
+                variant="contained"
+                disabled={scheduleSaving}
+                onClick={async () => {
+                  try {
+                    setScheduleSaving(true);
+                    setScheduleMessage("");
+                    await saveRinseScheduledScrapeSchedule({
+                      active_start: scheduleStart,
+                      active_end: scheduleEnd,
+                      active_interval_minutes: Number(scheduleInterval),
+                    });
+                    setScheduleMessage("Schedule saved for this tenant.");
+                    await load();
+                  } catch (e) {
+                    setScheduleMessage(e?.response?.data?.error || "Failed to save schedule");
+                  } finally {
+                    setScheduleSaving(false);
+                  }
+                }}
+              >
+                Save schedule
+              </Button>
+            </Stack>
+            {scheduleMessage ? (
+              <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: "block" }}>
+                {scheduleMessage}
+              </Typography>
+            ) : null}
             <Row
               label="Next cycle"
               value={

@@ -177,6 +177,32 @@ def test_identical_scan_metadata_skips_rewrite():
         weight_role="post",
         overwrite_weight=False,
     )
+    assert scan_metadata_unchanged(
+        existing,
+        user_name="Alex",
+        purpose="complete-cleaning",
+        last_location="CLEAN",
+        last_scan="1",
+        source_filename="batch_confirm_999",
+        raw_json='{"Purpose":"complete-cleaning"}',
+        weight_lbs=12.5,
+        weight_source="portal",
+        weight_role="post",
+        overwrite_weight=False,
+    )
+    assert not scan_metadata_unchanged(
+        existing,
+        user_name="Alex",
+        purpose="complete-cleaning",
+        last_location="CLEAN",
+        last_scan="1",
+        source_filename="scan-events.csv",
+        raw_json='{"Purpose":"complete-cleaning"}',
+        weight_lbs=13.0,
+        weight_source="portal",
+        weight_role="post",
+        overwrite_weight=True,
+    )
 
 
 def test_scheduled_freshness_uses_live_scrape_and_scan_watermarks():

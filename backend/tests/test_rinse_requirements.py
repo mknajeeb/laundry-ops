@@ -206,6 +206,12 @@ class TestScheduledScrapeStatus(unittest.TestCase):
                 "backend.rinse_scrape_status._fetch_upload_batch_row",
                 side_effect=fetch_batch_row,
             ),
+            patch(
+                "backend.rinse_scrape_schedule.load_schedule_config",
+                return_value=__import__(
+                    "backend.rinse_scrape_schedule", fromlist=["default_schedule_config"]
+                ).default_schedule_config(),
+            ),
         ):
             out = get_scheduled_scrape_status(cursor, 3)
         self.assertEqual(out.get("data_last_updated_at"), "2026-05-24T18:54:00-04:00")
