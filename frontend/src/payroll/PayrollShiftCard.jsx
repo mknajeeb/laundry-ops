@@ -20,7 +20,6 @@ import {
   rateOverrideInputValue,
 } from "./payrollClassification";
 import { formatPayrollMoney, formatPayrollRate } from "./timeRecordPayroll";
-import { formatOnClockUnassignedNote } from "./timeRecordGaps";
 import { approvalActionForRecord } from "./timeRecordApproval";
 import { buildShiftTimeline } from "./shiftTimeline";
 import ShiftSessionTimeline from "./ShiftSessionTimeline";
@@ -104,7 +103,7 @@ export default function PayrollShiftCard({
           {flags.overlap || (record.segment_break_conflicts || []).length ? (
             <Chip size="small" color="warning" variant="outlined" label="Overlap" />
           ) : null}
-          {flags.unallocated || formatOnClockUnassignedNote(record) ? (
+          {flags.unallocated ? (
             <Chip size="small" variant="outlined" label="Unallocated time" />
           ) : null}
         </Stack>

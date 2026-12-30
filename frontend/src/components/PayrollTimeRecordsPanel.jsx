@@ -89,7 +89,6 @@ import { HourlyCostPanel } from "./HourlyCostAnalysis";
 import { formatBurdenPercent, targetComparisonText } from "../payroll/hourlyCostDisplay";
 import { useAuth } from "../context/AuthContext";
 import { approvalActionForRecord, canApproveRecord } from "../payroll/timeRecordApproval";
-import { formatOnClockUnassignedNote } from "../payroll/timeRecordGaps";
 
 const STATUS_OPTIONS = [
   { value: "all", label: "All statuses" },
