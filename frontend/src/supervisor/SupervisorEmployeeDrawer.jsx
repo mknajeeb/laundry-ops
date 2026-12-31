@@ -232,19 +232,15 @@ export default function SupervisorEmployeeDrawer({ employee, day, date, period, 
         <Typography sx={{ fontWeight: 800, mb: 0.75 }}>Folding activity summary</Typography>
         <Facts items={[
           ["First verified folding start", formatFriendlyEtWall(metrics.first_start_at)],
-          ["First verified folding completion", formatFriendlyEtWall(metrics.first_completion_at || first)],
+          ["First verified folding completion", formatFriendlyEtWall(metrics.first_completion_at)],
           ["Last verified folding start", formatFriendlyEtWall(metrics.last_start_at)],
-          ["Last verified folding completion", formatFriendlyEtWall(metrics.last_completion_at || last)],
-          ["Valid bags", formatNumber(metrics.valid_bags)],
-          ["Excluded from reference", formatNumber(metrics.excluded_bags)],
-          ["Average Bag Speed (Reference)", metrics.average_bag_speed == null ? "—" : formatRate(metrics.average_bag_speed)],
-          ["Aggregate scan-based speed", metrics.reference_lbs_per_hour == null ? "—" : formatRate(metrics.reference_lbs_per_hour)],
+          ["Last verified folding completion", formatFriendlyEtWall(metrics.last_completion_at)],
+          ["Valid / excluded / flagged", `${formatNumber(metrics.valid_bags)} / ${formatNumber(metrics.excluded_bags)} / ${formatNumber(metrics.flagged_bags)}`],
+          ["Average Bag Speed", metrics.average_bag_speed == null ? "—" : formatRate(metrics.average_bag_speed)],
+          ["Aggregate Scan Speed", (metrics.aggregate_scan_speed ?? metrics.reference_lbs_per_hour) == null ? "—" : formatRate(metrics.aggregate_scan_speed ?? metrics.reference_lbs_per_hour)],
+          ["Average min/bag", metrics.average_minutes_per_bag ?? "—"],
+          ["Average min/lb", metrics.average_minutes_per_pound ?? metrics.weighted_minutes_per_pound ?? "—"],
         ]} />
-        <Typography sx={{ fontSize: 12, color: "#64748b", mt: 0.75 }}>
-          Average Bag Speed is the average of valid bag rates. Aggregate scan-based speed is valid pounds divided by valid elapsed folding hours.
-          These figures stay separate from approved productivity, payroll, and Rinse reporting. First-to-last completion span is not used.
-          Breaks, sorting, washing, drying, drop-off, and cleaning stay outside folding hours unless they overlap a recorded folding session.
-        </Typography>
       </Box>
       {shown.missing_session ? (
         <Alert severity="warning" sx={{ mb: 1.25 }}>
@@ -266,7 +262,7 @@ export default function SupervisorEmployeeDrawer({ employee, day, date, period, 
           />
           {reference?.metrics ? (
             <Typography sx={{ fontSize: 12, color: "#64748b", mt: 0.75 }}>
-              Reference only: {reference.metrics.valid_bags} bags with valid start and completion scans · {reference.metrics.valid_pounds} lb · {reference.metrics.elapsed_minutes} min · {reference.metrics.average_minutes_per_bag ?? "—"} min/bag · {reference.metrics.weighted_minutes_per_pound ?? "—"} min/lb · {reference.metrics.reference_lbs_per_hour ?? "—"} lb/hr. {reference.metrics.flagged_bags} bags flagged. This does not change approved productivity, payroll, or Rinse reporting.
+              Scan reference uses raw start-to-completion time. Breaks and cleaning inside a folding session are deducted from eligible hours once.
             </Typography>
           ) : null}
         </Box>

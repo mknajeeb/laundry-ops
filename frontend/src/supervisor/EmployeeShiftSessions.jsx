@@ -25,6 +25,7 @@ import {
 import { categoryMenuOptions, roleMenuOptions } from "../payroll/roleSegmentOptions";
 import ShiftSessionTimeline from "../payroll/ShiftSessionTimeline";
 import EmployeeDayActivity from "./EmployeeDayActivity";
+import { ordersForAttendanceRecord } from "./timelineOrders";
 
 function toDatetimeLocal(val) {
   if (!val) return "";
@@ -52,6 +53,7 @@ export default function EmployeeShiftSessions({ userId, employee, date, canView,
   const [breakEditor, setBreakEditor] = useState(null);
   const [saving, setSaving] = useState(false);
   const [tasks, setTasks] = useState([]);
+  const [conflictSegmentIds, setConflictSegmentIds] = useState([]);
 
   const load = useCallback(async () => {
     if (!userId || !date) return;
@@ -60,13 +62,19 @@ export default function EmployeeShiftSessions({ userId, employee, date, canView,
       const res = await getSupervisorEmployeeSessions({ date, user_id: userId });
       setRecords(res.data?.items || []);
       setError("");
+      setConflictSegmentIds([]);
     } catch (err) {
-      setRecords([]);
       setError(err?.response?.data?.error || err?.message || "Could not load shift sessions");
     } finally {
       setLoading(false);
     }
   }, [userId, date]);
+
+  function rememberConflict(err, fallback) {
+    const message = err?.response?.data?.error || err?.message || fallback;
+    setError(message);
+    setConflictSegmentIds([...String(message).matchAll(/segment (\d+)/g)].map((match) => Number(match[1])));
+  }
 
   useEffect(() => {
     load();
@@ -86,7 +94,7 @@ export default function EmployeeShiftSessions({ userId, employee, date, canView,
   }
 
   if (loading && !records.length) return <Typography sx={{ fontSize: 13, color: "#64748b" }}>Loading shift sessions…</Typography>;
-  if (error) return <Alert severity="error">{error}</Alert>;
+  if (error && !records.length) return <Alert severity="error">{error}</Alert>;
   if (!records.length) {
     return (
       <Stack spacing={1}>
@@ -98,6 +106,7 @@ export default function EmployeeShiftSessions({ userId, employee, date, canView,
 
   return (
     <Stack spacing={1.25}>
+      {error ? <Alert severity="error" onClose={() => setError("")}>{error}</Alert> : null}
       {notice ? <Alert severity="warning" onClose={() => setNotice("")}>{notice}</Alert> : null}
       {records.map((record) => (
         <Box key={record.id}>
@@ -147,8 +156,9 @@ export default function EmployeeShiftSessions({ userId, employee, date, canView,
           </Stack>
           <ShiftSessionTimeline
             record={{ ...record, tasks: record.tasks?.length ? record.tasks : tasks }}
-            orders={orders}
+            orders={ordersForAttendanceRecord(orders, record, records)}
             reference={reference}
+            conflictSegmentIds={conflictSegmentIds}
             humanDurations
             onAssignGap={
               canEdit
@@ -161,6 +171,8 @@ export default function EmployeeShiftSessions({ userId, employee, date, canView,
                       role_id: "",
                       started_at: toDatetimeLocal(gap.startRaw),
                       ended_at: toDatetimeLocal(gap.endRaw),
+                      started_at_original: gap.startRaw,
+                      ended_at_original: gap.endRaw,
                     });
                   }
                 : undefined
@@ -204,7 +216,7 @@ export default function EmployeeShiftSessions({ userId, employee, date, canView,
                       await deletePayrollTimeRecordSegment(record.id, segment.id);
                       await refresh();
                     } catch (err) {
-                      setError(err?.response?.data?.error || err?.message || "Could not delete session");
+                      rememberConflict(err, "Could not delete session");
                     }
                   }
                 : undefined
@@ -313,7 +325,7 @@ export default function EmployeeShiftSessions({ userId, employee, date, canView,
                     await patchPayrollTimeRecordSegment(sessionEditor.record.id, sessionEditor.segment.id, {
                       category_id: Number(sessionEditor.category_id),
                       role_id: Number(sessionEditor.role_id),
-                      started_at: toApiDateTime(sessionEditor.started_at, sessionEditor.segment?.started_at),
+                      started_at: toApiDateTime(sessionEditor.started_at, sessionEditor.segment?.started_at || sessionEditor.started_at_original),
                       ended_at: splitAt,
                       extend_shift: extendShift,
                     });
@@ -321,15 +333,15 @@ export default function EmployeeShiftSessions({ userId, employee, date, canView,
                       category_id: Number(sessionEditor.category_id),
                       role_id: Number(sessionEditor.role_id),
                       started_at: splitAt,
-                      ended_at: toApiDateTime(sessionEditor.ended_at, sessionEditor.segment?.ended_at),
+                      ended_at: toApiDateTime(sessionEditor.ended_at, sessionEditor.segment?.ended_at || sessionEditor.ended_at_original),
                       extend_shift: extendShift,
                     });
                   }
                   const payload = {
                     category_id: Number(sessionEditor.category_id),
                     role_id: Number(sessionEditor.role_id),
-                    started_at: toApiDateTime(sessionEditor.started_at, sessionEditor.segment?.started_at),
-                    ended_at: toApiDateTime(sessionEditor.ended_at, sessionEditor.segment?.ended_at),
+                    started_at: toApiDateTime(sessionEditor.started_at, sessionEditor.segment?.started_at || sessionEditor.started_at_original),
+                    ended_at: toApiDateTime(sessionEditor.ended_at, sessionEditor.segment?.ended_at || sessionEditor.ended_at_original),
                     extend_shift: extendShift,
                   };
                   return sessionEditor.segment?.id
@@ -350,9 +362,10 @@ export default function EmployeeShiftSessions({ userId, employee, date, canView,
                   setNotice("Payroll approval was cleared because payable hours changed. Review and approve the shift again.");
                 }
                 setSessionEditor(null);
+                setConflictSegmentIds([]);
                 await refresh();
               } catch (err) {
-                setError(err?.response?.data?.error || err?.message || "Could not save session");
+                rememberConflict(err, "Could not save session");
               } finally {
                 setSaving(false);
               }

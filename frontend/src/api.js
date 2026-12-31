@@ -1231,6 +1231,9 @@ export const listFoldingUserMappings = (params = {}, config = {}) =>
 export const reviewRinseIdentity = (body) =>
   axios.post(`${API_BASE}/rinse/folding/identity-reviews`, body, { timeout: 30000 });
 
+export const reviewSupervisorIdentity = (body) =>
+  axios.post(`${API_BASE}/api/supervisor/identity-review`, body, { timeout: 30000 });
+
 export const upsertFoldingUserMapping = (body) =>
   axios.put(`${API_BASE}/rinse/folding/user-mappings`, body, { timeout: 30000 });
 

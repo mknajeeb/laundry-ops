@@ -293,6 +293,11 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
     const quiet = Boolean(options && options.quiet);
     setError("");
     if (!quiet) setLoading(true);
+    if (period === "day") {
+      getSupervisorFoldingReference({ date })
+        .then((res) => setTeamReference(res.data))
+        .catch(() => setTeamReference(null));
+    }
     return latest.run((signal) => getSupervisorDay({ date, period }, { signal }), {
       onResult: (res) => {
         setData(res.data);
@@ -313,19 +318,7 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
     return () => latest.abort();
   }, [load, latest]);
   useEffect(() => {
-    if (period !== "day") {
-      setTeamReference(null);
-      return undefined;
-    }
-    const controller = new AbortController();
-    getSupervisorFoldingReference({ date }, { signal: controller.signal })
-      .then((res) => {
-        if (!controller.signal.aborted) setTeamReference(res.data);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setTeamReference(null);
-      });
-    return () => controller.abort();
+    if (period !== "day") setTeamReference(null);
   }, [date, period]);
   const stale = isStale(shown, date, period);
   const dataDate = shown?.date ?? date;
@@ -374,38 +367,44 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
         inert={stale}
         sx={stale ? { opacity: 0.4, pointerEvents: "none", userSelect: "none" } : undefined}
       >
-      <Alert severity={check.holds ? "success" : "warning"}>
-        {check.completed} completed Wash & Fold bags are classified into approved, pending, excluded, outside session, unmapped, or unresolved.
-        {" "}{check.accounted} classified, {check.unaccounted} unaccounted.
-        This count does not include incomplete production, Hang Dry, or Scan Chronology local sessions.
-        {summary.substantialPending ? " Approved speed covers only the approved share of this work." : ""}
-      </Alert>
-      <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr 1fr", md: "repeat(5, 1fr)" }, gap: 1 }}>
-        <Kpi label="Completed production" value={`${formatNumber(summary.completedBags)} bags`} hint="All completed folding" />
-        <Kpi label="Approved productivity" value={formatRate(summary.approvedRate)} hint={`${formatNumber(summary.approvedPounds)} lb · ${formatDurationHours(summary.approvedHours)}`} />
-        <Kpi label="Pending production" value={`${formatNumber(summary.pendingBags)} bags`} hint={`${summary.pendingSessions} pending sessions · ${formatDurationHours(summary.pendingHours)}`} onClick={() => { setCategory("pending"); setExceptionView("pending"); }} />
-        <Kpi
-          label="Provisional productivity"
-          value={summary.provisionalRate == null ? "—" : formatRate(summary.provisionalRate)}
-          hint={summary.approvedHourCoverage == null ? "Needs approved or pending hours" : `${Math.round(summary.approvedHourCoverage * 100)}% approved hours · ${Math.round(summary.pendingHourCoverage * 100)}% pending`}
-        />
-        <Kpi label="Missing sessions" value={summary.missingSessions} hint="Employee-level · completed bags and no folding session" onClick={() => setExceptionView("missing")} />
-        <Kpi label="Outside-session bags" value={summary.outsideSessionBags} hint="Bag-level · completed outside a folding session" onClick={() => { setCategory("outside_session"); setExceptionView("outside"); }} />
-        <Kpi label="Outside-attendance bags" value={bagsOutsideAttendance(data.reconciliation?.bags, data.employees).length} hint="Bag-level · completed outside recorded attendance" onClick={() => setExceptionView("outside_attendance")} />
-        <Kpi label="Unmapped scan names" value={summary.unmatchedScanNames} hint="Scan-level · names with no employee id" onClick={() => setExceptionView("unmapped")} />
-        <Kpi label="Incomplete production" value={summary.incompleteBags} hint="Bag-level · not counted as completed" onClick={() => setExceptionView("incomplete")} />
-        <Kpi label="Missing start scans" value={bagsWithScanFlag(teamReference?.bags, "missing_start").length || (teamReference ? 0 : "—")} hint="Scan-level · duration reliability only" onClick={() => setExceptionView("missing_start")} />
-        <Kpi label="Missing completion scans" value={bagsWithScanFlag(teamReference?.bags, "missing_completion").length || (teamReference ? 0 : "—")} hint="Scan-level · duration reliability only" onClick={() => setExceptionView("missing_completion")} />
-        <Kpi label="Implausible scan durations" value={bagsWithScanFlag(teamReference?.bags, "implausible").length || (teamReference ? 0 : "—")} hint="Scan-level · completed bags stay in production" onClick={() => setExceptionView("implausible")} />
-        <Kpi label="Open folding sessions" value={openFolderSessions(data.employees).length} hint="Session-level · still open" onClick={() => setExceptionView("open_sessions")} />
-        <Kpi label="Overlapping sessions" value={overlappingFolderSessions(data.employees).length} hint="Session-level · overlapping folding intervals" onClick={() => setExceptionView("overlap")} />
-        <Kpi label="Incorrect role sessions" value={incorrectRoleEmployees(data.employees).length} hint="Employee-level · production without a folding role" onClick={() => setExceptionView("role")} />
-        <Kpi label="Unresolved production" value={unresolvedBags(data.reconciliation?.bags).length} hint="Bag-level · unresolved or no qualifying scan" onClick={() => setExceptionView("unresolved")} />
+      <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr 1fr", md: "repeat(4, 1fr)" }, gap: 1 }}>
+        <Kpi label="Completed" value={`${formatNumber(summary.completedBags)} bags`} hint={`${check.accounted} classified`} />
+        <Kpi label="Approved speed" value={formatRate(summary.approvedRate)} hint={`${formatNumber(summary.approvedPounds)} lb · ${formatDurationHours(summary.approvedHours)}`} />
+        <Kpi label="Pending" value={`${formatNumber(summary.pendingBags)} bags`} hint={formatDurationHours(summary.pendingHours)} onClick={() => { setCategory("pending"); setExceptionView("pending"); }} />
+        <Kpi label="Incomplete" value={summary.incompleteBags} hint="Not counted as completed" onClick={() => setExceptionView("incomplete")} />
       </Box>
+      <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+        {[
+          ["missing", "Missing sessions", summary.missingSessions, "#fee2e2"],
+          ["outside", "Outside session", summary.outsideSessionBags, "#ffedd5"],
+          ["outside_attendance", "Outside attendance", bagsOutsideAttendance(data.reconciliation?.bags, data.employees).length, "#ffedd5"],
+          ["unmapped", "Unmapped names", summary.unmatchedScanNames, "#ede9fe"],
+          ["unresolved", "Unresolved", unresolvedBags(data.reconciliation?.bags).length, "#e2e8f0"],
+          ["missing_start", "Missing start", bagsWithScanFlag(teamReference?.bags, "missing_start").length || (teamReference ? 0 : "—"), "#e2e8f0"],
+          ["missing_completion", "Missing completion", bagsWithScanFlag(teamReference?.bags, "missing_completion").length || (teamReference ? 0 : "—"), "#e2e8f0"],
+          ["implausible", "Implausible duration", bagsWithScanFlag(teamReference?.bags, "implausible").length || (teamReference ? 0 : "—"), "#fef3c7"],
+          ["open_sessions", "Open sessions", openFolderSessions(data.employees).length, "#dbeafe"],
+          ["overlap", "Overlapping sessions", overlappingFolderSessions(data.employees).length, "#ffedd5"],
+          ["role", "Role exceptions", incorrectRoleEmployees(data.employees).length, "#fee2e2"],
+        ].map(([id, label, value, color]) => (
+          <Button
+            key={id}
+            size="small"
+            onClick={() => {
+              if (id === "outside") setCategory("outside_session");
+              setExceptionView(id);
+            }}
+            sx={{ textTransform: "none", bgcolor: color, color: "#334155", border: "1px solid #e2e8f0" }}
+          >
+            {label} {value}
+          </Button>
+        ))}
+      </Stack>
       {period === "day" ? (
         <Typography sx={{ fontSize: 12, color: "#64748b" }}>
-          Scan reference only{teamReference?.metrics ? `: ${teamReference.metrics.valid_bags} valid bags · ${teamReference.metrics.excluded_bags ?? "—"} excluded · ${teamReference.metrics.valid_pounds} lb · ${formatDurationHours((teamReference.metrics.elapsed_minutes || 0) / 60)} · ${teamReference.metrics.average_minutes_per_bag ?? "—"} min/bag · ${teamReference.metrics.weighted_minutes_per_pound ?? "—"} min/lb · aggregate ${teamReference.metrics.reference_lbs_per_hour ?? "—"} lb/hr · Average Bag Speed (Reference) ${teamReference.metrics.average_bag_speed ?? "—"} lb/hr · ${teamReference.metrics.flagged_bags} flagged` : " folding duration is loading"}.
-          These scan durations do not change approved productivity, payroll, or Rinse reporting.
+          Scan reference{teamReference?.metrics ? `: ${teamReference.metrics.valid_bags} valid · ${teamReference.metrics.excluded_bags ?? "—"} excluded · ${teamReference.metrics.flagged_bags} flagged · Average Bag Speed ${teamReference.metrics.average_bag_speed ?? "—"} lb/hr · Aggregate Scan Speed ${teamReference.metrics.aggregate_scan_speed ?? teamReference.metrics.reference_lbs_per_hour ?? "—"} lb/hr · ${teamReference.metrics.average_minutes_per_bag ?? "—"} min/bag · ${teamReference.metrics.average_minutes_per_pound ?? teamReference.metrics.weighted_minutes_per_pound ?? "—"} min/lb` : " loading"}.
+          Thresholds {teamReference?.thresholds ? `${teamReference.thresholds.min_minutes}–${teamReference.thresholds.max_minutes} min absolute duration` : "10–240 min"}.
+          {" "}<a href="/performance/settings">Settings</a>
         </Typography>
       ) : null}
       {exceptionView === "missing" ? (

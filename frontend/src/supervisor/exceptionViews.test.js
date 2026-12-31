@@ -21,6 +21,22 @@ describe("exceptionViews", () => {
     expect(bags.map((bag) => bag.bag_id)).toEqual(["OUT"]);
   });
 
+  it("does not flag a bag that falls inside a later attendance record", () => {
+    const bags = bagsOutsideAttendance(
+      [{ bag_id: "IN", employee: "Ingris", completion_at: "2026-12-30 14:57:00" }],
+      [{
+        employee: "Ingris",
+        clock_in_at: "2026-12-30 04:55:48",
+        clock_out_at: "2026-12-30 15:07:32",
+        attendance_intervals: [
+          { clock_in_at: "2026-12-30 04:55:48", clock_out_at: "2026-12-30 09:38:44" },
+          { clock_in_at: "2026-12-30 10:02:44", clock_out_at: "2026-12-30 15:07:32" },
+        ],
+      }],
+    );
+    expect(bags).toEqual([]);
+  });
+
   it("keeps scan flags separate from completed-production classification", () => {
     const bags = bagsWithScanFlag(
       [
@@ -30,6 +46,22 @@ describe("exceptionViews", () => {
       "missing_start",
     );
     expect(bags.map((bag) => bag.bag_id)).toEqual(["A"]);
+  });
+
+  it("does not treat a production completion as a verified folding completion", () => {
+    const bags = bagsWithScanFlag(
+      [{
+        bag_id: "4MZZ7YATUT",
+        flags: ["missing_completion"],
+        start_at: "2026-12-31 13:11:00",
+        completion_at: null,
+        production_completed_at: "2026-12-31 13:37:00",
+        order_completed_at: "2026-12-31 13:37:00",
+      }],
+      "missing_completion",
+    );
+    expect(bags[0].completion_at).toBeNull();
+    expect(bags[0].classification_reason).toContain("folding completion scan is missing");
   });
 
   it("finds overlapping and open folding sessions", () => {

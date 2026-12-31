@@ -19,6 +19,7 @@ from backend.management_wf_folder_performance import (
     compute_order_completion_timing,
     merge_day_payloads,
     resolve_comparison_window,
+    non_folding_overlap_hours,
     resolve_folder_performance_window,
     weighted_aggregate_rates,
 )
@@ -830,4 +831,17 @@ class TestWeightedFolderHours:
         )
         assert merged["summary"]["total_hours"] == row_hours == 5.5
         assert merged["summary"]["employee_count"] == 2
+
+
+def test_non_folding_overlap_is_deducted_once_from_the_union():
+    hours = non_folding_overlap_hours(
+        datetime(2026, 12, 31, 8, 0, 0),
+        datetime(2026, 12, 31, 10, 0, 0),
+        [
+            (datetime(2026, 12, 31, 8, 30, 0), datetime(2026, 12, 31, 9, 0, 0)),
+            (datetime(2026, 12, 31, 8, 45, 0), datetime(2026, 12, 31, 9, 15, 0)),
+            (datetime(2026, 12, 31, 10, 0, 0), datetime(2026, 12, 31, 10, 30, 0)),
+        ],
+    )
+    assert hours == 0.75
 

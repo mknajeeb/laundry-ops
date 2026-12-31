@@ -6,6 +6,24 @@ function intervalContains(event, stamp) {
   return stamp >= event.startMs && stamp <= end;
 }
 
+export function completionInRecord(order, record) {
+  const stamp = wallEpochMs(order?.completion_at);
+  const clockIn = wallEpochMs(record?.clock_in_at);
+  const clockOut = wallEpochMs(record?.clock_out_at);
+  if (stamp == null || clockIn == null) return false;
+  if (stamp < clockIn) return false;
+  if (clockOut != null && stamp > clockOut) return false;
+  return true;
+}
+
+export function ordersForAttendanceRecord(orders, record, records) {
+  return (orders || []).filter((order) => {
+    if (completionInRecord(order, record)) return true;
+    const covered = (records || []).some((row) => completionInRecord(order, row));
+    return !covered && records?.[0]?.id === record?.id;
+  });
+}
+
 export function orderException(order, event, record) {
   const stamp = wallEpochMs(order?.completion_at);
   const clockIn = wallEpochMs(record?.clock_in_at);

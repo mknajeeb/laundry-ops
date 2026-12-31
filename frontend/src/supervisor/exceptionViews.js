@@ -17,16 +17,32 @@ function employeeForBag(employees, bag) {
   }) || null;
 }
 
+function attendanceIntervals(employee) {
+  const rows = employee?.attendance_intervals;
+  if (Array.isArray(rows) && rows.length) return rows;
+  if (employee?.clock_in_at) {
+    return [{ clock_in_at: employee.clock_in_at, clock_out_at: employee.clock_out_at }];
+  }
+  return [];
+}
+
+function coveredByAttendance(completed, employee) {
+  return attendanceIntervals(employee).some((interval) => {
+    const clockIn = stamp(interval.clock_in_at);
+    const clockOut = stamp(interval.clock_out_at);
+    if (completed == null || clockIn == null) return false;
+    if (completed < clockIn) return false;
+    if (clockOut != null && completed > clockOut) return false;
+    return true;
+  });
+}
+
 export function bagsOutsideAttendance(bags, employees) {
   return (bags || []).filter((bag) => {
     const employee = employeeForBag(employees, bag);
     const completed = stamp(bag.completion_at);
-    const clockIn = stamp(employee?.clock_in_at);
-    const clockOut = stamp(employee?.clock_out_at);
-    if (completed == null || clockIn == null) return false;
-    if (completed < clockIn) return true;
-    if (clockOut != null && completed > clockOut) return true;
-    return false;
+    if (completed == null || !attendanceIntervals(employee).length) return false;
+    return !coveredByAttendance(completed, employee);
   }).map((bag) => ({
     ...bag,
     classification_reason: "Completed outside recorded attendance",
@@ -36,11 +52,18 @@ export function bagsOutsideAttendance(bags, employees) {
 export function bagsWithScanFlag(referenceBags, flag) {
   return (referenceBags || [])
     .filter((bag) => (bag.flags || []).includes(flag))
-    .map((bag) => ({
-      ...bag,
-      completion_at: bag.completion_at || bag.order_completed_at,
-      classification_reason: (bag.flags || []).join(", "),
-    }));
+    .map((bag) => {
+      const productionAt = bag.production_completed_at || bag.order_completed_at;
+      const reasons = [...(bag.flags || [])];
+      if (!bag.completion_at && productionAt) {
+        reasons.push(`Production completed ${productionAt}; folding completion scan is missing`);
+      }
+      return {
+        ...bag,
+        completion_at: bag.completion_at || null,
+        classification_reason: reasons.join(" · "),
+      };
+    });
 }
 
 export function overlappingFolderSessions(employees) {
@@ -113,6 +136,8 @@ export function employeeReferenceFromTeam(teamReference, employee) {
       weighted_minutes_per_pound: pounds ? Math.round((minutes / pounds) * 10000) / 10000 : null,
       reference_lbs_per_hour: seconds ? Math.round((pounds / (seconds / 3600)) * 100) / 100 : null,
       average_bag_speed: bagRates.length ? Math.round((bagRates.reduce((total, rate) => total + rate, 0) / bagRates.length) * 100) / 100 : null,
+      aggregate_scan_speed: seconds ? Math.round((pounds / (seconds / 3600)) * 100) / 100 : null,
+      average_minutes_per_pound: pounds ? Math.round((minutes / pounds) * 10000) / 10000 : null,
       first_start_at: starts[0] || null,
       last_start_at: starts[starts.length - 1] || null,
       first_completion_at: completions[0] || null,

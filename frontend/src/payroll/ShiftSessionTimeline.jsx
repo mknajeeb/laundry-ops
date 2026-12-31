@@ -15,12 +15,26 @@ function scanFlagColor(flag) {
   return "#f1f5f9";
 }
 
-function scanFlagHelp(flag) {
-  if (flag === "implausible") return "Elapsed start-to-completion time is outside the configured folding duration bounds. The bag can still be completed production. This duration is left out of scan-reference totals.";
+function scanFlagHelp(flag, scan) {
+  if (flag === "implausible") {
+    const violation = scan?.threshold_violation;
+    if (violation?.bound === "minimum") {
+      return `Actual duration ${Math.round((violation.actual_seconds || 0) / 60)} min is below the ${violation.threshold_minutes} min minimum. Thresholds use absolute start-to-completion time, not bag weight or minutes per pound. The bag can still be completed production. This duration is left out of scan-reference totals.`;
+    }
+    if (violation?.bound === "maximum") {
+      return `Actual duration ${Math.round((violation.actual_seconds || 0) / 60)} min is above the ${violation.threshold_minutes} min maximum. Thresholds use absolute start-to-completion time, not bag weight or minutes per pound. The bag can still be completed production. This duration is left out of scan-reference totals.`;
+    }
+    return "Elapsed start-to-completion time is outside the configured folding duration bounds. The bag can still be completed production. This duration is left out of scan-reference totals.";
+  }
   if (flag === "missing_start") return "No verified folding start scan was found. Duration is not calculated and the bag is left out of scan-reference totals.";
-  if (flag === "missing_completion") return "No verified completion scan was found after the start. Duration is not calculated and the bag is left out of scan-reference totals.";
+  if (flag === "missing_completion") return "No verified folding completion scan was found after the start. A production completion timestamp is not a folding completion scan. Duration is not calculated and the bag is left out of scan-reference totals.";
   if (flag === "reversed") return "Completion scans exist, but none occur after the start. Duration is not treated as reliable.";
-  if (flag === "overlapping") return "This valid start-to-completion interval overlaps another bag for the same employee. Reference totals still use the recorded interval.";
+  if (flag === "overlapping") {
+    const others = (scan?.overlap_with || []).map((row) => `${row.bag_id} ${row.start_at || ""}–${row.completion_at || ""} (${Math.round((row.overlap_seconds || 0) / 60)} min)`);
+    return others.length
+      ? `This interval overlaps ${others.join("; ")}. Adjacent intervals are not overlapping. Reference totals still use each recorded bag duration separately.`
+      : "This valid start-to-completion interval overlaps another bag for the same employee. Reference totals still use the recorded interval.";
+  }
   if (flag === "duplicate_start") return "More than one start scan of the same purpose was recorded. The chronology start is still used.";
   if (flag === "duplicate_completion") return "More than one completion scan of the same purpose was recorded. The first valid completion after start is still used.";
   return "Scan timing flag. Completed production is not automatically invalidated.";
@@ -52,10 +66,19 @@ export default function ShiftSessionTimeline({
   orders,
   reference,
   humanDurations = false,
+  conflictSegmentIds = [],
 }) {
   const timeline = buildShiftTimeline(record);
   const placed = orders ? placeOrdersOnTimeline(timeline.events, orders, record) : { events: timeline.events, loose: [] };
-  const { events, flags } = { events: placed.events, flags: timeline.flags };
+  const conflictIds = new Set((conflictSegmentIds || []).map((id) => String(id)));
+  const { events, flags } = {
+    events: placed.events.map((event) => (
+      event.kind === "session" && conflictIds.has(String(event.source?.id))
+        ? { ...event, overlap: true, conflict: true }
+        : event
+    )),
+    flags: timeline.flags,
+  };
   if (!events.length && !(placed.loose || []).length) {
     return (
       <Typography sx={{ fontSize: 13, color: "#64748b" }}>
@@ -111,7 +134,9 @@ export default function ShiftSessionTimeline({
                         : `Task · ${event.source?.status || "recorded"}`
                       : event.miscellaneous
                         ? "Paid time, not production productivity"
-                        : event.overlap
+                        : event.conflict
+                          ? "Conflicting session"
+                          : event.overlap
                           ? "Overlapping session"
                           : event.folding
                             ? "Folding session"
@@ -185,7 +210,8 @@ export default function ShiftSessionTimeline({
                 </Typography>
                 <Typography sx={{ fontSize: 11, color: "#64748b" }}>
                   Folding start {scan?.start_at ? formatFriendlyEtWall(scan.start_at) : "not recorded"}
-                  {" · "}Completion {scan?.completion_at ? formatFriendlyEtWall(scan.completion_at) : formatFriendlyEtWall(order.completion_at)}
+                  {" · "}Folding completion {scan?.completion_at ? formatFriendlyEtWall(scan.completion_at) : "not recorded"}
+                  {scan?.completion_at ? "" : ` · Production completed ${formatFriendlyEtWall(order.completion_at)}`}
                   {" · "}{minutes} min · {perPound} min/lb
                   {bagSpeed ? ` · ${bagSpeed} lb/hr reference` : ""}
                   {scan?.valid && !(scan?.flags || []).length ? (
@@ -197,7 +223,7 @@ export default function ShiftSessionTimeline({
                     </Tooltip>
                   ) : null}
                   {(scan?.flags || []).map((flag) => (
-                    <Tooltip key={flag} title={scanFlagHelp(flag)}>
+                    <Tooltip key={flag} title={scanFlagHelp(flag, scan)}>
                       <Box component="span" sx={{ ml: 0.5, px: 0.5, borderRadius: 0.5, bgcolor: scanFlagColor(flag), color: "#334155" }}>
                         {flag.replaceAll("_", " ")}
                         <InfoOutlinedIcon sx={{ fontSize: 12, ml: 0.25, verticalAlign: "text-bottom" }} />

@@ -1646,6 +1646,27 @@ def _segments_overlap(
     return start_a < b_end and start_b < a_end
 
 
+def _coalesce_against_neighbor_boundaries(
+    proposed: Optional[datetime],
+    segments: list[dict],
+    *,
+    neighbor_field: str,
+    skip_id: int | None = None,
+) -> Optional[datetime]:
+    """Restore adjacent seconds when the client posts a minute-rounded boundary."""
+    if proposed is None:
+        return proposed
+    restored = proposed
+    for seg in segments or []:
+        if skip_id is not None and int(seg.get("id") or 0) == int(skip_id):
+            continue
+        existing = seg.get(neighbor_field)
+        if isinstance(existing, str):
+            existing = _parse_clock_dt(existing)
+        restored = _coalesce_same_minute_seconds(restored, existing)
+    return restored
+
+
 def _apply_shift_extension_if_confirmed(
     conn,
     session_row: dict,
@@ -1734,7 +1755,9 @@ def _validate_role_segment_windows(
         for bid, b_start, b_end in normalized[i + 1 :]:
             if _segments_overlap(a_start, a_end, b_start, b_end):
                 raise ValueError(
-                    "Role segments overlap. Adjust start/end times so segments do not overlap."
+                    "Role segments overlap. Adjust start/end times so segments do not overlap. "
+                    f"Conflicts: segment {aid} {a_start}–{a_end or 'open'} and "
+                    f"segment {bid} {b_start}–{b_end or 'open'}."
                 )
 
     ordered = sorted(normalized, key=lambda t: (t[1], t[0]))
@@ -1990,6 +2013,9 @@ def update_time_record_segment(
     if not new_start:
         raise ValueError("Segment start time is required")
     new_start = _coalesce_same_minute_seconds(new_start, target.get("started_at"))
+    new_start = _coalesce_against_neighbor_boundaries(
+        new_start, segments, neighbor_field="ended_at", skip_id=int(target["id"])
+    )
 
     new_end = target.get("ended_at")
     if isinstance(new_end, str):
@@ -1998,6 +2024,9 @@ def update_time_record_segment(
         new_end, _ = _parse_segment_end(ended_at, provided=True)
     if new_end is not None:
         new_end = _coalesce_same_minute_seconds(new_end, target.get("ended_at"))
+        new_end = _coalesce_against_neighbor_boundaries(
+            new_end, segments, neighbor_field="started_at", skip_id=int(target["id"])
+        )
 
     if new_end is not None and new_end <= new_start:
         raise ValueError("Role segment end time must be after start time")
@@ -2227,9 +2256,15 @@ def create_time_record_segment(
     new_start = _parse_clock_dt(started_at)
     if not new_start:
         raise ValueError("Segment start time is required")
+    new_start = _coalesce_against_neighbor_boundaries(
+        new_start, segments, neighbor_field="ended_at"
+    )
     new_end = None
     if ended_at_provided:
         new_end, _ = _parse_segment_end(ended_at, provided=True)
+        new_end = _coalesce_against_neighbor_boundaries(
+            new_end, segments, neighbor_field="started_at"
+        )
     if new_end is not None and new_end <= new_start:
         raise ValueError("Role segment end time must be after start time")
 

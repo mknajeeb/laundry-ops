@@ -798,6 +798,41 @@ def test_create_segment_inserts_without_deleting_existing(conn):
     assert [row["id"] for row in proposed] == [1, 55]
 
 
+def test_create_adjacent_segment_restores_neighbor_seconds(conn):
+    segments = [
+        _seg(5319, started=datetime(2026, 12, 31, 1, 58, 47), ended=datetime(2026, 12, 31, 5, 0, 51), role_id=1, role_name="Sort"),
+        _seg(5330, started=datetime(2026, 12, 31, 7, 54, 0), ended=datetime(2026, 12, 31, 8, 6, 4), role_id=4, role_name="Folder"),
+    ]
+    assign_cur = MagicMock()
+    ins = MagicMock()
+    ins.lastrowid = 5400
+    conn.cursor.side_effect = [assign_cur, ins]
+    patches = _create_patches(
+        segments,
+        {
+            **_session_row(clock_out=datetime(2026, 12, 31, 11, 31, 9), status="completed"),
+            "id": 3201,
+            "clock_in_at": datetime(2026, 12, 31, 1, 58, 47),
+        },
+    )
+    with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
+        rec = create_time_record_segment(
+            conn,
+            3,
+            3201,
+            category_id=1,
+            role_id=4,
+            started_at="2026-12-31 05:00:00",
+            ended_at="2026-12-31 07:54:00",
+            ended_at_provided=True,
+        )
+    assert rec["id"] == 5400
+    sql, params = ins.execute.call_args[0]
+    assert "INSERT INTO shift_job_segments" in sql
+    assert params[9] == datetime(2026, 12, 31, 5, 0, 51)
+    assert params[10] == datetime(2026, 12, 31, 7, 54, 0)
+
+
 def test_create_segment_overlap_rejected(conn):
     segments = [
         _seg(1, started=datetime(2026, 9, 10, 5, 35), ended=datetime(2026, 9, 10, 7, 4)),

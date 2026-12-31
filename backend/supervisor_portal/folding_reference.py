@@ -88,19 +88,40 @@ def pair_bag_duration(
     if end_at is None and "reversed" not in flags:
         flags.append("missing_completion")
     duration_seconds = None
+    threshold_violation = None
     if start_at is not None and end_at is not None and end_at > start_at:
         duration_seconds = int((end_at - start_at).total_seconds())
-        if duration_seconds < min_seconds or (max_seconds is not None and duration_seconds > max_seconds):
+        if duration_seconds < min_seconds:
             flags.append("implausible")
+            threshold_violation = {
+                "bound": "minimum",
+                "threshold_seconds": int(min_seconds),
+                "threshold_minutes": round(min_seconds / 60, 2),
+                "actual_seconds": duration_seconds,
+                "basis": "absolute_duration",
+            }
+        elif max_seconds is not None and duration_seconds > max_seconds:
+            flags.append("implausible")
+            threshold_violation = {
+                "bound": "maximum",
+                "threshold_seconds": int(max_seconds),
+                "threshold_minutes": round(max_seconds / 60, 2),
+                "actual_seconds": duration_seconds,
+                "basis": "absolute_duration",
+            }
     valid = duration_seconds is not None and "implausible" not in flags and "reversed" not in flags
+    verified_completion = end_at is not None
     return {
         "start_at": _iso(start_at),
         "completion_at": _iso(end_at),
+        "verified_completion": verified_completion,
         "start_purpose": (session or {}).get("start_event_purpose"),
         "completion_purpose": (session or {}).get("end_event_purpose"),
         "duration_seconds": duration_seconds,
         "valid": valid,
         "flags": flags,
+        "threshold_violation": threshold_violation,
+        "overlap_with": [],
     }
 
 
@@ -125,8 +146,10 @@ def reference_metrics(rows: list[Mapping[str, Any]]) -> dict[str, Any]:
         "valid_pounds": pounds,
         "elapsed_minutes": round(minutes, 2),
         "average_minutes_per_bag": round(minutes / bags, 2) if bags else None,
+        "average_minutes_per_pound": round(minutes / pounds, 4) if pounds else None,
         "weighted_minutes_per_pound": round(minutes / pounds, 4) if pounds else None,
         "reference_lbs_per_hour": round(pounds / (seconds / 3600), 2) if seconds else None,
+        "aggregate_scan_speed": round(pounds / (seconds / 3600), 2) if seconds else None,
         "average_bag_speed": round(sum(bag_rates) / len(bag_rates), 2) if bag_rates else None,
         "first_start_at": min(starts) if starts else None,
         "last_start_at": max(starts) if starts else None,
@@ -172,45 +195,102 @@ def _load_completed_bags(cursor, organization_id: int, selected_date: date, user
     return [row for row in rows if str(row.get("productivity_employee_name") or "").strip().casefold() in names]
 
 
-def _load_bag_scans(cursor, organization_id: int, bag_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
+def _load_bag_scans(
+    cursor,
+    organization_id: int,
+    bag_ids: list[str],
+    *,
+    selected_date: date | None = None,
+) -> dict[str, list[dict[str, Any]]]:
     if not bag_ids or not table_exists(cursor, "rinse_bag_scan_events"):
         return {}
     found: dict[str, list[dict[str, Any]]] = {bag_id: [] for bag_id in bag_ids}
+    window_start = None
+    window_end = None
+    if selected_date is not None:
+        window_start = f"{(selected_date - timedelta(days=2)).isoformat()} 00:00:00"
+        window_end = f"{(selected_date + timedelta(days=2)).isoformat()} 00:00:00"
     for offset in range(0, len(bag_ids), 200):
         chunk = bag_ids[offset:offset + 200]
         placeholders = ",".join(["%s"] * len(chunk))
-        cursor.execute(
-            f"""
-            SELECT id, bag_id, purpose, rack, scanned_at_parsed, user_name
-            FROM rinse_bag_scan_events
-            WHERE organization_id=%s AND bag_id IN ({placeholders})
-            ORDER BY scanned_at_parsed ASC, id ASC
-            """,
-            (int(organization_id), *chunk),
-        )
+        if window_start and window_end:
+            sql = f"""
+                SELECT id, bag_id, purpose, rack, scanned_at_parsed, user_name
+                FROM rinse_bag_scan_events{{hint}}
+                WHERE organization_id=%s AND bag_id IN ({placeholders})
+                  AND scanned_at_parsed >= %s AND scanned_at_parsed < %s
+                ORDER BY scanned_at_parsed ASC, id ASC
+                """
+            params = (int(organization_id), *chunk, window_start, window_end)
+            try:
+                cursor.execute(sql.format(hint=" FORCE INDEX (idx_rbse_org_bag_time)"), params)
+            except Exception as exc:
+                if "idx_rbse_org_bag_time" not in str(exc):
+                    raise
+                cursor.execute(sql.format(hint=""), params)
+        else:
+            cursor.execute(
+                f"""
+                SELECT id, bag_id, purpose, rack, scanned_at_parsed, user_name
+                FROM rinse_bag_scan_events
+                WHERE organization_id=%s AND bag_id IN ({placeholders})
+                ORDER BY scanned_at_parsed ASC, id ASC
+                """,
+                (int(organization_id), *chunk),
+            )
         for row in cursor.fetchall() or []:
             found.setdefault(str(row.get("bag_id")), []).append(dict(row))
     return found
 
 
+def _overlap_seconds(start, end, other_start, other_end) -> int:
+    left = max(start, other_start)
+    right = min(end, other_end)
+    if right <= left:
+        return 0
+    return int((right - left).total_seconds())
+
+
 def _mark_overlaps(rows: list[dict[str, Any]]) -> None:
-    timed = [row for row in rows if row.get("valid") and row.get("start_at") and row.get("completion_at")]
-    timed.sort(key=lambda row: str(row.get("start_at")))
-    for index, row in enumerate(timed):
-        start = _stamp(row.get("start_at"))
-        end = _stamp(row.get("completion_at"))
-        if start is None or end is None:
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        if not (row.get("valid") and row.get("start_at") and row.get("completion_at")):
             continue
-        for other in timed[index + 1:]:
-            other_start = _stamp(other.get("start_at"))
-            other_end = _stamp(other.get("completion_at"))
-            if other_start is None or other_end is None or other_start >= end:
-                break
-            if start < other_end and other_start < end:
+        key = str(row.get("employee") or "").strip().casefold()
+        grouped.setdefault(key, []).append(row)
+    for timed in grouped.values():
+        timed.sort(key=lambda row: str(row.get("start_at")))
+        for index, row in enumerate(timed):
+            start = _stamp(row.get("start_at"))
+            end = _stamp(row.get("completion_at"))
+            if start is None or end is None:
+                continue
+            for other in timed[index + 1:]:
+                if str(other.get("bag_id") or "") == str(row.get("bag_id") or ""):
+                    continue
+                other_start = _stamp(other.get("start_at"))
+                other_end = _stamp(other.get("completion_at"))
+                if other_start is None or other_end is None or other_start >= end:
+                    break
+                seconds = _overlap_seconds(start, end, other_start, other_end)
+                if seconds <= 0:
+                    continue
                 if "overlapping" not in row["flags"]:
                     row["flags"].append("overlapping")
                 if "overlapping" not in other["flags"]:
                     other["flags"].append("overlapping")
+                row.setdefault("overlap_with", []).append({
+                    "bag_id": other.get("bag_id"),
+                    "start_at": other.get("start_at"),
+                    "completion_at": other.get("completion_at"),
+                    "overlap_seconds": seconds,
+                })
+                other.setdefault("overlap_with", []).append({
+                    "bag_id": row.get("bag_id"),
+                    "start_at": row.get("start_at"),
+                    "completion_at": row.get("completion_at"),
+                    "overlap_seconds": seconds,
+                })
 
 
 def folding_reference(cursor, organization_id: int, *, selected_date: date, user_id: int | None = None) -> dict[str, Any]:
@@ -223,7 +303,12 @@ def folding_reference(cursor, organization_id: int, *, selected_date: date, user
     if max_seconds is None:
         max_seconds = max(0, int(rules.max_duration_minutes)) * 60 or None
     bags = _load_completed_bags(cursor, organization_id, selected_date, user_id)
-    scans = _load_bag_scans(cursor, organization_id, [str(row.get("bag_id")) for row in bags if row.get("bag_id")])
+    scans = _load_bag_scans(
+        cursor,
+        organization_id,
+        [str(row.get("bag_id")) for row in bags if row.get("bag_id")],
+        selected_date=selected_date,
+    )
     rows = []
     for bag in bags:
         bag_id = str(bag.get("bag_id") or "")
@@ -242,6 +327,7 @@ def folding_reference(cursor, organization_id: int, *, selected_date: date, user
             "employee": bag.get("productivity_employee_name"),
             "pounds": float(pounds) if pounds is not None else None,
             "order_completed_at": _iso(_stamp(bag.get("productivity_completed_at"))),
+            "production_completed_at": _iso(_stamp(bag.get("productivity_completed_at"))),
             **paired,
         })
     _mark_overlaps(rows)
@@ -250,6 +336,16 @@ def folding_reference(cursor, organization_id: int, *, selected_date: date, user
         "user_id": user_id,
         "reference_only": True,
         "note": REFERENCE_NOTE,
+        "thresholds": {
+            "basis": "absolute_duration",
+            "min_seconds": min_seconds,
+            "max_seconds": max_seconds,
+            "min_minutes": round(min_seconds / 60, 2) if min_seconds else 0,
+            "max_minutes": round(max_seconds / 60, 2) if max_seconds else None,
+            "uses_bag_weight": False,
+            "uses_minutes_per_pound": False,
+            "settings_key": "rinse_folding_exception_rules_json",
+        },
         "metrics": reference_metrics(rows),
         "bags": rows,
     })

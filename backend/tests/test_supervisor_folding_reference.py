@@ -1,6 +1,6 @@
 from datetime import date, datetime
 
-from backend.supervisor_portal.folding_reference import pair_bag_duration, reference_metrics
+from backend.supervisor_portal.folding_reference import _mark_overlaps, pair_bag_duration, reference_metrics
 
 
 _EVENT_ID = 0
@@ -54,9 +54,13 @@ def test_short_duration_is_flagged_and_left_out_of_reference_totals():
         bag_id="BAG1",
     )
     assert "implausible" in paired["flags"]
+    assert paired["threshold_violation"]["bound"] == "minimum"
+    assert paired["threshold_violation"]["threshold_minutes"] == 10
+    assert paired["threshold_violation"]["basis"] == "absolute_duration"
     metrics = reference_metrics([{**paired, "pounds": 20}])
     assert metrics["valid_bags"] == 0
     assert metrics["reference_only"] is True
+    assert metrics["average_minutes_per_pound"] is None
 
 
 def test_weighted_minutes_per_pound_uses_valid_bags_only():
@@ -72,6 +76,9 @@ def test_weighted_minutes_per_pound_uses_valid_bags_only():
     assert metrics["reference_lbs_per_hour"] == 60
     assert metrics["excluded_bags"] == 1
     assert metrics["average_bag_speed"] == 60
+    assert metrics["average_minutes_per_bag"] == 20
+    assert metrics["average_minutes_per_pound"] == 1
+    assert metrics["aggregate_scan_speed"] == 60
 
 
 def test_earlier_cycle_scans_are_not_used_for_the_selected_day():
@@ -91,3 +98,37 @@ def test_earlier_cycle_scans_are_not_used_for_the_selected_day():
     assert paired["start_at"] == "2026-12-29 10:00:00"
     assert paired["completion_at"] == "2026-12-29 10:18:00"
     assert paired["duration_seconds"] == 1080
+
+
+def test_overlap_compares_only_distinct_bags_for_the_same_employee():
+    rows = [
+        {"bag_id": "A", "employee": "Evelin", "valid": True, "start_at": "2026-12-31 08:58:00", "completion_at": "2026-12-31 09:34:00", "flags": [], "overlap_with": []},
+        {"bag_id": "B", "employee": "Evelin", "valid": True, "start_at": "2026-12-31 09:36:00", "completion_at": "2026-12-31 10:05:00", "flags": [], "overlap_with": []},
+        {"bag_id": "C", "employee": "Evelin", "valid": True, "start_at": "2026-12-31 10:06:00", "completion_at": "2026-12-31 10:22:00", "flags": [], "overlap_with": []},
+        {"bag_id": "D", "employee": "Ada", "valid": True, "start_at": "2026-12-31 09:00:00", "completion_at": "2026-12-31 09:40:00", "flags": [], "overlap_with": []},
+        {"bag_id": "E", "employee": "Evelin", "valid": True, "start_at": "2026-12-31 10:20:00", "completion_at": "2026-12-31 10:40:00", "flags": [], "overlap_with": []},
+    ]
+    _mark_overlaps(rows)
+    assert rows[0]["flags"] == []
+    assert rows[1]["flags"] == []
+    assert "overlapping" in rows[2]["flags"]
+    assert rows[3]["flags"] == []
+    assert rows[2]["overlap_with"][0]["bag_id"] == "E"
+    assert rows[2]["overlap_with"][0]["overlap_seconds"] == 120
+
+
+def test_missing_completion_does_not_invent_a_verified_end():
+    paired = pair_bag_duration(
+        [_event("garments-reviewed", "2026-12-31 13:11:00")],
+        min_seconds=600,
+        max_seconds=14400,
+        selected_date=date(2026, 12, 31),
+        bag_id="4MZZ7YATUT",
+    )
+    assert paired["start_at"] == "2026-12-31 13:11:00"
+    assert paired["completion_at"] is None
+    assert paired["verified_completion"] is False
+    assert "missing_completion" in paired["flags"]
+    metrics = reference_metrics([{**paired, "pounds": 20.9}])
+    assert metrics["valid_bags"] == 0
+    assert metrics["excluded_bags"] == 1

@@ -703,7 +703,126 @@ def resolve_folder_performance_window(
         "performance_hours": performance_hours,
         "performance_basis": performance_basis,
         "role_status": role_status,
+        "recorded_hours": performance_hours,
+        "non_folding_deduction_hours": 0.0,
     }
+
+
+def _interval_seconds(start: datetime | None, end: datetime | None) -> float:
+    if start is None or end is None or end <= start:
+        return 0.0
+    return (end - start).total_seconds()
+
+
+def _merge_intervals(intervals: Sequence[tuple[datetime, datetime]]) -> list[tuple[datetime, datetime]]:
+    ordered = sorted((start, end) for start, end in intervals if start is not None and end is not None and end > start)
+    merged: list[tuple[datetime, datetime]] = []
+    for start, end in ordered:
+        if not merged or start > merged[-1][1]:
+            merged.append((start, end))
+            continue
+        merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+    return merged
+
+
+def non_folding_overlap_hours(
+    session_start: datetime | None,
+    session_end: datetime | None,
+    intervals: Sequence[tuple[datetime, datetime]] | None,
+) -> float:
+    """Union of non-folding intervals that overlap the folder session, counted once."""
+    if session_start is None or session_end is None or session_end <= session_start:
+        return 0.0
+    clipped = []
+    for start, end in intervals or []:
+        left = max(session_start, start)
+        right = min(session_end, end)
+        if right > left:
+            clipped.append((left, right))
+    seconds = sum(_interval_seconds(start, end) for start, end in _merge_intervals(clipped))
+    return round(seconds / 3600.0, 4)
+
+
+def _load_non_folding_intervals(
+    cursor,
+    organization_id: int,
+    user_ids: Sequence[int],
+    session_ids: Sequence[int],
+    *,
+    selected_date_et: date,
+    now_et: datetime,
+    preloaded_segments: Mapping[int, Sequence[Mapping[str, Any]]] | None = None,
+) -> dict[int, list[tuple[datetime, datetime]]]:
+    from backend.ta_helpers import table_exists, table_has_column
+
+    by_user: dict[int, list[tuple[datetime, datetime]]] = {int(uid): [] for uid in user_ids}
+    try:
+        breaks_ready = bool(session_ids) and table_exists(cursor, "shift_breaks")
+        tasks_ready = bool(user_ids) and table_exists(cursor, "cleaning_task_activities")
+    except Exception:
+        breaks_ready = False
+        tasks_ready = False
+    segs = preloaded_segments
+    if segs is None and user_ids:
+        segs = load_day_job_segments_by_user(
+            cursor,
+            organization_id,
+            list(user_ids),
+            selected_date_et=selected_date_et,
+            folder_only=False,
+        )
+    for uid, rows in (segs or {}).items():
+        for seg in rows or []:
+            if str(seg.get("role_code") or "").strip().upper() == "FOLDER":
+                continue
+            start = _parse_dt(seg.get("started_at") or seg.get("start_time"))
+            end = _parse_dt(seg.get("ended_at") or seg.get("end_time")) or now_et
+            if start is not None and end is not None and end > start:
+                by_user.setdefault(int(uid), []).append((start, end))
+    if breaks_ready:
+        placeholders = ",".join(["%s"] * len(session_ids))
+        cursor.execute(
+            f"""
+            SELECT s.user_id, b.break_start_at, b.break_end_at
+            FROM shift_breaks b
+            JOIN shift_sessions s ON s.id = b.shift_session_id
+            WHERE b.shift_session_id IN ({placeholders})
+            """,
+            tuple(int(sid) for sid in session_ids),
+        )
+        for row in cursor.fetchall() or []:
+            uid = row.get("user_id")
+            start = _parse_dt(row.get("break_start_at"))
+            end = _parse_dt(row.get("break_end_at")) or now_et
+            if uid is None or start is None or end is None or end <= start:
+                continue
+            by_user.setdefault(int(uid), []).append((start, end))
+    if tasks_ready:
+        placeholders = ",".join(["%s"] * len(user_ids))
+        kind_clause = ""
+        if table_has_column(cursor, "cleaning_task_activities", "activity_kind"):
+            kind_clause = " AND (activity_kind IS NULL OR activity_kind <> 'group_item')"
+        void_clause = " AND voided_at IS NULL" if table_has_column(cursor, "cleaning_task_activities", "voided_at") else ""
+        cursor.execute(
+            f"""
+            SELECT user_id, started_at, ended_at
+            FROM cleaning_task_activities
+            WHERE organization_id=%s AND business_date=%s
+              AND user_id IN ({placeholders})
+              AND started_at IS NOT NULL AND ended_at IS NOT NULL
+              AND started_at <> ended_at
+              {kind_clause}{void_clause}
+            """,
+            (int(organization_id), selected_date_et, *[int(uid) for uid in user_ids]),
+        )
+        for row in cursor.fetchall() or []:
+            uid = row.get("user_id")
+            start = _parse_dt(row.get("started_at"))
+            end = _parse_dt(row.get("ended_at"))
+            if uid is None or start is None or end is None or end <= start:
+                continue
+            by_user.setdefault(int(uid), []).append((start, end))
+    return by_user
 
 
 def _session_timing_labels(
@@ -745,7 +864,15 @@ def _public_session_card(sess: Mapping[str, Any], orders: Sequence[Mapping[str, 
     start = perf.get("role_session_start")
     order_count = len(orders)
     pre_lbs = round(sum(_bag_credited_lbs_pre(o) for o in orders), 2)
-    perf_hours = perf.get("performance_hours")
+    recorded_hours = perf.get("performance_hours")
+    deduction = non_folding_overlap_hours(
+        perf.get("role_session_start"),
+        perf.get("role_session_end"),
+        sess.get("_non_folding_intervals") or [],
+    )
+    perf_hours = recorded_hours
+    if recorded_hours is not None:
+        perf_hours = round(max(0.0, float(recorded_hours) - float(deduction)), 4)
     rates = weighted_aggregate_rates(
         total_orders=order_count,
         total_pre_lbs=pre_lbs,
@@ -766,6 +893,8 @@ def _public_session_card(sess: Mapping[str, Any], orders: Sequence[Mapping[str, 
         "performance_through_label": labels["performance_through_label"],
         "duration_label": labels["duration_label"],
         "role_session_hours": perf.get("role_session_hours"),
+        "recorded_hours": recorded_hours,
+        "non_folding_deduction_hours": deduction,
         "performance_hours": perf_hours,
         "performance_end": _iso(perf.get("performance_end")),
         "latest_completion": _iso(perf.get("latest_completion")),
@@ -1035,6 +1164,15 @@ def build_day_folder_performance(
                 except (TypeError, ValueError):
                     pass
     sessions_by_id = load_shift_sessions_by_id(cursor, org, session_ids)
+    non_folding_by_user = _load_non_folding_intervals(
+        cursor,
+        org,
+        user_ids,
+        session_ids,
+        selected_date_et=selected_date_et,
+        now_et=now,
+        preloaded_segments=segs_by_user,
+    )
 
     sessions_by_employee: dict[str, list[dict[str, Any]]] = {}
     for uid, segs in segs_by_user.items():
@@ -1054,6 +1192,7 @@ def build_day_folder_performance(
             s["employee"] = display
             s["selected_date_et"] = selected_date_et.isoformat()
             s["user_id"] = uid
+            s["_non_folding_intervals"] = non_folding_by_user.get(uid) or []
         if built:
             sessions_by_employee[display] = built
 

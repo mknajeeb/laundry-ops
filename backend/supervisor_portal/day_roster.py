@@ -68,8 +68,13 @@ def accumulate_attendance(rows: list[dict[str, Any]], *, now_et: datetime) -> tu
                 "clock_in_at": start_at,
                 "clock_out_at": row.get("clock_out_at"),
                 "attendance_open": row.get("clock_out_at") is None,
+                "intervals": [],
             },
         )
+        bounds.setdefault("intervals", []).append({
+            "clock_in_at": start_at,
+            "clock_out_at": row.get("clock_out_at"),
+        })
         if start_at < bounds["clock_in_at"]:
             bounds["clock_in_at"] = start_at
         if row.get("clock_out_at") is None:
@@ -118,6 +123,14 @@ def collect_day_roster_membership(cursor, organization_id: int, selected_date: d
     unmatched_scan_names = 0
     unmatched_scan_rows = 0
     unmatched_names: list[dict[str, Any]] = []
+    external_names: list[dict[str, Any]] = []
+    reviews = {}
+    if table_exists(cursor, "rinse_identity_reviews"):
+        from backend.rinse_identity_review import NON_EMPLOYEE, list_reviews
+
+        reviews = list_reviews(cursor, organization_id)
+    else:
+        NON_EMPLOYEE = frozenset()
     if table_exists(cursor, "rinse_bag_scan_events"):
         scan_sql = """
             SELECT TRIM(user_name) AS rinse_name, COUNT(*) AS n
@@ -141,12 +154,20 @@ def collect_day_roster_membership(cursor, organization_id: int, selected_date: d
         for row in cursor.fetchall() or []:
             uid = user_id_for_rinse_name(maps, row.get("rinse_name"))
             if uid is None:
+                rinse_name = str(row.get("rinse_name") or "").strip()
+                review = reviews.get(rinse_name.casefold()) or {}
+                classification = str(review.get("classification") or "unresolved")
+                payload = {
+                    "rinse_name": rinse_name,
+                    "scan_count": int(row.get("n") or 0),
+                    "classification": classification,
+                }
+                if classification in NON_EMPLOYEE:
+                    external_names.append(payload)
+                    continue
                 unmatched_scan_names += 1
                 unmatched_scan_rows += int(row.get("n") or 0)
-                unmatched_names.append({
-                    "rinse_name": str(row.get("rinse_name") or "").strip(),
-                    "scan_count": int(row.get("n") or 0),
-                })
+                unmatched_names.append(payload)
                 continue
             scan_user_ids.append(uid)
             scan_counts[uid] = scan_counts.get(uid, 0) + int(row.get("n") or 0)
@@ -172,6 +193,7 @@ def collect_day_roster_membership(cursor, organization_id: int, selected_date: d
         "unmatched_scan_names": unmatched_scan_names,
         "unmatched_scan_rows": unmatched_scan_rows,
         "unmatched_names": unmatched_names,
+        "external_names": external_names,
         "task_user_ids": task_user_ids,
     }
 
@@ -275,6 +297,13 @@ def attach_day_roster(cursor, organization_id: int, selected_date: date, payload
             row["clock_in_at"] = _iso_bound(bounds.get("clock_in_at"))
             row["clock_out_at"] = _iso_bound(bounds.get("clock_out_at"))
             row["attendance_open"] = bool(bounds.get("attendance_open"))
+            row["attendance_intervals"] = [
+                {
+                    "clock_in_at": _iso_bound(item.get("clock_in_at")),
+                    "clock_out_at": _iso_bound(item.get("clock_out_at")),
+                }
+                for item in (bounds.get("intervals") or [])
+            ]
             row["scan_count"] = scan_counts.get(int(uid), 0)
             row["task_count"] = task_counts.get(int(uid), 0)
         row["productivity_status"] = _productivity_status(row)
@@ -288,6 +317,7 @@ def attach_day_roster(cursor, organization_id: int, selected_date: date, payload
         "unmatched_scan_names": unmatched_scan_names,
         "unmatched_scan_rows": unmatched_scan_rows,
         "unmatched_names": unmatched_names,
+        "external_names": membership.get("external_names") or [],
         "ambiguous_rinse_names": len(maps.get("ambiguous_rinse") or []),
         "mapped_users": len(maps.get("by_user") or {}),
         "mapping_path": "/performance/user-mapping",

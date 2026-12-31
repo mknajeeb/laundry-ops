@@ -533,6 +533,85 @@ def register_supervisor_portal_routes(app, *, require_user, user_org_id, parse_d
         finally:
             conn.close()
 
+    @app.route("/api/supervisor/identity-review", methods=["POST"])
+    def supervisor_identity_review():
+        opened, err, code = _guard("adjust_session")
+        if err:
+            return err, code
+        conn, cursor, me, org = opened
+        try:
+            from backend.rinse_identity_review import confirm_mapping, review_identity
+            from backend.rinse_scan_time import json_safe_rinse
+            from backend.ta_routes import write_audit
+
+            body = request.get_json(silent=True) or {}
+            rinse_name = str(body.get("rinse_user_name") or body.get("rinse_name") or "").strip()
+            action = str(body.get("action") or body.get("classification") or "").strip().lower()
+            actor = _actor(me)
+            if action in {"map", "employee", "employee_candidate"}:
+                row = confirm_mapping(
+                    cursor,
+                    org,
+                    rinse_user_name=rinse_name,
+                    user_id=int(body.get("user_id") or 0),
+                    notes=(body.get("notes") or "").strip() or None,
+                    reviewed_by=actor.get("id"),
+                )
+                write_audit(
+                    conn,
+                    actor.get("id"),
+                    "rinse_folding_user_map",
+                    row.get("id") or rinse_name,
+                    "confirm_mapping",
+                    new=row,
+                    organization_id=org,
+                )
+            elif action in {"external", "external_rinse", "non_employee", "other_non_employee"}:
+                row = review_identity(
+                    cursor,
+                    org,
+                    rinse_user_name=rinse_name,
+                    classification="external_rinse" if action != "other_non_employee" else "other_non_employee",
+                    notes=(body.get("notes") or "").strip() or None,
+                    reviewed_by=actor.get("id"),
+                )
+                write_audit(
+                    conn,
+                    actor.get("id"),
+                    "rinse_identity_review",
+                    rinse_name,
+                    "classify_identity",
+                    new=row,
+                    organization_id=org,
+                )
+            elif action in {"unresolved"}:
+                row = review_identity(
+                    cursor,
+                    org,
+                    rinse_user_name=rinse_name,
+                    classification="unresolved",
+                    notes=(body.get("notes") or "").strip() or None,
+                    reviewed_by=actor.get("id"),
+                )
+                write_audit(
+                    conn,
+                    actor.get("id"),
+                    "rinse_identity_review",
+                    rinse_name,
+                    "classify_identity",
+                    new=row,
+                    organization_id=org,
+                )
+            else:
+                return jsonify({"error": "Choose map to employee, external, or unresolved"}), 400
+            conn.commit()
+            return jsonify(json_safe_rinse({"ok": True, **row}))
+        except (ValueError, TypeError) as exc:
+            conn.rollback()
+            return jsonify({"error": str(exc)}), 400
+        finally:
+            conn.close()
+
     @app.route("/api/supervisor/sessions/<session_id>/decision", methods=["POST"])
     def supervisor_session_decision(session_id: str):
         opened, err, code = _guard("adjust_session")

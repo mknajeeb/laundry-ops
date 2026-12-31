@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildShiftTimeline } from "../payroll/shiftTimeline";
-import { placeOrdersOnTimeline } from "./timelineOrders";
+import { ordersForAttendanceRecord, placeOrdersOnTimeline } from "./timelineOrders";
 
 describe("placeOrdersOnTimeline", () => {
   it("places a completion inside the matching session and flags a non-folding session", () => {
@@ -35,5 +35,13 @@ describe("placeOrdersOnTimeline", () => {
       { bag_id: "C", completion_at: "2026-12-29 07:30:00" },
     ], record);
     expect(placed.loose[0].exception).toBe("Outside attendance");
+  });
+
+  it("shows a later-shift bag only on the attendance record that contains it", () => {
+    const morning = { id: 1, clock_in_at: "2026-12-30 04:55:48", clock_out_at: "2026-12-30 09:38:44" };
+    const afternoon = { id: 2, clock_in_at: "2026-12-30 10:02:44", clock_out_at: "2026-12-30 15:07:32" };
+    const orders = [{ bag_id: "F36YQX7IBF", completion_at: "2026-12-30 14:57:00" }];
+    expect(ordersForAttendanceRecord(orders, morning, [morning, afternoon])).toEqual([]);
+    expect(ordersForAttendanceRecord(orders, afternoon, [morning, afternoon]).map((row) => row.bag_id)).toEqual(["F36YQX7IBF"]);
   });
 });

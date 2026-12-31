@@ -6483,8 +6483,10 @@ def payroll_time_record_segment_create(rid):
                 extend_shift=bool(body.get("extend_shift")),
             )
         except BreakConflictError as e:
+            conn.rollback()
             return _json_break_conflict(e)
         except ValueError as e:
+            conn.rollback()
             return jsonify({"error": str(e)}), 400
         write_audit(
             conn,
@@ -6530,8 +6532,10 @@ def payroll_time_record_segment_save(rid, seg_id):
             rec = _payroll_time_record_segment_update(conn, _tenant_id(), rid, seg_id, body)
             return jsonify(rec)
         except BreakConflictError as e:
+            conn.rollback()
             return _json_break_conflict(e)
         except ValueError as e:
+            conn.rollback()
             return jsonify({"error": str(e)}), 400
     except Exception as e:
         current_app.logger.exception("payroll_time_record_segment_save failed")
@@ -6562,6 +6566,7 @@ def payroll_time_record_segment_mutate(rid, seg_id):
             try:
                 result = delete_time_record_segment(conn, oid, rid, seg_id)
             except ValueError as e:
+                conn.rollback()
                 msg = str(e)
                 code = 404 if "not found" in msg.lower() else 400
                 return jsonify({"error": msg}), code
@@ -6583,8 +6588,10 @@ def payroll_time_record_segment_mutate(rid, seg_id):
             rec = _payroll_time_record_segment_update(conn, oid, rid, seg_id, body)
             return jsonify(rec)
         except BreakConflictError as e:
+            conn.rollback()
             return _json_break_conflict(e)
         except ValueError as e:
+            conn.rollback()
             return jsonify({"error": str(e)}), 400
     except Exception as e:
         current_app.logger.exception("payroll_time_record_segment_mutate failed")
