@@ -332,8 +332,62 @@ def test_timeline_read_is_one_statement_and_drops_source_filename():
     plan, cursor, out = _plan_read(events, "AAAA", day, lower=None)
     assert len(cursor.statements) == 1
     assert "source_filename" not in cursor.statements[0]
+    assert "scan_index" in cursor.statements[0]
     assert len(out["AAAA"]) == len(events)
     assert plan.stats["timeline_statements"] == 1
+
+
+def test_bounded_timeline_chunks_follow_floor_order():
+    events = []
+    floors = {}
+    bags = []
+    base = datetime(2026, 12, 1, 8, 0, 0)
+    for index in range(61):
+        bag = f"C{index:03d}"
+        bags.append(bag)
+        start = base + timedelta(days=index)
+        floors[bag] = start
+        events.append({
+            "id": index + 1,
+            "organization_id": 3,
+            "bag_id": bag,
+            "purpose": "sent-to-vendor",
+            "rack": "VeeWash Dirty",
+            "user_name": "Driver",
+            "scanned_at_parsed": start,
+            "scan_index": 1,
+            "weight_lbs": None,
+            "weight_role": None,
+            "weight_source": None,
+            "weight_observed_at": None,
+            "weight_attach_reason": None,
+            "weight_presence_run_id": None,
+            "weight_presence_run_row_id": None,
+        })
+        events.append({
+            "id": 1000 + index,
+            "organization_id": 3,
+            "bag_id": bag,
+            "purpose": "weight-entry",
+            "rack": "W1",
+            "user_name": "Ana",
+            "scanned_at_parsed": start + timedelta(hours=2),
+            "scan_index": 2,
+            "weight_lbs": 20,
+            "weight_role": "PRE",
+            "weight_source": "rinse_preclean_info",
+            "weight_observed_at": None,
+            "weight_attach_reason": None,
+            "weight_presence_run_id": None,
+            "weight_presence_run_row_id": None,
+        })
+    plan = SupervisorDayReadPlan(bounded_history=True)
+    cursor = _ScanCursor(events)
+    out = {bag: [] for bag in bags}
+    plan._read(cursor, 3, bags, out, {}, floors, "", ())
+    assert len(cursor.statements) == 2
+    assert all(len(out[bag]) == 2 for bag in bags)
+    assert plan.stats["timeline_statements"] == 2
 
 
 def test_bounded_read_equals_full_read_when_certified_and_falls_back_otherwise():

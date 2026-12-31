@@ -12,8 +12,11 @@ Three changes, each exact by construction:
 1. Next order-instance anchors are derived from the order instances that were
    already read for the same bags. Production ran a second SELECT on the same table
    with the same filters.
-2. The scan timeline read is one statement per 200 bags. It selects the columns the
-   consumers read and skips ``source_filename``, which no consumer reads.
+2. The scan timeline read selects the columns the consumers read and skips
+   ``source_filename``, which no consumer reads. Unbounded bags stay in chunks of
+   200. Bounded bags are ordered by their own history floor and read in smaller
+   chunks, so one old prior-cycle bag does not pull the whole day back to the
+   WF epoch and then discard those rows in Python.
 3. Bounded history. For each bag the timeline starts at the anchor of the order
    instance before the one that owns the day, instead of the start of the WF epoch.
    The canonical resolver only looks back as far as the previous sent-to-vendor
@@ -41,12 +44,15 @@ PERF_READS_ENV = "SUPERVISOR_PERF_READS"
 BOUNDED_HISTORY_ENV = "SUPERVISOR_BOUNDED_TIMELINE_READ"
 _OFF = {"0", "off", "false", "no", "disabled"}
 
-# Same chunk size the deployed loader uses.
+# Same chunk size the deployed loader uses for unbounded bags.
 _CHUNK = 200
+# Bounded bags share one SQL floor per chunk. A 200-bag chunk made that floor the
+# oldest prior-cycle anchor in the day, so most fetched rows were discarded.
+_BOUNDED_CHUNK = 60
 
 # Columns the timeline consumers read. ``source_filename`` is deliberately absent.
 TIMELINE_COLUMNS = (
-    "id, bag_id, purpose, rack, user_name, scanned_at_parsed, "
+    "id, bag_id, purpose, rack, user_name, scanned_at_parsed, scan_index, "
     "weight_lbs, weight_role, weight_source, weight_observed_at, "
     "weight_attach_reason, weight_presence_run_id, weight_presence_run_row_id"
 )
@@ -287,13 +293,17 @@ class SupervisorDayReadPlan:
         statements = 0
         # Keep bounded bags together. One unbounded bag used to drop the floor
         # for the whole chunk and re-read history the certificate does not need.
+        # Bounded bags are ordered by floor so a shared chunk floor stays close
+        # to each bag's own bound.
+        bounded = sorted((bid for bid in bags if bid in floors), key=lambda bid: floors[bid])
+        unbounded = [bid for bid in bags if bid not in floors]
         groups = (
-            [bid for bid in bags if bid in floors],
-            [bid for bid in bags if bid not in floors],
+            (bounded, _BOUNDED_CHUNK),
+            (unbounded, _CHUNK),
         )
-        for group in groups:
-            for i in range(0, len(group), _CHUNK):
-                part = group[i : i + _CHUNK]
+        for group, chunk in groups:
+            for i in range(0, len(group), chunk):
+                part = group[i : i + chunk]
                 if not part:
                     continue
                 placeholders = ", ".join(["%s"] * len(part))
@@ -313,7 +323,7 @@ class SupervisorDayReadPlan:
                     WHERE organization_id = %s
                       AND scanned_at_parsed IS NOT NULL{epoch_sql}
                       AND bag_id IN ({placeholders}){range_sql}
-                    ORDER BY bag_id ASC, scanned_at_parsed ASC, id ASC
+                    ORDER BY bag_id ASC, scanned_at_parsed ASC, scan_index ASC
                     """
                 try:
                     cursor.execute(sql.format(hint=" FORCE INDEX (idx_rbse_org_bag_time)"), tuple(params))
@@ -337,6 +347,14 @@ class SupervisorDayReadPlan:
                         continue
                     out[bid].append(dict(row))
                     rows_read += 1
+        for bid, rows in out.items():
+            rows.sort(
+                key=lambda row: (
+                    row.get("scanned_at_parsed") or datetime.min,
+                    int(row.get("scan_index") or 0),
+                    int(row.get("id") or 0),
+                )
+            )
         with self._lock:
             self.stats["timeline_rows"] += rows_read
             self.stats["timeline_statements"] += statements

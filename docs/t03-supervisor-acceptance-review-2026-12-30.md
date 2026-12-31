@@ -1,10 +1,11 @@
 # T03 Supervisor acceptance review handover
 
-**Date:** 2026-12-31 16:05 ET  
+**Date:** 2026-12-31 17:20 ET  
 **Timezone:** America/New_York  
 **Phase 1 acceptance:** Open. Management has not accepted Phase 1.  
 **Engineering baseline requested:** `1cde2c53`  
-**Production before this deploy:** `8059a535`
+**Production API before this deploy:** `a15d51b0`  
+**Deploy:** authorized 2026-12-31 17:32 ET
 
 This handover records the December 30 and 31 management findings and the shared-logic corrections. It does not declare acceptance.
 
@@ -114,10 +115,66 @@ The Performance tab now uses four compact totals and colored exception chips. Sc
 
 Focused regression: 148 backend tests and 38 Supervisor frontend tests passed. The frontend production build succeeded.
 
+## Remaining Phase 1 refinements — 2026-12-31 17:20 ET
+
+Authorized production deploy of the remaining Phase 1 refinements. Phase 1 stays open.
+
+### 1. Folding-duration reliability methodology
+
+Absolute 10–240 minute bounds stay the live safeguards. Org 3 stored JSON still has those minute values, with the productivity min/max switches off. Supervisor reference still applies the stored 10 and 240 minute bounds.
+
+December 31 valid timed bags: 128. Minutes per pound min/p10/median/p90/max = 0.307 / 0.83 / 1.194 / 2.531 / 6.202. Fastest valid bag `6IE3KG99GQ` is 35.8 lb in 11 minutes = 0.307 min/lb and passes the absolute 10 minute minimum. Slow overlapping cycles can exceed 3 min/lb and still pass the absolute 240 minute maximum.
+
+Proposed configurable bounds, disabled until management approves: 0.40 min/lb minimum and 3.00 min/lb maximum. Settings can store those values. Existing defaults were not changed. Stored org 3 JSON was not rewritten.
+
+### 2. Raw versus net folding duration
+
+Reference productivity now keeps raw scan duration and computes net folding duration separately. Verified breaks, timed cleaning tasks, and other recorded non-folding intervals inside a bag are deducted from the union once. Validity still uses raw duration.
+
+December 31 deductions:
+
+| Bag | Employee | Raw seconds | Deducted seconds | Net seconds |
+|---|---|---|---|---|
+| `A9ZS74ZCER` | Aserisa Salazar | 2700 | 1657 | 1043 |
+| `2WPABH6AXT` | Maria Rivera | 1320 | 14 | 1306 |
+| `BV4FES1DWL` | Angelica | 16080 | 1831 | 14249 |
+
+Team raw elapsed minutes 4269.0. Net elapsed minutes 4241.15. Approved productivity is unchanged.
+
+### 3. Overlapping bag cycles
+
+Individual bag rates stay. Aggregate bag-duration speed still divides pounds by the sum of bag durations. Labor scan speed divides pounds by the union of the same employee's bag intervals, so overlapping time is counted once.
+
+December 31 valid bags: aggregate bag-duration speed 41.06 lb/hr, labor scan speed 45.99 lb/hr, labor minutes 3811. Approved productivity remains eligible pounds divided by eligible folding hours.
+
+### 4. Marguerite Smith
+
+Marguerite Smith is classified External / Non-employee for VeeWash org 3. Review row `external_rinse`, audit `10535`. Her 242 December 31 scans remain. She has no employee map. Malcolm Barbee and Shaquille Thompson were not classified. They had no December 31 scans.
+
+### 5. Folder-day reconstruction
+
+Order-instance windows remain about 0.08 s. Canonical PRE remains about 0.16–0.24 s. The bounded timeline read was discarding most fetched rows because one 200-bag chunk used the oldest prior-cycle floor, back to the WF epoch. Bounded bags are now ordered by that floor and read in chunks of 60. Timeline `ORDER BY` now matches `idx_rbse_org_bag_time`, so the filesort is gone. December 31 still reads 7078 kept rows, 3 timeline statements, 0 certificate fallbacks. December 31 PRE and fold attribution matched the previous scan-index-absent result.
+
+Warm local assembly against production after this increment:
+
+| Path | Samples |
+|---|---|
+| Overview | 1.517, 1.450, 1.360, 2.426, 1.451, then 1.787, 1.732, 1.721, 1.787, 1.736 s |
+| Performance day | 1.576, 1.572, 1.601, 1.685, 1.659 s |
+
+Scan reference remains a separate request, about 0.57–0.96 s, and Performance starts it in parallel. Quiet refresh after routine actions is unchanged. No result cache was added.
+
+## Validation
+
+Focused regression: 96 folding/reference/read-plan tests, 7 identity tests, and 11 Supervisor frontend tests passed. The frontend production build succeeded.
+
+Approved Productivity and Average Bag Speed stay prominent. Other scan-reference metrics sit under expandable details.
+
 ## Remaining limitations
 
-- Warm day load is still above two seconds.
-- Marguerite Smith, Malcolm Barbee, and Shaquille Thompson remain unclassified until authorized review.
+- Minutes-per-pound rules stay off until management approves the proposed methodology.
+- One Overview sample was 2.426 s. Warm Performance day samples were under two seconds.
+- Malcolm Barbee and Shaquille Thompson remain unclassified.
 - Authenticated production UI review is still required. Phase 1 stays open.
 - Washpro Supervisor and external Rinse publishing stay disabled.
 - Scraper development stays frozen on ACA image `01108992`.

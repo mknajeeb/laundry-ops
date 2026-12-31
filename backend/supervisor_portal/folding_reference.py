@@ -15,7 +15,11 @@ from backend.rinse_folder_chronology import (
     is_folder_start_event,
 )
 from backend.rinse_folding_exception_rules import get_folding_exception_rules_typed
-from backend.supervisor_portal.employee_identity import load_identity_maps, rinse_names_for_user
+from backend.supervisor_portal.employee_identity import (
+    load_identity_maps,
+    rinse_names_for_user,
+    user_id_for_rinse_name,
+)
 from backend.ta_helpers import json_safe, table_exists
 
 REFERENCE_NOTE = (
@@ -125,10 +129,34 @@ def pair_bag_duration(
     }
 
 
+def _union_seconds(rows: list[Mapping[str, Any]]) -> int:
+    grouped: dict[str, list[tuple[datetime, datetime]]] = {}
+    for row in rows:
+        start = _stamp(row.get("start_at"))
+        end = _stamp(row.get("completion_at"))
+        if start is None or end is None or end <= start:
+            continue
+        key = str(row.get("employee") or "").strip().casefold()
+        grouped.setdefault(key, []).append((start, end))
+    total = 0
+    for intervals in grouped.values():
+        ordered = sorted(intervals)
+        merged: list[list[datetime]] = []
+        for start, end in ordered:
+            if not merged or start > merged[-1][1]:
+                merged.append([start, end])
+            else:
+                merged[-1][1] = max(merged[-1][1], end)
+        total += sum(int((end - start).total_seconds()) for start, end in merged)
+    return total
+
+
 def reference_metrics(rows: list[Mapping[str, Any]]) -> dict[str, Any]:
     valid = [row for row in rows if row.get("valid") and float(row.get("pounds") or 0) > 0]
     pounds = round(sum(float(row.get("pounds") or 0) for row in valid), 4)
     seconds = sum(int(row.get("duration_seconds") or 0) for row in valid)
+    net_seconds = sum(int(row.get("net_duration_seconds") or row.get("duration_seconds") or 0) for row in valid)
+    labor_seconds = _union_seconds(valid)
     minutes = seconds / 60
     bags = len(valid)
     bag_rates = []
@@ -139,17 +167,24 @@ def reference_metrics(rows: list[Mapping[str, Any]]) -> dict[str, Any]:
         bag_pounds = float(row.get("pounds") or 0)
         if duration_seconds > 0 and bag_pounds > 0:
             bag_rates.append(bag_pounds / (duration_seconds / 3600))
+    bag_duration_speed = round(pounds / (seconds / 3600), 2) if seconds else None
+    labor_speed = round(pounds / (labor_seconds / 3600), 2) if labor_seconds else None
     return {
         "reference_only": True,
         "valid_bags": bags,
         "excluded_bags": max(0, len(rows) - bags),
         "valid_pounds": pounds,
         "elapsed_minutes": round(minutes, 2),
+        "raw_elapsed_minutes": round(minutes, 2),
+        "net_elapsed_minutes": round(net_seconds / 60, 2),
+        "labor_minutes": round(labor_seconds / 60, 2),
         "average_minutes_per_bag": round(minutes / bags, 2) if bags else None,
         "average_minutes_per_pound": round(minutes / pounds, 4) if pounds else None,
         "weighted_minutes_per_pound": round(minutes / pounds, 4) if pounds else None,
-        "reference_lbs_per_hour": round(pounds / (seconds / 3600), 2) if seconds else None,
-        "aggregate_scan_speed": round(pounds / (seconds / 3600), 2) if seconds else None,
+        "reference_lbs_per_hour": bag_duration_speed,
+        "aggregate_scan_speed": bag_duration_speed,
+        "aggregate_bag_duration_speed": bag_duration_speed,
+        "labor_scan_speed": labor_speed,
         "average_bag_speed": round(sum(bag_rates) / len(bag_rates), 2) if bag_rates else None,
         "first_start_at": min(starts) if starts else None,
         "last_start_at": max(starts) if starts else None,
@@ -157,6 +192,13 @@ def reference_metrics(rows: list[Mapping[str, Any]]) -> dict[str, Any]:
         "last_completion_at": max(completions) if completions else None,
         "flagged_bags": sum(1 for row in rows if row.get("flags")),
         "note": REFERENCE_NOTE,
+        "labor_note": (
+            "Average Bag Speed uses each valid bag's own raw duration. "
+            "Aggregate bag-duration speed divides pounds by the sum of those bag durations. "
+            "Labor scan speed divides pounds by the union of the same employee's bag intervals, "
+            "so overlapping cycles are counted once. Approved productivity remains eligible pounds "
+            "divided by eligible folding hours."
+        ),
     }
 
 
@@ -293,6 +335,93 @@ def _mark_overlaps(rows: list[dict[str, Any]]) -> None:
                 })
 
 
+def _apply_minutes_per_pound(row: dict[str, Any], rules) -> None:
+    pounds = float(row.get("pounds") or 0)
+    seconds = row.get("duration_seconds")
+    if not row.get("valid") or pounds <= 0 or seconds is None:
+        row["minutes_per_pound"] = None
+        return
+    minutes_per_pound = (int(seconds) / 60) / pounds
+    row["minutes_per_pound"] = round(minutes_per_pound, 4)
+    violation = None
+    if rules.rule_min_minutes_per_pound_enabled and minutes_per_pound < float(rules.min_minutes_per_pound):
+        violation = {
+            "bound": "minimum",
+            "threshold_minutes_per_pound": float(rules.min_minutes_per_pound),
+            "actual_minutes_per_pound": round(minutes_per_pound, 4),
+            "basis": "minutes_per_pound",
+        }
+    elif rules.rule_max_minutes_per_pound_enabled and float(rules.max_minutes_per_pound) > 0 and minutes_per_pound > float(rules.max_minutes_per_pound):
+        violation = {
+            "bound": "maximum",
+            "threshold_minutes_per_pound": float(rules.max_minutes_per_pound),
+            "actual_minutes_per_pound": round(minutes_per_pound, 4),
+            "basis": "minutes_per_pound",
+        }
+    if violation is None:
+        return
+    if "implausible" not in row["flags"]:
+        row["flags"].append("implausible")
+    row["threshold_violation"] = violation
+    row["valid"] = False
+
+
+def _apply_net_durations(cursor, organization_id: int, selected_date: date, rows: list[dict[str, Any]]) -> None:
+    from backend.management_wf_folder_performance import (
+        _load_non_folding_intervals,
+        load_day_job_segments_by_user,
+        non_folding_overlap_hours,
+    )
+
+    maps = load_identity_maps(cursor, organization_id)
+    user_ids = sorted({
+        uid
+        for row in rows
+        if (uid := user_id_for_rinse_name(maps, row.get("employee"))) is not None
+    })
+    intervals_by_user: dict[int, list] = {}
+    if user_ids:
+        segs = load_day_job_segments_by_user(
+            cursor,
+            organization_id,
+            user_ids,
+            selected_date_et=selected_date,
+            folder_only=False,
+        )
+        session_ids = []
+        for user_rows in (segs or {}).values():
+            for seg in user_rows or []:
+                if seg.get("shift_session_id") is not None:
+                    try:
+                        session_ids.append(int(seg["shift_session_id"]))
+                    except (TypeError, ValueError):
+                        pass
+        intervals_by_user = _load_non_folding_intervals(
+            cursor,
+            organization_id,
+            user_ids,
+            session_ids,
+            selected_date_et=selected_date,
+            now_et=datetime.now(),
+            preloaded_segments=segs,
+        )
+    for row in rows:
+        raw = row.get("duration_seconds")
+        row["raw_duration_seconds"] = raw
+        row["net_duration_seconds"] = raw
+        row["non_folding_deduction_seconds"] = 0
+        if raw is None:
+            continue
+        start = _stamp(row.get("start_at"))
+        end = _stamp(row.get("completion_at"))
+        uid = user_id_for_rinse_name(maps, row.get("employee"))
+        if start is None or end is None or uid is None:
+            continue
+        deducted = int(round(non_folding_overlap_hours(start, end, intervals_by_user.get(uid) or []) * 3600))
+        row["non_folding_deduction_seconds"] = deducted
+        row["net_duration_seconds"] = max(0, int(raw) - deducted)
+
+
 def folding_reference(cursor, organization_id: int, *, selected_date: date, user_id: int | None = None) -> dict[str, Any]:
     rules = get_folding_exception_rules_typed(cursor, int(organization_id))
     min_seconds = rules.min_duration_seconds if rules.rule_min_duration_enabled else 0
@@ -322,14 +451,17 @@ def folding_reference(cursor, organization_id: int, *, selected_date: date, user
         pounds = bag.get("productivity_weight_lbs")
         if pounds is None:
             pounds = bag.get("pre_weight_lbs")
-        rows.append({
+        row = {
             "bag_id": bag_id,
             "employee": bag.get("productivity_employee_name"),
             "pounds": float(pounds) if pounds is not None else None,
             "order_completed_at": _iso(_stamp(bag.get("productivity_completed_at"))),
             "production_completed_at": _iso(_stamp(bag.get("productivity_completed_at"))),
             **paired,
-        })
+        }
+        _apply_minutes_per_pound(row, rules)
+        rows.append(row)
+    _apply_net_durations(cursor, organization_id, selected_date, rows)
     _mark_overlaps(rows)
     return json_safe({
         "date_et": selected_date.isoformat(),
@@ -342,8 +474,11 @@ def folding_reference(cursor, organization_id: int, *, selected_date: date, user
             "max_seconds": max_seconds,
             "min_minutes": round(min_seconds / 60, 2) if min_seconds else 0,
             "max_minutes": round(max_seconds / 60, 2) if max_seconds else None,
-            "uses_bag_weight": False,
-            "uses_minutes_per_pound": False,
+            "uses_bag_weight": bool(rules.rule_min_minutes_per_pound_enabled or rules.rule_max_minutes_per_pound_enabled),
+            "uses_minutes_per_pound": bool(rules.rule_min_minutes_per_pound_enabled or rules.rule_max_minutes_per_pound_enabled),
+            "minutes_per_pound_enabled": bool(rules.rule_min_minutes_per_pound_enabled or rules.rule_max_minutes_per_pound_enabled),
+            "proposed_min_minutes_per_pound": float(rules.min_minutes_per_pound),
+            "proposed_max_minutes_per_pound": float(rules.max_minutes_per_pound),
             "settings_key": "rinse_folding_exception_rules_json",
         },
         "metrics": reference_metrics(rows),

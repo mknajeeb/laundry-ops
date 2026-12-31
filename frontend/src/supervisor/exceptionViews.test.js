@@ -103,4 +103,20 @@ describe("exceptionViews", () => {
     expect(reference.metrics.valid_bags).toBe(1);
     expect(reference.metrics.valid_pounds).toBe(30);
   });
+
+  it("counts overlapping employee bag intervals once in labor scan speed", () => {
+    const reference = employeeReferenceFromTeam(
+      {
+        bags: [
+          { bag_id: "A", employee: "Ada", valid: true, pounds: 20, duration_seconds: 3600, start_at: "2026-12-31 10:00:00", completion_at: "2026-12-31 11:00:00", flags: [] },
+          { bag_id: "B", employee: "Ada", valid: true, pounds: 20, duration_seconds: 3600, start_at: "2026-12-31 10:30:00", completion_at: "2026-12-31 11:30:00", flags: [] },
+        ],
+        metrics: { reference_only: true },
+      },
+      { employee: "Ada" },
+    );
+    expect(reference.metrics.average_bag_speed).toBe(20);
+    expect(reference.metrics.aggregate_bag_duration_speed).toBe(20);
+    expect(reference.metrics.labor_scan_speed).toBe(26.67);
+  });
 });

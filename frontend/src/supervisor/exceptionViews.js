@@ -116,7 +116,18 @@ export function employeeReferenceFromTeam(teamReference, employee) {
   const valid = bags.filter((bag) => bag.valid && Number(bag.pounds) > 0);
   const pounds = valid.reduce((total, bag) => total + Number(bag.pounds || 0), 0);
   const seconds = valid.reduce((total, bag) => total + Number(bag.duration_seconds || 0), 0);
+  const netSeconds = valid.reduce((total, bag) => total + Number(bag.net_duration_seconds || bag.duration_seconds || 0), 0);
   const minutes = seconds / 60;
+  const intervals = valid
+    .map((bag) => [Date.parse(String(bag.start_at || "").replace(" ", "T")), Date.parse(String(bag.completion_at || "").replace(" ", "T"))])
+    .filter(([start, end]) => Number.isFinite(start) && Number.isFinite(end) && end > start)
+    .sort((left, right) => left[0] - right[0]);
+  const merged = [];
+  for (const [start, end] of intervals) {
+    if (!merged.length || start > merged[merged.length - 1][1]) merged.push([start, end]);
+    else merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], end);
+  }
+  const laborSeconds = merged.reduce((total, [start, end]) => total + (end - start) / 1000, 0);
   const bagRates = valid
     .filter((bag) => Number(bag.duration_seconds) > 0 && Number(bag.pounds) > 0)
     .map((bag) => Number(bag.pounds) / (Number(bag.duration_seconds) / 3600));
@@ -132,11 +143,16 @@ export function employeeReferenceFromTeam(teamReference, employee) {
       excluded_bags: Math.max(0, bags.length - valid.length),
       valid_pounds: Math.round(pounds * 10000) / 10000,
       elapsed_minutes: Math.round(minutes * 100) / 100,
+      raw_elapsed_minutes: Math.round(minutes * 100) / 100,
+      net_elapsed_minutes: Math.round((netSeconds / 60) * 100) / 100,
+      labor_minutes: Math.round((laborSeconds / 60) * 100) / 100,
       average_minutes_per_bag: valid.length ? Math.round((minutes / valid.length) * 100) / 100 : null,
       weighted_minutes_per_pound: pounds ? Math.round((minutes / pounds) * 10000) / 10000 : null,
       reference_lbs_per_hour: seconds ? Math.round((pounds / (seconds / 3600)) * 100) / 100 : null,
       average_bag_speed: bagRates.length ? Math.round((bagRates.reduce((total, rate) => total + rate, 0) / bagRates.length) * 100) / 100 : null,
       aggregate_scan_speed: seconds ? Math.round((pounds / (seconds / 3600)) * 100) / 100 : null,
+      aggregate_bag_duration_speed: seconds ? Math.round((pounds / (seconds / 3600)) * 100) / 100 : null,
+      labor_scan_speed: laborSeconds ? Math.round((pounds / (laborSeconds / 3600)) * 100) / 100 : null,
       average_minutes_per_pound: pounds ? Math.round((minutes / pounds) * 10000) / 10000 : null,
       first_start_at: starts[0] || null,
       last_start_at: starts[starts.length - 1] || null,

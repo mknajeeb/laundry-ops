@@ -238,7 +238,7 @@ function OverviewView({ date, onOpen }) {
     <Stack spacing={1.5}>
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr 1fr", md: "repeat(4, 1fr)" }, gap: 1 }}>
         <Kpi label="Completed bags" value={formatNumber(data.volume?.completed_bags)} hint={check.holds ? "Completed WF bags classified" : `${check.unaccounted} unaccounted`} onClick={() => onOpen("performance")} />
-        <Kpi label="Approved speed" value={formatRate(data.approved_productivity?.approved_lbs_per_hour)} hint={`${formatDurationHours(data.approved_productivity?.approved_hours)} approved`} onClick={() => onOpen("performance")} />
+        <Kpi label="Approved Productivity" value={formatRate(data.approved_productivity?.approved_lbs_per_hour)} hint={`${formatDurationHours(data.approved_productivity?.approved_hours)} approved`} onClick={() => onOpen("performance")} />
         <Kpi label="Below target" value={data.below_target?.length || 0} onClick={() => onOpen("performance")} />
         <Kpi
           label="Pending folding"
@@ -369,7 +369,7 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
       >
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr 1fr", md: "repeat(4, 1fr)" }, gap: 1 }}>
         <Kpi label="Completed" value={`${formatNumber(summary.completedBags)} bags`} hint={`${check.accounted} classified`} />
-        <Kpi label="Approved speed" value={formatRate(summary.approvedRate)} hint={`${formatNumber(summary.approvedPounds)} lb · ${formatDurationHours(summary.approvedHours)}`} />
+        <Kpi label="Approved Productivity" value={formatRate(summary.approvedRate)} hint={`${formatNumber(summary.approvedPounds)} lb · ${formatDurationHours(summary.approvedHours)}`} />
         <Kpi label="Pending" value={`${formatNumber(summary.pendingBags)} bags`} hint={formatDurationHours(summary.pendingHours)} onClick={() => { setCategory("pending"); setExceptionView("pending"); }} />
         <Kpi label="Incomplete" value={summary.incompleteBags} hint="Not counted as completed" onClick={() => setExceptionView("incomplete")} />
       </Box>
@@ -401,11 +401,23 @@ function PerformanceView({ date, canViewSessions, canEditSessions }) {
         ))}
       </Stack>
       {period === "day" ? (
-        <Typography sx={{ fontSize: 12, color: "#64748b" }}>
-          Scan reference{teamReference?.metrics ? `: ${teamReference.metrics.valid_bags} valid · ${teamReference.metrics.excluded_bags ?? "—"} excluded · ${teamReference.metrics.flagged_bags} flagged · Average Bag Speed ${teamReference.metrics.average_bag_speed ?? "—"} lb/hr · Aggregate Scan Speed ${teamReference.metrics.aggregate_scan_speed ?? teamReference.metrics.reference_lbs_per_hour ?? "—"} lb/hr · ${teamReference.metrics.average_minutes_per_bag ?? "—"} min/bag · ${teamReference.metrics.average_minutes_per_pound ?? teamReference.metrics.weighted_minutes_per_pound ?? "—"} min/lb` : " loading"}.
-          Thresholds {teamReference?.thresholds ? `${teamReference.thresholds.min_minutes}–${teamReference.thresholds.max_minutes} min absolute duration` : "10–240 min"}.
-          {" "}<a href="/performance/settings">Settings</a>
-        </Typography>
+        <Box>
+          <Typography sx={{ fontSize: 13, fontWeight: 700, color: "#334155" }}>
+            Average Bag Speed {teamReference?.metrics?.average_bag_speed == null ? (teamReference ? "—" : "loading") : `${teamReference.metrics.average_bag_speed} lb/hr`}
+          </Typography>
+          <Box component="details" sx={{ mt: 0.5 }}>
+            <Typography component="summary" sx={{ cursor: "pointer", fontSize: 12, color: "#64748b" }}>
+              Other scan-reference metrics
+            </Typography>
+            <Typography sx={{ fontSize: 12, color: "#64748b", mt: 0.5 }}>
+              {teamReference?.metrics
+                ? `${teamReference.metrics.valid_bags} valid · ${teamReference.metrics.excluded_bags ?? "—"} excluded · ${teamReference.metrics.flagged_bags} flagged · Aggregate bag-duration speed ${teamReference.metrics.aggregate_bag_duration_speed ?? teamReference.metrics.aggregate_scan_speed ?? "—"} lb/hr · Labor scan speed ${teamReference.metrics.labor_scan_speed ?? "—"} lb/hr · ${teamReference.metrics.average_minutes_per_bag ?? "—"} min/bag · ${teamReference.metrics.average_minutes_per_pound ?? "—"} min/lb · raw ${teamReference.metrics.raw_elapsed_minutes ?? teamReference.metrics.elapsed_minutes ?? "—"} min · net ${teamReference.metrics.net_elapsed_minutes ?? "—"} min`
+                : "Scan reference loading"}
+              . Thresholds {teamReference?.thresholds ? `${teamReference.thresholds.min_minutes}–${teamReference.thresholds.max_minutes} min absolute duration` : "10–240 min"}. Minutes-per-pound rules stay off until approved.
+              {" "}<a href="/performance/settings">Settings</a>
+            </Typography>
+          </Box>
+        </Box>
       ) : null}
       {exceptionView === "missing" ? (
         <Alert severity="warning" onClose={() => setExceptionView("")}>

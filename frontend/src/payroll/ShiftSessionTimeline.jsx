@@ -21,8 +21,11 @@ function scanFlagHelp(flag, scan) {
     if (violation?.bound === "minimum") {
       return `Actual duration ${Math.round((violation.actual_seconds || 0) / 60)} min is below the ${violation.threshold_minutes} min minimum. Thresholds use absolute start-to-completion time, not bag weight or minutes per pound. The bag can still be completed production. This duration is left out of scan-reference totals.`;
     }
-    if (violation?.bound === "maximum") {
+    if (violation?.bound === "maximum" && violation?.basis !== "minutes_per_pound") {
       return `Actual duration ${Math.round((violation.actual_seconds || 0) / 60)} min is above the ${violation.threshold_minutes} min maximum. Thresholds use absolute start-to-completion time, not bag weight or minutes per pound. The bag can still be completed production. This duration is left out of scan-reference totals.`;
+    }
+    if (violation?.basis === "minutes_per_pound") {
+      return `Actual ${violation.actual_minutes_per_pound} min/lb is ${violation.bound === "minimum" ? "below" : "above"} the ${violation.threshold_minutes_per_pound} min/lb ${violation.bound}. Absolute duration safeguards still apply. The bag can still be completed production.`;
     }
     return "Elapsed start-to-completion time is outside the configured folding duration bounds. The bag can still be completed production. This duration is left out of scan-reference totals.";
   }
@@ -32,7 +35,7 @@ function scanFlagHelp(flag, scan) {
   if (flag === "overlapping") {
     const others = (scan?.overlap_with || []).map((row) => `${row.bag_id} ${row.start_at || ""}–${row.completion_at || ""} (${Math.round((row.overlap_seconds || 0) / 60)} min)`);
     return others.length
-      ? `This interval overlaps ${others.join("; ")}. Adjacent intervals are not overlapping. Reference totals still use each recorded bag duration separately.`
+      ? `This interval overlaps ${others.join("; ")}. Adjacent intervals are not overlapping. Individual bag rates stay. Aggregate bag-duration speed sums those durations. Labor scan speed counts the overlapping time once.`
       : "This valid start-to-completion interval overlaps another bag for the same employee. Reference totals still use the recorded interval.";
   }
   if (flag === "duplicate_start") return "More than one start scan of the same purpose was recorded. The chronology start is still used.";
@@ -186,6 +189,7 @@ export default function ShiftSessionTimeline({
           {bagRows.map((order) => {
             const scan = referenceForBag(reference, order.bag_id);
             const minutes = scan?.duration_seconds != null ? (scan.duration_seconds / 60).toFixed(1) : "—";
+            const netMinutes = scan?.net_duration_seconds != null ? (scan.net_duration_seconds / 60).toFixed(1) : minutes;
             const perPound = scan?.duration_seconds != null && Number(order.pounds) > 0
               ? ((scan.duration_seconds / 60) / Number(order.pounds)).toFixed(2)
               : "—";
@@ -212,8 +216,10 @@ export default function ShiftSessionTimeline({
                   Folding start {scan?.start_at ? formatFriendlyEtWall(scan.start_at) : "not recorded"}
                   {" · "}Folding completion {scan?.completion_at ? formatFriendlyEtWall(scan.completion_at) : "not recorded"}
                   {scan?.completion_at ? "" : ` · Production completed ${formatFriendlyEtWall(order.completion_at)}`}
-                  {" · "}{minutes} min · {perPound} min/lb
-                  {bagSpeed ? ` · ${bagSpeed} lb/hr reference` : ""}
+                  {" · "}{minutes} min raw
+                  {scan?.non_folding_deduction_seconds ? ` · ${netMinutes} min net` : ""}
+                  {" · "}{perPound} min/lb
+                  {bagSpeed ? ` · ${bagSpeed} lb/hr bag rate` : ""}
                   {scan?.valid && !(scan?.flags || []).length ? (
                     <Tooltip title="Valid start-to-completion pair. This duration is included in scan-reference totals and does not change approved productivity.">
                       <Box component="span" sx={{ ml: 0.5, px: 0.5, borderRadius: 0.5, bgcolor: "#dcfce7", color: "#166534" }}>

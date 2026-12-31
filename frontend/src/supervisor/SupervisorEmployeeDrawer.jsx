@@ -223,7 +223,7 @@ export default function SupervisorEmployeeDrawer({ employee, day, date, period, 
           ["Folding-hour deductions", foldingDeduction == null ? "—" : formatDurationHours(foldingDeduction)],
           ["Eligible folding hours", formatDurationHours(eligibleFoldingHours)],
           ["Recorded attendance", shown.recorded_attendance_hours != null ? `${formatDurationHours(shown.recorded_attendance_hours)}${shown.attendance_open ? " · open" : ""}` : "—"],
-          ["Approved speed", formatRate(shown.reported_rate)],
+          ["Approved Productivity", formatRate(shown.reported_rate)],
           ["Calculated speed", formatRate(shown.calculated_rate)],
           ["Pending calculated speed", shown.pending_lbs_per_hour == null ? "—" : `${formatRate(shown.pending_lbs_per_hour)} before approval`],
         ]} />
@@ -231,16 +231,25 @@ export default function SupervisorEmployeeDrawer({ employee, day, date, period, 
       <Box sx={sectionSx}>
         <Typography sx={{ fontWeight: 800, mb: 0.75 }}>Folding activity summary</Typography>
         <Facts items={[
-          ["First verified folding start", formatFriendlyEtWall(metrics.first_start_at)],
-          ["First verified folding completion", formatFriendlyEtWall(metrics.first_completion_at)],
-          ["Last verified folding start", formatFriendlyEtWall(metrics.last_start_at)],
-          ["Last verified folding completion", formatFriendlyEtWall(metrics.last_completion_at)],
-          ["Valid / excluded / flagged", `${formatNumber(metrics.valid_bags)} / ${formatNumber(metrics.excluded_bags)} / ${formatNumber(metrics.flagged_bags)}`],
           ["Average Bag Speed", metrics.average_bag_speed == null ? "—" : formatRate(metrics.average_bag_speed)],
-          ["Aggregate Scan Speed", (metrics.aggregate_scan_speed ?? metrics.reference_lbs_per_hour) == null ? "—" : formatRate(metrics.aggregate_scan_speed ?? metrics.reference_lbs_per_hour)],
-          ["Average min/bag", metrics.average_minutes_per_bag ?? "—"],
-          ["Average min/lb", metrics.average_minutes_per_pound ?? metrics.weighted_minutes_per_pound ?? "—"],
         ]} />
+        <Box component="details" sx={{ mt: 1 }}>
+          <Typography component="summary" sx={{ cursor: "pointer", fontSize: 12, fontWeight: 700 }}>Other scan-reference metrics</Typography>
+          <Box sx={{ mt: 0.75 }}>
+            <Facts items={[
+              ["First verified folding start", formatFriendlyEtWall(metrics.first_start_at)],
+              ["First verified folding completion", formatFriendlyEtWall(metrics.first_completion_at)],
+              ["Last verified folding start", formatFriendlyEtWall(metrics.last_start_at)],
+              ["Last verified folding completion", formatFriendlyEtWall(metrics.last_completion_at)],
+              ["Valid / excluded / flagged", `${formatNumber(metrics.valid_bags)} / ${formatNumber(metrics.excluded_bags)} / ${formatNumber(metrics.flagged_bags)}`],
+              ["Aggregate bag-duration speed", (metrics.aggregate_bag_duration_speed ?? metrics.aggregate_scan_speed) == null ? "—" : formatRate(metrics.aggregate_bag_duration_speed ?? metrics.aggregate_scan_speed)],
+              ["Labor scan speed", metrics.labor_scan_speed == null ? "—" : formatRate(metrics.labor_scan_speed)],
+              ["Raw / net minutes", `${metrics.raw_elapsed_minutes ?? metrics.elapsed_minutes ?? "—"} / ${metrics.net_elapsed_minutes ?? "—"}`],
+              ["Average min/bag", metrics.average_minutes_per_bag ?? "—"],
+              ["Average min/lb", metrics.average_minutes_per_pound ?? metrics.weighted_minutes_per_pound ?? "—"],
+            ]} />
+          </Box>
+        </Box>
       </Box>
       {shown.missing_session ? (
         <Alert severity="warning" sx={{ mb: 1.25 }}>
@@ -262,7 +271,7 @@ export default function SupervisorEmployeeDrawer({ employee, day, date, period, 
           />
           {reference?.metrics ? (
             <Typography sx={{ fontSize: 12, color: "#64748b", mt: 0.75 }}>
-              Scan reference uses raw start-to-completion time. Breaks and cleaning inside a folding session are deducted from eligible hours once.
+              Raw scan duration stays the recorded start-to-completion time. Net folding duration deducts overlapping breaks, timed tasks, and non-folding sessions once. Labor scan speed counts overlapping bag intervals once. Approved productivity remains eligible pounds divided by eligible folding hours.
             </Typography>
           ) : null}
         </Box>

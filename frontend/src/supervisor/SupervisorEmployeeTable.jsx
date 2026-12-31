@@ -22,7 +22,7 @@ const SORTS = [
   ["completed_bags", "Completed bags"],
   ["pounds", "Approved lb"],
   ["eligible_hours", "Eligible hours"],
-  ["reported_rate", "Approved speed"],
+  ["reported_rate", "Approved Productivity"],
   ["achievement_percent", "Target"],
 ];
 
@@ -99,7 +99,7 @@ export default function SupervisorEmployeeTable({
                 <TableCell sx={{ ...headSx, textAlign: "right" }}>Approved</TableCell>
                 <TableCell sx={{ ...headSx, textAlign: "right" }}>Pending</TableCell>
                 <TableCell sx={{ ...headSx, textAlign: "right" }}>Eligible hours</TableCell>
-                <TableCell sx={{ ...headSx, textAlign: "right" }}>Approved speed</TableCell>
+                <TableCell sx={{ ...headSx, textAlign: "right" }}>Approved Productivity</TableCell>
                 <TableCell sx={{ ...headSx, textAlign: "right" }}>Target</TableCell>
                 <TableCell sx={headSx}>Status</TableCell>
                 <TableCell sx={headSx}>Shift</TableCell>

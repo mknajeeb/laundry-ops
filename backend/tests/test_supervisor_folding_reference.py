@@ -1,6 +1,13 @@
 from datetime import date, datetime
 
-from backend.supervisor_portal.folding_reference import _mark_overlaps, pair_bag_duration, reference_metrics
+from backend.rinse_folding_exception_rules import parse_exception_rules_payload
+from backend.supervisor_portal.folding_reference import (
+    _apply_minutes_per_pound,
+    _apply_net_durations,
+    _mark_overlaps,
+    pair_bag_duration,
+    reference_metrics,
+)
 
 
 _EVENT_ID = 0
@@ -79,6 +86,74 @@ def test_weighted_minutes_per_pound_uses_valid_bags_only():
     assert metrics["average_minutes_per_bag"] == 20
     assert metrics["average_minutes_per_pound"] == 1
     assert metrics["aggregate_scan_speed"] == 60
+    assert metrics["aggregate_bag_duration_speed"] == 60
+    assert metrics["labor_scan_speed"] is None
+
+
+def test_overlapping_bags_keep_individual_rates_and_labor_speed_counts_time_once():
+    rows = [
+        {"bag_id": "A", "employee": "Ada", "valid": True, "pounds": 20, "duration_seconds": 3600, "start_at": "2026-12-31 10:00:00", "completion_at": "2026-12-31 11:00:00", "flags": []},
+        {"bag_id": "B", "employee": "Ada", "valid": True, "pounds": 20, "duration_seconds": 3600, "start_at": "2026-12-31 10:30:00", "completion_at": "2026-12-31 11:30:00", "flags": []},
+    ]
+    metrics = reference_metrics(rows)
+    assert metrics["average_bag_speed"] == 20
+    assert metrics["aggregate_bag_duration_speed"] == 20
+    assert metrics["labor_scan_speed"] == 26.67
+    assert metrics["labor_minutes"] == 90
+
+
+def test_minutes_per_pound_rules_stay_off_until_enabled():
+    rules = parse_exception_rules_payload({})
+    assert rules.rule_min_minutes_per_pound_enabled is False
+    assert rules.rule_max_minutes_per_pound_enabled is False
+    row = {"valid": True, "pounds": 35.8, "duration_seconds": 660, "flags": [], "threshold_violation": None}
+    _apply_minutes_per_pound(row, rules)
+    assert row["valid"] is True
+    assert row["flags"] == []
+    enabled = parse_exception_rules_payload({"rule_min_minutes_per_pound_enabled": True, "min_minutes_per_pound": 0.4})
+    _apply_minutes_per_pound(row, enabled)
+    assert row["valid"] is False
+    assert row["threshold_violation"]["basis"] == "minutes_per_pound"
+    assert row["threshold_violation"]["bound"] == "minimum"
+
+
+def test_net_duration_deducts_overlapping_non_folding_time_once(monkeypatch):
+    start = datetime(2026, 12, 31, 12, 55, 0)
+    end = datetime(2026, 12, 31, 13, 40, 0)
+    rows = [{
+        "bag_id": "A9ZS74ZCER",
+        "employee": "Aserisa Salazar",
+        "duration_seconds": 2700,
+        "start_at": "2026-12-31 12:55:00",
+        "completion_at": "2026-12-31 13:40:00",
+        "valid": True,
+        "flags": [],
+    }]
+    monkeypatch.setattr(
+        "backend.supervisor_portal.folding_reference.load_identity_maps",
+        lambda cursor, org: {"by_rinse": {"aserisa salazar": 9}, "by_user": {9: ["Aserisa Salazar"]}, "ambiguous_rinse": []},
+    )
+    monkeypatch.setattr(
+        "backend.supervisor_portal.folding_reference.user_id_for_rinse_name",
+        lambda maps, name: 9,
+    )
+    monkeypatch.setattr(
+        "backend.management_wf_folder_performance.load_day_job_segments_by_user",
+        lambda *args, **kwargs: {9: [{"shift_session_id": 1}]},
+    )
+    monkeypatch.setattr(
+        "backend.management_wf_folder_performance._load_non_folding_intervals",
+        lambda *args, **kwargs: {9: [
+            (datetime(2026, 12, 31, 13, 0, 0), datetime(2026, 12, 31, 13, 20, 0)),
+            (datetime(2026, 12, 31, 13, 10, 0), datetime(2026, 12, 31, 13, 27, 37)),
+        ]},
+    )
+    _apply_net_durations(None, 3, date(2026, 12, 31), rows)
+    assert rows[0]["raw_duration_seconds"] == 2700
+    assert rows[0]["duration_seconds"] == 2700
+    assert rows[0]["non_folding_deduction_seconds"] == 1657
+    assert rows[0]["net_duration_seconds"] == 1043
+    assert rows[0]["valid"] is True
 
 
 def test_earlier_cycle_scans_are_not_used_for_the_selected_day():

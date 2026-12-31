@@ -14,6 +14,9 @@ KEY_LAST_RECOMPUTE_AT = "rinse_folding_last_recompute_at"
 
 DEFAULT_MIN_DURATION_MINUTES = 10
 DEFAULT_MAX_DURATION_MINUTES = 240
+# Proposed weight-aware bounds. Disabled until management approves the methodology.
+DEFAULT_MIN_MINUTES_PER_POUND = 0.40
+DEFAULT_MAX_MINUTES_PER_POUND = 3.00
 
 # Multiple folding scans (evaluated last)
 MULTIPLE_FOLDING_WARNING_EARLIEST = "warning_use_earliest_folding"
@@ -41,6 +44,10 @@ class FoldingExceptionRules:
     multiple_clean_scans_behavior: str
     rule_overlap_invalid_timing: bool
     multiple_folding_scans_behavior: str
+    rule_min_minutes_per_pound_enabled: bool = False
+    rule_max_minutes_per_pound_enabled: bool = False
+    min_minutes_per_pound: float = DEFAULT_MIN_MINUTES_PER_POUND
+    max_minutes_per_pound: float = DEFAULT_MAX_MINUTES_PER_POUND
 
     @property
     def rule_multiple_folding_scans(self) -> bool:
@@ -75,6 +82,15 @@ def default_exception_rules_dict() -> dict[str, Any]:
         "rule_max_duration_enabled": True,
         "min_duration_minutes": DEFAULT_MIN_DURATION_MINUTES,
         "max_duration_minutes": DEFAULT_MAX_DURATION_MINUTES,
+        "rule_min_minutes_per_pound_enabled": False,
+        "rule_max_minutes_per_pound_enabled": False,
+        "min_minutes_per_pound": DEFAULT_MIN_MINUTES_PER_POUND,
+        "max_minutes_per_pound": DEFAULT_MAX_MINUTES_PER_POUND,
+        "minutes_per_pound_help": (
+            "Proposed weight-aware reliability bounds. Absolute 10–240 minute "
+            "safeguards stay in place. These minutes-per-pound rules stay off "
+            "until management approves the methodology."
+        ),
         "multiple_clean_scans_behavior": MULTIPLE_CLEAN_WARNING_EARLIEST,
         "multiple_clean_scans_as_exception": False,
         "rule_overlap_invalid_timing": True,
@@ -118,6 +134,13 @@ def _bool_val(raw: Any, default: bool) -> bool:
 def _int_val(raw: Any, default: int) -> int:
     try:
         return int(raw)
+    except (TypeError, ValueError):
+        return default
+
+
+def _float_val(raw: Any, default: float) -> float:
+    try:
+        return float(raw)
     except (TypeError, ValueError):
         return default
 
@@ -204,6 +227,10 @@ def parse_exception_rules_payload(data: dict[str, Any] | None) -> FoldingExcepti
         multiple_clean_scans_behavior=_multiple_clean_behavior(src, user_payload=user),
         rule_overlap_invalid_timing=_bool_val(src.get("rule_overlap_invalid_timing"), True),
         multiple_folding_scans_behavior=_multiple_folding_behavior(src, user_payload=user),
+        rule_min_minutes_per_pound_enabled=_bool_val(src.get("rule_min_minutes_per_pound_enabled"), False),
+        rule_max_minutes_per_pound_enabled=_bool_val(src.get("rule_max_minutes_per_pound_enabled"), False),
+        min_minutes_per_pound=max(0.0, _float_val(src.get("min_minutes_per_pound"), DEFAULT_MIN_MINUTES_PER_POUND)),
+        max_minutes_per_pound=max(0.0, _float_val(src.get("max_minutes_per_pound"), DEFAULT_MAX_MINUTES_PER_POUND)),
     )
 
 
@@ -274,6 +301,10 @@ def _rules_to_stored_dict(rules: FoldingExceptionRules) -> dict[str, Any]:
             "rule_overlap_invalid_timing": rules.rule_overlap_invalid_timing,
             "multiple_folding_scans_behavior": rules.multiple_folding_scans_behavior,
             "rule_multiple_folding_scans": rules.rule_multiple_folding_scans,
+            "rule_min_minutes_per_pound_enabled": rules.rule_min_minutes_per_pound_enabled,
+            "rule_max_minutes_per_pound_enabled": rules.rule_max_minutes_per_pound_enabled,
+            "min_minutes_per_pound": rules.min_minutes_per_pound,
+            "max_minutes_per_pound": rules.max_minutes_per_pound,
         }
     )
     return stored

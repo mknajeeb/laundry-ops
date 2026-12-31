@@ -211,6 +211,49 @@ export default function FoldingExceptionRulesPanel({ onRecomputeApplied }) {
           helperText={rules.max_duration_help || "0 disables max when enabled"}
         />
       </Stack>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+        Absolute 10–240 minute bounds stay the live safeguards. Minutes-per-pound rules are proposed and remain off until management approves them. A 36 lb bag in 11 minutes can pass the absolute minimum and still be unusually fast per pound.
+      </Typography>
+      <Stack direction={{ xs: "column", sm: "row" }} spacing={2} flexWrap="wrap" sx={{ mb: 1 }}>
+        <FormControlLabel
+          control={
+            <Switch
+              checked={!!rules.rule_min_minutes_per_pound_enabled}
+              onChange={(e) => setRules({ ...rules, rule_min_minutes_per_pound_enabled: e.target.checked })}
+            />
+          }
+          label="Minutes per pound below minimum = exception"
+        />
+        <TextField
+          size="small"
+          type="number"
+          label="Minimum min/lb"
+          value={rules.min_minutes_per_pound ?? 0.4}
+          onChange={(e) => setRules({ ...rules, min_minutes_per_pound: Number(e.target.value) })}
+          sx={{ width: 160 }}
+          disabled={!rules.rule_min_minutes_per_pound_enabled}
+        />
+      </Stack>
+      <Stack direction={{ xs: "column", sm: "row" }} spacing={2} flexWrap="wrap" sx={{ mb: 2 }}>
+        <FormControlLabel
+          control={
+            <Switch
+              checked={!!rules.rule_max_minutes_per_pound_enabled}
+              onChange={(e) => setRules({ ...rules, rule_max_minutes_per_pound_enabled: e.target.checked })}
+            />
+          }
+          label="Minutes per pound above maximum = exception"
+        />
+        <TextField
+          size="small"
+          type="number"
+          label="Maximum min/lb"
+          value={rules.max_minutes_per_pound ?? 3}
+          onChange={(e) => setRules({ ...rules, max_minutes_per_pound: Number(e.target.value) })}
+          sx={{ width: 160 }}
+          disabled={!rules.rule_max_minutes_per_pound_enabled}
+        />
+      </Stack>
 
       <Divider sx={{ my: 2 }} />
 
